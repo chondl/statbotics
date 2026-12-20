@@ -48,11 +48,13 @@ item 11: live pages served fast outrank the API's freshness; on the allowed-fall
 list as ``kept``). It is the one place: nothing inside the step catches these.
 """
 
+import gc
 import hashlib
 import random
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from src import constants, failures, settings
 from src.data import trailing
@@ -89,6 +91,28 @@ OWED_LIVE_S = 900
 CHANGED_PART = "changed"
 # The ledger's clock (epoch seconds); tests set it.
 _now: Callable[[], float] = time.time
+# How deep the step is inside _collector_frozen (a tick's payment holds a publish).
+_frozen_depth = [0]
+
+
+@contextmanager
+def _collector_frozen() -> Iterator[None]:
+    """The objects the process already holds kept out of the garbage collector's passes
+    while the step runs (``gc.freeze``), and given back after. Reading a season's tables
+    makes tens of thousands of objects, and each full pass of the collector walks every
+    object the process holds: with a million held (three rated seasons) the read took 6 s
+    against 2 s frozen, on production's 2026 tables (interfaces, "Settled after the
+    preparatory ship"). Nothing is left uncollected: the objects made meanwhile are
+    collected as usual, and the held ones again from the end."""
+    _frozen_depth[0] += 1
+    if _frozen_depth[0] == 1:
+        gc.freeze()
+    try:
+        yield
+    finally:
+        _frozen_depth[0] -= 1
+        if _frozen_depth[0] == 0:
+            gc.unfreeze()
 
 
 @dataclass
@@ -542,21 +566,25 @@ def judge_owed(ledger: Dict[str, Dict[str, Any]], run: "failures.Run", now: floa
             run.fail("row-store-owed", subject_)
 
 
-def _tables_for(entry: str) -> Tuple[int, Any, Optional[List[Team]], Optional[Tuple[str, ...]]]:
+def _tables_for(
+    entry: str,
+) -> Tuple[int, Any, Optional[List[Team]], Optional[Tuple[str, ...]], Dict[str, Any]]:
     """What one ledger entry is paid from, read from the pipeline tables (Parquet, through
     ``db_duckdb``): a season's five tables (year, events, team_years, team_events, matches)
     built into its objects, or the newest season's teams table; as ``publish_rows``' year,
-    objects, teams and ``only``."""
+    objects, teams, ``only`` and ``tables`` (the same files in Arrow, for the digests)."""
     if entry == "teams":
-        return rs.newest_season(), None, rs.teams_from_tables(), ("teams",)
-    return int(entry), rs.objs_from_tables(int(entry)), None, None
+        return rs.newest_season(), None, rs.teams_from_tables(), ("teams",), rs.arrow_from_tables(0, ["teams"])
+    year = int(entry)
+    return year, rs.objs_from_tables(year), None, None, rs.arrow_from_tables(year, list(SEASONAL))
 
 
 def _pay(entry: str, budget: bool) -> bool:
     """One ledger entry paid from its pipeline tables, the sweep's way: no budget."""
     print(f"ROW STORE paying what is owed: {entry}")
-    year, objs, teams, only = _tables_for(entry)
-    return publish_rows(year, objs, teams, only=only, budget=budget)
+    with _collector_frozen():
+        year, objs, teams, only, tables = _tables_for(entry)
+    return publish_rows(year, objs, teams, only=only, budget=budget, tables=tables)
 
 
 def pay_owed(store: str = STORE, live_only: bool = False) -> None:
@@ -574,7 +602,13 @@ def pay_owed(store: str = STORE, live_only: bool = False) -> None:
     ledger = record.read_owed(store)
     entries = [e for e, _ in sorted(ledger.items(), key=lambda kv: (kv[1]["since"], kv[0]))]
     if live_only:
-        _pay_live([e for e in entries if is_live_entry(e) and ledger[e]["changed"] > 0])
+        owing = [e for e in entries if is_live_entry(e) and ledger[e]["changed"] > 0]
+        _pay_live(owing)
+        if not owing:
+            # Nothing paid, so the ledger is the one just read: an idle tick with no debt
+            # makes one metadata call (the ledger's live generation) and nothing else.
+            judge_owed(ledger, run, _now())
+            return
     # Bounded when the row store is down or slow: one read inside the publish budget first,
     # and the first payment that fails ends the paying for this run. What is left stays on
     # the ledger, for the next publish of its season and the next sweep, and is the failure
@@ -605,13 +639,16 @@ def _pay_live(entries: List[str]) -> None:
             # short once begun; its length is the run figure row_store_owed_read_s, and a
             # read that spends what was left sends nothing (the debt keeps its age).
             read_from = rc._monotonic()
-            year, objs, teams, only = _tables_for(entry)
+            with _collector_frozen():
+                year, objs, teams, only, tables = _tables_for(entry)
             read_s += rc._monotonic() - read_from
             left = budget_s - (rc._monotonic() - started)
             if left <= 0:
                 print(f"ROW STORE paying what is owed stopped at {entry}: its read spent the budget of {budget_s:g} s")
                 return
-            if not publish_rows(year, objs, teams, only=only, budget=True, budget_left_s=left, changed_only=True):
+            if not publish_rows(
+                year, objs, teams, only=only, budget=True, budget_left_s=left, changed_only=True, tables=tables
+            ):
                 print(f"ROW STORE paying what is owed stopped at {entry}: its payment failed")
                 return
     finally:
@@ -649,10 +686,17 @@ def _table_names(teams: Optional[List[Team]], only: Optional[Tuple[str, ...]]) -
 
 
 def season_inputs(
-    year: int, objs: objs_type, teams: Optional[List[Team]], names: List[str]
+    year: int,
+    objs: objs_type,
+    teams: Optional[List[Team]],
+    names: List[str],
+    tables: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, str]], Optional[Dict[str, Any]]]:
     """Each table's objects by key, their ``"d:v"`` (input digest and code version),
-    and the season's order (when the matches table is among ``names``)."""
+    and the season's order (when the matches table is among ``names``). ``tables``: the
+    run's tables as it built them for its Parquet files (``parquet.ParquetBuild``), which
+    are digested as they are; without them each table is built from the objects."""
+    tables = tables or {}
     order = boards.season_order(year, objs) if "matches" in names else None
     version = rs.inputs_version()
     index: Dict[str, Dict[str, Any]] = {}
@@ -664,18 +708,27 @@ def season_inputs(
         else:
             index[table] = rs.season_index(objs, table)
     tags = {
-        t: {k: f"{d}:{version}" for k, d in rs.input_digests(year, t, index[t], objs, order).items()} for t in names
+        t: {
+            k: f"{d}:{version}"
+            for k, d in rs.input_digests(year, t, index[t], objs, order, tables.get(t)).items()
+        }
+        for t in names
     }
     return index, tags, order
 
 
 def plan_publish(
-    year: int, objs: objs_type, teams: Optional[List[Team]], names: List[str], held: Dict[str, record.Held]
+    year: int,
+    objs: objs_type,
+    teams: Optional[List[Team]],
+    names: List[str],
+    held: Dict[str, record.Held],
+    tables: Optional[Dict[str, Any]] = None,
 ) -> Plan:
     """The publish of these tables against their records: the rows to build are those
     whose input digest differs from the record's (first), and those whose digest is the
     record's under another code version (after)."""
-    index, tags, order = season_inputs(year, objs, teams, names)
+    index, tags, order = season_inputs(year, objs, teams, names, tables)
     plan: Plan = {}
     for table in names:
         kept = held[table].inputs
@@ -734,9 +787,12 @@ def publish_rows(
     budget: bool = True,
     budget_left_s: Optional[float] = None,
     changed_only: bool = False,
+    tables: Optional[Dict[str, Any]] = None,
 ) -> bool:
     """The step the pipeline calls after the snapshot; it always sends (``ROW_STORE_SEND``
-    left at phase 3's step 0). ``teams``: the newest season's
+    left at phase 3's step 0). ``tables``: the season's tables as the run built them for
+    its Parquet files from these objects (``parquet.ParquetBuild.tables``), digested as
+    they are. ``teams``: the newest season's
     teams, given only by the current season's publishes. ``only=("teams",)``: the
     teams table alone (``refresh_teams``). ``budget=False``: no budget (the sweep's
     ``pay_owed``). ``budget_left_s``: with a budget, what is left of a budget the caller
@@ -754,7 +810,8 @@ def publish_rows(
     else:
         budget_s = float(settings.tunable("ROW_STORE_SEND_BUDGET_S"))
     try:
-        _publish(year, objs, teams, only, run, started, budget_s, changed_only)
+        with _collector_frozen():
+            _publish(year, objs, teams, only, run, started, budget_s, changed_only, tables)
     except PublishStepFailed as e:
         # The step's outer edge, the one place its failures are taken in. A row store
         # that is down, slow, refusing or answering another shape, or a last-sent record
@@ -781,6 +838,7 @@ def _publish(
     started: float,
     budget_s: Optional[float],
     only_changed: bool = False,
+    tables: Optional[Dict[str, Any]] = None,
 ) -> None:
     """The step inside its outer edge. The budget (``None``: none) counts from
     ``started``, the step's start: the record's reads, the digests, building the rows,
@@ -791,7 +849,7 @@ def _publish(
     client = RowStoreClient(settings.required("ROW_STORE_URL"), settings.required("ROW_STORE_TOKEN"), STORE)
     names = _table_names(teams, only)
     held = {table: record.read_held(STORE, table, season_of(table, year)) for table in names}
-    plan = plan_publish(year, objs, teams, names, held)
+    plan = plan_publish(year, objs, teams, names, held, tables)
     # The step's fixed cost before its first call: the records' reads and the season's
     # digests, which every publish pays whatever it builds.
     failures.gauge("row_store_plan_s", rc._monotonic() - started)

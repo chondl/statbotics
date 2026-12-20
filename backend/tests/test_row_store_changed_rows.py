@@ -218,8 +218,11 @@ def _publish_both(stores, whole, objs, refuse_rows=None):
     starts = {url: len(a.calls) for url, a in stores.adapters.items()}
     for adapter in stores.adapters.values():
         adapter.refuse_rows = None if refuse_rows is None else adapter.rows_seen + refuse_rows
+    from src.google.parquet import build_parquet
+
+    # As a cycle publishes: the step digests the tables the run built for its Parquet files.
     with failures.run("cycle-trailing", long=True) as run:
-        sd.publish_rows(SEASON, objs, None)
+        sd.publish_rows(SEASON, objs, None, tables=build_parquet(SEASON, objs, []).tables)
     tables = whole.publish(objs)
     return (
         _rows_calls(stores.adapters[CHANGED], starts[CHANGED]),
@@ -282,9 +285,18 @@ def test_after_each_partial_run_the_publish_sends_exactly_what_a_whole_season_bu
     assert changed == reference and len(changed) == 4
     assert run.failed and [s[2] for s in failures_seen if s[1] == "fail"] == ["row-store-failed"]
     failures_seen.clear()
+    # And the server restarts: nothing digested or held in memory. The next publish reads
+    # each record once and digests every row again, and still sends exactly the reference.
+    from src.google import state_objects
+
+    rs.reset_for_tests()
+    state_objects.reset_for_tests()
+    reads = len([n for n, _ in gcs.downloads if n.startswith("state/row_store/")])
     changed, reference, tables, run = run_with(event[26:27])
     assert changed == reference and len(changed) > 4
     assert not run.failed
+    assert run.figures["row_store_digested"] == total
+    assert len([n for n, _ in gcs.downloads if n.startswith("state/row_store/")]) - reads == len(rs.SEASONAL) + 1
 
     # The code that builds the rows changed: every row is built again, the rows whose
     # inputs changed first, and only the rows whose hash moved are sent: the same rows,
@@ -300,6 +312,106 @@ def test_after_each_partial_run_the_publish_sends_exactly_what_a_whole_season_bu
     held = {url: fake.stores["main"].rows for url, fake in stores.fakes.items()}
     assert held[CHANGED] == held[WHOLE]
     assert not any(s[2] == "row-store-differs" for s in failures_seen)
+
+
+class _Counted:
+    """The pipeline store's calls on the row store's objects: metadata calls (the live
+    generation) and downloads."""
+
+    def __init__(self, gcs, monkeypatch):
+        self.gcs, self.metadata = gcs, []
+        real = gcs.get_blob
+
+        def get_blob(name):
+            if name.startswith("state/row_store/"):
+                self.metadata.append(name)
+            return real(name)
+
+        monkeypatch.setattr(gcs, "get_blob", get_blob)
+
+    def mark(self):
+        return len(self.metadata), len(self.downloads())
+
+    def downloads(self):
+        return [n for n, _ in self.gcs.downloads if n.startswith("state/row_store/")]
+
+    def since(self, mark):
+        return len(self.metadata) - mark[0], len(self.downloads()) - mark[1]
+
+
+def _rows_whose_values_moved(before, after):
+    """The keys, per table, whose stored values or board inputs differ between two
+    seasons, compared value by value in Python: what a publish must digest again."""
+    from src.google.parquet import build_parquet
+
+    out = {}
+    tb, ta = build_parquet(SEASON, before, []).tables, build_parquet(SEASON, after, []).tables
+    for table in rs.SEASONAL:
+
+        def rows(objs, at):
+            keys = rs.table_keys(table, at)
+            values = list(zip(*[at.column(i).to_pylist() for i in range(at.num_columns)]))
+            board = [None] * len(keys)
+            if table == "matches":
+                board = rs.board_list(keys, rs.season_index(objs, table), objs, boards.season_order(SEASON, objs))
+            return {k: (pickle.dumps(v), b) for k, v, b in zip(keys, values, board)}
+
+        b, a = rows(before, tb[table]), rows(after, ta[table])
+        out[table] = {k for k in a if b.get(k) != a[k]}
+    return out
+
+
+def test_a_publish_s_work_is_proportional_to_its_change_and_an_idle_tick_reads_nothing(
+    season, stores, gcs, built, monkeypatch, failures_seen  # noqa: F811
+):
+    """The work counted, never timed: rows digested, rows built, the records' downloads
+    and metadata calls, for a publish after one scored match, a publish that changed
+    nothing, and an idle tick with no debt."""
+    from src.google.parquet import build_parquet
+
+    event = sorted(k for k, m in season[4].items() if m.event == EVENT)
+    event.sort(key=lambda k: (season[4][k].time, k))
+    before = _played(season, set(event[:1]))
+    counted = _Counted(gcs, monkeypatch)
+
+    def publish(objs):
+        built["rows"].clear()
+        with failures.run("cycle-trailing", long=True) as run:
+            sd.publish_rows(SEASON, objs, None, tables=build_parquet(SEASON, objs, []).tables)
+        assert not run.failed
+        return run
+
+    total = sum(len(rs.season_index(before, t)) for t in rs.SEASONAL)
+    run = publish(before)  # a new process: every row digested, every record absent
+    assert run.figures["row_store_digested"] == total
+
+    # One scored match: only the rows whose values moved are digested; no record is
+    # downloaded (each is held, written through), one metadata call each and the ledger's.
+    after = _played(season, set())
+    moved = _rows_whose_values_moved(before, after)
+    mark = counted.mark()
+    run = publish(after)
+    assert run.figures["row_store_digested"] == sum(len(v) for v in moved.values())
+    assert 0 < run.figures["row_store_digested"] < total
+    assert _built(built) == {t: keys for t, keys in moved.items() if keys}
+    assert counted.since(mark) == (len(rs.SEASONAL) + 1, 0)
+
+    # A publish that changed nothing digests nothing, builds nothing, downloads nothing.
+    mark = counted.mark()
+    run = publish(_played(season, set()))
+    assert run.figures["row_store_digested"] == 0 and built["rows"] == {}
+    assert counted.since(mark) == (len(rs.SEASONAL) + 1, 0)
+
+    # An idle tick with no debt: no table read, nothing digested or downloaded; one
+    # metadata call, the ledger's (another instance may have written it).
+    reads = []
+    monkeypatch.setattr(rs, "objs_from_tables", lambda year: reads.append(year))
+    mark = counted.mark()
+    with failures.run("tick") as run:
+        sd.pay_owed(store="main", live_only=True)
+    assert reads == [] and run.figures.get("row_store_digested", 0) == 0
+    assert counted.since(mark) == (1, 0)
+    assert not run.failed
 
 
 def test_a_build_the_budget_cannot_hold_sends_what_was_built_notes_row_store_behind_and_the_next_publishes_build_the_rest(
@@ -436,9 +548,9 @@ def _at_the_measured_rates(monkeypatch, clock, rows):
         clock.t += SEASON_BUILD_S * len(objects) / rows
         return real_build(year, table, objects, objs_, order)
 
-    def digests(year, table, index, objs_, order):
+    def digests(*a):
         clock.t += DIGESTS_S / len(rs.SEASONAL)
-        return real_digests(year, table, index, objs_, order)
+        return real_digests(*a)
 
     monkeypatch.setattr(rs, "build_some", build)
     monkeypatch.setattr(rs, "input_digests", digests)
@@ -670,16 +782,13 @@ def test_the_check_s_sample_finds_a_row_a_wrong_digest_skipped(
     season, stores, gcs, monkeypatch, failures_seen  # noqa: F811
 ):
     # A digest that misses an input the row reads (a match's video).
-    real = rs._fields
+    real = rs.digest_columns
 
-    def fields(cls):
-        get = real(cls)
-        if cls.__name__ != "Match":
-            return get
-        at = [a.name for a in rs.attr.fields(cls)].index("video")
-        return lambda m: get(m)[:at] + get(m)[at + 1:]
+    def columns(table, at):
+        names = real(table, at)
+        return [n for n in names if n != "video"] if table == "matches" else names
 
-    monkeypatch.setattr(rs, "_fields", fields)
+    monkeypatch.setattr(rs, "digest_columns", columns)
     objs = _played(season, set())
     with failures.run("cycle-trailing", long=True):
         sd.publish_rows(SEASON, objs, None)
@@ -750,7 +859,7 @@ def test_every_field_a_row_reads_moves_its_input_digest(season):  # noqa: F811
     checked = 0
     for i, key in targets:
         obj = small[i] if key is None else small[i][key]
-        for a in rs.attr.fields(type(obj)):
+        for a in attr.fields(type(obj)):
             new = _other(getattr(obj, a.name))
             if new is None:
                 continue

@@ -143,7 +143,7 @@ Never add a `/v3/site` route for a page to read.
   run: one index read, one record read and write, a listing of `v2/` (a
   call per 1,000) and of the R2 parts, one Google call per deleted file (32
   at a time) and one R2 call per 1,000.
-- **The pipeline's reads of its own objects are by generation** (`src/google/state_objects.py`): the snapshots, `manifest.json`, everything under `state/`, the TBA cache archives (`tba-cache/`) and `trailing/status.json`. Google's storage may serve a cached older copy of a publicly readable object for up to its `max-age` (default `public, max-age=3600`); the bucket is publicly readable until the old blob addresses are retired and private from then (decommissioning step 8, `deploy.sh blobs-retire`), and reads stay by generation either way so that no copy older than the live one is ever used. So each read takes the live generation from a metadata call and downloads that generation (two store calls), and each write is `Cache-Control: no-store` (`state_objects.upload`; the snapshot's copy keeps its temporary object's header). A generation replaced between the two calls (another writer) is read again at the new live generation, three tries in all (`READ_TRIES`). Replaced at every try, an answer naming another generation, or a generation older than one this process wrote is `StaleRead`, recorded `read-failed`, never a use of the older bytes; a TBA cache archive that could not be read is read again at the next run (`cache.hydrate`), and nothing of it is persisted meanwhile. A check in `tests/conftest.py` fails any test that writes such an object without `no-store`; a new object of this kind goes under one of `state_objects.READ_BACK`.
+- **The pipeline's reads of its own objects are by generation** (`src/google/state_objects.py`): the snapshots, `manifest.json`, everything under `state/`, the TBA cache archives (`tba-cache/`) and `trailing/status.json`. Google's storage may serve a cached older copy of a publicly readable object for up to its `max-age` (default `public, max-age=3600`); the bucket is publicly readable until the old blob addresses are retired and private from then (decommissioning step 8, `deploy.sh blobs-retire`), and reads stay by generation either way so that no copy older than the live one is ever used. So each read takes the live generation from a metadata call and downloads that generation (two store calls), and each write is `Cache-Control: no-store` (`state_objects.upload`; the snapshot's copy keeps its temporary object's header). A generation replaced between the two calls (another writer) is read again at the new live generation, three tries in all (`READ_TRIES`). Replaced at every try, an answer naming another generation, or a generation older than one this process wrote is `StaleRead`, recorded `read-failed`, never a use of the older bytes; a TBA cache archive that could not be read is read again at the next run (`cache.hydrate`), and nothing of it is persisted meanwhile. A check in `tests/conftest.py` fails any test that writes such an object without `no-store`; a new object of this kind goes under one of `state_objects.READ_BACK`. `state_objects.read_held` keeps an object parsed between reads (the row store's last-sent records and ledger): a read still takes the live generation, so another process's write is never missed, and downloads only when the generation differs from the one held; a write keeps what it wrote (`hold`). The suite's fake bucket gives a seeded object a new generation each time it is seeded, as every real write does.
 - R2 is required in production: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
   `R2_SECRET_ACCESS_KEY` and `R2_BUCKET` are required settings
   (`src/settings.py`), and there is no mode in which the pipeline stops
@@ -1000,13 +1000,23 @@ it, while the server keeps the pipeline and this step.
   of code, and field by field that every field a row reads moves its digest. Ranks and
   percentiles that move across the season move their rows' digests. The record takes
   every acknowledged row, and the digest of every row built whose hash it now holds,
-  whatever the outcome. A digest is taken over the values in one typing
-  (`rows._one_typing`: a float of a whole value as its int, an enum as its value, a
-  mapping in key order), so a season read from its tables (the fill, the tick's payment,
-  the sweep's) digests exactly as the run that wrote them, though the run holds an int
-  where a float column reads back a float and an enum where a JSON column reads back text
-  (`test_row_store_changed_rows.py` "a season read from its tables digests as the run that
-  wrote them").
+  whatever the outcome. A digest is taken over the row's stored columns as its Parquet
+  table holds them (`parquet.arrow_table`: each column in its stored type, a JSON column as
+  its text), with the season and, for a match, its board inputs: a row is built from those
+  columns alone, so a run's objects, the tables it wrote and the tables read back (the
+  fill, the tick's payment, the sweep's) digest alike (`test_row_store_changed_rows.py` "a
+  season read from its tables digests as the run that wrote them"). A cycle hands the step
+  the tables it built for its Parquet files (`parquet.build_parquet`, `publish_rows(...,
+  tables=)`), so the objects are not encoded twice. **A publish costs what changed**: the
+  process keeps each table's last values and digests (`rows._DIGESTED`) and digests again
+  only the rows whose values or board inputs differ, compared column by column in Arrow
+  (floats by their bits), the count being the run figure `row_store_digested`; the
+  last-sent records and the ledger are kept parsed between publishes
+  (`state_objects.read_held`), so a publish reads each with one metadata call (its live
+  generation: a second instance or a job may have written it) and downloads only what
+  another process wrote. A new process starts empty and digests every row once.
+  `test_row_store_changed_rows.py` "a publish's work is proportional to its change"
+  counts the work.
 - **What is owed.** What a publish planned and did not bring to the record (rows not
   built, built and not acknowledged, deletes not sent) is kept per season and for the
   teams in the ledger `state/row_store/main/owed.json` (`record.read_owed`: since when,
@@ -1093,12 +1103,17 @@ it, while the server keeps the pipeline and this step.
   building them (at the slowest build so far), the batch, the commit and the check's calls
   (one a table) still fit at the slowest call so far. A send stopped by the budget commits
   what it sent and records the note `row-store-behind`, as does a complete send that left
-  no time for the check; what is left is owed (above). Measured on the 2026
-  season (the plan's "Differences from the approved design", item 4): a publish after one
-  scored match builds the 2,522 rows it changed in 4.3 s of CPU, one after a run that
-  changed nothing builds none in about 3 s; the digests of the whole season cost 1.3 to
-  2.7 s of that at every publish, building under 1 ms a row. A whole-season build took
-  21.8 s.
+  no time for the check; what is left is owed (above). Measured on production's 2026
+  tables (40,293 rows) on an aarch64 Linux machine, after the change that made a publish
+  cost what changed (interfaces, "Settled after the preparatory ship", with the table
+  before and after): the digests 0.5 s after one scored match or none (every row 1.7 s,
+  once a process), the records five metadata calls, building 0.57 ms a match row (2,522
+  rows 1.45 s), a whole-season build 21.8 s; production ran the same Python work 3 to 5
+  times slower (2 vCPUs shared with API requests). The step runs with the objects the
+  process already holds frozen out of the garbage collector (`send._collector_frozen`):
+  with a million objects held, a full pass walked them all and the tables' read took 6 s
+  against 2 s. The step holds about 225 MB between publishes for 2026 (209 MB of Arrow
+  columns, the digests, the records).
 - **The column version.** Each publish's opening carries `schema.json`'s `version`
   (`schema.columns_version`, over every stored column); a row store built with another
   answers 409. Regenerate `schema.json` (`python -m src.row_store.schema --write`) after a

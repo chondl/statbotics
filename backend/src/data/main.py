@@ -32,7 +32,7 @@ from src.data.wins import post_process as post_process_wins
 from src.data.wins import process_year as process_year_wins
 from src.data.wins import winrate
 from src.db.models import Team, TeamYear
-from src.google.parquet import build_parquet_uploads, write_parquet
+from src.google.parquet import build_parquet, write_parquet
 from src.google.snapshot import Absent, Loaded, Unreadable, read_snapshot, write_snapshot
 from src.google.store_calls import read_tables, subject_of
 from src.google.storage import publish_team_artifacts, render_site_blobs
@@ -191,8 +191,8 @@ def process_year(
         # "unchanged" forever. write_snapshot is a pure serialize-and-upload
         # of the in-memory objs/teams, and write_objs_storage mutates
         # neither, so the order has no data dependency.
-        parquet_uploads = build_parquet_uploads(year_num, objs, teams)
-        write_objs_storage(objs, orig_objs, teams, parquet_uploads, orig_teams)
+        built = build_parquet(year_num, objs, teams)
+        write_objs_storage(objs, orig_objs, teams, built.uploads, orig_teams)
         timer.print(str(year_num) + " Write Storage")
 
         publish_home(objs, teams, run=failures.current())
@@ -210,8 +210,9 @@ def process_year(
         timer.print(str(year_num) + " Write Snapshot")
 
         # The row store, after the snapshot (phases 1 and 2): its failure is
-        # recorded and makes no cycle run again (src/row_store/send.py).
-        publish_rows(year_num, objs, teams)
+        # recorded and makes no cycle run again (src/row_store/send.py). It digests
+        # the tables built above rather than encoding the objects again.
+        publish_rows(year_num, objs, teams, tables=built.tables)
         timer.print(str(year_num) + " Row Store")
 
     # Current-year parquet is folded into the site manifest above; past years
@@ -232,7 +233,8 @@ def process_year(
     # in the write that changes parquet/{year}/team_years.
     live_year = trailing.is_live_year(year_num)
     if not curr_year_gcs and not DISABLE_GCS and live_year:
-        trailing_publish(year_num, objs, teams)
+        built = build_parquet(year_num, objs, teams)
+        trailing_publish(year_num, objs, teams, built)
         timer.print(str(year_num) + " Trailing Publish")
 
         # The record files sit at fixed addresses, outside the index (R4.7).
@@ -247,11 +249,12 @@ def process_year(
         timer.print(str(year_num) + " Write Snapshot")
 
         # The API reads the newest season's teams only: none sent here.
-        publish_rows(year_num, objs, None)
+        publish_rows(year_num, objs, None, tables=built.tables)
         timer.print(str(year_num) + " Row Store")
 
     if not curr_year_gcs and not DISABLE_GCS and not live_year:
-        write_parquet(year_num, objs, teams)
+        built = build_parquet(year_num, objs, teams)
+        write_parquet(year_num, objs, teams, built)
         timer.print(str(year_num) + " Write Parquet")
 
         publish_past_year(year_num, render_site_blobs(year_num, objs, teams))
@@ -267,7 +270,7 @@ def process_year(
             timer.print(str(year_num) + " Write Events Order Files")
 
         # A past season writes no snapshot: the row store follows its files.
-        publish_rows(year_num, objs, None)
+        publish_rows(year_num, objs, None, tables=built.tables)
         timer.print(str(year_num) + " Row Store")
 
     # Re-pack + upload only dirty TBA cache archives now that the year's
@@ -348,12 +351,12 @@ def publish_curr_year(
     # the snapshot written here is the change-gate baseline the next partial
     # cycle diffs against, so it may only record state whose files are
     # already published (see the partial-cycle publish in process_year).
-    parquet_uploads = build_parquet_uploads(constants.CURR_YEAR, objs, teams)
+    built = build_parquet(constants.CURR_YEAR, objs, teams)
     # A full render of every team page: the chained current-year re-render a
     # trailing or past-year team_years change asked for (chain_pending) is
     # done, in this same manifest write.
     write_objs_storage(
-        objs, None, teams, parquet_uploads, None, mutate=_clear_chain_pending
+        objs, None, teams, built.uploads, None, mutate=_clear_chain_pending
     )
     timer.print(str(constants.CURR_YEAR) + " Write Storage")
 
@@ -369,7 +372,7 @@ def publish_curr_year(
     write_snapshot(constants.CURR_YEAR, objs, teams)
     timer.print(str(constants.CURR_YEAR) + " Write Snapshot")
 
-    publish_rows(constants.CURR_YEAR, objs, teams)
+    publish_rows(constants.CURR_YEAR, objs, teams, tables=built.tables)
     timer.print(str(constants.CURR_YEAR) + " Row Store")
 
     return teams

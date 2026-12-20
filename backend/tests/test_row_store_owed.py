@@ -58,7 +58,7 @@ def paid(monkeypatch, clock):
     the clock and answering ``paid.ok``; the seasons' objects read from no table."""
     holder = type("Paid", (), {"calls": [], "cost": 0.0, "ok": True, "changed_only": []})()
 
-    def publish(year, objs, teams, *, only=None, budget=True, budget_left_s=None, changed_only=False):
+    def publish(year, objs, teams, *, only=None, budget=True, budget_left_s=None, changed_only=False, tables=None):
         entry = "teams" if only == ("teams",) else str(year)
         holder.calls.append((entry, budget, budget_left_s))
         holder.changed_only.append(changed_only)
@@ -67,6 +67,7 @@ def paid(monkeypatch, clock):
 
     monkeypatch.setattr(sd, "publish_rows", publish)
     monkeypatch.setattr(rs, "objs_from_tables", lambda year: {})
+    monkeypatch.setattr(rs, "arrow_from_tables", lambda year, names: {})
     monkeypatch.setattr(rs, "teams_from_tables", lambda: [])
     monkeypatch.setattr(rs, "newest_season", lambda: constants.CURR_YEAR)
     return holder
@@ -198,6 +199,23 @@ def test_a_live_entry_past_both_bounds_is_two_failures_each_naming_its_bound(gcs
     assert failures.run_lines.phrase("row-store-owed", f"row_store/{curr}") == (
         f"the row store has been owed row_store/{curr} for over 26 h"
     )
+
+
+def test_the_step_keeps_the_held_objects_out_of_the_collector_while_it_runs_and_gives_them_back():
+    import gc
+
+    held = object()  # noqa: F841 (an object the process holds)
+    assert gc.get_freeze_count() == 0
+    with sd._collector_frozen():
+        assert gc.get_freeze_count() > 0
+        with sd._collector_frozen():  # a tick's payment holding a publish
+            pass
+        assert gc.get_freeze_count() > 0
+    assert gc.get_freeze_count() == 0
+    with pytest.raises(RuntimeError):
+        with sd._collector_frozen():
+            raise RuntimeError("a step that raised")
+    assert gc.get_freeze_count() == 0
 
 
 def test_the_failure_s_words_for_the_two_bounds_are_send_s_bounds():
@@ -420,7 +438,7 @@ def test_a_tick_whose_payment_fails_answers_500_and_leaves_the_hourly_probe_as_i
     record.write_owed("main", _ledger(**{f"y{constants.CURR_YEAR}": 300}))
     paid.ok = False
 
-    def failing(year, objs, teams, *, only=None, budget=True, budget_left_s=None, changed_only=False):
+    def failing(year, objs, teams, *, only=None, budget=True, budget_left_s=None, changed_only=False, tables=None):
         failures.current().fail("row-store-failed", f"row_store/year/{year}")
         return False
 
