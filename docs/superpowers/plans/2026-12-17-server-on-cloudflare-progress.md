@@ -10,8 +10,8 @@ preparatory ship (PR #126 and #127, ship log `20261217T205849Z-9c15847bee0b.log`
 `ship: ok`): routing switch `statbotics-proxy`, `COPY_REQUESTS=1`, `LIMITS_ACT=0`; the
 server answers every API client, the API Worker answers the phase 3 way at the test address
 and is sent copies, and the pipeline calls the server's own address. The bake's 72 hours
-end Sun 2026-12-20 08:49 PT. Joined and not merged: the branch `soc/after-prep` (one pull
-request), which holds three fixes made after the preparatory ship (the synthetic test's
+end Sun 2026-12-20 08:49 PT. Joined and not merged: the branch `soc/after-prep` (PR #132),
+which holds three fixes made after the preparatory ship (the synthetic test's
 catalogue and quiet hours, PR #129; the publish step's cost, PR #130; the API Worker under
 bursts, PR #131) and this file's record of Sat 2026-12-19 (PR #128), every suite passing.
 Shipping it is an ordinary ship, not the cutover: `ship.env`'s switches stay as they are.
