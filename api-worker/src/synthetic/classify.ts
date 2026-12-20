@@ -322,9 +322,15 @@ export function judgeWalk(
     const twice = bKeys.find((k, i) => bKeys.indexOf(k) !== i);
     return defect(`the API Worker's pages overlap: row ${cut(twice)} twice`);
   }
-  for (let i = 0; i < bPages.length - 1; i++) {
-    const n = (bPages[i] as Row[]).length;
-    if (n !== walk.limit) return defect(`the API Worker's page ${i} holds ${n} rows of ${walk.limit} before the last`);
+  // A walk ends at its first page holding fewer rows than its limit; the pages planned after
+  // it (planned from the scope's rows, which a metric's sort can hold fewer of) are empty.
+  const sizes = (bPages as Row[][]).map((p) => p.length);
+  const end = sizes.findIndex((n) => n !== walk.limit);
+  if (end !== -1) {
+    const late = sizes.findIndex((n, i) => i > end && n > 0);
+    if (late !== -1) {
+      return defect(`the API Worker's page ${end} holds ${sizes[end]} rows of ${walk.limit} before the last, and page ${late} after its short page holds ${sizes[late]}`);
+    }
   }
   if (aRows.length !== bRows.length) {
     return defect(`the whole list's length: the server's walk ${aRows.length} rows, the API Worker's ${bRows.length}`);
