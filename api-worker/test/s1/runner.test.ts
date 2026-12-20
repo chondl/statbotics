@@ -181,6 +181,29 @@ describe("the synthetic test's runner", () => {
     expect(resumed.out.at(-1)).toContain("stops 1; verdict pass");
   });
 
+  it("a 5xx a listed server defect explains does not count toward the stop rule; an unexplained one does", async () => {
+    // The server's 500 for every path number of 40 digits or more; the Worker's not-found 404.
+    const notFound = (path: string): string => {
+      const [, route, x, y] = path.split("/").slice(1);
+      const name = { team: "Team", year: "Year", team_year: "Team year", team_event: "Team event" }[route] ?? route;
+      return JSON.stringify({ detail: [name, x, y].filter((s) => s !== undefined).join(" ") + " not found" });
+    };
+    const handler: Handler = (side, path) => {
+      if (!/\/\d{40,}(\/|$)/.test(path)) return undefined;
+      return side === "server" ? { status: 500, body: '{"detail":"Internal Server Error"}' } : { status: 404, body: notFound(path) };
+    };
+    const s = standIns({ handler });
+    expect(await run([...ARGS, "--part", "lookups"], s.io)).toBe(0);
+    const records = recordsOf(s.files[runFileOf(s.files)]);
+    expect(records.find((r) => r.stop !== undefined)).toBeUndefined();
+    const explained = records.filter((r) => r.signature === "path-integer-too-large");
+    expect(explained.length).toBeGreaterThanOrEqual(3);
+    // The same 500s with another body are explained by nothing: the run stops at the third.
+    const t = standIns({ handler: (side, path) => (side === "server" && /\/\d{40,}(\/|$)/.test(path) ? { status: 500, body: "{}" } : handler(side, path, "", 1)) });
+    expect(await run([...ARGS, "--part", "lookups"], t.io)).toBe(1);
+    expect(recordsOf(t.files[runFileOf(t.files)]).find((r) => r.stop !== undefined).reason).toContain("of the server's last 20 answers were 5xx or none");
+  });
+
   it("a run records its window at its start, and a resume keeps to the recorded window whatever --window says", async () => {
     let asked = 0;
     const s = standIns({ handler: (side) => (side === "server" ? { ms: ++asked <= 20 ? 100 : 400 } : undefined) });

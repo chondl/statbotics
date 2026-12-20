@@ -209,7 +209,8 @@ the test address or the legacy API address run at any hour.
 **The stop rule.** For each part the runner keeps a baseline, the median time of side A's
 first 20 answers in that part. It stops, writing the last line done, when the median of side
 A's last 20 answers is over three times the baseline, or when three of side A's last 20
-answers are 5xx or no answer. `make synthetic-test RESUME=<run file>` goes on from the line
+answers are 5xx or no answer. A 5xx that a server defect explains by the request alone
+(`path-integer-too-large`, on every ask of its line) is not counted; a `transient-5xx` is. `make synthetic-test RESUME=<run file>` goes on from the line
 after the last one written, inside the run's recorded window (on a later night if need be).
 
 **Length.** The server's busy time is that of about 1,600 small answers at its median of
@@ -288,6 +289,7 @@ covers (nothing else on the line may differ) and its evidence.
 | `redirect-origin` | both sides answer 307 to the same path and query; only the value of `location` differs: the server's names `http://` and the server's own address, the API Worker's `https://` and the address asked (the API Worker carries the server's `content-type` and `content-length`, interfaces 16.3, so they must be equal) | `GET /v3/years/?limit=1`, Thu 2026-12-17 07:2x PT: at both API addresses the server's `location` was `http://<the server's own address>/v3/years?limit=1`; the test address's was `https://api-test-statbotics.popcornpenguins.com/v3/years?limit=1` |
 | `tied-pages` | a metric walk whose server pages overlap or drop rows of equal value; covers the pages' bodies only, the API Worker's walk a partition of its whole list and every row the server gave one of its rows | [the live differences](2026-12-17-server-on-cloudflare-live-differences.md), cause A: `/v3/years?metric=foul_mean&ascending=true` ten a page gave 21 distinct seasons of 25 |
 | `plan-pages` | a walk with no `metric` of `/v3/matches` with a district, or `/v3/team_events` with `norcal` or `socal`, whose server pages overlap or drop rows; covers the pages' bodies only, as `tied-pages` | the live differences, cause B: `/v3/matches?district=ont` read 1,000 a page gave 834 rows twice and 834 never |
+| `path-integer-too-large` | the server answers 500 with exactly `{"detail":"Internal Server Error"}` to a one-row route whose path number is outside a signed 128-bit integer; the API Worker answers 404 with the server's not-found body for the route (`Team <n> not found`, `Year <n> not found`, `Team year <team> <year> not found`, `Team event <team> <event> not found`), in the same content type; covers the status and the body | the synthetic test's run of Sat 2026-12-19, line `lookups/41`: `/v3/year/<300 ones>`; the boundaries by route in [the live differences](2026-12-17-server-on-cloudflare-live-differences.md), cause C |
 | `transient-5xx` | the server's first answer is a 5xx or none within 60 s; covers that first answer whole, and the later asks of class 5 must answer what the API Worker answered | the server's stalls (the design's "What is wrong as of Wed 12-16"); every such line is listed in the run's summary with the server's Sentry issue, if any |
 
 ## Latency

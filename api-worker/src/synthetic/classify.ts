@@ -90,6 +90,41 @@ function redirectOrigin(a: Observed, b: Observed, headersDiffer: string[]): bool
   return ma !== null && mb !== null && mb[1] === b.host && ma[1] === mb[2] && sameBytes(a.body, b.body);
 }
 
+// `path-integer-too-large`: the server answers 500 for a path number its query cannot hold
+// (read-only GETs at the server's own address, Sat 2026-12-19 23:30 PT: `/v3/team/{team}` and
+// `/v3/team_year/{team}/…` above 2^127 − 1; `/v3/year/{year}`, `/v3/team_year/…/{year}` and
+// `/v3/team_event/{team}/…` above 2^128 − 1; each below −2^127), where it answers 404 for a
+// number it holds and no row has. The signature covers the whole difference: the server's
+// 500 with exactly SERVER_ERROR_BODY, the API Worker's 404 with the body the server gives for
+// a not-found entity of the route, one content type, and a path number outside a signed
+// 128-bit integer (the narrower of the two bounds; between them the server answers 404 and
+// the line is equal).
+export const SERVER_ERROR_BODY = '{"detail":"Internal Server Error"}';
+const INT128_MAX = (1n << 127n) - 1n;
+const INT128_MIN = -(1n << 127n);
+// The one-row routes that take a path number, with the server's not-found detail.
+const NOT_FOUND: [RegExp, (m: RegExpExecArray) => string, number[]][] = [
+  [/^\/v3\/team\/(-?\d+)$/, (m) => `Team ${m[1]} not found`, [1]],
+  [/^\/v3\/year\/(-?\d+)$/, (m) => `Year ${m[1]} not found`, [1]],
+  [/^\/v3\/team_year\/(-?\d+)\/(-?\d+)$/, (m) => `Team year ${m[1]} ${m[2]} not found`, [1, 2]],
+  [/^\/v3\/team_event\/(-?\d+)\/([^/]+)$/, (m) => `Team event ${m[1]} ${m[2]} not found`, [1]],
+];
+
+function pathIntegerTooLarge(line: RequestLine, a: Observed, b: Observed): boolean {
+  if (a.status !== 500 || b.status !== 404 || bodyText(a) !== SERVER_ERROR_BODY) return false;
+  if (header(a, "content-type") !== header(b, "content-type")) return false;
+  for (const [pattern, detail, numbers] of NOT_FOUND) {
+    const m = pattern.exec(line.path);
+    if (m === null) continue;
+    const outside = numbers.some((i) => {
+      const n = BigInt(m[i]);
+      return n > INT128_MAX || n < INT128_MIN;
+    });
+    return outside && bodyText(b) === JSON.stringify({ detail: detail(m) });
+  }
+  return false;
+}
+
 // The failure check's path, passed through to the server (interfaces 16.5).
 const FAILURE_CHECK = "/v3/data/failures";
 // The fields of a passed-through answer that are clocks by definition: the failure check's
@@ -116,6 +151,9 @@ export function classify(
   // The failure check answers 503 when a source fails: its answer, not a fault of the side.
   const failedHere = (o: Observed) => failed(o) && !(line.path === FAILURE_CHECK && o.status === 503);
   if (failedHere(b)) return defect(`the API Worker answered ${b.status === 0 ? "nothing" : b.status}`);
+  if (pathIntegerTooLarge(line, a, b)) {
+    return { kind: "server_defect", signature: "path-integer-too-large", detail: "the server answered 500 for a path number past a signed 128-bit integer" };
+  }
   if (failedHere(a)) {
     return { kind: "server_defect", signature: "transient-5xx", detail: `the server answered ${a.status === 0 ? "nothing" : a.status}` };
   }

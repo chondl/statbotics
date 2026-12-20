@@ -75,6 +75,8 @@ const PAUSE_FACTOR = 2;
 const STOP_WINDOW = 20;
 const STOP_SLOWER = 3;
 const STOP_FAILED = 3;
+// The server defects whose 5xx the request alone explains: not counted by the stop rule.
+const EXPLAINS_5XX: ReadonlySet<string> = new Set(["path-integer-too-large"]);
 // A side that has not answered within this is "no answer".
 export const NO_ANSWER_MS = 60_000;
 // Asked again: three times, 2 s apart; the publish watch reads the row store every 2 s and
@@ -464,6 +466,7 @@ class Runner {
   async bothSides(line: RequestLine): Promise<void> {
     this.checkWindow(line.id);
     const publishBefore = await this.publishNumber();
+    const from = this.aTimes.get(line.part)?.failed.length ?? 0;
     const { a, b } = await this.askBoth(line);
     const first = await this.withSortValues(line, a, b, classify(line, a, b));
     let c = first.c;
@@ -480,6 +483,13 @@ class Runner {
       c = judgeAgain(line, { publishBefore, a, b }, asks, first.sortValueOf);
     }
     await this.record(line, a, b, c, again > 0 ? { again } : {});
+    // The stop rule guards the server's health: a 5xx a listed server defect explains by the
+    // request alone (the line's every ask) is not counted. `transient-5xx` is a stall, the
+    // very thing the rule watches for, so it still counts.
+    if (c.signature !== undefined && EXPLAINS_5XX.has(c.signature)) {
+      const t = this.aTimes.get(line.part);
+      if (t !== undefined) for (let i = from; i < t.failed.length; i++) t.failed[i] = false;
+    }
     this.checkStop(line.part, line.id);
   }
 
