@@ -27,7 +27,7 @@
 // (for its publish number) and the copy token (for the legacy slice's forward-test headers)
 // are read from Google's secret store into the process and sent in headers only.
 import schemaJson from "../../backend/src/row_store/schema.json";
-import { rowKey, SORT_VALUES_MAX_KEYS } from "../src/compare";
+import { orderUndefined, rowKey, SORT_VALUES_MAX_KEYS, type WholeLists } from "../src/compare";
 import {
   classify,
   generate,
@@ -52,7 +52,11 @@ export type RunnerIo = {
   readFile: (name: string) => Promise<string>;
   fetch: (input: string, init?: RequestInit) => Promise<Response>;
   print: (line: string) => void;
+  // The wall clock, for the window and the run file's times.
   now: () => number;
+  // A clock that never runs backwards, in ms, for durations: an answer's times, the publish
+  // watch's intervals. The wall clock can step back (a time sync), which once gave -27 ms.
+  mono: () => number;
   sleep: (ms: number) => Promise<void>;
   // Added by unit S1 to the step 0 skeleton: the run file is written line by line, the
   // fixture's lines and the catalogue are written whole, and the two tokens are read from
@@ -75,6 +79,39 @@ const PAUSE_FACTOR = 2;
 const STOP_WINDOW = 20;
 const STOP_SLOWER = 3;
 const STOP_FAILED = 3;
+// A whole list is read this many rows a page (the routes' largest limit).
+const WHOLE_PAGE = 1000;
+// The stop rule's size bands: every answer under SMALL_BYTES in one band (its size does not
+// change its time), then bands doubling in size.
+const SMALL_BYTES = 4096;
+function sizeBand(bytes: number): number {
+  return bytes < SMALL_BYTES ? 0 : Math.floor(Math.log2(bytes / SMALL_BYTES)) + 1;
+}
+function bandName(band: number): string {
+  if (band === 0) return `under ${SMALL_BYTES / 1024} KB`;
+  return `${(SMALL_BYTES * 2 ** (band - 1)) / 1024} to ${(SMALL_BYTES * 2 ** band) / 1024} KB`;
+}
+
+// What the slowness rule compares like with like: the route (a path's first two segments,
+// so a one-row route's keys do not part it) and the size band. Routes differ in cost at one
+// size (Sun 2026-12-20: a first sort of `/v3/years` about 500 ms, an `/v3/events` page of the
+// same size about 170 ms, the server healthy).
+export function slownessKey(path: string, bytes: number): string {
+  return `${path.split("/").slice(0, 3).join("/")} ${bandName(sizeBand(bytes))}`;
+}
+
+// The slowness stop for the latest answer, or undefined: the median of the last STOP_WINDOW
+// answers of its key over STOP_SLOWER times the median of the first STOP_WINDOW of that key.
+export function slowness(ms: readonly number[], keys: readonly string[]): { key: string; baseline: number; recent: number } | undefined {
+  const key = keys[keys.length - 1];
+  const mine = ms.filter((_, i) => keys[i] === key);
+  if (mine.length < STOP_WINDOW) return undefined;
+  const baseline = median(mine.slice(0, STOP_WINDOW));
+  const recent = median(mine.slice(-STOP_WINDOW));
+  return recent > STOP_SLOWER * baseline ? { key, baseline, recent } : undefined;
+}
+// The server defects whose 5xx the request alone explains: not counted by the stop rule.
+const EXPLAINS_5XX: ReadonlySet<string> = new Set(["path-integer-too-large"]);
 // A side that has not answered within this is "no answer".
 export const NO_ANSWER_MS = 60_000;
 // Asked again: three times, 2 s apart; the publish watch reads the row store every 2 s and
@@ -190,6 +227,8 @@ export type RunLine = {
   bulk: boolean;
 };
 type StopLine = { stop: string; at: string; reason: string; time: string };
+// The run file's first line: the window the run started in, which every resume keeps to.
+type WindowLine = { window: string; time: string };
 
 async function kept(o: Observed): Promise<Kept> {
   const k: Kept = { status: o.status, headers: o.headers, sha256: await sha256(o.body), headers_ms: o.headersMs, end_ms: o.endMs };
@@ -211,7 +250,7 @@ class Stopped extends Error {
 
 class Runner {
   private records: (RunLine | StopLine)[] = [];
-  private aTimes = new Map<PartName, { ms: number[]; failed: boolean[] }>();
+  private aTimes = new Map<PartName, { ms: number[]; failed: boolean[]; key: string[] }>();
   private tokens = new Map<string, string>();
   private lastMeta = -Infinity;
   private watch: { open: number | null; committedAt: number | null; reaskLine: RequestLine | null; seen: number[] } = {
@@ -261,18 +300,26 @@ class Runner {
     for (const [k, v] of [...line.headers, ...extra]) headers.set(k, v);
     const url = `${origin.replace(/\/$/, "")}${line.path}${line.query === "" ? "" : `?${line.query}`}`;
     const host = new URL(origin).host;
-    const started = this.io.now();
-    let response: Response;
+    const started = this.io.mono();
+    // One timer a request, cleared once its answer is read: a timer left to run out holds
+    // for 60 s, and thousands of them pile up (Cloudflare's runtime refuses past 10,000).
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(new Error(`no answer within ${NO_ANSWER_MS} ms`)), NO_ANSWER_MS);
     try {
-      response = await this.io.fetch(url, { method: line.method, headers, redirect: "manual", signal: AbortSignal.timeout(NO_ANSWER_MS) });
-    } catch (e) {
-      const ms = this.io.now() - started;
-      return { status: 0, headers: [["x-synthetic-no-answer", String(e).slice(0, 200)]], body: new Uint8Array(), headersMs: ms, endMs: ms, host };
+      let response: Response;
+      try {
+        response = await this.io.fetch(url, { method: line.method, headers, redirect: "manual", signal: abort.signal });
+      } catch (e) {
+        const ms = this.io.mono() - started;
+        return { status: 0, headers: [["x-synthetic-no-answer", String(e).slice(0, 200)]], body: new Uint8Array(), headersMs: ms, endMs: ms, host };
+      }
+      const headersMs = this.io.mono() - started;
+      const body = new Uint8Array(await response.arrayBuffer());
+      const endMs = this.io.mono() - started;
+      return { status: response.status, headers: [...response.headers], body, headersMs, endMs, host };
+    } finally {
+      clearTimeout(timer);
     }
-    const headersMs = this.io.now() - started;
-    const body = new Uint8Array(await response.arrayBuffer());
-    const endMs = this.io.now() - started;
-    return { status: response.status, headers: [...response.headers], body, headersMs, endMs, host };
   }
 
   // The server is asked only here: never a pipeline path, and each answer paced.
@@ -283,9 +330,10 @@ class Runner {
       throw new Error(`synthetic-test: ${line.id} ${line.path} is a pipeline path; it is never sent to the server`);
     }
     const o = await this.ask(origin, line);
-    const times = this.aTimes.get(line.part) ?? { ms: [], failed: [] };
+    const times = this.aTimes.get(line.part) ?? { ms: [], failed: [], key: [] };
     times.ms.push(o.endMs);
     times.failed.push(o.status === 0 || o.status >= 500);
+    times.key.push(slownessKey(line.path, o.body.length));
     this.aTimes.set(line.part, times);
     await this.pause(Math.max(MIN_PAUSE_MS, PAUSE_FACTOR * o.endMs));
     return o;
@@ -303,11 +351,13 @@ class Runner {
     if (t === undefined) return;
     const lastFailed = t.failed.slice(-STOP_WINDOW).filter(Boolean).length;
     if (lastFailed >= STOP_FAILED) throw new Stopped(at, `${lastFailed} of the server's last ${STOP_WINDOW} answers were 5xx or none`);
-    if (t.ms.length < STOP_WINDOW) return;
-    const baseline = median(t.ms.slice(0, STOP_WINDOW));
-    const recent = median(t.ms.slice(-STOP_WINDOW));
-    if (recent > STOP_SLOWER * baseline) {
-      throw new Stopped(at, `the median of the server's last ${STOP_WINDOW} answers, ${Math.round(recent)} ms, is over ${STOP_SLOWER} times the part's baseline of ${Math.round(baseline)} ms`);
+    // Slowness is judged among answers of the latest answer's route and size band: the
+    // server's time grows with its answer's size (a 1 MB list takes 1.5 s where an empty one
+    // takes 0.2 s, Sat 2026-12-19) and differs by route, so only like answers show whether
+    // it is slowing.
+    const slow = slowness(t.ms, t.key);
+    if (slow !== undefined) {
+      throw new Stopped(at, `the median of the server's last ${STOP_WINDOW} answers of ${slow.key}, ${Math.round(slow.recent)} ms, is over ${STOP_SLOWER} times the part's baseline for those of ${Math.round(slow.baseline)} ms`);
     }
   }
 
@@ -343,7 +393,7 @@ class Runner {
     if (this.args.part !== undefined && this.args.part !== "publish") return;
     // The watch asks the server (its later read), whose pause would watch again.
     if (this.watching) return;
-    const now = this.io.now();
+    const now = this.io.mono();
     if (now - this.lastMeta < META_EVERY_MS) return;
     this.lastMeta = now;
     this.watching = true;
@@ -382,7 +432,7 @@ class Runner {
         await this.recordWorkerOnly(line, b, { publish: w.open });
       }
     }
-    if (w.open !== null && meta.writing !== w.open && meta.in_force >= w.open) w.committedAt = this.io.now();
+    if (w.open !== null && meta.writing !== w.open && meta.in_force >= w.open) w.committedAt = this.io.mono();
   }
 
   publishesSeen(): number {
@@ -458,13 +508,43 @@ class Runner {
     return { c: classify(line, a, b, sortValueOf), sortValueOf };
   }
 
+  // A differing page of a list whose order the server leaves to its plan (`/v3/matches` with
+  // a district, `/v3/team_events` with a half, no metric) is judged again against both
+  // sides' whole lists (interfaces 9.4, rule (c); the live differences, cause B), read as
+  // `compare-live` reads them: the request without its limit and offset, 1,000 rows a page.
+  // The server's pages are asked through its pacing and counted by the stop rule.
+  async withWholeLists(line: RequestLine, a: Observed, b: Observed, c: Classification, sortValueOf?: (k: string) => unknown): Promise<Classification> {
+    const url = lineUrl(line);
+    if (c.kind !== "worker_defect" || a.status !== 200 || b.status !== 200 || url.searchParams.has("metric") || !orderUndefined(url)) return c;
+    const whole: WholeLists = { a: [], b: [] };
+    const query = new URLSearchParams(url.search);
+    query.delete("limit");
+    query.delete("offset");
+    for (const side of ["a", "b"] as const) {
+      for (let offset = 0, page = 0; ; offset += WHOLE_PAGE, page += 1) {
+        const q = new URLSearchParams(query);
+        q.set("limit", String(WHOLE_PAGE));
+        q.set("offset", String(offset));
+        const pageLine: RequestLine = { ...line, id: `${line.id}#whole-${page}`, query: q.toString() };
+        delete pageLine.walk;
+        const o = side === "a" ? await this.askServer(this.args.server as string, pageLine) : await this.ask(this.args.worker as string, pageLine);
+        if (o.status !== 200) throw new Error(`synthetic-test: the whole list of ${line.id} from side ${side.toUpperCase()} answered ${o.status}`);
+        const rows = JSON.parse(bodyText(o)) as unknown[];
+        whole[side].push(...rows);
+        if (rows.length < WHOLE_PAGE) break;
+      }
+    }
+    return classify(line, a, b, sortValueOf, whole);
+  }
+
   // A line asked of both sides: classified, and asked again when it differs.
   async bothSides(line: RequestLine): Promise<void> {
     this.checkWindow(line.id);
     const publishBefore = await this.publishNumber();
+    const from = this.aTimes.get(line.part)?.failed.length ?? 0;
     const { a, b } = await this.askBoth(line);
     const first = await this.withSortValues(line, a, b, classify(line, a, b));
-    let c = first.c;
+    let c = await this.withWholeLists(line, a, b, first.c, first.sortValueOf);
     let again = 0;
     if (c.kind === "worker_defect" || c.signature === "transient-5xx") {
       const asks: Again[] = [];
@@ -478,6 +558,13 @@ class Runner {
       c = judgeAgain(line, { publishBefore, a, b }, asks, first.sortValueOf);
     }
     await this.record(line, a, b, c, again > 0 ? { again } : {});
+    // The stop rule guards the server's health: a 5xx a listed server defect explains by the
+    // request alone (the line's every ask) is not counted. `transient-5xx` is a stall, the
+    // very thing the rule watches for, so it still counts.
+    if (c.signature !== undefined && EXPLAINS_5XX.has(c.signature)) {
+      const t = this.aTimes.get(line.part);
+      if (t !== undefined) for (let i = from; i < t.failed.length; i++) t.failed[i] = false;
+    }
     this.checkStop(line.part, line.id);
   }
 
@@ -536,6 +623,9 @@ class Runner {
     ];
     const [l, b] = await Promise.all([this.ask(this.args.legacy as string, line, forward), this.ask(this.args.worker as string, line)]);
     await this.record(line, l, b, classify(line, l, b));
+    // Paced as side A is: the legacy zone's rate limiting rule answers 429 past 60 requests
+    // in 10 s from one address (the synthetic test document, "Pacing").
+    await this.pause(Math.max(MIN_PAUSE_MS, PAUSE_FACTOR * l.endMs));
   }
 
   async bursts(lines: RequestLine[]): Promise<void> {
@@ -676,14 +766,24 @@ export async function run(argv: string[], io: RunnerIo): Promise<number> {
     io.print(`synthetic-test: ${lines.length} lines`);
     return 0;
   }
-  const window = parseWindow(args.window as string);
   const parts = args.part === undefined ? PARTS : [args.part];
 
+  // A run's window is fixed at its start and recorded as its run file's first line; a resume
+  // keeps to it, so a later reading of the quiet hours cannot move the window under a run.
   let runFile: string;
   const resumed: (RunLine | StopLine)[] = [];
+  let recorded: string | undefined;
   if (args.resume !== undefined) {
     runFile = args.resume;
-    for (const text of (await io.readFile(runFile)).split("\n")) if (text !== "") resumed.push(JSON.parse(text));
+    for (const text of (await io.readFile(runFile)).split("\n")) {
+      if (text === "") continue;
+      const record = JSON.parse(text) as RunLine | StopLine | WindowLine;
+      if ("window" in record) recorded = record.window;
+      else resumed.push(record);
+    }
+    if (recorded === undefined) throw new Error(`synthetic-test: ${runFile} records no window; a resume keeps to the window its run started in`);
+    if (recorded !== args.window) io.print(`synthetic-test: the run's window ${recorded} PT, recorded at its start, holds; --window ${args.window} is not used`);
+    args.window = recorded;
   } else {
     const probe = await io.fetch(`${(args.worker as string).replace(/\/$/, "")}/v3/`, { headers: { "user-agent": USER_AGENT } });
     await probe.arrayBuffer();
@@ -692,7 +792,11 @@ export async function run(argv: string[], io: RunnerIo): Promise<number> {
       throw new Error(`synthetic-test: the test address's /v3/ carries no x-statbotics-release (${release}); which release would the run test?`);
     }
     runFile = `${RUNS_DIR}/${utcStamp(io.now())}-${release.slice(0, 12)}.jsonl`;
+    parseWindow(args.window as string);
+    const line: WindowLine = { window: args.window as string, time: new Date(io.now()).toISOString() };
+    await io.appendFile(runFile, JSON.stringify(line) + "\n");
   }
+  const window = parseWindow(args.window as string);
   const publishLines = lines.filter((l) => l.part === "publish");
   const runner = new Runner(io, args, runFile, window, publishLines);
   runner.resumeFrom(resumed);
@@ -784,6 +888,7 @@ async function nodeIo(): Promise<RunnerIo> {
     fetch: (input, init) => fetch(input, init),
     print: (line) => console.log(line),
     now: () => Date.now(),
+    mono: () => performance.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     secret: (project, name) =>
       new Promise((resolve, reject) => {

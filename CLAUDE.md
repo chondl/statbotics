@@ -142,9 +142,11 @@ When asked whether the system is running smoothly, read these, all from
   line giving the count; expected for a publish or two after a ship) and the run lines'
   `row_store_owed` and `row_store_owed_age_s`: a live season's (or the teams table's)
   rows whose inputs changed, which every tick pays, are the failure `row-store-owed`
-  after 15 minutes; any other debt (a past season's, or rows rebuilt only for a release), which
-  the ticks and the daily sweep pay, after 26 h; the tick's line gives
-  `row_store_owed_read_s`, its read of the tables;
+  after 15 minutes (subject `row_store/{year}/changed`); any other debt (a past season's,
+  or rows rebuilt only for a release), which the season's publishes and the daily sweep
+  pay, after 26 h (subject `row_store/{year}`); the tick's line gives
+  `row_store_owed_read_s`, its read of the tables, and a publish's `row_store_plan_s` its
+  fixed cost before its first call;
 - the pages' notes `store-silent` (a page read past a visitor's browser store that
   did not answer) and `stale-index-recovered` (a page read through an index older
   than its files, recovered), log lines of the pages project, never issues (in

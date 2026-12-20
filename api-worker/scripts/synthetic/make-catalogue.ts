@@ -22,8 +22,9 @@ const MIN_PAUSE_MS = 250;
 const PAGE = 1000;
 const SCOPE_MIN = 200;
 const SCOPE_MAX = 400;
-// Candidates tried at most, where a rule checks one at a time.
-const TRIES = 10;
+// A rule that checks candidates one at a time goes on to the end of their list: the entity
+// it needs can be anywhere in it (production's offseason event with no playoffs is the 18th
+// of 129), and stops at the first that qualifies.
 
 class Server {
   requests = 0;
@@ -115,7 +116,7 @@ export async function makeCatalogue(origin: string, io: Io): Promise<Catalogue> 
   const spaced = need(countries.map(([c]) => c).find((c) => c.includes(" ")), "country with a space in its name");
 
   let noEvents: number | undefined;
-  for (const t of teams.filter((x) => x.active === false).slice(0, TRIES)) {
+  for (const t of teams.filter((x) => x.active === false)) {
     if ((await s.answer(`/v3/team_year/${t.team}/${current}`)).status === 404) {
       noEvents = t.team as number;
       break;
@@ -128,13 +129,19 @@ export async function makeCatalogue(origin: string, io: Io): Promise<Catalogue> 
   const israeli = need(events.find((e) => e.country === "Israel")?.key as string | undefined, `event in Israel in ${previous}`);
   const offseasons = events.filter((e) => e.type === "offseason").map((e) => e.key as string);
   let noPlayoffs: string | undefined;
-  for (const e of offseasons.slice(0, TRIES)) {
+  for (const e of offseasons) {
     if ((await s.list(`/v3/matches?event=${enc(e)}&elim=true&limit=1`)).length === 0 && (await s.list(`/v3/matches?event=${enc(e)}&limit=1`)).length > 0) {
       noPlayoffs = e;
       break;
     }
   }
-  const noMatches = need((await s.list(`/v3/events?year=${current}&limit=1`))[0]?.key as string | undefined, `event of ${current}`);
+  let noMatches: string | undefined;
+  for (const e of await s.all("/v3/events", `year=${current}`)) {
+    if ((await s.list(`/v3/matches?event=${enc(e.key as string)}&limit=1`)).length === 0) {
+      noMatches = e.key as string;
+      break;
+    }
+  }
   const named = {
     regional: firstOf("regional"),
     district: firstOf("district"),
@@ -143,7 +150,7 @@ export async function makeCatalogue(origin: string, io: Io): Promise<Catalogue> 
     einstein: firstOf("einstein"),
     offseason: need(offseasons[0], `offseason event of ${previous}`),
     israeli,
-    no_matches: noMatches,
+    no_matches: need(noMatches, `event of ${current} with no matches`),
     no_playoffs: need(noPlayoffs, `offseason event of ${previous} with matches and no playoffs`),
     busiest: busiest.key as string,
   };
@@ -160,7 +167,7 @@ export async function makeCatalogue(origin: string, io: Io): Promise<Catalogue> 
   // there.
   const lettered: number[] = [];
   let offseasonOnly: number | undefined;
-  for (const e of offseasons.slice(0, TRIES)) {
+  for (const e of offseasons) {
     for (const r of await s.list(`/v3/team_events?event=${enc(e)}&metric=team&limit=5`)) {
       const t = r.team as number;
       if (lettered.length < 2 && !lettered.includes(t) && (await s.answer(`/v3/team/${t}`)).status === 404) lettered.push(t);
@@ -194,9 +201,10 @@ export async function makeCatalogue(origin: string, io: Io): Promise<Catalogue> 
   const anchorTeam = need(teamEvents.find(([, e]) => e === named.district)?.[0], "team at the district event");
   const anchor = rowFilters(anchorTeam, anchorEvent, "false", "true");
   let apart: Record<string, string> | undefined;
-  for (const y of years.filter((x) => x < previous).sort((a, b) => b - a).slice(0, TRIES)) {
+  for (const y of years.filter((x) => x < previous).sort((a, b) => b - a)) {
     const other = (await s.list(`/v3/events?year=${y}&type=district_cmp&limit=${PAGE}`)).find(
-      (e) => e.country !== anchorEvent.country && e.state !== anchorEvent.state && e.district !== anchorEvent.district,
+      (e) => ROW_FILTERS.every((f) => e[f] !== null && e[f] !== undefined)
+        && e.country !== anchorEvent.country && e.state !== anchorEvent.state && e.district !== anchorEvent.district,
     );
     if (other === undefined) continue;
     const team = (await s.list(`/v3/team_events?event=${enc(other.key as string)}&limit=1`))[0];
@@ -276,6 +284,9 @@ export async function makeCatalogue(origin: string, io: Io): Promise<Catalogue> 
     table_rows: tableRows,
   };
 }
+
+// The event fields a row-filter set names; an event that lacks one cannot give the set.
+const ROW_FILTERS = ["year", "key", "country", "state", "district", "type", "week"] as const;
 
 function rowFilters(team: number, event: Row, elim: string, active: string): Record<string, string> {
   const text = (v: unknown, what: string) => {

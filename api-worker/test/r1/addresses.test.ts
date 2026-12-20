@@ -96,7 +96,7 @@ describe("the API Worker by address", () => {
         row("teams", "4414", "4414", { team: 4414 }, '{"k":"4414"}'),
       ],
     });
-    const names = ["x-row-store-query-ms", "x-row-store-age-ms", "x-row-store-idle-ms"];
+    const names = ["x-row-store-rows-read", "x-row-store-age-ms", "x-row-store-idle-ms"];
     const atTest = await get("/v3/team/254");
     const atPrimary = await get("/v3/team/1678", { origin: API_ORIGIN });
     const forwarded = await get("/v3/team/4414", { headers: FORWARDED });
@@ -140,6 +140,9 @@ describe("the API Worker by address", () => {
       "/v3/data/failures/x",
       "/v3/site/update_curr_year?force=true",
       "/v3/site/update_curr_year/",
+      // A run of leading slashes is one, as the server routes it (r1/public_answers.json).
+      "//v3/data/update_curr_year",
+      "///v3/site/update_curr_year",
     ];
     // A copy as the primary proxy sends it, the server's answer named as another's, so a
     // comparison would ask the server again.

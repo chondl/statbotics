@@ -7,11 +7,13 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 import urllib.error
 import urllib.parse
 from datetime import datetime, timezone
+from unittest import mock
 
 import sentry_setup as ss
 
@@ -908,12 +910,23 @@ class LogTests(Base):
         out = io.StringIO()
         code = ss.main([*args, "--settings", self.settings], opener=self.fake,
                        environ={"SENTRY_AUTH_TOKEN": TOKEN}, out=out, now=lambda: NOW,
-                       sleep=self.slept.append)
+                       sleep=self.slept.append, run=self.gcloud)
         return code, out.getvalue()
+
+    def gcloud(self, cmd, capture_output, text):
+        """The server's request logs as `gcloud logging read` gives them: `self.requests`."""
+        self.gcloud_calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(self.requests), stderr="")
+
+    def request(self, ts, path, user_agent):
+        self.requests.append({"timestamp": ts, "httpRequest": {
+            "requestUrl": f"https://statbotics-api-abc.a.run.app{path}", "userAgent": user_agent}})
 
     def setUp(self):
         super().setUp()
         self.slept: list[float] = []
+        self.requests: list[dict] = []
+        self.gcloud_calls: list[list[str]] = []
         self.organisation()
 
     def test_recent_logs_prints_time_project_level_source_and_message(self):
@@ -999,13 +1012,78 @@ class LogTests(Base):
         self.assertEqual(rows["tick"][1:7], ["2", "2", "0", "0", "14", "s"])
         self.assertEqual(rows["cycle-current"][1:7], ["1", "0", "0", "1", "212", "s"])
         self.assertEqual(rows["cycle-trailing"][1:7], ["0", "0", "0", "0", "-", "none"])
-        self.assertEqual(rows["job-icon-update"][1], "100+")
+        # Past one page, every line of the period is read and counted.
+        self.assertEqual(rows["job-icon-update"][1:3], ["101", "101"])
         # Every source with runs, the row store's fill and the replay among them.
         self.assertEqual(len(rows), 10)
         self.assertEqual(rows["job-row-store-fill"][1:7], ["0", "0", "0", "0", "-", "none"])
         self.assertEqual(lines[-1], "skipped as busy: job-tba-sweep 1")
         self.assertEqual(self.fake.stats_queries[0]["query"], ["event:finish source:tick"])
-        self.assertEqual(self.fake.stats_queries[0]["statsPeriod"], ["1440m"])
+        self.assertEqual((self.fake.stats_queries[0]["start"], self.fake.stats_queries[0]["end"]),
+                         (["2026-12-14T20:00:00Z"], ["2026-12-15T20:00:00Z"]))
+
+    def test_runs_counts_failures_older_than_the_newest_hundred_lines(self):
+        # Thu 12-17: 62 ticks failed in a row, then 100 more ticks ended ok; reading only
+        # the newest 100 lines showed no failure at all.
+        for i in range(100):
+            self.fake.add_log_line(f"tick finished in 1 s: idle, nothing probed #{i}", severity="info",
+                                   source="tick", event="finish", outcome="ok")
+        for i in range(62):
+            self.fake.add_log_line("tick failed after 25 s: the row store has been owed row_store/2026",
+                                   severity="info", source="tick", event="finish", outcome="failed")
+        code, out = self.run_logs("runs", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        tick = next(line.split() for line in out.splitlines() if line.startswith("tick "))
+        self.assertEqual(tick[1:7], ["162", "100", "62", "0", "25", "s"])
+        self.assertNotIn("not read", out)
+
+    def test_runs_prints_the_publish_step_s_figures_of_the_runs_whose_step_planned(self):
+        # Cutover condition (ii) reads a day of these: a publish after a scored match fits its
+        # budget, and no row-store-owed of the changed kind stands.
+        self.fake.add_log_line("cycle-current finished in 40 s: partial, 30 files written of 40 built",
+                               severity="info", source="cycle-current", event="finish", outcome="ok",
+                               row_store_plan_s=1.5, row_store_send_s=6.0, row_store_digested=2522,
+                               note_kinds="", failure_kinds="")
+        self.fake.add_log_line("cycle-current finished in 90 s: full, 900 files written of 900 built"
+                               " (notes: row-store-behind)", severity="info", source="cycle-current",
+                               event="finish", outcome="ok", row_store_plan_s=4.0, row_store_send_s=15.0,
+                               row_store_digested=40293, note_kinds="row-store-behind:1", failure_kinds="")
+        self.fake.add_log_line("tick failed after 20 s: the row store has been owed row_store/2026/changed"
+                               " for over 15 min", severity="info", source="tick", event="finish",
+                               outcome="failed", row_store_plan_s=2.5, row_store_send_s=12.0,
+                               row_store_digested=0, note_kinds="", failure_kinds="row-store-owed:1")
+        self.fake.add_log_line("tick finished in 1 s: idle, nothing probed", severity="info", source="tick",
+                               event="finish", outcome="ok", note_kinds="", failure_kinds="")
+        code, out = self.run_logs("runs", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        at = lines.index("row store step, the runs whose publish step planned:")
+        self.assertEqual(lines[at - 1], "skipped as busy: none")
+        self.assertEqual(lines[at + 1:], [
+            "  tick                 1 planned  plan_s p50 2.5 max 2.5  send_s max 12.0  digested max 0"
+            "  row-store-behind 0  row-store-owed 15 min 1, 26 h 0",
+            "  cycle-current        2 planned  plan_s p50 1.5 max 4.0  send_s max 15.0  digested max 40,293"
+            "  row-store-behind 1  row-store-owed 15 min 0, 26 h 0",
+        ])
+
+    def test_runs_prints_no_publish_step_lines_when_no_run_planned(self):
+        self.fake.add_log_line("tick finished in 1 s: idle, nothing probed", severity="info", source="tick",
+                               event="finish", outcome="ok")
+        code, out = self.run_logs("runs", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("row store step", out)
+
+    def test_runs_says_plainly_when_a_source_has_more_lines_than_it_reads(self):
+        for i in range(150):
+            self.fake.add_log_line(f"tick finished in 1 s: idle, nothing probed #{i}", severity="info",
+                                   source="tick", event="finish", outcome="ok")
+        with mock.patch.object(ss, "RUN_PAGES", 1):
+            code, out = self.run_logs("runs", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        tick = next(line.split() for line in out.splitlines() if line.startswith("tick "))
+        self.assertEqual(tick[1:3], ["100+", "100"])
+        self.assertIn("tick: more than 100 finish lines in the last 24 h; only the newest 100 were read and"
+                      " counted, the older ones were not", out)
 
     def summary(self, start, family, state, buckets, max_s, c5xx=0, c429=0, after=0, stalled_s=0.0, stalls=0,
                 old=False, c4xx=0):
@@ -1112,11 +1190,50 @@ class LogTests(Base):
         self.assertEqual(rows, [["1.50", "6", "33", "33", "3", "31,000", "1", "0", "c" * 16, "bulk-reader"],
                                 ["0.90", "1", "540", "1,200", "0", "0", "0", "0", "b" * 16, "python-requests/2.32"],
                                 ["0.50", "2", "50", "40", "0", "0", "0", "0", "a" * 16, "scouting-app/2.1"]])
-        self.assertEqual(lines[6:], ["3 clients in the last 72 h, all shown"])
-        q = self.fake.stats_queries
+        self.assertEqual(lines[6], "3 clients in the last 72 h, all shown")
+        q = [x for x in self.fake.stats_queries if "-max" in x["sort"][0]]
         self.assertTrue(all(x["query"] == ["event:client-limits"] and x["statsPeriod"] == ["4320m"] for x in q))
         self.assertEqual({x["sort"][0] for x in q},
                          {"-max(tags[max_in_flight,number])", "-max(tags[max_per_minute,number])"})
+
+    def latency_line(self, client, start, max_in_flight, requests, buckets, slow=0, max_s=0.0, wait_ms=0):
+        """A client-limits line with its client's latency (the burst findings, fault D)."""
+        lat = {f"lat_{b}": buckets.get(b, 0) for b in ss.BUCKETS}
+        self.fake.add_log_line(f"Client limits: {client}", severity="info", event="client-limits", client=client,
+                               user_agent="app", interval_start=start, requests=requests, max_in_flight=max_in_flight,
+                               max_per_minute=requests, would_wait=0, would_wait_ms_max=0, would_refuse_queue=0,
+                               would_refuse_budget=0, answered=sum(buckets.values()), lat_slow=slow, lat_max_s=max_s,
+                               store_wait_ms_max=wait_ms, part="api-worker", **lat)
+
+    def test_limits_table_compares_other_clients_during_a_burst_with_outside_one(self):
+        # 19:40: client b sends 30 at once (30 in flight); a's 10 requests meet it, two of
+        # them slow. 19:45 and 19:50: a alone, all fast.
+        self.latency_line("b" * 16, "2026-12-15T19:40:00Z", 30, 30, {"b_5": 30}, slow=30, max_s=4.8, wait_ms=4500)
+        self.latency_line("a" * 16, "2026-12-15T19:40:00Z", 1, 10, {"b_0_1": 8, "b_2": 2}, slow=2, max_s=1.9, wait_ms=1800)
+        self.latency_line("a" * 16, "2026-12-15T19:45:00Z", 1, 10, {"b_0_1": 10}, max_s=0.09, wait_ms=20)
+        self.latency_line("a" * 16, "2026-12-15T19:50:00Z", 1, 10, {"b_0_1": 10}, max_s=0.08, wait_ms=20)
+        # An older line without latency figures.
+        self.limits_line("c" * 16, "old-app", 3, 1, 3, start="2026-12-15T19:45:00Z")
+        # The summary lines counted 55 of the 63 public requests (and a publish's call, not limited).
+        for family, count in (("team", 40), ("match", 15), ("row_store", 4)):
+            self.fake.add_log_line("API latency", severity="info", event="summary", part="api-worker",
+                                   family=family, count=count)
+        code, out = self.run_logs("limits-table", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        tail = out.splitlines()[out.splitlines().index("3 clients in the last 24 h, all shown") + 1:]
+        self.assertEqual(tail, [
+            "Other clients during a burst (an interval in which a client had more than 4 in flight), last 24 h"
+            " (client-limits lines):",
+            "  1 client interval without latency figures (written before the release that counts them) left out",
+            "  during 1 burst interval: 10 answered, median 0.08 s, 99% 1.9 s, max 1.9 s, 2 of 1 s or more,"
+            " longest wait on the row store 1,800 ms",
+            "  outside them: 20 answered, median 0.07 s, 99% 0.09 s, max 0.09 s, 0 of 1 s or more,"
+            " longest wait on the row store 20 ms",
+            f"  {ss.pacific('2026-12-15T19:40:00Z')}: bursting {'b' * 16}; others 10 answered, max 1.9 s,"
+            " 2 of 1 s or more",
+            "Requests counted, last 24 h: 63 by the client-limits lines, 55 by the summary lines; the summaries"
+            " lost 8 (13%)",
+        ])
 
     def test_limits_table_with_none_says_so(self):
         code, out = self.run_logs("limits-table")
@@ -1466,15 +1583,17 @@ class LogTests(Base):
             # Not the server's public requests: a pipeline family, and the API Worker's lines.
             self.line(ts, "failure_check", "server", {"b_0_1": 1000 if hour == 3 else 0}, 0.09)
             self.worker(ts, "team", {"b_0_1": 5000 if hour == 3 else 0}, 0.09)
-        code, out = self.run_logs("quiet-hours", "--days", "2", "--hours", "6")
+        code, out = self.quiet("--days", "2", "--hours", "6")
         self.assertEqual(code, 0, out)
         lines = out.splitlines()
         self.assertEqual(lines[0], "The server's public API requests per Pacific hour, a day on average over the"
-                                   " last 2 days:")
+                                   " last 2 days, the synthetic test's and the rig's own requests left out:")
         hours = {r[0]: r[1] for r in (line.split() for line in lines[1:25])}
         self.assertEqual(len(hours), 24)
         self.assertEqual((hours["00:00"], hours["03:00"], hours["07:00"]), ("100", "10", "100"))
-        self.assertEqual(lines[-1], "quiet-hours: 01:00 to 07:00 PT")
+        # The rival window, 07:00 to 13:00, has one whole instance in the two days read.
+        self.assertEqual(lines[-1], "quiet-hours: 01:00 to 07:00 PT; not known whether sharp: fewer than 2 whole"
+                                    " days of both windows read")
         [q, *_] = self.fake.stats_queries
         self.assertEqual(q["query"], ["event:summary part:server family:[" + ",".join(ss.PUBLIC) + "]"])
         self.assertEqual(q["statsPeriod"], ["2880m"])
@@ -1484,13 +1603,69 @@ class LogTests(Base):
             t = datetime.fromtimestamp(NOW.timestamp() - 24 * 3600 + i * 3600, timezone.utc)
             hour = t.astimezone(ss.PACIFIC).hour
             self.line(t.isoformat(), "match", "server", {"b_0_1": 1 if hour in (22, 23, 0, 1) else 50}, 0.09)
-        code, out = self.run_logs("quiet-hours", "--days", "1", "--hours", "4")
+        code, out = self.quiet("--days", "1", "--hours", "4")
         self.assertEqual(code, 0, out)
-        self.assertEqual(out.splitlines()[-1], "quiet-hours: 22:00 to 02:00 PT")
+        # One day read holds one whole instance of each window: no day-to-day noise to judge by.
+        self.assertEqual(out.splitlines()[-1], "quiet-hours: 22:00 to 02:00 PT; not known whether sharp:"
+                                               " fewer than 2 whole days of both windows read")
 
     def test_quiet_hours_with_no_server_line_fails(self):
-        code, out = self.run_logs("quiet-hours", "--days", "7", "--hours", "6")
+        code, out = self.quiet("--days", "7", "--hours", "6")
         self.assertEqual((code, out), (1, "quiet-hours: no summary lines of the server in the last 7 days\n"))
+
+    def quiet(self, *args):
+        return self.run_logs("quiet-hours", *args, "--project", "a-project", "--service", "statbotics-api",
+                             "--region", "us-central1")
+
+    def test_quiet_hours_leave_out_the_synthetic_test_s_and_the_rig_s_own_requests(self):
+        # Two days: 10 public requests an hour from 01:00 to 07:00 PT, 50 from 13:00 to 19:00, 100
+        # otherwise; on the second day the synthetic test and the rig asked 900 public requests
+        # an hour from 01:00 to 07:00, which the server's lines count with the rest.
+        for i in range(48):
+            t = datetime.fromtimestamp(NOW.timestamp() - 48 * 3600 + i * 3600, timezone.utc)
+            hour = t.astimezone(ss.PACIFIC).hour
+            own = 900 if i >= 24 and 1 <= hour < 7 else 0
+            base = 10 if 1 <= hour < 7 else 50 if 13 <= hour < 19 else 100
+            self.line(t.isoformat(), "team", "server", {"b_0_1": base + own}, 0.09)
+            for k in range(own):
+                ua = "statbotics-synthetic-test/1" if k % 3 else "statbotics-rig/ship-check"
+                path = "/v3/team/254" if k % 2 else "/v3/matches?year=2026&limit=5"
+                self.request(t.replace(minute=k % 60).isoformat(), path, ua)
+        # Not public requests, so not in the server's public lines: never subtracted.
+        self.request(NOW.replace(hour=11).isoformat(), "/v3/data/failures", "statbotics-rig/failure-check")
+        self.request(NOW.replace(hour=11).isoformat(), "/info", "statbotics-rig/ship-check")
+        code, out = self.quiet("--days", "2", "--hours", "6")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        hours = {r[0]: r[1] for r in (line.split() for line in lines[1:25])}
+        self.assertEqual((hours["03:00"], hours["14:00"]), ("10", "50"))
+        self.assertEqual(lines[-1], "quiet-hours: 01:00 to 07:00 PT")
+        [cmd] = self.gcloud_calls
+        self.assertEqual(cmd[:6], ["gcloud", "--project", "a-project", "logging", "read", cmd[5]])
+        self.assertIn('resource.labels.service_name="statbotics-api"', cmd[5])
+        self.assertIn('httpRequest.userAgent=~"^(statbotics-synthetic-test/|statbotics-rig)"', cmd[5])
+        self.assertIn('timestamp>="2026-12-13T20:00:00Z"', cmd[5])
+
+    def test_quiet_hours_say_when_the_choice_is_within_the_day_to_day_noise(self):
+        # Two-hour windows: 01:00 to 03:00 PT holds 20 requests on Mon 12-14 and 30 on Tue 12-15
+        # (25 a day); 13:00 to 15:00 holds 26 every day. The quietest wins by 1 request a day,
+        # while the daily differences of the two (-4 and 6) spread by 7.
+        for i in range(48):
+            t = datetime.fromtimestamp(NOW.timestamp() - 48 * 3600 + i * 3600, timezone.utc)
+            p = t.astimezone(ss.PACIFIC)
+            n = (10 if p.day == 14 else 15) if p.hour in (1, 2) else 13 if p.hour in (13, 14) else 100
+            self.line(t.isoformat(), "match", "server", {"b_0_1": n}, 0.09)
+        code, out = self.quiet("--days", "2", "--hours", "2")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines()[-1], "quiet-hours: 01:00 to 03:00 PT; not sharp: 13:00 to 15:00 PT"
+                                               " has 1 request a day more, under the day-to-day noise of 7")
+
+    def test_quiet_hours_fail_when_the_request_logs_cannot_be_read(self):
+        self.line(NOW.isoformat(), "team", "server", {"b_0_1": 5}, 0.09)
+        self.gcloud = lambda cmd, capture_output, text: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="denied")
+        code, out = self.quiet("--days", "1", "--hours", "6")
+        self.assertEqual(code, 1)
+        self.assertIn("quiet-hours: gcloud logging read failed (exit 1): denied", out)
 
     def test_api_latency_reads_size_and_address(self):
         self.summary("2026-12-15T19:00:00Z", "match", "none", {"b_0_1": 6}, 0.1)

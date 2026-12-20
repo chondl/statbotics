@@ -1,6 +1,7 @@
 """The last-sent record (interfaces, section 6.4): the pipeline's own record of what it
 last sent to a row store, one object per table and season in the pipeline's store,
-``{"schema": 1, "publish": n, "rows": {k: h}, "inputs": {k: "d:v"}}``: beside each row's
+``{"schema": 1, "publish": n, "rows": {k: h}, "inputs": {k: "d:v:g"}, "tables": n}``
+(``g`` the digest version, ``tables`` the table index generation; ``Held``): beside each row's
 hash, the digest ``d`` of the inputs it was built from (``rows.input_digests``) and the
 version ``v`` of the code that built it (``rows.inputs_version``), so a publish builds
 only the rows whose inputs changed, and after a release first those, then the rows
@@ -19,7 +20,9 @@ changed (the rest built again only because the code changed), owed since ``since
 (epoch seconds), the changed ones since ``changed_since`` (``null`` while none is owed). The publish
 step writes it at its end; the daily sweep pays every entry (``send.pay_owed``).
 
-Read and written through ``state_objects`` (by generation, ``no-store``). An absent
+Read and written through ``state_objects`` (by generation, ``no-store``), kept parsed
+between publishes (``state_objects.read_held``: a read is one metadata call while no
+other process has written the object, and a write keeps what it wrote). An absent
 record reads as empty, so the first publish of a season sends every row. A read or
 write that fails, or a record of another shape, raises ``RecordUnavailable`` naming the
 object: in the server's publish step it is one ``row-store-failed`` at the step's outer
@@ -29,7 +32,7 @@ belongs to the row store's step, whose failure costs the run nothing in phases 1
 
 import json
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from src.google import state_objects, storage
 from src.row_store.client import PublishStepFailed
@@ -56,20 +59,29 @@ def owed_key(store: str) -> str:
     return f"state/row_store/{store}/owed.json"
 
 
+def _parse(key: str, table: str) -> Callable[[bytes], Dict[str, Any]]:
+    def parse(raw: bytes) -> Dict[str, Any]:
+        try:
+            obj = json.loads(raw)
+        except ValueError as e:
+            raise RecordUnavailable(f"{key}: not JSON", table) from e
+        if not isinstance(obj, dict) or obj.get("schema") != SCHEMA:
+            raise RecordUnavailable(f"{key}: not of schema {SCHEMA}", table)
+        return obj
+
+    return parse
+
+
 def _read_json(key: str, table: str) -> Optional[Dict[str, Any]]:
+    """The object, parsed, held between publishes (``state_objects.read_held``): once
+    held, a read is one metadata call while no other process has written it. Shared:
+    callers copy what they change."""
     try:
-        pinned = state_objects.read(storage._bucket(), key)
+        return state_objects.read_held(storage._bucket(), key, _parse(key, table))
+    except RecordUnavailable:
+        raise
     except Exception as e:
         raise RecordUnavailable(f"{key}: could not be read ({type(e).__name__})", table) from e
-    if pinned is None:
-        return None
-    try:
-        obj = json.loads(pinned[0])
-    except ValueError as e:
-        raise RecordUnavailable(f"{key}: not JSON", table) from e
-    if not isinstance(obj, dict) or obj.get("schema") != SCHEMA:
-        raise RecordUnavailable(f"{key}: not of schema {SCHEMA}", table)
-    return obj
 
 
 def _read(key: str, table: str) -> Optional[Dict[str, Any]]:
@@ -83,26 +95,44 @@ def _read(key: str, table: str) -> Optional[Dict[str, Any]]:
 
 def _upload(key: str, table: str, obj: Dict[str, Any]) -> None:
     body = json.dumps(obj, separators=(",", ":"))
+    # Forgotten first: a write that fails may or may not have landed, so the next read
+    # downloads whatever is live.
+    state_objects.release(key)
     try:
-        state_objects.upload(storage._bucket(), key, body, "application/json")
+        blob = state_objects.upload(storage._bucket(), key, body, "application/json")
     except Exception as e:
         raise RecordUnavailable(f"{key}: could not be written ({type(e).__name__})", table) from e
+    # Held as written (written through): the next publish reads it with one metadata call.
+    state_objects.hold(key, blob.generation, obj)
 
 
-def _write(key: str, table: str, publish: int, rows: Dict[str, str], inputs: Optional[Dict[str, str]]) -> None:
+def _write(
+    key: str,
+    table: str,
+    publish: int,
+    rows: Dict[str, str],
+    inputs: Optional[Dict[str, str]],
+    tables: Optional[int] = None,
+) -> None:
     obj: Dict[str, Any] = {"schema": SCHEMA, "publish": publish, "rows": rows}
     if inputs is not None:
         obj["inputs"] = inputs
+    if tables is not None:
+        obj["tables"] = tables
     _upload(key, table, obj)
 
 
 @dataclass
 class Held:
-    """A table's record as a publish read it: ``rows`` k -> h, and ``inputs`` k ->
-    ``"d:v"`` (an input digest and the code version it was built under)."""
+    """A table's record as a publish read it: ``rows`` k -> h, ``inputs`` k -> ``"d:v:g"``
+    (an input digest, the code version it was built under and the version of how digests
+    are made), and ``tables``: the generation of the table index whose tables the record's
+    newest rows were built from (None in a record written before it was kept). A payment
+    whose tables are older sends nothing (``send._publish``)."""
 
     rows: Dict[str, str]
     inputs: Dict[str, str]
+    tables: Optional[int] = None
 
 
 def read_record(store: str, table: str, year: Optional[int]) -> Dict[str, str]:
@@ -119,7 +149,10 @@ def read_held(store: str, table: str, year: Optional[int]) -> Held:
     rows = dict(obj["rows"])
     # A digest stands only beside the hash it was kept with.
     inputs = {k: d for k, d in obj.get("inputs", {}).items() if k in rows}
-    return Held(rows=rows, inputs=inputs)
+    tables = obj.get("tables")
+    if tables is not None and (not isinstance(tables, int) or isinstance(tables, bool)):
+        raise RecordUnavailable(f"{record_key(store, table, year)}: its tables generation is not a whole number", table)
+    return Held(rows=rows, inputs=inputs, tables=tables)
 
 
 def update_record(
@@ -130,12 +163,14 @@ def update_record(
     acknowledged: Dict[str, Optional[str]],
     held: Optional[Held] = None,
     settled: Optional[Dict[str, str]] = None,
+    tables: Optional[int] = None,
 ) -> None:
     """The record with every acknowledged row taken in (None removes the key) and, with
-    ``held``, the input digests of ``settled`` (k -> ``"d:v"``: rows whose hash on the
+    ``held``, the input digests of ``settled`` (k -> ``"d:v:g"``: rows whose hash on the
     record is now the one built from those inputs). ``held``: the record as this publish
     read it, so it is not read a second time; without it the record is read and written
-    without input digests."""
+    without input digests. ``tables``: the generation of the table index the publish's
+    rows came from; the record keeps the newest it has seen."""
     settled = settled or {}
     if held is None:
         if not acknowledged:
@@ -143,10 +178,11 @@ def update_record(
         rows = read_record(store, table, year)
         _write(record_key(store, table, year), table, publish, taken(table, Held(rows, {}), acknowledged, {}).rows, None)
         return
-    if not acknowledged and all(held.inputs.get(k) == d for k, d in settled.items()):
+    generation = max((g for g in (held.tables, tables) if g is not None), default=None)
+    if not acknowledged and all(held.inputs.get(k) == d for k, d in settled.items()) and generation == held.tables:
         return
     after = taken(table, held, acknowledged, settled)
-    _write(record_key(store, table, year), table, publish, after.rows, after.inputs)
+    _write(record_key(store, table, year), table, publish, after.rows, after.inputs, generation)
 
 
 def taken(table: str, held: Held, acknowledged: Dict[str, Optional[str]], settled: Dict[str, str]) -> Held:
@@ -165,7 +201,7 @@ def taken(table: str, held: Held, acknowledged: Dict[str, Optional[str]], settle
         if k not in rows:
             raise ValueError(f"{table}: an input digest settled for {k}, which the record does not hold")
         inputs[k] = d
-    return Held(rows=rows, inputs=inputs)
+    return Held(rows=rows, inputs=inputs, tables=held.tables)
 
 
 def replace_record(
@@ -175,9 +211,20 @@ def replace_record(
     publish: int,
     rows: Dict[str, str],
     inputs: Optional[Dict[str, str]] = None,
+    tables: Optional[int] = None,
 ) -> None:
-    """The record made again whole (the fill, from the row store's own keys)."""
-    _write(record_key(store, table, year), table, publish, dict(rows), inputs)
+    """The record made again whole (the fill, from the row store's own keys), with the
+    generation of the table index its rows came from."""
+    _write(record_key(store, table, year), table, publish, dict(rows), inputs, tables)
+
+
+def release_season(store: str, year: int) -> None:
+    """Forget the season's records held in memory (a season no longer live: its next
+    read downloads)."""
+    from src.row_store.rows import SEASONAL
+
+    for table in SEASONAL:
+        state_objects.release(record_key(store, table, year))
 
 
 # --- what is owed -------------------------------------------------------------------
@@ -199,11 +246,13 @@ def read_owed(store: str) -> Dict[str, Dict[str, Any]]:
         isinstance(e, dict) and {"since", "rows", "changed"} <= set(e) for e in owed.values()
     ):
         raise RecordUnavailable(f"{key}: not a ledger of schema {SCHEMA}", "owed")
-    for e in owed.values():
+    # A copy: the parsed ledger is held between reads and must not change with the caller's.
+    out = {k: dict(e) for k, e in owed.items()}
+    for e in out.values():
         if "changed_since" not in e:
             e["changed_since"] = e["since"] if e["changed"] > 0 else None
-    return owed
+    return out
 
 
 def write_owed(store: str, owed: Dict[str, Dict[str, Any]]) -> None:
-    _upload(owed_key(store), "owed", {"schema": SCHEMA, "owed": owed})
+    _upload(owed_key(store), "owed", {"schema": SCHEMA, "owed": {k: dict(e) for k, e in owed.items()}})

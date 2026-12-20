@@ -3,7 +3,7 @@
 // moves: the pacing, the window, the stop rule, --resume, which side each part asks, the
 // legacy slice's headers, and the summary line, the run file and the exit status.
 import { describe, expect, it } from "vitest";
-import { run, type RunnerIo } from "../../scripts/synthetic-test";
+import { MIN_PAUSE_MS, run, slowness, slownessKey, type RunnerIo } from "../../scripts/synthetic-test";
 import { isPipelinePath } from "../../src/synthetic/routes";
 import sampleCatalogue from "./sample-catalogue.json";
 
@@ -57,6 +57,7 @@ function standIns(opts: { start?: number; handler?: Handler; meta?: (n: number) 
     },
     print: (line) => out.push(line),
     now: () => now,
+    mono: () => now,
     sleep: async (ms) => {
       now += ms;
     },
@@ -146,16 +147,21 @@ describe("the synthetic test's runner", () => {
   });
 
   it("it stops, writing where, when the median of the server's last 20 answers is over three times its part's baseline", async () => {
+    // metrics: its lines run route by route, so one route's answers come together.
     let asked = 0;
     const s = standIns({ handler: (side) => (side === "server" ? { ms: ++asked <= 20 ? 100 : 400 } : undefined) });
-    expect(await run([...ARGS, "--part", "seasons"], s.io)).toBe(1);
+    expect(await run([...ARGS, "--part", "metrics"], s.io)).toBe(1);
     const records = recordsOf(s.files[runFileOf(s.files)]);
     const stop = records.find((r) => r.stop !== undefined);
-    expect(stop.reason).toContain("over 3 times the part's baseline of 100 ms");
-    expect(stop.at).toBe("seasons/30");
+    expect(stop.reason).toContain("over 3 times the part's baseline for those of 100 ms");
+    // The 31st answer of the route makes 11 of its last 20 slow.
+    expect(stop.at).toBe("metrics/30");
     expect(records.filter((r) => r.class !== undefined).length).toBe(31);
     expect(s.out.at(-1)).toContain("stops 1; verdict fail");
   });
+
+  // A run of seasons stopped by three 5xx at the line asking 2004's events, for the resume tests.
+  const stopAt2004: Handler = (side, path, query, n) => (side === "server" && path === "/v3/events" && query === "year=2004" ? { status: 503 } : undefined);
 
   it("it stops when three of the server's last 20 answers are 5xx or no answer", async () => {
     const s = standIns({ handler: (side, path, query) => (side === "server" && query.includes("year=2004") ? { status: 503 } : undefined) });
@@ -165,20 +171,136 @@ describe("the synthetic test's runner", () => {
   });
 
   it("--resume goes on from the line after the last one written", async () => {
-    let asked = 0;
-    const s = standIns({ handler: (side) => (side === "server" ? { ms: ++asked <= 20 ? 100 : 400 } : undefined) });
+    const s = standIns({ handler: stopAt2004 });
     await run([...ARGS, "--part", "seasons"], s.io);
     const file = runFileOf(s.files);
+    const stop = recordsOf(s.files[file]).find((r) => r.stop !== undefined);
+    // The line asking 2004's events is the third season's first; its re-asks make the 5xx.
+    expect(stop.at).toBe("seasons/12");
     const resumed = standIns({ files: { [file]: s.files[file] } });
-    expect(await run([...ARGS, "--part", "seasons", "--resume", file], resumed.io)).toBe(0);
+    await run([...ARGS, "--part", "seasons", "--resume", file], resumed.io);
     const server = resumed.calls.filter((c) => c.side === "server");
-    expect(server.length).toBe(162 - 31);
-    // The last line written was seasons/30, the sixth season's first; the next is its second.
-    expect(`${server[0].path}?${server[0].query}`).toBe("/v3/team_years?year=2007&metric=epa&limit=5");
+    expect(server.length).toBe(162 - 13);
+    // The next line is the third season's second.
+    expect(`${server[0].path}?${server[0].query}`).toBe("/v3/team_years?year=2004&metric=epa&limit=5");
     const records = recordsOf(resumed.files[file]).filter((r) => r.class !== undefined);
     expect(new Set(records.map((r) => r.id)).size).toBe(162);
-    expect(resumed.out.at(-1)).toContain("synthetic-test: 162 lines, 162 equal");
-    expect(resumed.out.at(-1)).toContain("stops 1; verdict pass");
+    expect(resumed.out.at(-1)).toContain("synthetic-test: 162 lines, 161 equal");
+  });
+
+  it("a page of a list whose order is the server's plan's is judged against both sides' whole lists", async () => {
+    // /v3/matches?district=…: the server's page holds other rows of the whole list than the
+    // Worker's; both whole lists, read 1,000 a page, hold every row.
+    const rows = ["m1", "m2", "m3"].map((key) => ({ key }));
+    const handler: Handler = (side, path, query) => {
+      if (path !== "/v3/matches" || !/(^|&)district=/.test(query) || /metric=/.test(query)) return undefined;
+      if (/limit=1000&offset=0$/.test(query)) return { body: JSON.stringify(side === "server" ? rows : [...rows].reverse()) };
+      if (/limit=1000&offset=/.test(query)) return { body: "[]" };
+      if (/(^|&)(limit|offset)=/.test(query)) return undefined;
+      return { body: JSON.stringify(side === "server" ? [rows[0], rows[1]] : [rows[2], rows[1]]) };
+    };
+    const s = standIns({ handler });
+    await run([...ARGS, "--part", "parameters"], s.io);
+    const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.path === "/v3/matches" && /^district=[a-z]+$/.test(r.query));
+    expect(records.length).toBeGreaterThan(0);
+    for (const r of records) expect(r.class, r.query).toBe("ties");
+    // The server's whole list was asked through its pacing, one request at a time.
+    const whole = s.calls.filter((c) => c.side === "server" && /limit=1000&offset=0$/.test(c.query) && /district=/.test(c.query));
+    expect(whole.length).toBeGreaterThan(0);
+    expect(s.maxInFlight()).toBe(1);
+  });
+
+  it("the slowness rule compares answers of one size band: large answers slower than small ones do not stop the run", async () => {
+    // seasons: the first 40 answers small at 100 ms, then large ones (a 600 KB body) at 1,500 ms.
+    let asked = 0;
+    const big = JSON.stringify("x".repeat(600_000));
+    const s = standIns({ handler: (side) => (side === "server" ? (++asked <= 40 ? { ms: 100 } : { ms: 1500, body: big }) : side === "worker" && asked > 40 ? { body: big } : undefined) });
+    await run([...ARGS, "--part", "seasons"], s.io);
+    expect(recordsOf(s.files[runFileOf(s.files)]).find((r) => r.stop !== undefined)).toBeUndefined();
+    // Large answers that slow down against the first large ones still stop it.
+    let n = 0;
+    const t = standIns({ handler: (side) => (side === "server" ? { ms: ++n <= 20 ? 1500 : 6000, body: big } : { body: big }) });
+    expect(await run([...ARGS, "--part", "metrics"], t.io)).toBe(1);
+    expect(recordsOf(t.files[runFileOf(t.files)]).find((r) => r.stop !== undefined).reason).toContain("over 3 times");
+  });
+
+  it("slowness compares answers of one route and one size band", () => {
+    // walks/2036-2055 on Sun 2026-12-20: /v3/years sorts of 30 KB at about 500 ms (each a
+    // different metric, asked once), after /v3/events pages of the same size at about 170 ms.
+    const ms = [...Array(20).fill(170), ...Array(20).fill(520)];
+    const keys = [...Array(20).fill(slownessKey("/v3/events", 20_000)), ...Array(20).fill(slownessKey("/v3/years", 30_500))];
+    expect(slowness(ms, keys)).toBeUndefined();
+    // The same route and band slowing three times over is still a stop.
+    const slower = [...Array(20).fill(170), ...Array(20).fill(600)];
+    const one = Array(40).fill(slownessKey("/v3/events", 20_000));
+    expect(slowness(slower, one)).toMatchObject({ baseline: 170, recent: 600 });
+    // A one-row route's path holds its keys; its route is its first two segments.
+    expect(slownessKey("/v3/team/254", 500)).toBe(slownessKey("/v3/team/1678", 900));
+  });
+
+  it("an answer's time is measured on a clock that never runs backwards, whatever the wall clock does", async () => {
+    const s = standIns();
+    let wall = s.now();
+    let mono = 0;
+    const io: RunnerIo = { ...s.io, now: () => wall, mono: () => mono, sleep: async (ms) => { wall += ms; mono += ms; await s.io.sleep(ms); } };
+    const fetch = io.fetch;
+    io.fetch = async (input, init) => {
+      // The wall clock steps back a second during every answer; 50 ms pass.
+      const r = await fetch(input, init);
+      wall -= 1000;
+      mono += 50;
+      return r;
+    };
+    await run([...ARGS, "--part", "seasons"], io);
+    const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined);
+    expect(records.every((r) => r.a.end_ms >= 0 && r.b.end_ms >= 0)).toBe(true);
+  });
+
+  it("a 5xx a listed server defect explains does not count toward the stop rule; an unexplained one does", async () => {
+    // The server's 500 for every path number of 40 digits or more; the Worker's not-found 404.
+    const notFound = (path: string): string => {
+      const [, route, x, y] = path.split("/").slice(1);
+      const name = { team: "Team", year: "Year", team_year: "Team year", team_event: "Team event" }[route] ?? route;
+      return JSON.stringify({ detail: [name, x, y].filter((s) => s !== undefined).join(" ") + " not found" });
+    };
+    const handler: Handler = (side, path) => {
+      if (!/\/\d{40,}(\/|$)/.test(path)) return undefined;
+      return side === "server" ? { status: 500, body: '{"detail":"Internal Server Error"}' } : { status: 404, body: notFound(path) };
+    };
+    const s = standIns({ handler });
+    expect(await run([...ARGS, "--part", "lookups"], s.io)).toBe(0);
+    const records = recordsOf(s.files[runFileOf(s.files)]);
+    expect(records.find((r) => r.stop !== undefined)).toBeUndefined();
+    const explained = records.filter((r) => r.signature === "path-integer-too-large");
+    expect(explained.length).toBeGreaterThanOrEqual(3);
+    // The same 500s with another body are explained by nothing: the run stops at the third.
+    const t = standIns({ handler: (side, path) => (side === "server" && /\/\d{40,}(\/|$)/.test(path) ? { status: 500, body: "{}" } : handler(side, path, "", 1)) });
+    expect(await run([...ARGS, "--part", "lookups"], t.io)).toBe(1);
+    expect(recordsOf(t.files[runFileOf(t.files)]).find((r) => r.stop !== undefined).reason).toContain("of the server's last 20 answers were 5xx or none");
+  });
+
+  it("a run records its window at its start, and a resume keeps to the recorded window whatever --window says", async () => {
+    const s = standIns({ handler: stopAt2004 });
+    await run([...ARGS, "--part", "seasons"], s.io);
+    const file = runFileOf(s.files);
+    expect(recordsOf(s.files[file])[0]).toMatchObject({ window: "01-07" });
+    // At 02:00 PT, inside the recorded 01-07 and outside the 12-18 a later reading gave.
+    const later = ARGS.map((a) => (a === "01-07" ? "12-18" : a));
+    const resumed = standIns({ files: { [file]: s.files[file] } });
+    await run([...later, "--part", "seasons", "--resume", file], resumed.io);
+    expect(resumed.out.join("\n")).toContain("the run's window 01-07 PT, recorded at its start, holds; --window 12-18 is not used");
+    expect(resumed.calls.filter((c) => c.side === "server").length).toBe(162 - 13);
+    expect(recordsOf(resumed.files[file]).filter((r) => r.window !== undefined).length).toBe(1);
+    // At 12:00 PT, inside 12-18 but outside the recorded window: not started.
+    const outside = standIns({ start: OUTSIDE, files: { [file]: s.files[file] } });
+    expect(await run([...later, "--part", "seasons", "--resume", file], outside.io)).toBe(1);
+    expect(outside.calls.filter((c) => c.side === "server")).toEqual([]);
+    expect(outside.out.join("\n")).toContain("outside the window 01-07 PT; not started");
+  });
+
+  it("a resume of a run file that records no window fails, naming it", async () => {
+    const resumed = standIns({ files: { "old.jsonl": JSON.stringify({ stop: "synthetic-test", at: "lookups/0", reason: "x", time: "t" }) + "\n" } });
+    await expect(run([...ARGS, "--resume", "old.jsonl"], resumed.io)).rejects.toThrow(/old.jsonl records no window/);
   });
 
   it("bursts, idle, publish and the pipeline's paths go to the test address only, and no pipeline path is ever sent to the server", async () => {
@@ -234,8 +356,8 @@ describe("the synthetic test's runner", () => {
     expect(s.out.at(-1)).toContain("verdict pass");
   });
 
-  it("the legacy slice goes through the legacy stand-in with the forward-test headers", async () => {
-    const s = standIns();
+  it("the legacy slice goes through the legacy stand-in with the forward-test headers, paced", async () => {
+    const s = standIns({ handler: (side) => (side === "legacy" ? { ms: 100 } : undefined) });
     const code = await run([...ARGS, "--part", "http-legacy"], s.io);
     expect(code, s.out.join("\n")).toBe(0);
     const legacy = s.calls.filter((c) => c.side === "legacy");
@@ -249,6 +371,15 @@ describe("the synthetic test's runner", () => {
     expect(direct.every((c) => c.headers["x-statbotics-forward-test"] === undefined)).toBe(true);
     expect(s.calls.some((c) => c.side === "server" || c.side === "public")).toBe(false);
     expect(s.out.at(-1)).toContain("legacy 264/264 equal");
+    // Paced as side A is: after each answer of the legacy address, twice its time and at
+    // least MIN_PAUSE_MS before the next request, so the slice stays under the legacy zone's
+    // rate limiting rule (60 requests in 10 s from one address, which answered the unpaced
+    // slice 429 on Sun 2026-12-20).
+    for (let i = 1; i < legacy.length; i++) {
+      const before = legacy[i - 1];
+      expect(legacy[i].at - before.end).toBeGreaterThanOrEqual(Math.max(MIN_PAUSE_MS, 2 * (before.end - before.at)));
+    }
+    for (const c of legacy) expect(legacy.filter((d) => d.at >= c.at && d.at < c.at + 10_000).length).toBeLessThanOrEqual(60);
     // The token is in headers only: never printed, never in the run file.
     expect(s.out.join("\n")).not.toContain(COPY_TOKEN);
     expect(s.files[runFileOf(s.files)]).not.toContain(COPY_TOKEN);
@@ -259,7 +390,8 @@ describe("the synthetic test's runner", () => {
     expect(await run([...ARGS, "--part", "seasons"], s.io)).toBe(1);
     const file = runFileOf(s.files);
     expect(file).toMatch(/synthetic-runs\/20261218T100000Z-abcdef012345\.jsonl$/);
-    const records = recordsOf(s.files[file]);
+    const [window, ...records] = recordsOf(s.files[file]);
+    expect(window).toMatchObject({ window: "01-07" });
     expect(records.length).toBe(162);
     const bad = records.find((r) => r.query === "year=2010" && r.path === "/v3/events");
     expect(bad).toMatchObject({ class: "worker_defect", again: 3, sides: "both" });

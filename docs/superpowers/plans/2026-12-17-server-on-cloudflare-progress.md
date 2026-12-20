@@ -5,70 +5,66 @@ The one record of the build's progress across sessions, for
 [the plan](2026-12-17-server-on-cloudflare-plan.md) and
 [the interfaces](2026-12-17-server-on-cloudflare-interfaces.md).
 
-**How to resume** (as of Thu 2026-12-17, after phase 3's join). **The build is paused after
-phase 3's join until the owner says to go on**; nothing below starts before that word.
+**How to resume** (as of Sun 2026-12-20 01:00 PT). Production still runs phase 3's
+preparatory ship (PR #126 and #127, ship log `20261217T205849Z-9c15847bee0b.log`, last line
+`ship: ok`): routing switch `statbotics-proxy`, `COPY_REQUESTS=1`, `LIMITS_ACT=0`; the
+server answers every API client, the API Worker answers the phase 3 way at the test address
+and is sent copies, and the pipeline calls the server's own address. The bake's 72 hours
+end Sun 2026-12-20 08:49 PT. Joined and not merged: the branch `soc/after-prep` (PR #132),
+which holds three fixes made after the preparatory ship (the synthetic test's
+catalogue and quiet hours, PR #129; the publish step's cost, PR #130; the API Worker under
+bursts, PR #131) and this file's record of Sat 2026-12-19 (PR #128), every suite passing.
+Shipping it is an ordinary ship, not the cutover: `ship.env`'s switches stay as they are.
+What the last days found is in
+"[After the preparatory ship: bursts, the publish step and the synthetic test](#after-the-preparatory-ship-bursts-the-publish-step-and-the-synthetic-test)";
+the plan's cutover conditions are now seventeen (lines 14 to 16 added for those findings,
+17 for the synthetic test's first run), their
+state in
+"[Before the cutover ship: the conditions on Sat 2026-12-19](#before-the-cutover-ship-the-conditions-on-sat-2026-12-19)";
+production's health and the bake's figures in
+"[Production and the bake on Sat 2026-12-19](#production-and-the-bake-on-sat-2026-12-19)".
 
-- **Live in production** (`cph-staging`, last ship the copy switch, PR #123): the server at
-  Google answers every API client through the two proxies; phases 1 and 2's code (the row
-  store filled and sent to after each publish, the API Worker at the test address
-  api-test-statbotics.popcornpenguins.com only, both proxies copying every API request to
-  it, `COPY_REQUESTS=1`, limits logging only, `LIMITS_ACT=0`); the routing switch
-  `API_ADDRESSES_SERVED_BY=statbotics-proxy`. Copying has been live since Thu 2026-12-17
-  08:49 PT, so the bake's 72 hours end Sun 2026-12-20 08:49 PT unless the owner shortens it
-  (the owner may assess the traffic on Fri 2026-12-18).
-- **Built and waiting**: all of phase 3 on the branch `soc/phase3-plan` (worktree
-  `.worktrees/soc-phase3-plan`), joined and every suite passing, not pushed, no pull request
-  ([the interfaces](2026-12-17-server-on-cloudflare-interfaces.md#settled-at-the-phase-3-join)
-  hold what the join settled). Shipped as it stands it is the preparatory ship: the switch
-  stays at `statbotics-proxy`.
-- **What remains before the cutover ship, in order** (the plan's phase 3, "The coordinator,
-  through phase 3" and "Before the cutover ship"):
-  1. Done Thu 2026-12-17: [the phase 3 review](2026-12-17-server-on-cloudflare-phase-3-review.md)
-     (0 High, 7 Medium, 7 Low), every finding fixed or written into the plan, its
-     "Disposition" table naming each fix and test; `origin/cph-staging` (the bounded replay,
-     #125) merged; every suite passes (step 2's row below); the branch pushed.
-  2. The preparatory ship: pull request, merge, `make ship`. Then `make sentry-setup` (the
-     uptime monitor moves to `https://api-statbotics.popcornpenguins.com/v3/data/failures`),
-     `make legacy-forward-check`, `make route-flip-check`, the test address's `/info`,
-     `/v3/data/failures` and four documentation paths read beside the server's own address.
-  3. `make synthetic-catalogue` (checked in by a pull request), then `make synthetic-test`
-     in the quiet window `make quiet-hours` names, resumed with `RESUME=<run file>` after
-     any stop, until its pass condition holds.
-  4. The cutover conditions, each recorded here with its evidence: (1) phase 1 verified,
-     its steps 8 to 13 below; (2) the bake ended or shortened by the owner; (3) `make
-     copy-differences HOURS=<the bake's hours>` read whole, every difference classified,
-     and `make compare-live` with `D` = 0; (4) `make synthetic-test` passed on the release
-     the cutover ship carries; (5) `make cutover-report AT=<now> BEFORE_HOURS=<the bake's
-     hours>`: the API Worker's 99th percentile at most 2 s ordinary, 5 s bulk, with the
-     minimum sample; (6) the same report's 5xx share at most the server's, and `make
-     sentry-open` with each API Worker 5xx issue found and fixed; (7) `make outside-callers
-     SINCE=<the preparatory ship's start>` over at least 24 hours names no outside caller;
-     (8) the preparatory ship's log ends `ship: ok` with `proxy-secrets` and
-     `api-worker-check` as stated, and `make runs` shows the pipeline's calls at its own
-     address; (9) `make legacy-forward-check` passed; (10) `make route-flip-check` passed;
-     (11) `content-length` through the legacy forward, by `make legacy-forward-check` and
-     `make synthetic-test PART=http-legacy`; (12) no 5xx for a read in flight while the
-     preparatory ship uploaded the API Worker, by `make sentry-open` and `make api-latency
-     DAYS=1` over the minutes of its `deploy-api-worker` step; (13) Cloudflare's analytics
-     script in the HTML documentation pages, the test address beside the primary API
-     address, by `make synthetic-test PART=http`. After the preparatory ship, also read the
-     tick lines' `row_store_owed_read_s` (`make runs`): the tick's read of a season's tables,
-     not measurable without production's tables.
-  5. The cutover ship: a pull request setting `API_ADDRESSES_SERVED_BY=statbotics-api-worker`
-     alone, merge, `make ship`; then "Observing the cutover" at 1, 24 and 72 hours.
-- **Still open from phase 1**: the slow first requests' cause (step 10) and the edge check
-  (step 11). The replays (step 8) and the timing rule (step 9) are done: both slices
-  "paced batches hold", T1 not built.
-- **The copies' `/info` noise** (the `copy-difference` lines of `/info`, the rig's reads
-  through the primary API address, which the API Worker answered 404 in phase 2) ends at
-  the preparatory ship: the rig then calls the server's own address, and the API Worker
-  passes `/info` through and does not compare its copies.
-- **The failure check** answers 503 until about Fri 2026-12-18 08:51 PT: the team refresh's
-  `run-failed` of Thu 2026-12-17 06:50 PT (a TBA read that timed out) stands for its 26 h
-  window though later runs ended ok. **Open Sentry issues** STATBOTICS-SERVER-F, -G, -H, -J
-  (the stopped runs), -9 (the ship's `failure-check` step) and -A (the uptime monitor) are
-  those TBA time-outs of Thu 2026-12-17 06:35 and 06:50 PT; the tick's stop on them is fixed
-  and shipped, and each is resolved with a comment once the failure check is clear.
+What remains before the cutover ship, in order (the plan's phase 3, "The coordinator,
+through phase 3" and "Before the cutover ship"):
+
+1. After Sun 2026-12-20 08:49 PT, the bake's end: conditions 2, 3, 5 and 6 read over the
+   whole bake (`make copy-differences HOURS=72`, `make compare-live`, `make cutover-report
+   AT=<the bake's end> BEFORE_HOURS=72`, `make sentry-open`) and recorded here. The bake's
+   copies were answered by the release before the burst fixes, so condition 5's two `over`
+   blocks are expected to stand over it; whether condition 5 is read again over a new
+   period after the ship of the fixes is the owner's choice, and condition 14 measures the
+   fixes themselves.
+2. The join's pull request merged and shipped at once with `make ship`, its pre-deploy
+   checklist worked. Expected after it: a `row-store-behind` for a publish or two of each
+   live season (the release builds every row again; the season's publishes and the daily
+   sweep pay it, not the ticks), and the row store's side index filled in steps by its
+   alarm before the filters it serves read through it.
+3. `make sentry-setup` (the uptime monitor still calls the server's own address, below) and
+   `make route-flip-check` (condition 10).
+4. Condition 14: the three `make burst-measure` runs and `make limits-table HOURS=24`,
+   judged by the plan's numbers.
+5. Condition 15: `make runs HOURS=24` over a day after the ship holding a cycle that
+   published a scored match, and `make failure-check`.
+6. Conditions 4 and 16: `make synthetic-test` on the shipped release, in the quiet window
+   `make quiet-hours` names (a run keeps the window recorded in its run file), resumed with
+   `RESUME=<run file>` after a stop, its latency part run whole; with it `PART=http-legacy`
+   and `PART=http` for conditions 11 and 13.
+7. Condition 1: phase 1's steps 10 to 13 (step 10's cause found in part by the burst
+   findings: the row store hibernates after 10 s without a call and wakes in well under a
+   second), and condition 12 read at the ship of step 2.
+8. The cutover ship: a pull request setting `API_ADDRESSES_SERVED_BY=statbotics-api-worker`
+   alone, merge, `make ship`; then "Observing the cutover" at 1, 24 and 72 hours.
+
+- **Open in production, outside this build**: the failure check answers 503 on
+  `job-tba-sweep failed health-check-failed 2010`, standing since Thu 2026-12-17 21:31 PT
+  (`playoff_team_without_alliance`: six playoff teams of TBA's 2010hi data with no alliance,
+  1548 and 2477 among them; Sentry STATBOTICS-SERVER-R and -S). It stands until the sweep
+  reads 2010 again or the cause is settled; the health check's code did not change. And the
+  uptime monitor still calls `…run.app/v3/data/failures`, the server's own address, because
+  `make sentry-setup` has not run since the preparatory ship.
+- **Open for the 2027 season**: week 1's publishes change every row of the season and cannot
+  fit the 15 s budget in the serving process (the dated note in "After the preparatory
+  ship").
 - **No ship while other CPU-heavy work runs on the machine**: a ship's checks are bounded in
   time, and a `ship-check` failed on Thu 2026-12-17 for that reason. Run the suites one at a
   time too.
@@ -92,7 +88,7 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 | Design | approved | Thu 2026-12-17 | | the design document as approved |
 | 1 The row store, filled from Google | in progress | Thu 2026-12-17 | #117 | first ship done: merged into `cph-staging` at `cf1bc878` and shipped with sending off (`ROW_STORE_SEND=0`): ship log `20261217T110826Z-cf1bc8781863.log`, `ship: live in 335 s`, last line `ship: ok`; the fill equal, every line `equal=yes`; `make compare-live` `2356 equal, 25 equal under ties, 70 differ`, the differences' causes classified in [the live differences](2026-12-17-server-on-cloudflare-live-differences.md) (none a wrong answer); the changed-rows publish and the comparison fix built. Next ship sends (`ROW_STORE_SEND=1`) |
 | 2 Real requests compared | shipped, copying on | Thu 2026-12-17 | #121, #123 | merged at `f0f58b8d` and shipped with `COPY_REQUESTS=0`, `LIMITS_ACT=0`: ship log `20261217T142835Z-f0f58b8d1655.log`, `upload-proxies: the legacy account's proxy uploaded and its log export set`, the same for the primary account's, last line `ship: failed (failure-check)` (a TBA read that timed out at 06:35 PT, below). Both proxies hold `COPY_TOKEN` and the compatibility date 2026-12-01 after the upload. **Copying on since Thu 2026-12-17 08:49 PT** (the bake counts from it): #123 merged at `5ab62b93` (`COPY_REQUESTS=1`, `LIMITS_ACT=0`, `ROW_STORE_SEND=1`, and the gate's TBA time-out as a note), shipped 08:38 to 09:42 PT, ship log `20261217T163829Z-5ab62b930e70.log`: `upload-proxies: the primary account's proxy uploaded and its log export set` at 08:49 PT; `ship: live in 1310 s`; `api-worker-check` served the release after 0 s; `commit: 5ab62b930e70 on the server after 2 s and the pages after 0 s`; `check-prepared: ok (10512 files)`; `standing: job-team-refresh failed run-failed …`, `failure-check: ok`; last line `ship: failed (ship-check)`: `/team/254/2025` and `/event/2019casj` not drawn within the check's 20 s (`content start: bound`) while the machine running the check was at load 19 to 21 on 8 CPUs; both pages drew (`data-collector-start` `drawn`) when loaded again at 09:45 PT, and no page code changed. Through both public API addresses the six request kinds answered the same status, every header (`Content-Length` included) and body bytes as the server's own address but for `server` and `cf-cache-status`, as before. The 1,000-row page, five reads each, median time to first byte and total: direct 0.31 and 0.60 s, primary 0.50 and 0.90 s, legacy 0.38 and 0.66 s with copying on; direct 0.32 and 0.56 s, primary 0.91 and 1.19 s, legacy 0.61 and 0.84 s with it off just before. `make copy-differences HOURS=1` at 09:50 PT: legacy 401 copies, 401 equal; primary 757 copies, 748 equal, 9 equal under ties; 0 differ, 0 changed, 0 failed, 0 unordered, 0 not compared; 4 `copy-difference` lines, all `/info` (the server's status page, read by the rig through the primary address, which the API Worker answers 404). `make limits-table HOURS=1`: 24 clients, 2,429 requests, none would have waited or been refused. `make api-latency HOURS=1` (copying on): public API at the server median 0.10 s, 99th percentile 0.92 s, 5xx 0.0%; `HOURS=3`: median 0.20 s, 99th percentile 8.5 s. No proxy exception and no `observe_failed` line in Sentry |
-| 3 The API answered by the API Worker | built and joined, not shipped | Thu 2026-12-17 | | the six units built and joined on `soc/phase3-plan` with `origin/cph-staging` (below, "Phase 3 units"); every suite passes; not pushed. **The build pauses here until the owner's go-ahead**; after phase 3 is shipped and verified it pauses again until the owner says to go on (owner, Thu 2026-12-17); phase 4 is not started, its first part included |
+| 3 The API answered by the API Worker | preparatory ship shipped (routing switch `statbotics-proxy`); cutover not made | Thu 2026-12-17 | #126, #127 | ship log `20261217T205849Z-9c15847bee0b.log`, last line `ship: ok`; the conditions as of Sat 2026-12-19 in "Before the cutover ship: the conditions on Sat 2026-12-19". Before the ship: the six units built and joined on `soc/phase3-plan` with `origin/cph-staging` (below, "Phase 3 units"); every suite passes; not pushed. **The build pauses here until the owner's go-ahead**; after phase 3 is shipped and verified it pauses again until the owner says to go on (owner, Thu 2026-12-17); phase 4 is not started, its first part included |
 | 4 The pipeline moves to Cloudflare | not started | | | |
 | 5 The watcher's calendar, the purge and the clean-up | not started | | | |
 | 6 Google removed | not started | | | the owner's yes: not asked |
@@ -139,7 +135,7 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 | Q4 Deploy and rig for phase 2 | built and joined | Thu 2026-12-17 | | `soc/q4` at `028cb513` merged; `deploy.sh`'s legacy upload joined with Q1's script |
 | Join of the four and the live differences | done | Thu 2026-12-17 | | see "Phase 2 join" below |
 | Observed: does the proxies' `COPY_TOKEN` survive an upload? | yes | Thu 2026-12-17 | #121 | after the ship's `upload-proxies`, each account's `statbotics-proxy` settings read from Cloudflare's interface: `secret_text COPY_TOKEN`, `compatibility_date=2026-12-01`, the date of `api-worker/wrangler.toml`. Through both public API addresses a small answer (`/v3/team/254`), a 1,000-row page (`/v3/team_years?year=2026&limit=1000`, 1,027,990 bytes), a 404, a 422, a HEAD (405) and an OPTIONS preflight answered the same status, headers and body bytes as the server's own address but for `server: cloudflare` and `cf-cache-status: dynamic`, and the same as before the upload |
-| Three days with no difference left unexplained | not started | | | |
+| Three days with no difference left unexplained | in progress | Sat 2026-12-19 | | 62 h read: 13 `copy-difference` lines, all Thu 2026-12-17 09:00 to 11:23 PT, all explained; none since (see "Production and the bake on Sat 2026-12-19") |
 | The limits' table given to the owner | in progress | Thu 2026-12-17 | | the limits' log so far, for the owner's later review: 45 distinct clients since Thu 2026-12-17 08:49 PT; the closest to the limits: 11 requests in flight (python-httpx) against the cap of 4, and 158 requests a minute (Scouty) against 600; 10 requests would have queued, the longest for 256 ms; none would have been refused |
 
 ### Phase 2 join
@@ -211,13 +207,310 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 |---|---|---|---|
 | 1 Step 0, units, join and suites' times | done but the page suite | Thu 2026-12-17 | `origin/cph-staging` (`5ab62b93`) merged first (conflicts in this file and DEPLOY.md's legacy plan paragraph, both sides kept), then D3, L1, P3, R1, O1, S1 without conflict; the cross-unit work in [the interfaces](2026-12-17-server-on-cloudflare-interfaces.md#settled-at-the-phase-3-join). Suites through the Makefile, one at a time on a quiet machine (load 1 to 2 on 8 CPUs): `make test-backend` `1689 passed` in 79 s; `make test-deploy` `Ran 478 tests … OK` (+6, +3) in 39 s; `make test-frontend` 514 node tests pass (the fallback guard `10 pass`), `tsc` and lint clean, 7 s; `make test-api-worker` `283 passed (283)` in 36 files and `test-http/` in 31 s; `tsc --noEmit` in `api-worker` exit 0; `test_documents.py` with `test_allowed_fallbacks.py` `21 passed`; `test_rig_documents.py` `Ran 7 tests … OK`. Pins unchanged: Python kept 28, baseline 14, unfixed 0; TypeScript kept 41, baseline 5, unfixed 3; `"round"` 2. `make test-pages` not run (the owner asked for low CPU use) |
 | 2 Review of the whole | done; every finding fixed | Thu 2026-12-17 | [the phase 3 review](2026-12-17-server-on-cloudflare-phase-3-review.md): 0 High, 7 Medium, 7 Low; its "Disposition" table names each fix and test. Then `origin/cph-staging` (`1392d764`, the bounded replay) merged and digests taken over one typing (`rows._one_typing`). Suites through the Makefile, one at a time on a quiet machine (load under 1 on 8 CPUs): `make test-backend` `1706 passed` in 82 s; `make test-deploy` `Ran 482 tests … OK` (+6, +3) in 37 s; `make test-frontend` 514 node tests pass (the fallback guard `10 pass`), `tsc` and lint clean, 6 s; `make test-api-worker` `284 passed (284)` in 36 files and `test-http/` in 44 s; `tsc --noEmit` in `api-worker` exit 0; `test_documents.py` with `test_allowed_fallbacks.py` `21 passed`; `test_rig_documents.py` `Ran 7 tests … OK`. Pins unchanged. `make test-pages` not run |
-| 3 The preparatory ship (routing switch `statbotics-proxy`); `make sentry-setup`; `make legacy-forward-check`; `make route-flip-check` | not started | | |
-| 4 The catalogue; `make synthetic-test` passed | not started | | |
-| 5 Before the cutover ship, lines 2 to 7 (the bake or the owner's shortened period; differences classified; timing verdict; 5xx share; outside callers) | not started | | |
+| 3 The preparatory ship (routing switch `statbotics-proxy`); `make sentry-setup`; `make legacy-forward-check`; `make route-flip-check` | in progress: shipped, `legacy-forward-check` passed; `sentry-setup` and `route-flip-check` not done | Thu 2026-12-17 | PR #126 merged, first `make ship` 12:43 PT: last line `ship: failed (legacy-forward-check)` (log `20261217T204345Z-23fc48099fac.log`, before the roll); PR #127 merged, second `make ship` 12:58 PT: `legacy-forward-check: ok`, `api-routes: … names statbotics-proxy (unchanged)`, `ship: live in 646 s`, `api-worker-check: ok`, `SHIP CHECK PASSED`, `check-prepared: ok (10512 files)`, `failure-check: ok`, last line `ship: ok`. The uptime monitor still calls `…run.app/v3/data/failures` (Sentry STATBOTICS-SERVER-A's title), so `make sentry-setup` has not run. PR #127 judged in "Production and the bake on Sat 2026-12-19" |
+| 4 The catalogue; `make synthetic-test` passed | in progress: the catalogue made and its maker fixed (PR #129, joined on `soc/after-prep`); a paced run in progress Sun 2026-12-20, outcome not recorded | Sun 2026-12-20 | PR #129: the catalogue made from the server's own address Sat 2026-12-19 23:15 PT, 756 requests. On Sat: `make quiet-hours` 22:28 PT: `quiet-hours: 21:00 to 03:00 PT`. `make synthetic-catalogue` 22:45 PT: `Error: synthetic-catalogue: no offseason event of 2026 with matches and no playoffs found`; the synthetic test reads the catalogue in every mode, so no part can run. Cause in "Production and the bake on Sat 2026-12-19" |
+| 5 Before the cutover ship, lines 2 to 7 (the bake or the owner's shortened period; differences classified; timing verdict; 5xx share; outside callers) | in progress: read on Sat 2026-12-19, before the bake's end | Sat 2026-12-19 | "Before the cutover ship: the conditions on Sat 2026-12-19" |
 | 6 The cutover ship (routing switch `statbotics-api-worker`) | not started | | |
 | 7 Observing the cutover at 1, 24 and 72 hours | not started | | |
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
+
+## Before the cutover ship: the conditions on Sat 2026-12-19
+
+The lines of [the plan](2026-12-17-server-on-cloudflare-plan.md#before-the-cutover-ship):
+lines 1 to 13 read between 22:28 and 23:30 PT, before the bake's end, the bake's hours read 62
+(Thu 2026-12-17 08:49 PT to Sat 2026-12-19 22:45 PT); lines 14 to 16, added to the plan on Sun
+2026-12-20 for the findings of "After the preparatory ship", with their state on that day.
+
+| Line | State | Evidence, or what would settle it |
+|---|---|---|
+| 1 Phase 1 verified | not met | phase 1's steps 10 (the slow first requests' cause), 11 (the edge check), 12 (every real publish checked) and 13 (the last fill check-only, phase 1 marked verified) not started |
+| 2 The bake | not met | ends Sun 2026-12-20 08:49 PT; no shortened period chosen by the owner is recorded |
+| 3 Every difference classified, `compare-live` `D` = 0 | not met (open until the bake's end) | `make copy-differences HOURS=63`: legacy 33,576 copies, 33,576 equal; primary 17,599 copies, 17,508 equal, 83 equal under ties, 6 differ, 1 changed; 0 failed, 0 unordered, 0 not compared; 13 `copy-difference` lines, all classified (below), none a Worker defect. `make compare-live` Sat 2026-12-19 22:40 to 23:00 PT: `compare-live: 2451 requests, 2354 equal, 97 equal under ties, 0 differ`. Settled by the same reading over the whole bake after Sun 2026-12-20 08:49 PT |
+| 4 The synthetic test passed | not met | never run on Sat: `make synthetic-catalogue` failed (below), and the runner needs the catalogue in every mode. Sun 2026-12-20: the catalogue maker fixed and the catalogue checked in by PR #129 (joined on `soc/after-prep`, not shipped); a paced run in progress, its outcome not recorded here |
+| 5 The timing verdict | not met | `make cutover-report AT=2026-12-20T06:45:00Z BEFORE_HOURS=62`: within the line for team_year ordinary (25,566 copies, 99th 0.14 s), team_event ordinary (7,989, 0.23 s), team_event bulk (544, 0.41 s), match bulk (12,677, 0.22 s); **`over` for team_year bulk (122 copies, 99th 6.2 s against 5 s, longest 7.0 s) and match ordinary (176 copies, 99th 6.0 s against 2 s, longest 6.6 s)**; every other block `too few`. The slow answers are two bursts (below) |
+| 6 The 5xx share | met so far | the same report: the API Worker's 5xx share 0.0% in every block, the server's 0.0%; no API Worker 5xx issue in `make sentry-open` (STATBOTICS-SERVER-M is a failed copy comparison, the answer unchanged, not a 5xx). To be read again over the whole bake |
+| 7 No outside caller of the pipeline's paths | met | `make outside-callers SINCE=2026-12-17T20:58:49Z` (about 50 h): `714 requests for the pipeline's paths … 0 from Cloudflare's addresses`; Cloud Scheduler 703, `statbotics-pipeline/9c15847bee0b` 6 (Google's addresses), and 5 from other addresses at the server's own address (3 `curl/8.5.0`, 2 desktop browsers) |
+| 8 The preparatory ship's checks held | met | ship log `20261217T205849Z-9c15847bee0b.log`: `proxy-secrets: COPY_TOKEN in statbotics-api-worker, statbotics-proxy, legacy statbotics-proxy`; `api-worker-check: https://api-statbotics.popcornpenguins.com/v3/ is answered by the server (no x-statbotics-release)`, the same for the legacy address; last line `ship: ok`. The pipeline's own calls at the server's own address with their user agent: `outside-callers` above; the tick of Thu 2026-12-17 16:10 PT `2 probes, 1 changed, 1 started`, then its trailing cycle |
+| 9 The forward verified at the legacy API address | met | the ship's step in the same log: seven lines `equal` (the test-forwarded `GET /v3/` to the primary API address; a small answer, a bulk page, a 404, a 422, a `HEAD` and a preflight to the test address), `the API Worker counted one client for the check's user agent`, `legacy-forward-check: ok` |
+| 10 A route flipped under requests | not met | `make route-flip-check` not run |
+| 11 `content-length` through the legacy forward | open | half observed: the ship's `legacy-forward-check` compared `content-length` on its seven requests, every one equal. `make synthetic-test PART=http-legacy` (every `Accept-Encoding` form) not run |
+| 12 A read in flight while a ship uploads the API Worker | open | could be seen only during an upload. What the record shows: the API Worker versions were uploaded at 12:46:29 and 13:01:55 PT; in the ten minutes around each, the API Worker's summary lines hold 199 and 179 requests (copies and test address), 0 of them 5xx, and no Sentry issue of those minutes; whether any read was in flight at the moment of an upload is not known |
+| 13 Cloudflare's analytics script in the HTML documentation pages | open (observed equal; the plan's command not run) | read by hand: with `Accept: text/html` (or no `Accept`) the primary API address (the proxy) and the test address (the API Worker) answer `/docs`, `/redoc` and `/docs/oauth2-redirect` with the same bytes, 1,310, 1,270 and 3,379, the beacon written in; with `Accept: */*` both answer the server's 943, 903 and 3,012 bytes with no beacon. The legacy API address gives the same lengths with its own zone's beacon token. `make synthetic-test PART=http` not run. Not observed: whether, after the cutover, the legacy zone writes its beacon again into a forwarded page that already holds the primary zone's |
+| 14 Burst isolation measured at the test address | not met (Sun 2026-12-20) | the fixes (PR #131) joined on `soc/after-prep`, not shipped; settled after the ship by the three `make burst-measure` runs (the `cached` line's max at most 2,000 ms in each) and `make limits-table HOURS=24` ("during … burst intervals" 99% at most 2 s) |
+| 15 The publish step's production cost | not met (Sun 2026-12-20) | the fix (PR #130) joined, not shipped; settled by `make runs HOURS=24` over a day after the ship holding a publish of a scored match (`send_s max` at most 15 s, `row-store-owed 15 min 0`) and `make failure-check` with no standing `row-store-owed` of subject `…/changed` |
+| 16 The synthetic test passed after these fixes shipped | not met (Sun 2026-12-20) | needs the ship of `soc/after-prep`, then `make synthetic-test` with its latency part re-run whole |
+
+## Production and the bake on Sat 2026-12-19
+
+**The failure check and `/info`** (`make failure-check`, `make info`, 22:28 PT): `failing:
+job-tba-sweep failed health-check-failed 2010 since 2026-12-18T05:31:37Z` (Thu 2026-12-17
+21:31 PT), so the failure check answers 503: `HEALTH FAIL invariant
+playoff_team_without_alliance year=2010 count=6 examples=1548_2010hi,2477_2010hi,…` in the
+daily sweep's reprocess of 2010 (`TBA sweep: 2010 changed (1 paths)`). The health check's
+code did not change in #126 or #127; the six playoff teams without an alliance are in TBA's
+2010hi data. The failure stands past the 26 h window because the sweep's round of seasons
+has moved on (2011 and 2012 ended ok) and 2010 has not been checked again. `/info` names
+`9c15847b…`; every source's last run ended ok but `cycle-trailing` (Thu 2026-12-17 16:14 PT,
+below); notes: `api-slow` 64 (last Sat 2026-12-19 22:15 PT), `tba-unavailable` for 2027 twice
+on Fri 2026-12-18, `row-store-behind` (below).
+
+**Sentry** (`make sentry-open`, 22:30 PT; it resolved STATBOTICS-SERVER-J itself, the failure
+check no longer naming the team refresh): 9 open.
+
+- -S and -R, Thu 2026-12-17 21:31 PT: the 2010 health check above.
+- -Q (21:31 PT, the sweep), -P (16:30 PT, a tick) and -N (16:14 to 16:15 PT, the trailing
+  cycle and a tick): the row store's debt after the ship (below).
+- -M, Thu 2026-12-17 15:07 PT: "The copy comparison failed, the answer unchanged —
+  Network connection lost", one event: the API Worker's second read of the server lost its
+  connection; a slow copy of the same minute (`/v3/team_events?team=7558&year=2026&limit=1000`,
+  9.4 s) suggests the server was slow then. No client was affected.
+- -H and -F (Thu 2026-12-17 06:51 and 06:35 PT) and -A (the uptime monitor, last event Thu
+  2026-12-17 06:44 PT): the TBA time-outs recorded above; -A still names the server's own
+  address, as `make sentry-setup` has not run.
+
+**The row store's debt after the ship.** The trailing cycle of Thu 2026-12-17 16:10 PT,
+the first publish of 2026 on the new release, rebuilt every row of the season (the release's
+digests in one typing give every row a new hash) and wrote 40,293 rows to the ledger, all
+counted `changed`, so the 15-minute bound applied. Its send ended `ROW STORE 2026 not updated:
+POST /publish: the send's budget is spent` and the run `failed … the row store did not take
+row_store/year/2026`. From then every tick tried to pay and failed: 62 ticks, Thu 16:15 to
+21:25 PT, each spending 5.6 to 9.3 s reading the tables (`row_store_owed_read_s`) and 16 to
+20 s in all, `row_store_upserts` 0 in every one; the ledger stayed at 40,293 rows (39,451
+after 21:20 PT, the year table paid), and from 16:30 PT each tick failed `row-store-owed`. The
+daily sweep paid it whole without a budget at 21:35 PT in about 67 s. Three defects, for a
+fix of their own: (1) the tick cannot pay a whole season's debt within its 15 s budget and
+keeps nothing of a payment it does not finish, so it repeats the same work every five
+minutes until the sweep; (2) rows rebuilt only because the release changed the digests are
+counted `changed` (15-minute bound), against DEPLOY.md's rule that such rows take the 26 h
+bound; (3) the failure's text says `owed … for over 26 h` while the line beside it gives
+`bound 0.25 h`. No copy difference came of it: the old rows answer the same. Since Fri
+2026-12-18 no tick failed; the sweeps of 2011 (Fri 21:32 PT, 2,434 rows) and 2012 (Sat 21:31
+PT, 1,820 rows) each left a `row-store-behind` and paid it in the same run; no
+`row-store-owed`, `row-store-failed` or `row-store-differs` since. Note: `make runs` reads the
+newest 100 finish lines per source, so over 58 h it shows the ticks `100+ 100 0 0` and hides
+these 62 failures.
+
+**The runs since the ship** (Sentry finish lines, Thu 13:07 PT to Sat 22:45 PT): tick 690
+(628 ok, 62 failed, all above); cycle-current 7 ok; cycle-trailing 1 failed (above);
+job-tba-sweep 3 (2 ok, the 2010 one failed); job-team-refresh 3 ok; job-icon-update 2 ok;
+job-blob-collection 4 ok. `make smoke` `OK: 10/10 checks passed`; `make verify-web` 200, 200,
+200 and the legacy site's 301.
+
+**`make api-latency`** (24 h): the public API at the server 27,530 requests, median 0.10 s,
+99th 0.50 s, longest 23.0 s, 5xx 0.0%; at the API Worker (copies) 20,480, median 0.03 s, 99th
+0.20 s, longest 3.6 s, 5xx 0.0%. The server's loop stalled 816 s in 4,390 stalls; six stalls
+of 19 to 22 s with no run open, each in `ssl.py read` (a blocking TLS read on the serving
+loop), at Sat 01:26, 11:11, 18:27, 21:08, 21:33 and 22:16 PT; the failure check 100% 5xx (its
+503).
+
+**The post-ship checks** (Sat 2026-12-19 22:38 PT). Through both public API addresses, a
+small answer (`/v3/team/254`, 346 bytes), a 1,000-row page (`/v3/team_years?year=2026&limit=1000`,
+1,027,990 bytes), a 404, a 422, a `HEAD` (405) and an `OPTIONS` preflight answered the same
+status, body bytes and headers as the server's own address, `content-length` included, but
+for Cloudflare's own (`server`, `cf-ray`, `cf-cache-status`, `server-timing`, `alt-svc`,
+`nel`, `report-to`, `x-cloud-trace-context`'s value) and the hop header `connection:
+keep-alive`. The test address answers the phase 3 way: `/info` the server's bytes (9,299,
+`RELEASE_COMMIT` `9c15847b…`) with the release header; `/v3/data/failures` the server's 503
+and type (its bytes differ in `checked`, the server's clock); `/`, `/v3/` and `/openapi.json`
+the server's bytes; the documentation pages as in line 13 above; `/v3/data/`,
+`/v3/data/reset_all_years`, `/v3/data/update_curr_year` and `/v3/site/update_curr_year` 404
+`{"detail":"Not Found"}` (asked of the test address only).
+
+**PR #127: a cause fixed, not a check loosened.** The first ship's `legacy-forward-check`
+failed on two things. (1) Every answer through a Worker carried Cloudflare's
+`server-timing` (`cfEdge;dur=…,cfWorker;dur=…`), different at every request: a per-request
+header of Cloudflare's, now on the allowed list of the check and of the synthetic test,
+like `cf-ray`. (2) The test address asked directly answered `/v3/team/254` with `age:
+14207`, `last-modified`, `accept-ranges` and `access-control-allow-origin: *`, which phase
+3's code strips from a cache hit, so the previous version of the API Worker answered there,
+seconds after the upload. The check now compares only answers that carry the release's
+`x-statbotics-release` (set on every answer at the outermost layer, so a cached answer
+carries the current release), asks again every 5 s, and fails naming the release if another
+still answers after 180 s. The second ship met it: three answers from `23fc48099fac`, then
+`9c15847bee0b` and `equal`. One residue: with `server-timing` allowed whole, a
+`server-timing` present on one side and absent on the other would not be seen.
+
+**The bake by day** (Sentry `copy-summary`, `client-limits` and summary lines; totals are
+lower bounds):
+
+| Period | Legacy copies, equal | Primary copies, equal, ties, differ, changed | Distinct clients | Would have queued, longest | Refused |
+|---|---|---|---|---|---|
+| Thu 2026-12-17 08:49 to 13:07 PT | 1,516, 1,516 | 2,860, 2,837, 17, 6, 0 | 70 | 33, 256 ms | 0 |
+| Thu 2026-12-17 13:07 to 24:00 PT | 5,871, 5,871 | 3,194, 3,162, 31, 0, 1 | 136 | 32, 387 ms | 0 |
+| Fri 2026-12-18 | 13,195, 13,195 | 5,272, 5,264, 8, 0, 0 | 248 | 106, 3,658 ms | 0 |
+| Sat 2026-12-19 to 22:45 PT | 12,996, 12,996 | 6,273, 6,245, 27, 0, 0 | 174 | 86, 4,436 ms | 0 |
+
+Failed, order undefined and not compared: 0 in every period. 563 distinct clients over the
+bake (Scouty 278, browsers 146, dot-widgets 43, AllianceScope 20). **Every difference
+classified:** the 13 `copy-difference` lines, Thu 2026-12-17 09:00 to 11:23 PT, are `/info`
+(6), `/` (2), `/docs` (2), `/redoc`, `/openapi.json` and one filtered path: the server 200,
+the API Worker 404, phase 2's code answering 404 for the passed-through and documentation
+paths, as recorded. None after the preparatory ship, which passes `/info` through and
+answers the documentation pages; no Worker defect.
+
+**The limits** (`make limits-table HOURS=62`, logging only, the copies' overlap): in flight
+against 4, the most 31 (`node`, 502 requests, 72 would have queued, the longest 4,436 ms), then
+21 and 14 (Scouty), 17 (an Android browser), 16 (a Windows browser), 14 (a Mac browser, 273 a
+minute), 13 (Scouty, 3,658 ms), 11 (`python-httpx`, 40,967 requests), 11 and 10 (Scouty);
+requests a minute against 600, the most 565 (`curl/8.5.0`, 1,094 requests, Thu morning), then
+273 (a Mac browser), 209 (a Mac browser), 158 and 144 (Scouty). About 257 requests would
+have queued over the bake; none would have been refused.
+
+**The API Worker's latency against the server** (the cutover report, 62 h, the server over
+the same hours): team_year ordinary 0.03 / 0.05 / 0.14 s (p50 / p90 / p99) against the
+server's 0.09 / 0.24 / 3.3 s; team_event ordinary 0.03 / 0.06 / 0.23 s and bulk 0.06 / 0.20 /
+0.41 s against 0.04 / 0.17 / 8.0 s; match bulk 0.03 / 0.08 / 0.22 s and ordinary 0.04 / 0.86 /
+6.0 s against 0.18 / 0.34 / 16.2 s; team_year bulk 0.27 / 0.83 / 6.2 s. The two `over` blocks
+come from two bursts of one client each: Fri 2026-12-18 10:18 PT, 39 answers of 2 to 7 s (4
+pages of `/v3/team_years?year=2026&metric=epa&limit=1000` and about 30
+`/v3/matches?team=…&year=2026&metric=time&limit=15`, at the primary address, locations EWR
+and IAD), and Sat 2026-12-19 11:10 to 11:11 PT, 30 answers of 2 to 5.6 s (about 40
+`/v3/matches?team=…&year=2023`, the legacy address, location BOS). In both the slow lines'
+`store_ms` is 1.5 to 6.9 s with `query_ms` 0: the time is spent waiting on the row store,
+not in its queries, most likely its one object taking the burst's reads one at a time (not
+proved); some answers spend 2 to 4 s more outside the row store. The copies arrive after each
+client has the server's answer, so a direct burst after the cutover would meet the row store
+at least as crowded.
+
+**`make compare-live`** (Sat 2026-12-19 22:40 to 23:00 PT, exit 0): `compare-live: 2451
+requests, 2354 equal, 97 equal under ties, 0 differ`, as after the ship of #121 (2,355, 96, 0).
+
+**Why `make synthetic-catalogue` fails.** `api-worker/scripts/synthetic/make-catalogue.ts`
+looks for an offseason event of the previous season with matches and no playoffs among the
+first 10 offseason events of `/v3/events?year=2026` (`TRIES = 10`). The first such event,
+2026catstd (the one the synthetic test's document names), is the 18th of 129: asked at the
+server, `/v3/matches?event=2026catstd&elim=true&limit=1` gives 0 rows and
+`/v3/matches?event=2026catstd&limit=1` gives 1. So the catalogue has never been made from
+production; the synthetic test waits for that rule's fix and a pull request with the
+catalogue.
+
+## After the preparatory ship: bursts, the publish step and the synthetic test
+
+Sun 2026-12-20. Three fixes, each its own pull request, joined on `soc/after-prep` with PR
+#128 and not yet shipped. The bake's figures over its first 62 hours are in "Production and
+the bake on Sat 2026-12-19" above (PR #128); the whole bake is read after its end.
+
+**The bursts** ([the burst findings](2026-12-17-server-on-cloudflare-burst-findings.md),
+PR #131). The cutover report's two `over` blocks came from two one-client bursts (Fri
+2026-12-18 10:18 PT, Sat 2026-12-19 11:10 PT); bursts sent to the test address on Sat
+2026-12-19 between 23:19 and 23:28 PT found the causes. The row store hibernates after 10 s
+without a call and wakes in well under a second. It runs every queued call back to back
+and every answer of that run leaves when the run ends: in one run, 21 one-row lookups that
+take 0.25 s each alone all came back at 4.5 s behind 8 bulk pages. `/v3/matches?team=N&year=Y`,
+the commonest burst request, scanned the whole season (about 0.1 s of the run each), since no
+index covered the six team columns. And a cached answer waited on its isolate's read of the
+publish number, which queued behind the burst. Fixed: a publish number 5 to 30 s old is used
+while a fresh one is read in the background (a cached answer outlasts a publish by at most
+30 s); an isolate makes one read of the number at a time and identical misses in flight share
+one row store read; a list page of more than 100 rows lets the calls queued behind it go
+first; a side index in the row store serves the team and location filters, filled in steps
+after the ship; an upsert writes a row's indexes only when their columns change; the `slow`
+and `client-limits` lines carry the client and the row store waits, `rows_read` replaces
+`query_ms` (always 0); `make limits-table` prints other clients' latency during a burst;
+`make burst-measure` is new. Unmeasured until after the ship: the bulk page's yield at
+Cloudflare (the local runtime answers each call as soon as it is handled). Measured by
+condition 14.
+
+**The publish step's production cost** (interfaces, "Settled after the preparatory ship",
+"The publish step"; PR #130). After the release of Thu 2026-12-17 13:10 PT the step spent,
+for 2026 (40,293 rows), about 15 s before its first call at the cycle and 8 to 17 s at the
+ticks, after the ticks' 5 to 9 s read of the tables; the cycle's publish and every tick
+refused their own opening (`POST /publish: the send's budget is spent`), and 62 ticks paid
+842 of the 40,293 rows. Three defects of the ledger (what a tick pays, which rows count as
+changed after a release, the failure's text naming the wrong bound) and one of `make runs`
+(it read only the newest 100 lines) are fixed, and a publish now costs what changed: digests
+come from the Parquet tables the cycle built and only rows whose values changed are digested
+again (0.51 s after one scored match, against 2.75 to 2.88 s for every row before, on an
+aarch64 Linux machine), the records and ledger are held parsed (one metadata call each), an
+idle tick makes one call, and the step runs with held objects frozen out of the garbage
+collector (the tables' read 2.0 s against 5.9 s). Production ran the same Python work 3 to 5
+times slower, so its figures are estimates until the run figures `row_store_plan_s`,
+`row_store_digested` and `row_store_send_s` are read after the ship; `make runs` now prints
+them per source (condition 15).
+
+**The synthetic test** (PR #129). The catalogue maker looked at only ten candidates; the
+offseason event with no playoffs, 2026catstd, is the 18th of 129, and the first district
+championship candidate, 2025iscmp, has no state. Every rule now checks its candidates to the
+end; the catalogue was made from the server's own address on Sat 2026-12-19 23:15 PT (756
+requests) and is checked in. The quiet window moved from 21:00-03:00 to 12:00-18:00 PT between
+two readings five minutes apart on Sat 2026-12-19, the catalogue's own requests tipping it:
+`make quiet-hours` now leaves out the synthetic test's and the rig's own requests, says when
+its window is not sharp, and a run keeps the window it started in. A new server defect,
+`path-integer-too-large` (the plan's "Server defects found", item 2); the stop rule no longer
+counts a 5xx that signature explains, compares answer times within one size band and reads
+them on a monotonic clock. A paced run was in progress on Sun 2026-12-20 from PR #129's
+branch; condition 16 asks for a run on the shipped release in any case.
+
+**The synthetic test's first run** (Sat 12-19 23:26 to Sun 12-20 02:56 PT, run file
+`20261220T072602Z-9c15847bee0b.jsonl` in the `soc-catalogue` worktree, stopped by the
+make target's end; 2,935 equal, 1,206 equal under ties, 1,203 order undefined at the
+server, 10 server defect, 33 Worker defect). Its findings, fixed on `soc/after-prep` with
+the tool's later commits merged in (interfaces, "Settled after the synthetic test's first
+run"; plan condition 17):
+
+- The 14 slash redirects (`http/134` to `http/160`): a client receives the server's 307
+  with `content-type: text/html` and no length (Google's front end), not the app's
+  in-process headers the Worker copied. The Worker now answers the same; real answers
+  through both API addresses are recorded in `api-worker/test/r1/public_answers.json` and
+  held by `public_answers.test.ts`. No other answer the Worker builds itself (404, 405,
+  422, the 400 preflight, `HEAD`, the documentation pages, `/`) differed.
+- `//v3/years` (`http/162`): the server collapses a run of leading slashes before routing,
+  and a trailing run to none in its slash redirect (`/v3/years//` a 307 to `/v3/years`,
+  `/v3//` 404); the Worker now does the same.
+- `/favicon.ico` and `/robots.txt` (`http/171`, `http/172`): Cloudflare's cache takes the
+  server's answer at a path with a default cached extension, and `/robots.txt`, and gives
+  it the zone's Browser Cache TTL (`cache-control: max-age=14400`); a Worker's answers get
+  none. The Worker now adds it to exactly those answers.
+- The legacy slice's 181 429s (`http-legacy/*`): the legacy zone's rate limiting rule
+  `statbotics API: 60 req per 10s per IP` (on `/v3` paths of the legacy API address, per
+  address and Cloudflare location, a 10 s block; last changed Fri 2026-07-10), answered by
+  Cloudflare before the legacy proxy. The slice sent about 70 requests in 3 s; it is now
+  paced as side A is. The rule refuses real clients too: the zone's daily 429 counts (UTC days, both
+  of the zone's addresses) were 1,005 on Sat 11-21, 2,775 on Mon 11-23, 16,228 on Fri 11-27 and 402 on Sat 12-19, and its
+  firewall events of Sat 2026-12-19 show 327 requests of one client (user agent `node`)
+  refused in two bursts at 07:45 and 11:11 PT (`/v3/team_matches`, `/v3/matches`). The
+  rig's readers do not see these: a refused request reaches neither proxy nor server. The
+  primary zone has no such rule.
+- The 16 lines recorded before a tool fix: `lookups/41` is now `path-integer-too-large`
+  (its bodies rebuilt and checked against the recorded SHA-256s); the walk pages
+  `walks/390`, `391`, `394`, `395` are order undefined at the server and `walks/486`,
+  `490` equal under ties (each page asked again Sun 12-20 about 03:15 PT, every body the
+  recorded bytes, judged with the fixed classifier). The nine `parameters/687` to
+  `parameters/696` lines (`/v3/matches?district=…`, no limit, `fin` equal) cannot be judged
+  offline: the run file keeps each body's SHA-256 only, and the fixed rule needs both
+  sides' whole lists. They are asked again by the next run of the `parameters` part.
+
+**Note, Sun 2026-12-20 (an open item, not a decision): week 1 of the 2027 season.** Week 1's
+scored matches set the season's score averages, from which every starting rating is made, so
+every publish during week 1 changes every row of the season (about 40,000 for 2026). Building
+them is 21.8 s here, an estimated 65 to 110 s at production's rate, and cannot fit the 15 s
+budget in the serving process: during week 1 the changed rows would stay owed past 15 minutes
+and `row-store-owed` would stand for the current season. To be resolved before week 1 of the
+2027 competition season, by phase 4 (the pipeline in its own container) or by the backlog's
+week 1 items ("Week 1: move the season's score average on a timer", "Week 1: store ratings
+relative to the season's average"). The options and what a client sees under each are in the
+interfaces' "Open: week 1, when every publish changes every row".
+
+**The join** (`soc/after-prep`, from `origin/cph-staging` at `9c15847b`): `docs/soc-progress-4`
+(`fd8b91ec`), `soc/synthetic-catalogue` (`06b36f60`), `soc/owed-payments` (`1ad29087`) and
+`soc/burst-isolation` (`a2ff826c`) merged in that order; one conflict, the interfaces' two
+"Settled after the preparatory ship" sections, made one. Settled at the join: `make runs`
+prints the publish step's figures per source (test in `test_sentry_setup.py`), which
+condition 15 reads; the plan's conditions 14 to 16 and its Differences item 14. Pins
+unchanged: Python kept 28, baseline 14, unfixed 0; TypeScript kept 41, baseline 5, unfixed 3;
+`"round"` 2. Suites through the Makefile, one at a time: `make test-backend` `1716 passed`
+in 89 s; `make test-deploy` `Ran 494 tests … OK` (+6, +3) in 35 s; `make test-frontend` 514
+node tests pass (the two guards 20 pass), `tsc` and lint clean, 6 s; `make test-api-worker`
+`315 passed (315)` in 42 files and `test-http/` in 35 s; `tsc --noEmit` in `api-worker` exit
+0; `test_documents.py` with `test_allowed_fallbacks.py` `21 passed`; `test_rig_documents.py`
+`Ran 7 tests … OK`. `make test-pages` not run.
+
+**Open in production, outside this build.** `job-tba-sweep failed health-check-failed 2010`
+stands in the failure check since Thu 2026-12-17 21:31 PT: TBA's 2010hi data has six playoff
+teams with no alliance (`playoff_team_without_alliance`), so the failure check answers 503.
+The uptime monitor still points at the server's own address (`…run.app/v3/data/failures`)
+because `make sentry-setup` has not run.
 
 ## Phases 4 to 6
 

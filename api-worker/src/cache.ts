@@ -1,18 +1,29 @@
-// The cache and the publish number (interfaces, section 7.3).
+// The cache and the publish number (interfaces, section 7.3, and "Settled after the
+// preparatory ship", "Bursts").
 //
-// Each isolate keeps the publish number in force and when it read it, and reads it again
-// from the row store once that reading is 5 seconds old. An answer is cached under the
-// number in force when it was made, so a cached answer outlasts a publish's commit by at
-// most 5 seconds.
+// Each isolate keeps the publish number in force and when it read it. A number under 5 s
+// old is used as it is. A number 5 to 30 s old is used too, and read again in the
+// background, so a request the cache holds never waits behind other clients' reads in the
+// row store's queue (the burst findings, fault B). A number 30 s old or more, or none, is
+// waited for. Every request that needs a reading while one is under way shares it: an
+// isolate has at most one in-force read in flight. An answer is cached under the number in
+// force when it was made, so a cached answer outlasts a publish's commit by at most 30 s.
+//
+// Identical requests that miss the cache at the same time in one isolate share one read of
+// the row store: the first makes it, the others wait for its answer.
 import * as lines from "./lines";
 import { rowStore } from "./row_store";
-import type { Env } from "./types";
+import type { Env, StoreTiming } from "./types";
 
 export const IN_FORCE_TTL_MS = 5000;
+// The oldest number used without waiting for a new one: the most a cached answer outlasts a
+// publish's commit. Within the owner's rule that identical requests may be cached at least
+// one minute (the design, "Expected latency: the API").
+export const IN_FORCE_MAX_AGE_MS = 30_000;
 export const CACHE_ORIGIN = "https://cache.statbotics.invalid";
 export const KEPT_STATUSES: ReadonlySet<number> = new Set([200, 400, 404, 422]);
-// Headers of one answer only: the row store's timing of the read that made it.
-const OWN_HEADERS = ["x-row-store-query-ms", "x-row-store-age-ms", "x-row-store-idle-ms"];
+// Headers of one answer only: the row store's account of the read that made it.
+const OWN_HEADERS = ["x-row-store-rows-read", "x-row-store-age-ms", "x-row-store-idle-ms"];
 const STATUS_HEADER = "x-statbotics-cached-status";
 // Headers a cache may add to what it gives back, which no answer of the server's carries,
 // and the moment the answer was stored (the answer's own `date` is the moment it is given).
@@ -23,32 +34,86 @@ const CACHE_HEADERS = ["age", "last-modified", "accept-ranges", "etag", "expires
 export const clock = { now: (): number => Date.now() };
 
 let held: { inForce: number; at: number } | null = null;
+// The isolate's one in-force read in flight, and how many requests wait for it.
+let reading: { number: Promise<number>; waiting: number } | null = null;
+// The reads in flight by cache key, and how many requests wait for each.
+let inFlight = new Map<string, { made: Promise<Made>; waiting: number }>();
 
-// Forget the publish number held (the tests start each case from a new isolate's state).
+// Forget the publish number held and what is in flight (the tests start each case from a
+// new isolate's state).
 export function forget(): void {
   held = null;
+  reading = null;
+  inFlight = new Map();
 }
 
-// The publish number in force, read from the row store at most every 5 seconds. When the
-// row store cannot be reached for it, the number held is used, so a request the cache
-// holds is still answered (the design, docs/superpowers/specs/2026-12-16-server-on-
-// cloudflare-design.md, "The API Worker and the row store": "When the row store cannot be
-// reached, a request the cache holds is still answered and any other request fails with
-// a 5xx, which is a Sentry issue"); every failed read is a Sentry error through
-// lines.error, any request the cache does not hold is a 500, and with no number held
-// every request fails. Ruled at the phase 1 join (interfaces, "Settled at the phase 1
-// join"); tested in cache.test.ts "when the row store cannot be reached …".
-async function inForce(env: Env, path: string, family: string): Promise<number> {
-  const now = clock.now();
-  if (held !== null && now - held.at < IN_FORCE_TTL_MS) return held.inForce;
+/** Tests: how many requests wait on the in-force read, and on reads in flight. */
+export function waitingForTests(): { inForce: number; reads: number } {
+  let reads = 0;
+  for (const r of inFlight.values()) reads += r.waiting;
+  return { inForce: reading === null ? 0 : reading.waiting, reads };
+}
+
+// The isolate's in-force read, started when none is in flight. When the row store cannot be
+// reached for it, the number held is used, so a request the cache holds is still answered
+// (the design, docs/superpowers/specs/2026-12-16-server-on-cloudflare-design.md, "The API
+// Worker and the row store": "When the row store cannot be reached, a request the cache
+// holds is still answered and any other request fails with a 5xx, which is a Sentry
+// issue"); every failed read is a Sentry error through lines.error, any request the cache
+// does not hold is a 500, and with no number held every request fails. Ruled at the phase 1
+// join (interfaces, "Settled at the phase 1 join"); tested in cache.test.ts "when the row
+// store cannot be reached …".
+function readInForce(
+  env: Env,
+  ctx: ExecutionContext,
+  path: string,
+  family: string,
+): { number: Promise<number>; waiting: number } {
+  if (reading !== null) return reading;
+  const at = clock.now();
+  const r = {
+    number: (async () => {
+      try {
+        const n = await rowStore(env, "main").inForce();
+        held = { inForce: n, at };
+        return n;
+      } catch (err) {
+        if (held === null) throw err;
+        lines.error(err, { path, family });
+        return held.inForce;
+      } finally {
+        reading = null;
+      }
+    })(),
+    waiting: 0,
+  };
+  reading = r;
+  // The request that started the read keeps it alive until it settles, so the requests
+  // that share it are answered even when that request's client goes away first. The
+  // outcome itself reaches every request awaiting `number`; this only holds the lifetime.
+  ctx.waitUntil(
+    r.number.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  return r;
+}
+
+// The publish number for a request's key, and how long the request waited for it.
+async function inForce(env: Env, ctx: ExecutionContext, path: string, family: string): Promise<{ number: number; waitedMs: number }> {
+  const age = held === null ? null : clock.now() - held.at;
+  if (held !== null && age !== null && age < IN_FORCE_MAX_AGE_MS) {
+    if (age >= IN_FORCE_TTL_MS) readInForce(env, ctx, path, family);
+    return { number: held.inForce, waitedMs: 0 };
+  }
+  const started = performance.now();
+  const r = readInForce(env, ctx, path, family);
+  r.waiting += 1;
   try {
-    const n = await rowStore(env, "main").inForce();
-    held = { inForce: n, at: now };
-    return n;
-  } catch (err) {
-    if (held === null) throw err;
-    lines.error(err, { path, family });
-    return held.inForce;
+    return { number: await r.number, waitedMs: performance.now() - started };
+  } finally {
+    r.waiting -= 1;
   }
 }
 
@@ -65,13 +130,26 @@ export function cacheKey(inForceNumber: number, path: string, parts: KeyParts, n
   return `${CACHE_ORIGIN}/${inForceNumber}${minute}${path}?${parts.query}`;
 }
 
-// An answer made for a request: its status, its body and its headers.
-export type Made = { status: number; body: string; headers: Record<string, string> };
+// An answer made for a request: its status, its body, its headers, and the row store's
+// account of the read that made it.
+export type Made = { status: number; body: string; headers: Record<string, string>; timing: StoreTiming };
+
+// What a public route's request reports of its answer: whether the cache held it, the time
+// it waited for the publish number, and, for one the cache did not hold, the time it waited
+// for the row store's answer (its own read, or the identical one in flight) and that read's
+// account.
+export type CachedAnswer = {
+  response: Response;
+  cached: boolean;
+  inForceMs: number;
+  storeMs: number | null;
+  timing: StoreTiming | null;
+};
 
 // The answer to a public route's request: from the cache when it holds it, else made by
-// `answer` and put in the cache in the background when its status is kept. The answer's
-// body is one string, from which both the client's answer and the cache's copy are made:
-// no body is read back or held twice.
+// `answer` (or by the identical request in flight) and put in the cache in the background
+// when its status is kept. The answer's body is one string, from which every client's
+// answer and the cache's copy are made: no body is read back or held twice.
 export async function answerCached(
   request: Request,
   env: Env,
@@ -79,26 +157,63 @@ export async function answerCached(
   answer: () => Promise<Made>,
   family: string,
   parts: KeyParts,
-): Promise<{ response: Response; cached: boolean }> {
+): Promise<CachedAnswer> {
   const url = new URL(request.url);
-  const key = cacheKey(await inForce(env, `${url.pathname}${url.search}`, family), url.pathname, parts, clock.now());
+  const n = await inForce(env, ctx, `${url.pathname}${url.search}`, family);
+  const key = cacheKey(n.number, url.pathname, parts, clock.now());
   const hit = await caches.default.match(key);
   if (hit !== undefined) {
     const headers = new Headers(hit.headers);
     const status = Number(headers.get(STATUS_HEADER));
     // The answer as the server gives it (interfaces 16.3): none of what the cache adds.
     for (const name of [STATUS_HEADER, "cache-control", ...CACHE_HEADERS, ...OWN_HEADERS]) headers.delete(name);
-    return { response: new Response(hit.body, { status, headers }), cached: true };
+    return { response: new Response(hit.body, { status, headers }), cached: true, inForceMs: n.waitedMs, storeMs: null, timing: null };
   }
-  const made = await answer();
-  if (KEPT_STATUSES.has(made.status)) {
-    // The cache keeps an answer as a 200 holding its own status in a header: HTTP's
-    // rules, which a cache may follow, store no 400 or 422 however long its max-age.
-    const stored = new Headers(made.headers);
-    stored.set(STATUS_HEADER, String(made.status));
-    stored.set("cache-control", `public, max-age=${parts.timed ? TIMED_KEEP_MS / 1000 : 86400}`);
-    for (const name of OWN_HEADERS) stored.delete(name);
-    ctx.waitUntil(caches.default.put(key, new Response(made.body, { status: 200, headers: stored })));
+  const started = performance.now();
+  let shared = inFlight.get(key);
+  if (shared === undefined) {
+    const made = answer();
+    const entry = { made, waiting: 0 };
+    shared = entry;
+    inFlight.set(key, entry);
+    // The read leaves the map however it ends; a failed one fails each request waiting on it.
+    // The request that made it keeps it alive until it ends (`waitUntil`), so a read shared
+    // by other requests settles for them even when its own client goes away first: the
+    // runtime ends a request's pending work at a disconnect unless `waitUntil` holds it.
+    ctx.waitUntil(
+      made.then(
+        (m) => {
+          if (inFlight.get(key) === entry) inFlight.delete(key);
+          if (KEPT_STATUSES.has(m.status)) ctx.waitUntil(caches.default.put(key, stored(m, parts)));
+        },
+        () => {
+          if (inFlight.get(key) === entry) inFlight.delete(key);
+        },
+      ),
+    );
   }
-  return { response: new Response(made.body, { status: made.status, headers: made.headers }), cached: false };
+  shared.waiting += 1;
+  let made: Made;
+  try {
+    made = await shared.made;
+  } finally {
+    shared.waiting -= 1;
+  }
+  return {
+    response: new Response(made.body, { status: made.status, headers: made.headers }),
+    cached: false,
+    inForceMs: n.waitedMs,
+    storeMs: performance.now() - started,
+    timing: made.timing,
+  };
+}
+
+// The cache keeps an answer as a 200 holding its own status in a header: HTTP's rules,
+// which a cache may follow, store no 400 or 422 however long its max-age.
+function stored(made: Made, parts: KeyParts): Response {
+  const headers = new Headers(made.headers);
+  headers.set(STATUS_HEADER, String(made.status));
+  headers.set("cache-control", `public, max-age=${parts.timed ? TIMED_KEEP_MS / 1000 : 86400}`);
+  for (const name of OWN_HEADERS) headers.delete(name);
+  return new Response(made.body, { status: 200, headers });
 }

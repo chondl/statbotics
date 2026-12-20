@@ -10,11 +10,13 @@
 // test address. A request that raises is a 500 with the server's body and one Sentry error,
 // as the server's route errors are.
 import * as copy from "./copy";
-import { admit } from "./limits";
+import { admit, clientOf, realClock } from "./limits";
+import type { Latency, Named } from "./limits";
 import * as lines from "./lines";
+import { storeWaitMs } from "./latency";
 import type { Observer } from "./lines";
 import { handlePublish, switchOn } from "./publish";
-import { familyOf, isPreflight, json, route, SERVER_ERROR } from "./routes";
+import { familyOf, isPreflight, json, publicPathname, route, SERVER_ERROR } from "./routes";
 import type { Answered } from "./routes";
 import { percentDecode } from "./params";
 import { carriesCopyToken, requestClass } from "./request_class";
@@ -32,7 +34,7 @@ const COPY_SINK: copy.CopySink = {
   flush: (ctx) => lines.flush(ctx),
 };
 
-const ROW_STORE_HEADERS = ["x-row-store-query-ms", "x-row-store-age-ms", "x-row-store-idle-ms"];
+const ROW_STORE_HEADERS = ["x-row-store-rows-read", "x-row-store-age-ms", "x-row-store-idle-ms"];
 
 // The address the client asked: the API address a forwarded request or a copy carries
 // (only a request with the copy token is believed), else the request's own host.
@@ -78,18 +80,18 @@ type Where = {
 function familyFor(url: URL, where: Where): string {
   if (where.atTest && url.pathname.startsWith("/_row-store/")) return "row_store";
   if (where.atTest && url.pathname === SORT_VALUES_PATH) return "compare";
-  return familyOf(percentDecode(url.pathname));
+  return familyOf(percentDecode(publicPathname(url.pathname)));
 }
 
 async function answered(request: Request, env: Env, ctx: ExecutionContext, where: Where): Promise<Answered> {
   const url = new URL(request.url);
   if (where.atTest && url.pathname.startsWith("/_row-store/")) {
     const response = await handlePublish(request, env);
-    return { response, family: "row_store", cached: false, storeMs: null, timing: null };
+    return { response, family: "row_store", cached: false, storeMs: null, timing: null, inForceMs: null };
   }
   if (where.atTest && url.pathname === SORT_VALUES_PATH) {
     const response = await sortValues(request, env);
-    return { response, family: "compare", cached: false, storeMs: null, timing: null };
+    return { response, family: "compare", cached: false, storeMs: null, timing: null, inForceMs: null };
   }
   // At an API address both are paths of no route: the server's 404 (the plan's decision 25).
   return route(request, env, ctx, where.host);
@@ -103,7 +105,7 @@ async function orServerError(url: URL, path: string, where: Where, work: () => P
   } catch (err) {
     const family = familyFor(url, where);
     lines.error(err, { path, family });
-    return { response: json(500, SERVER_ERROR), family, cached: false, storeMs: null, timing: null, queueMs: null };
+    return { response: json(500, SERVER_ERROR), family, cached: false, storeMs: null, timing: null, inForceMs: null, queueMs: null };
   }
 }
 
@@ -142,7 +144,7 @@ async function answeredAndCompared(request: Request, env: Env, ctx: ExecutionCon
   if (response !== undefined) {
     if (held.made === null) {
       // Refused before any answer was made: a copy with an invalid token (401).
-      return { response, family: familyFor(url, where), cached: false, storeMs: null, timing: null, queueMs: null };
+      return { response, family: familyFor(url, where), cached: false, storeMs: null, timing: null, inForceMs: null, queueMs: null };
     }
     return { ...held.made, response };
   }
@@ -158,43 +160,44 @@ async function answeredAndCompared(request: Request, env: Env, ctx: ExecutionCon
 // made: the queue counts what would have waited or been refused, and its failure or delay
 // cannot reach the answer. With 1 (phase 3 on, by the owner's word) the request waits its
 // turn or is refused 429.
-async function answeredUnderLimits(request: Request, env: Env, ctx: ExecutionContext, url: URL, path: string, where: Where): Promise<Made> {
+// The request leaves its queue with its latency, which `fetch` gives once the answer is
+// made; it is given for every request that reached here, a raised one included, because
+// `orServerError` answers a raised request.
+async function answeredUnderLimits(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  url: URL,
+  path: string,
+  where: Where,
+  named: Promise<Named>,
+  answeredIn: Promise<Latency>,
+): Promise<Made> {
   if (switchOn(env.LIMITS_ACT, "LIMITS_ACT")) {
-    const admission = await admit(request, env, ctx);
+    const admission = await admit(request, env, ctx, realClock, named);
     if (admission.response !== null) {
+      ctx.waitUntil(answeredIn.then((latency) => admission.done(latency)));
       return {
         response: admission.response,
         family: familyFor(url, where),
         cached: false,
         storeMs: null,
         timing: null,
+        inForceMs: null,
         queueMs: admission.queueMs,
       };
     }
-    // The request leaves its queue however its answer ends, a raised one included.
-    try {
-      const made = await answeredAndCompared(request, env, ctx, url, path, where);
-      return { ...made, queueMs: admission.queueMs };
-    } finally {
-      void admission.done();
-    }
+    ctx.waitUntil(answeredIn.then((latency) => admission.done(latency)));
+    const made = await answeredAndCompared(request, env, ctx, url, path, where);
+    return { ...made, queueMs: admission.queueMs };
   }
-  let answerMade!: () => void;
-  const made = new Promise<void>((resolve) => {
-    answerMade = resolve;
-  });
   ctx.waitUntil(
     observed("limits", path, async () => {
-      const admission = await admit(request, env, ctx);
-      await made;
-      await admission.done();
+      const admission = await admit(request, env, ctx, realClock, named);
+      await admission.done(await answeredIn);
     }),
   );
-  try {
-    return await answeredAndCompared(request, env, ctx, url, path, where);
-  } finally {
-    answerMade();
-  }
+  return answeredAndCompared(request, env, ctx, url, path, where);
 }
 
 export default {
@@ -206,11 +209,23 @@ export default {
     const trusted = await carriesCopyToken(request, env);
     const counted = requestClass(request, env, trusted);
     const where: Where = { atTest: counted.address === "test", host: askedHost(request, url, trusted) };
+    const protocol = where.atTest && url.pathname.startsWith("/_row-store/");
+    // The client is named once, for the limits and for the request's line.
+    const named = protocol ? null : clientOf(request, env);
+    let answeredIn!: (latency: Latency) => void;
+    const latencyKnown = new Promise<Latency>((resolve) => {
+      answeredIn = resolve;
+    });
     const got = await orServerError(url, path, where, async () =>
-      where.atTest && url.pathname.startsWith("/_row-store/")
+      named === null
         ? { ...(await answered(request, env, ctx, where)), queueMs: null }
-        : answeredUnderLimits(request, env, ctx, url, path, where),
+        : answeredUnderLimits(request, env, ctx, url, path, where, named, latencyKnown),
     );
+    const durationMs = performance.now() - started;
+    answeredIn({ durationMs, storeWaitMs: storeWaitMs(got) });
+    // A client the limits could not name is their failure, reported by their observer; the
+    // line then goes without a client.
+    const [client] = named === null ? [null] : await Promise.allSettled([named]);
     const response = new Response(got.response.body, got.response);
     withCors(request, response);
     // The row store's timing of one read, for the rig's measurements at the test address.
@@ -220,8 +235,10 @@ export default {
       path,
       family: got.family,
       status: response.status,
-      durationMs: performance.now() - started,
+      durationMs,
       storeMs: got.storeMs,
+      inForceMs: got.inForceMs,
+      client: client !== null && client.status === "fulfilled" ? client.value.client : null,
       cached: got.cached,
       colo: coloOf(request),
       timing: got.timing,

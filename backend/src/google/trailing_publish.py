@@ -19,7 +19,7 @@ from src.data.utils import objs_type
 from src.db.models import Team
 from src.google import state_objects, storage
 from src.google.store_calls import record
-from src.google.parquet import build_parquet_uploads, parquet_logical
+from src.google.parquet import ParquetBuild, build_parquet, parquet_logical
 from src.google.publish import Manifest, plan_uploads
 from src.google.year_path import year_from_path
 from src.site.freshness import event_window
@@ -53,7 +53,9 @@ def unsettled_windows(events: List[Any], now_ms: int) -> Dict[str, List[int]]:
     return out
 
 
-def trailing_publish(year: int, objs: objs_type, teams: List[Team]) -> bool:
+def trailing_publish(
+    year: int, objs: objs_type, teams: List[Team], built: Optional[ParquetBuild] = None
+) -> bool:
     """Publish the trailing year's site blobs and Parquet in one manifest
     write; unchanged paths upload nothing. Returns whether
     ``parquet/{year}/team_years.parquet`` changed; when it did, the same
@@ -69,7 +71,9 @@ def trailing_publish(year: int, objs: objs_type, teams: List[Team]) -> bool:
     # 5.2): this season's from its objects, the current season's from its
     # published files. ``rendered`` is ``out.files``, so they join the plan.
     out.many(*storage.upcoming_files(objs, prev, constants.CURR_YEAR))
-    parquet = build_parquet_uploads(year, objs, teams)
+    # ``built``: the tables the caller built from these objects, handed on to the row
+    # store's step too.
+    parquet = (built or build_parquet(year, objs, teams)).uploads
 
     cycle = datetime.now(timezone.utc).isoformat()
     plan = plan_uploads(rendered, prev, cycle)

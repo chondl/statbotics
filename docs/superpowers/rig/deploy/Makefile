@@ -635,7 +635,7 @@ EDGE_COPY_CHECK_PY = python3 $(RIG_DIR)/edge_copy_check.py
 CF_ZONE_NAME ?= popcornpenguins.com
 COMPARE_REQUESTS = $(or $(REQUESTS),$(MAIN_DIR)/backend/tests/data/api_fixture/requests_real.txt $(MAIN_DIR)/backend/tests/data/api_fixture/requests_edge.txt)
 
-.PHONY: row-store-token copy-token api-worker-sentry-test edge-copy-check compare-live
+.PHONY: row-store-token copy-token api-worker-sentry-test edge-copy-check compare-live burst-measure
 row-store-token: ## Make the row store's token once at Google (granted to the compute account) and copy it into the API Worker when it exists. ROTATE=1 adds a new value; `make ship` must follow
 	@set -e; \
 	$(API_WORKER_DEPS_CMD) >/dev/null; \
@@ -671,6 +671,10 @@ compare-live: ## Send both request sets to the server's own address and the test
 	node --import tsx scripts/compare-live.ts --a $$url --b https://$(TEST_ADDRESS) \
 	  --requests $(COMPARE_REQUESTS) $(if $(filter 1,$(HEADERS)),--headers)
 
+burst-measure: ## One measured burst at the test address (at most 33 in flight; the burst findings). Usage: make burst-measure [BULK=8] [LOOKUPS=21] [CACHED=4] [CACHED_AT=5500]
+	@node $(API_WORKER_DIR)/scripts/burst-measure.ts --base https://$(TEST_ADDRESS) \
+	  --bulk $(or $(BULK),8) --lookups $(or $(LOOKUPS),21) --cached $(or $(CACHED),4) --cached-at $(or $(CACHED_AT),5500)
+
 # ---------------------- THE CUTOVER (phase 3, interfaces 16.9) ----------------------
 # The synthetic test (its script is api-worker/scripts/synthetic-test.ts; DEPLOY.md §3, "The
 # cutover"): the quiet window of the last 7 days' six quietest Pacific hours from
@@ -681,6 +685,8 @@ compare-live: ## Send both request sets to the server's own address and the test
 # reads the server's request logs for the pipeline's paths. legacy-forward-check is the
 # ship's step of that name run alone; route-flip-check changes the route-test address's
 # Worker under requests (its record and route made once by `deploy.sh route-test-address`).
+# The server's request logs, from which quiet-hours leaves out the synthetic test's and the rig's own requests.
+QUIET_HOURS_LOGS = --project $(PROJECT_ID) --service $(API_SERVICE) --region $(REGION)
 SYNTHETIC_CATALOGUE = $(API_WORKER_DIR)/scripts/synthetic/catalogue.json
 OUTSIDE_CALLERS_PY = python3 $(RIG_DIR)/outside_callers.py
 ROUTE_FLIP_CHECK_PY = python3 $(RIG_DIR)/route_flip_check.py
@@ -689,9 +695,9 @@ ROUTE_TEST_DOMAIN ?= api-route-test-statbotics.popcornpenguins.com
 .PHONY: synthetic-test synthetic-catalogue cutover-report quiet-hours outside-callers legacy-forward-check route-flip-check
 synthetic-test: ## The synthetic test against the server and the API Worker, in the quiet window. Usage: make synthetic-test [PART=<part>] [RESUME=<run file>]
 	@set -e; \
-	quiet=$$($(SENTRY_SETUP) quiet-hours --days 7 --hours 6); \
+	quiet=$$($(SENTRY_SETUP) quiet-hours --days 7 --hours 6 $(QUIET_HOURS_LOGS)); \
 	printf '%s\n' "$$quiet"; \
-	window=$$(printf '%s\n' "$$quiet" | sed -n 's/^quiet-hours: \([0-9][0-9]\):00 to \([0-9][0-9]\):00 PT$$/\1-\2/p'); \
+	window=$$(printf '%s\n' "$$quiet" | sed -n 's/^quiet-hours: \([0-9][0-9]\):00 to \([0-9][0-9]\):00 PT\(;.*\)\{0,1\}$$/\1-\2/p'); \
 	test -n "$$window" || { echo "ERROR: no quiet window in the output of quiet-hours" >&2; exit 1; }; \
 	server_url=$$($(SERVER_URL_READ)); $(SERVER_URL_REQUIRE); \
 	$(API_WORKER_DEPS_CMD) >/dev/null; \
@@ -713,7 +719,7 @@ cutover-report: ## The latency, 4xx and 5xx of the server over the bake beside t
 	  --min-requests $(or $(MIN_REQUESTS),100) --min-sample $(or $(MIN_SAMPLE),100)
 
 quiet-hours: ## The server's public requests per Pacific hour and the quietest window. Usage: make quiet-hours [DAYS=7] [HOURS=6]
-	$(SENTRY_SETUP) quiet-hours --days $(or $(DAYS),7) --hours $(or $(HOURS),6)
+	$(SENTRY_SETUP) quiet-hours --days $(or $(DAYS),7) --hours $(or $(HOURS),6) $(QUIET_HOURS_LOGS)
 
 outside-callers: ## Who called the pipeline's paths at the server since SINCE, by network and user agent (read-only). Usage: make outside-callers SINCE=<ISO>
 	@test -n "$(SINCE)" || { echo "ERROR: set SINCE=<ISO>, e.g. make outside-callers SINCE=2026-12-18T17:00:00Z" >&2; exit 1; }

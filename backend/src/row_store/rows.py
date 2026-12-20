@@ -22,12 +22,13 @@ import sys
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib import metadata
-from operator import attrgetter
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-import attr
+import pyarrow as pa
+import pyarrow.compute as pc
 
+from src import failures
 from src.data.utils import objs_type
 from src.db.models import Team
 from src.db.models.main import Model
@@ -132,27 +133,29 @@ def build_rows(year: int, objs: objs_type, teams: Optional[List[Team]]) -> Table
 # --- the pipeline tables ---------------------------------------------------------
 
 
-def models_from_tables(year: int, table: str) -> List[Model]:
+def models_from_tables(year: int, table: str, base: Optional[str] = None) -> List[Model]:
     """Every row of one season's table, read as the server reads it (``db_duckdb``: a
-    season the index has tables for, without this one, is ``TableMissing``)."""
+    season the index has tables for, without this one, is ``TableMissing``). ``base``:
+    the table directory to read (``duck.snapshot``), so several reads are of one
+    generation; without it, the API's directory."""
     model_cls, orm = SPECS[table]
-    return duck._query(model_cls, orm, duck._source(duck._sync(), table, year), [], [])
+    return duck._query(model_cls, orm, duck._source(base or duck._sync(), table, year), [], [])
 
 
-def newest_season() -> int:
+def newest_season(base: Optional[str] = None) -> int:
     """The season whose teams file the server reads (``db_duckdb._teams_source``)."""
-    years = duck._years(duck._sync())
+    years = duck._years(base or duck._sync())
     if not years:
         raise duck.TableMissing("the table index names no season")
     return max(years)
 
 
-def objs_from_tables(year: int) -> objs_type:
-    """The season's objects as the pipeline tables hold them."""
-    years = models_from_tables(year, "year")
+def objs_from_tables(year: int, base: Optional[str] = None) -> objs_type:
+    """The season's objects as the pipeline tables hold them (of ``base``, when given)."""
+    years = models_from_tables(year, "year", base)
     if len(years) != 1:
         raise duck.TableMissing(f"season {year} has {len(years)} rows in its year table")
-    by_pk = {t: {m.pk(): m for m in models_from_tables(year, t)} for t in OBJS_INDEX}
+    by_pk = {t: {m.pk(): m for m in models_from_tables(year, t, base)} for t in OBJS_INDEX}
     return (
         years[0],  # type: ignore[return-value]
         by_pk["team_years"],
@@ -163,8 +166,24 @@ def objs_from_tables(year: int) -> objs_type:
     )
 
 
-def teams_from_tables() -> List[Team]:
-    return models_from_tables(newest_season(), "teams")  # type: ignore[return-value]
+def arrow_from_tables(year: int, names: List[str], base: Optional[str] = None) -> Dict[str, pa.Table]:
+    """The season's tables as their Parquet files hold them (the files ``db_duckdb`` reads,
+    so the same rows ``objs_from_tables`` makes objects of, given the same ``base``), read
+    straight into Arrow for the digests; ``teams`` is the newest season's, as
+    ``teams_from_tables``."""
+    import pyarrow.parquet as pq
+
+    base = base or duck._sync()
+    out: Dict[str, pa.Table] = {}
+    for table in names:
+        season = newest_season(base) if table == "teams" else year
+        duck._source(base, table, season)  # a season with tables but not this one raises
+        out[table] = pq.read_table(f"{base}/{duck.PARQUET_PREFIX}/{season}/{table}.parquet")
+    return out
+
+
+def teams_from_tables(base: Optional[str] = None) -> List[Team]:
+    return models_from_tables(newest_season(base), "teams", base)  # type: ignore[return-value]
 
 
 def rows_from_tables(year: int) -> Tables:
@@ -191,16 +210,20 @@ def _boarded(matches: Dict[str, Row], extra: Dict[str, Dict[str, Any]]) -> Dict[
 
 # --- the rows that changed --------------------------------------------------------
 #
-# A row is a function of its object's fields, the season, and the code that builds it;
-# a matches row also of ``boards.board_inputs``. So the last-sent record keeps, beside
-# each row's hash, the digest of those inputs as the row was built (``input_digests``),
-# with ``inputs_version``, and a publish builds only the rows whose digest or version
-# differs from the record's: a row whose inputs and code are the record's has the
-# record's hash. The digest is over the field values pickled without pickle's memo
-# (``_canonical``), so it depends on the values alone, not on which objects share them,
-# and equal digests mean equal values (pickle is read back to the values it was made
-# from); values equal but pickled otherwise (an int where a float was) only build a
-# row again.
+# A row is a function of its object's stored columns (``_row`` builds it from them
+# alone), the season, and the code that builds it; a matches row also of
+# ``boards.board_inputs``. So the last-sent record keeps, beside each row's hash, the
+# digest of those inputs as the row was built (``input_digests``), with
+# ``inputs_version``, and a publish builds only the rows whose digest or version differs
+# from the record's: a row whose inputs and code are the record's has the record's hash.
+#
+# The digest is over the row's values as its Parquet table holds them (each column in
+# its stored type: ``parquet.arrow_table``), so a run's objects, the tables it wrote and
+# the tables read back digest alike, pickled without pickle's memo (``_canonical``):
+# equal digests mean equal values. A process keeps each table's last values and digests
+# (``_DIGESTED``) and digests again only the rows whose values differ from them,
+# compared column by column in Arrow (floats by their bits), so a publish after one
+# scored match encodes the rows that match moved, not the season.
 
 
 @lru_cache(maxsize=1)
@@ -212,7 +235,7 @@ def _code_digest() -> str:
     for path in sorted(root.rglob("*.py")) + [root / "row_store" / "schema.json"]:
         h.update(str(path.relative_to(root)).encode("utf-8") + b"\0" + path.read_bytes() + b"\0")
     h.update(sys.version.encode("utf-8"))
-    for dist in ("fastapi", "starlette", "pydantic", "pydantic_core", "numpy"):
+    for dist in ("fastapi", "starlette", "pydantic", "pydantic_core", "numpy", "pyarrow"):
         h.update(f"\0{dist}={metadata.version(dist)}".encode("utf-8"))
     return h.hexdigest()
 
@@ -223,12 +246,6 @@ def inputs_version() -> str:
     from src import constants
 
     return hashlib.sha256(f"{_code_digest()}:{constants.CURR_YEAR}".encode("utf-8")).hexdigest()[:12]
-
-
-@lru_cache(maxsize=None)
-def _fields(cls: type) -> Callable[[Any], Any]:
-    names = tuple(a.name for a in attr.fields(cls))
-    return attrgetter(*names)
 
 
 def _canonical(parts: Any) -> bytes:
@@ -242,13 +259,9 @@ def _canonical(parts: Any) -> bytes:
 
 
 def _one_typing(value: Any) -> Any:
-    """A value in one typing whichever path read it: a run holds an int where the
-    pipeline tables (Parquet, read back through ``db_duckdb``) hold the column's float
-    (``0`` against ``0.0``), so a float of a whole value is its int; a mapping's items in
-    key order; a list or tuple as a tuple; an enum member (``MatchStatus.COMPLETED``, which a
-    JSON column reads back as ``"Completed"``) as its value. Equal values digest the same,
-    so a row a tick builds from the tables has the digest the cycle that wrote them gave
-    it."""
+    """A board input in one typing whichever path read it (a run's event or a table's):
+    a float of a whole value as its int, a mapping's items in key order, a list or tuple
+    as a tuple, an enum member as its value."""
     if isinstance(value, enum.Enum):
         return _one_typing(value.value)
     if isinstance(value, bool) or value is None or isinstance(value, (int, str, bytes)):
@@ -262,30 +275,203 @@ def _one_typing(value: Any) -> Any:
     return value
 
 
-def _digest(*parts: Any) -> str:
-    return hashlib.blake2b(_canonical(_one_typing(parts)), digest_size=8).hexdigest()
-
-
 def season_index(objs: objs_type, table: str) -> Dict[str, Model]:
     """One seasonal table's objects by row key."""
     return {o.pk(): o for o in _season_objects(objs, table)}
 
 
+# Each table's key columns: a row's key (``Model.pk()``) from its stored values.
+KEY_COLUMNS: Dict[str, Tuple[str, ...]] = {
+    "year": ("year",),
+    "events": ("key",),
+    "team_years": ("team", "year"),
+    "team_events": ("team", "event"),
+    "matches": ("key",),
+    "teams": ("team",),
+}
+
+
+def table_keys(table: str, at: pa.Table) -> List[str]:
+    """The row keys of a table's Arrow rows, in row order."""
+    cols = [at.column(name).to_pylist() for name in KEY_COLUMNS[table]]
+    return ["_".join(str(v) for v in values) for values in zip(*cols)]
+
+
+def digest_columns(table: str, at: pa.Table) -> List[str]:
+    """The columns a row's digest is over: every stored column (tests leave one out to
+    make a digest that misses an input)."""
+    return list(at.column_names)
+
+
+@dataclass
+class _Digested:
+    """A table's values and digests as this process last digested them."""
+
+    keys: List[str]
+    position: Dict[str, int]
+    columns: Dict[str, pa.Array]
+    boards: Optional[List[Any]]
+    digests: List[str]
+
+
+# (season, table) -> what this process last digested of it; empty at start, so the first
+# publish of a process digests every row.
+_DIGESTED: Dict[Tuple[Optional[int], str], _Digested] = {}
+
+
+def _comparable(column: Any) -> pa.Array:
+    """A column to compare exactly: a float by its bits (0.0 and -0.0 differ, and a NaN
+    equals the same NaN)."""
+    arr = column.combine_chunks() if isinstance(column, pa.ChunkedArray) else column
+    if pa.types.is_floating(arr.type):
+        return arr.view(pa.int64())
+    return arr
+
+
+def _same_values(new: pa.Array, old: pa.Array) -> pa.Array:
+    """Per row, whether the two values are equal or both null."""
+    equal = pc.fill_null(pc.equal(new, old), False)
+    return pc.or_(equal, pc.and_(pc.is_null(new), pc.is_null(old)))
+
+
+def _row_digest(season: Optional[int], row: Tuple[Any, ...], board: Any) -> str:
+    return hashlib.blake2b(_canonical((season, row, board)), digest_size=8).hexdigest()
+
+
+def table_digests(year: int, table: str, at: pa.Table, board: Optional[List[Any]] = None) -> Dict[str, str]:
+    """Row key -> the digest of what the row is built from, for a table as its Parquet
+    file holds it; ``board``: each row's board inputs, in row order (matches only).
+    Only the rows whose values or board inputs differ from what this process last
+    digested of the table are encoded and digested; the others keep their digest."""
+    season = None if table == "teams" else year
+    keys = table_keys(table, at)
+    if len(set(keys)) != len(keys):
+        raise ValueError(f"{table}: a row key twice in the table")
+    names = digest_columns(table, at)
+    columns = {name: _comparable(at.column(name)) for name in names}
+    held = _DIGESTED.get((season, table))
+    digests: List[Optional[str]] = [None] * len(keys)
+    if held is not None and list(held.columns) == names and (held.boards is None) == (board is None):
+        if held.keys == keys:
+            # The same rows in the same order (the common case): compared as they stand.
+            old = held.columns
+            same = pa.array([True] * len(keys), type=pa.bool_())
+        else:
+            # Rows added or gone: the held rows taken into this table's row order.
+            index = pa.array([held.position.get(k) for k in keys], type=pa.int64())
+            old = {name: pc.take(held.columns[name], index) for name in names}
+            same = pc.is_valid(index)
+        for name in names:
+            same = pc.and_(same, _same_values(columns[name], old[name]))
+        for i, (k, unchanged) in enumerate(zip(keys, same.to_pylist())):
+            if not unchanged:
+                continue
+            j = held.position[k]
+            if board is None or board[i] == held.boards[j]:  # type: ignore[index]
+                digests[i] = held.digests[j]
+    redo = [i for i, d in enumerate(digests) if d is None]
+    if redo:
+        part = at.select(names).take(pa.array(redo, type=pa.int64()))
+        values = [part.column(j).to_pylist() for j in range(part.num_columns)]
+        for i, row in zip(redo, zip(*values)):
+            digests[i] = _row_digest(season, row, () if board is None else board[i])
+    failures.count("row_store_digested", len(redo))
+    done: List[str] = digests  # type: ignore[assignment]
+    _DIGESTED[(season, table)] = _Digested(
+        keys=keys, position={k: i for i, k in enumerate(keys)}, columns=columns, boards=board, digests=done
+    )
+    return dict(zip(keys, done))
+
+
+def board_list(keys: List[str], index: Dict[str, Model], objs: objs_type, order: Dict[str, Any]) -> List[Any]:
+    """Each match's board inputs (``boards.board_inputs``), in one typing, in key order."""
+    events = objs[2]
+    return [_one_typing(boards.board_inputs(index[k], events, order)) for k in keys]  # type: ignore[arg-type]
+
+
 def input_digests(
-    year: int, table: str, index: Dict[str, Model], objs: objs_type, order: Optional[Dict[str, Any]]
+    year: int,
+    table: str,
+    index: Dict[str, Model],
+    objs: objs_type,
+    order: Optional[Dict[str, Any]],
+    at: Optional[pa.Table] = None,
 ) -> Dict[str, str]:
-    """Row key -> the digest of what the row is built from. ``order``: the season's
-    order (``boards.season_order``), for the matches table only."""
+    """Row key -> the digest of what the row is built from (``table_digests``). ``at``:
+    the table as the run built it for its Parquet file, when the caller has it; else it
+    is built from the objects. ``order``: the season's order (``boards.season_order``),
+    for the matches table only."""
+    from src.google.parquet import arrow_table
+
+    if at is None:
+        at = arrow_table(list(index.values()), SPECS[table][1])
+    keys = table_keys(table, at)
+    if set(keys) != set(index):
+        raise ValueError(f"{table}: the table's rows are not the objects' ({len(keys)} rows, {len(index)} objects)")
+    board = None
     if table == "matches":
         if order is None:
             raise ValueError("the matches table's digests need the season's order")
-        events = objs[2]
-        return {
-            k: _digest(year, _fields(type(m))(m), boards.board_inputs(m, events, order))  # type: ignore[arg-type]
-            for k, m in index.items()
-        }
-    season = None if table == "teams" else year
-    return {k: _digest(season, _fields(type(o))(o)) for k, o in index.items()}
+        board = board_list(keys, index, objs, order)
+    return table_digests(year, table, at, board)
+
+
+# The code that decides a digest's value: whatever is here, the digest of the same row
+# is the same. A digest is compared with the record's only under the same digest version
+# (``digest_version``); a test holds this list to what ``table_digests`` calls.
+def _digest_code() -> List[Any]:
+    from src.db_duckdb import schema
+    from src.google import parquet
+
+    return [
+        _canonical,
+        _one_typing,
+        _comparable,
+        _same_values,
+        _row_digest,
+        table_keys,
+        digest_columns,
+        table_digests,
+        board_list,
+        input_digests,
+        boards.board_inputs,
+        parquet.arrow_table,
+        schema.to_row,
+        schema.columns,
+        schema._kind,
+    ]
+
+
+@lru_cache(maxsize=1)
+def digest_version() -> str:
+    """How digests are made: the source of the code that makes them, the key columns and
+    the stored types, the stored columns of every table (``schema.version``), and the
+    Python and pyarrow that pickle and type the values; 8 hex. A row the record keeps
+    under another digest version cannot be compared: it is owed as changed
+    (``send.TablePlan``). Most releases leave it alone, so a real change after a release
+    is still known as one."""
+    import inspect
+
+    from src.google.parquet import ARROW_TYPES
+    from src.row_store.schema import version as columns_version
+
+    h = hashlib.sha256()
+    for f in _digest_code():
+        h.update(inspect.getsource(f).encode("utf-8") + b"\0")
+    h.update(repr(sorted(KEY_COLUMNS.items())).encode("utf-8"))
+    h.update(repr(sorted((k, str(v)) for k, v in ARROW_TYPES.items())).encode("utf-8"))
+    h.update(f"{columns_version()}\0{sys.version}\0{metadata.version('pyarrow')}".encode("utf-8"))
+    return h.hexdigest()[:8]
+
+
+def forget_season(year: int) -> None:
+    """Drop what this process digested of one season's tables (a season no longer live)."""
+    for key in [k for k in _DIGESTED if k[0] == year]:
+        del _DIGESTED[key]
+
+
+def reset_for_tests() -> None:
+    _DIGESTED.clear()
 
 
 def build_some(

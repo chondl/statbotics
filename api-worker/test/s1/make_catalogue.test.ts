@@ -140,6 +140,50 @@ describe("making the catalogue", () => {
     for (let i = 1; i < asked.length; i++) expect(asked[i].at - asked[i - 1].end).toBeGreaterThanOrEqual(250);
   });
 
+  // Production lists 129 offseason events of 2026, and the one with matches and no playoffs
+  // (2026catstd) is the 18th: a rule that looks at only the first few candidates misses it.
+  // Here every candidate list a rule walks has more than ten that do not qualify before the
+  // one that does: offseason events with no matches and no teams, inactive teams with a team
+  // year in the current season, and a current-season event that has a match.
+  it("finds an entity that comes after more than ten candidates that do not qualify", async () => {
+    const base = withExtras(await fixtureRows());
+    const pad = Array.from({ length: 12 }, (_, i) => i);
+    const row = (cols: Record<string, unknown>) => ({ cols, body: { ...cols } });
+    const offseason = (key: string) => row({ key, year: 2026, country: "USA", state: "CA", district: null, type: "offseason", week: 9, num_teams: 0 });
+    const inactive = (team: number) => row({ team, country: "USA", state: "CA", district: null, active: false });
+    const played = row({ key: "2027aaplayed", year: 2027, country: "USA", state: "CA", district: null, type: "offseason", week: 0, num_teams: 2 });
+    const tables = {
+      ...base,
+      events: [played, ...pad.map((i) => offseason(`2026aapad${i}`)), ...base.events],
+      teams: [...pad.map((i) => inactive(99000 + i)), ...base.teams],
+      team_years: [...pad.map((i) => row({ team: 99000 + i, year: 2027 })), ...base.team_years],
+      matches: [row({ key: "2027aaplayed_qm1", year: 2027, event: "2027aaplayed", elim: false, comp_level: "qm" }), ...base.matches],
+    };
+    const c = await makeCatalogue("https://server.invalid", standIn(tables).io);
+    expect(c.events.no_playoffs).toBe("2026catstd");
+    expect(c.teams.no_events).toBeLessThan(99000);
+    expect(tables.team_years.some((r) => r.cols.team === c.teams.no_events && r.cols.year === 2027)).toBe(false);
+    expect(c.teams.offseason_only).toBeDefined();
+    expect(c.events.no_matches).not.toBe("2027aaplayed");
+    expect(tables.matches.some((m) => m.cols.event === c.events.no_matches)).toBe(false);
+  });
+
+  // Production's first district championship of an earlier season in another country is
+  // 2025iscmp, whose row has no state: the rule asks for an event whose row names every
+  // filter of a row (country, state, district, week), so it goes on past it. Here an event
+  // like it comes first among the fixture's 2019 district championships.
+  it("the district championship apart is one whose row names every filter", async () => {
+    const base = withExtras(await fixtureRows());
+    const cols = { key: "2019iscmp", year: 2019, country: "Israel", state: null, district: "isr", type: "district_cmp", week: 5, num_teams: 2 };
+    const tables = {
+      ...base,
+      events: [{ cols, body: { ...cols } }, ...base.events],
+      team_events: [{ cols: { team: 1577, event: "2019iscmp", year: 2019 }, body: { team: 1577, event: "2019iscmp", year: 2019 } }, ...base.team_events],
+    };
+    const c = await makeCatalogue("https://server.invalid", standIn(tables).io);
+    expect(c.apart).toMatchObject({ event: "2019oncmp", country: "Canada" });
+  });
+
   it("an entity no rule finds fails, naming it", async () => {
     const tables = await fixtureRows();
     await expect(makeCatalogue("https://server.invalid", standIn(tables).io)).rejects.toThrow(/no (country with a space|champs_div event)/);

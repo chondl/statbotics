@@ -28,7 +28,7 @@
 import { percentDecode } from "../params";
 // The copy token's one comparison, constant time (the phase 3 review's finding 13).
 import { carriesCopyToken, SYNTHETIC_AGENT_PREFIX } from "../request_class";
-import { familyOf, uncompared } from "../routes";
+import { familyOf, publicPathname, uncompared } from "../routes";
 import { rowStore } from "../row_store";
 import { equalUnderTies, orderUndefined, parseJson, rowKey } from "../compare";
 import { isListRoute, sortValuesOf } from "../sort_values";
@@ -224,7 +224,7 @@ export async function answerWithCopy(
   if (![...request.headers.keys()].some((name) => name.startsWith(SERVER_HEADER_PREFIX))) return answer();
   // A passed-through path's body moves with every run, and a pipeline path is never asked
   // of the server from here (interfaces 16.5; the plan's decision 24).
-  if (uncompared(percentDecode(new URL(request.url).pathname))) return answer();
+  if (uncompared(percentDecode(publicPathname(new URL(request.url).pathname)))) return answer();
   const origin = env.SERVER_ORIGIN;
   if (origin === undefined || origin === "") throw new Error("the setting SERVER_ORIGIN is not set");
   const facts = copyOf(request);
@@ -325,7 +325,7 @@ async function differenceLine(
   const attrs: Record<string, string | number | boolean> = {
     event: "copy-difference",
     address: facts.address,
-    family: familyOf(percentDecode(url.pathname)),
+    family: familyOf(percentDecode(publicPathname(url.pathname))),
     path,
     server_status: serverAnswer.status,
     worker_status: worker.status,

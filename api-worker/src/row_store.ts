@@ -4,13 +4,19 @@
 // answer, and the table `meta`. The publish methods apply the publish protocol; `read`
 // answers one public route's request from the tables, timed.
 import { DurableObject } from "cloudflare:workers";
-import { answerRead } from "./queries";
-import { ddl, reconcile, SCHEMA, storedColumns } from "./schema";
+import { answerRead, pageRows } from "./queries";
+import { ddl, indexedColumns, reconcile, SCHEMA, SIDE_TABLES, storedColumns } from "./schema";
+import { entriesOf, fillState, fillStep, keepEntries, servedTables, sideColumns } from "./side_index";
+import * as lines from "./lines";
 import type { BeginBody, Env, Meta, ReadAnswer, ReadRequest, RowsBody, StoreName } from "./types";
 
 // The row store's clock for the answers that depend on the time (the Upcoming list); the
 // suite sets it to the clock its recorded answers were made at.
 export const storeClock = { now: (): number => Date.now() };
+
+// The longest list page that runs as soon as its turn comes; a longer one first lets the
+// calls queued behind it go (`read`).
+export const LOOKUP_ROWS = 100;
 
 // The most upserts and deletes one batch may hold.
 export const MAX_BATCH_ROWS = 1000;
@@ -23,6 +29,9 @@ const PUBLIC_META = [
   "breakdown_seasons",
   "probe_year",
   "committed_at",
+  // How far the side index's fill has come (side_index.ts `FillState`); a ship's check can
+  // require `done` to name the four tables.
+  "side_index",
 ] as const;
 const PENDING_KEYS = ["curr_year", "upcoming_seasons", "breakdown_seasons", "probe_year"] as const;
 const BEGIN_FIELDS: [keyof BeginBody, "string" | "int" | "list"][] = [
@@ -137,6 +146,24 @@ export class RowStore extends DurableObject<Env> {
     for (const statement of ddl()) ctx.storage.sql.exec(statement);
     reconcile(ctx.storage.sql);
     this.startedAt = Date.now();
+    // Rows held before the side index existed get their entries in bounded steps, one an
+    // alarm, so calls run between the steps.
+    if (fillState(ctx.storage.sql).done.length < SIDE_TABLES.length) void ctx.storage.setAlarm(Date.now());
+  }
+
+  // One step of the side index's fill (side_index.ts), then the next step's alarm while
+  // rows remain.
+  // A step that raises is a Sentry error before it is raised again (Cloudflare then tries
+  // the alarm again by its rule); how far the fill has come is the meta value `side_index`.
+  async alarm(): Promise<void> {
+    let step: { finished: boolean };
+    try {
+      step = fillStep(this.ctx.storage.sql, this.ctx.storage);
+    } catch (err) {
+      lines.error(err, { path: "row store: side index fill", family: "row_store" });
+      throw err;
+    }
+    if (!step.finished) await this.ctx.storage.setAlarm(Date.now());
   }
 
   // When this request came, for the next one's idle time; null for the first since start.
@@ -198,30 +225,54 @@ export class RowStore extends DurableObject<Env> {
     return refusable(() => this.rows(n, body));
   }
 
+  // A batch's upserts and deletes. An upsert of a row the table holds rewrites the row's
+  // indexes only when a column one of them holds changes: SQLite rewrites an index whose
+  // column an UPDATE sets, whether or not its value changes, and each index entry is a row
+  // written. The side index's entries of a row are kept in the same way (side_index.ts).
   private rows(n: number, body: RowsBody): { upserted: number; deleted: number; rows_written: number } {
     const batch = checkRows(body);
     if (this.getMeta("writing") !== n) throw new Refused(409, `publish ${n} is not open`);
-    const table = quote(batch.table);
-    const cols = storedColumns(batch.table).map(([c]) => c);
-    const names = ["k", "ord", ...cols, "h", "body"];
-    const upsert =
-      `INSERT INTO ${table} (${names.map(quote).join(", ")}) VALUES (${names.map(() => "?").join(", ")}) ` +
-      `ON CONFLICT(k) DO UPDATE SET ${names
-        .slice(1)
-        .map((c) => `${quote(c)} = excluded.${quote(c)}`)
-        .join(", ")}`;
+    const t = batch.table;
+    const table = quote(t);
+    const cols = storedColumns(t).map(([c]) => c);
+    const indexed = indexedColumns(t);
+    const side = sideColumns(t);
+    // The columns read of a row the table holds: its rid, its indexed columns and the side index's.
+    const held = [...new Set(["ord", ...cols.filter((c) => indexed.has(c)), ...side])];
+    const all = ["ord", ...cols, "h", "body"];
+    const unindexed = all.filter((c) => c !== "ord" && !indexed.has(c));
+    const insert = `INSERT INTO ${table} (${["k", ...all].map(quote).join(", ")}) VALUES (${["k", ...all].map(() => "?").join(", ")}) RETURNING rid`;
+    const setAll = `UPDATE ${table} SET ${all.map((c) => `${quote(c)} = ?`).join(", ")} WHERE rid = ?`;
+    const setUnindexed = `UPDATE ${table} SET ${unindexed.map((c) => `${quote(c)} = ?`).join(", ")} WHERE rid = ?`;
+    const read = `SELECT rid, ${held.map(quote).join(", ")} FROM ${table} WHERE k = ?`;
     const sql = this.ctx.storage.sql;
     let written = 0;
     let deleted = 0;
     this.ctx.storage.transactionSync(() => {
       for (const row of batch.upserts) {
-        const values = [row.k, row.ord, ...cols.map((c) => row.cols[c]), row.h, row.body];
-        written += sql.exec(upsert, ...values).rowsWritten;
+        const value = (c: string): unknown => (c === "ord" ? row.ord : c === "h" ? row.h : c === "body" ? row.body : row.cols[c]);
+        const before = sql.exec<Record<string, string | number | null>>(read, row.k).toArray();
+        if (before.length === 0) {
+          const cursor = sql.exec<{ rid: number }>(insert, row.k, ...all.map(value));
+          const rid = cursor.toArray()[0].rid;
+          written += cursor.rowsWritten + keepEntries(sql, t, rid, [], entriesOf(t, row.cols));
+          continue;
+        }
+        const old = before[0];
+        const rid = old.rid as number;
+        const same = held.every((c) => c === "ord" ? old.ord === row.ord : !indexed.has(c) || old[c] === row.cols[c]);
+        written += same
+          ? sql.exec(setUnindexed, ...unindexed.map(value), rid).rowsWritten
+          : sql.exec(setAll, ...all.map(value), rid).rowsWritten;
+        written += keepEntries(sql, t, rid, entriesOf(t, old), entriesOf(t, row.cols));
       }
       for (const k of batch.deletes) {
-        const cursor = sql.exec(`DELETE FROM ${table} WHERE k = ? RETURNING rid`, k);
-        deleted += cursor.toArray().length;
-        written += cursor.rowsWritten;
+        const before = sql.exec<Record<string, string | number | null>>(read, k).toArray();
+        if (before.length === 0) continue;
+        const old = before[0];
+        written += keepEntries(sql, t, old.rid as number, entriesOf(t, old), []);
+        written += sql.exec(`DELETE FROM ${table} WHERE rid = ?`, old.rid).rowsWritten;
+        deleted += 1;
       }
     });
     return { upserted: batch.upserts.length, deleted, rows_written: written };
@@ -285,15 +336,29 @@ export class RowStore extends DurableObject<Env> {
     return this.inForceNow();
   }
 
+  // A read of a list page of more than LOOKUP_ROWS rows first lets every call already queued
+  // behind it run (the burst findings, fault C): the object runs one call at a time, and a
+  // page of 1,000 rows takes far longer than a one-row lookup. The read itself still runs
+  // whole, so its answer is one moment's rows.
   async read(req: ReadRequest): Promise<ReadAnswer> {
     const idle = this.touch();
-    const started = performance.now();
-    const answer = answerRead(this.ctx.storage.sql, req, this.metaNow(), storeClock.now());
-    const query_ms = performance.now() - started;
+    const age = Date.now() - this.startedAt;
+    if (pageRows(req, this.metaNow()) > LOOKUP_ROWS) await new Promise((resolve) => setTimeout(resolve, 0));
+    const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
+    const sql = this.ctx.storage.sql;
+    const counted = {
+      exec: (query: string, ...bindings: unknown[]) => {
+        const cursor = sql.exec(query, ...bindings);
+        cursors.push(cursor);
+        return cursor;
+      },
+    } as unknown as SqlStorage;
+    const answer = answerRead(counted, req, this.metaNow(), storeClock.now(), servedTables(sql));
+    const rows_read = cursors.reduce((n, c) => n + c.rowsRead, 0);
     return {
       status: answer.status,
       body: answer.body,
-      timing: { query_ms, instance_age_ms: Date.now() - this.startedAt, idle_ms: idle, first: idle === null },
+      timing: { rows_read, instance_age_ms: age, idle_ms: idle, first: idle === null },
     };
   }
 }

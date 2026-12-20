@@ -213,6 +213,74 @@ adds" or in its item.
     row stores taking turns (T1) are not built. The replay's timing ended with these two
     slices: phase 3's step 0 removed the publish probe and the idle probe that timed its
     reads (DEPLOY.md §3, "The row store").
+13. **Bursts: what changed after the preparatory ship** (Sun 2026-12-20,
+    [the burst findings](2026-12-17-server-on-cloudflare-burst-findings.md); interfaces,
+    "Settled after the preparatory ship", "Bursts"). Five differences from the design:
+    (a) "The API Worker and the row store" reads the publish number at most every 5 s, so
+    a cached answer outlasts a publish by at most 5 s; it now outlasts one by at most 30 s,
+    because a number 5 to 30 s old is used while it is read again in the background, so a
+    cached answer never waits behind other clients' reads (within the owner's rule that
+    identical requests may be cached at least one minute); (b) identical requests in flight
+    in one isolate share one read of the row store, and an isolate has at most one in-force
+    read in flight; (c) a list page of more than 100 rows lets the calls queued behind it in
+    the row store go first; (d) the design's "What is not known" item "The cause of the two
+    slow first requests after an idle period" is answered in part: the row store hibernates
+    after 10 s without a call and wakes in well under a second; what made the first answers
+    of a burst slow is that the row store runs every queued call before any answer leaves,
+    and that a team's matches in a season are read by scanning the season; (e) the filters
+    no index of the schema serves that would read a season or more (a team's matches; the
+    location and type filters of team years, team events and teams) are served by the row
+    store's own side index, filled in bounded steps after the ship, and an upsert writes a
+    row's indexes only when one of their columns changes (a usual upsert 1 row written, not
+    4). The header
+    `x-row-store-query-ms` and the field `query_ms`, always 0, are replaced by the rows each
+    read touched (`x-row-store-rows-read`, `rows_read`). A cost the design did not list
+    (the after-prep review, finding 8): each answered public request writes its client's
+    `ClientQueue` interval a second time, with its latency figures, so a public request
+    costs two written rows in its queue object instead of one: 0.65 million more a month
+    by the design's request figure, about 3 million at the rate of the burst findings'
+    hour, $0.65 to $3.10 a month past the included rows and nothing inside them. It is not
+    a plain duplicate of the entry's write (it carries the latency the line reports), so
+    it stays.
+14. **The publish step: what changed after the preparatory ship** (Sun 2026-12-20;
+    interfaces, "Settled after the preparatory ship", "The publish step"). Three
+    differences from the design and from items 4 and 11: (a) a tick pays only a live
+    season's rows whose inputs changed; rows rebuilt only for a release are paid by the
+    season's next publishes, each within its budget, and by the daily sweep, under the 26 h
+    bound (a whole season's rebuild is 21.8 s of building, which no 15 s budget holds);
+    (b) the step holds the last-sent records, the ledger and each table's last digests in
+    the serving process's memory between publishes (about 225 MB for 2026), reading each
+    record with one metadata call, so a publish digests only the rows whose values changed;
+    (c) `row-store-owed` names its bound by its subject (`row_store/{entry}/changed`,
+    15 minutes; `row_store/{entry}`, 26 h); (d) a payment reads one table directory at a
+    fresh check of the table index and sends nothing when its tables are older than the
+    last-sent record's, which keeps the index generation of its newest rows; (e) a row is
+    owed only for a release when its digest, made the same way (the digest version), is the
+    record's; a row whose digest cannot be compared is owed as changed. Not covered: week 1, when every publish changes
+    every row of the season, which no publish's budget in the serving process holds
+    (interfaces, "Open: week 1, when every publish changes every row").
+
+## Server defects found
+
+Defects of the server that the comparisons found, recorded and not imitated: the API
+Worker answers as the server should, and the synthetic test's list of server defects
+([the synthetic test](2026-12-17-server-on-cloudflare-synthetic-test.md#server-defects))
+holds each one's signature.
+
+1. **Tied sorts paging.** With a `metric` whose values tie, or with no `metric` on a list
+   whose order the server leaves to its query plan (`/v3/matches` with a `district`,
+   `/v3/team_events` with `norcal` or `socal`), the server's pages overlap and drop rows:
+   `/v3/matches?district=ont` read 1,000 a page gave 834 rows twice and 834 never
+   ([the live differences](2026-12-17-server-on-cloudflare-live-differences.md), causes A
+   and B). Signatures `tied-pages` and `plan-pages`.
+2. **A path number too large for the server.** The server answers 500
+   `{"detail":"Internal Server Error"}` for a path number its query cannot hold:
+   `/v3/team/{team}` and the `{team}` of `/v3/team_year` above 2^127 − 1; `/v3/year/{year}`,
+   the `{year}` of `/v3/team_year` and the `{team}` of `/v3/team_event` above 2^128 − 1;
+   each below −2^127. For a number it holds and no row has it answers 404 with the route's
+   not-found body, which the API Worker answers for every such number
+   ([the live differences](2026-12-17-server-on-cloudflare-live-differences.md), cause C).
+   Signature `path-integer-too-large`.
 
 ## Choices made for the owner to confirm
 
@@ -1170,6 +1238,46 @@ its evidence:
     address, headers and bytes): equal bytes, or a difference recorded with its evidence in
     the progress file and added to the synthetic test's allowed differences or server
     defects, before the cutover.
+14. **Burst isolation measured at the test address** after the ship that carries it
+    ([the burst findings](2026-12-17-server-on-cloudflare-burst-findings.md), "Measuring
+    after the ship"): the three `make burst-measure` runs, then `make limits-table`. The
+    target is the owner's for ordinary requests: other clients' requests within 2 s at the
+    99th percentile during a burst. It passes when (a) in each of the three runs the
+    `cached` line (the other client's requests, at most six, so its max stands for the 99th
+    percentile) has a max of at most 2,000 ms, and (b) `make limits-table HOURS=24`, over a
+    day after the ship holding at least one burst interval, prints in "Other clients during
+    a burst" a "during … burst intervals" line whose 99% is at most 2 s. The line does not
+    split other clients' requests by size, so a bulk page of another client counts against
+    the 2 s too; a 99% over 2 s is read against those intervals' slow lines and recorded with
+    its evidence, never passed by judgment.
+15. **The publish step's production cost**: `make runs HOURS=24`, over a day after the ship
+    that made a publish cost what changed, holding at least one cycle that published a
+    scored match. Its "row store step" line for the cycle that played (`cycle-current`, or
+    `cycle-trailing` when only the trailing season played) shows `send_s max` at most
+    `ROW_STORE_SEND_BUDGET_S` (15 s), and each run it counts under `row-store-behind` is
+    found in `make sentry-recent-logs MIN=1440` and is not a partial cycle (it is a full
+    cycle or pays a release's rebuild, which one budget does not cover). Every
+    source's line shows `row-store-owed 15 min 0`; and `make
+    failure-check` shows no standing `row-store-owed` with a subject ending `/changed`. The
+    `row_store_plan_s` figures are recorded in the progress file beside the estimates of
+    the interfaces' "Settled after the preparatory ship". Week 1, in which every publish
+    changes every row, is outside this condition (the progress file's open item).
+16. **The synthetic test passed after these fixes shipped**: condition 4 again, on the
+    release that carries the burst isolation, the publish step's fix and the synthetic
+    test's own fixes, its latency part re-run whole (its bursts and its second client).
+17. **The answers Cloudflare shapes, seen at the test address** after the ship that carries
+    the fixes of the synthetic test's first run (interfaces, "Settled after the synthetic
+    test's first run"): two facts no contained test can show. Whether the runtime gives the
+    Worker's slash redirect, sent with no stated length, the same framing a client receives
+    from the server (no `content-length` over HTTP/2, `transfer-encoding: chunked` over
+    HTTP/1.1, neither to a `HEAD`); and whether Cloudflare's managed robots.txt keeps the
+    Worker's `cache-control: max-age=14400` on `/robots.txt`. Observed by `make
+    synthetic-test PART=http` (lines `http/134` to `http/172`) or by the same requests read
+    by hand at both addresses: equal, or the difference recorded with its evidence before
+    the cutover. The legacy zone's rate limiting rule (`statbotics API: 60 req per 10s per
+    IP`, on `/v3` paths of the legacy API address, a 10 s block, since Fri 2026-07-10) runs
+    before the legacy proxy and stays in force after the cutover, so a legacy client is
+    refused as today; the primary zone has none.
 
 ### Step 0 (coordinator)
 

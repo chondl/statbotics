@@ -479,13 +479,16 @@ class RowStore extends DurableObject {
   read(req: ReadRequest): Promise<ReadAnswer>;
 }
 type ReadAnswer = { status: number; body: string; timing: StoreTiming };
-type StoreTiming = { query_ms: number; instance_age_ms: number; idle_ms: number | null; first: boolean };
+type StoreTiming = { rows_read: number; instance_age_ms: number; idle_ms: number | null; first: boolean };
 ```
 
-`StoreTiming`: `query_ms` measured inside the object; `instance_age_ms` since its
-constructor ran; `idle_ms` since the request before this one, `null` when this is the
-object's first since it started (`first: true`). The Worker sets them on the answer as
-`x-row-store-query-ms`, `x-row-store-age-ms`, `x-row-store-idle-ms` and passes them to
+`StoreTiming`: `rows_read`, the rows SQLite read for the query (the object's clock does not
+move during a query, so its time cannot be measured inside the object: "Settled after the
+preparatory ship", "Bursts"); `instance_age_ms` since its constructor ran; `idle_ms` since
+the request before this one, `null` when this is the object's first since it started
+(`first: true`), both as the object's clock reads them when the read starts. The Worker
+sets them on the answer as `x-row-store-rows-read`, `x-row-store-age-ms`,
+`x-row-store-idle-ms` and passes them to
 the lines. Every stub of a row store is got through one function, `rowStore(env, name)`
 in `row_store.ts`, which passes `{ locationHint: "enam" }`; a test holds it.
 
@@ -1172,8 +1175,13 @@ API address where `address` is `primary` or `legacy`.
 | `/_row-store/…`, `/_compare/sort-values` | `404 {"detail":"Not Found"}`, nothing read | sections 5 and 7.1 |
 | `/v3/data/*` otherwise, `/v3/site/update_curr_year`, any other path | `404 {"detail":"Not Found"}` | the same |
 
-**Headers** (replacing section 7.1's header rule): an answer carries the headers the
-server's app gives the same request, and `x-statbotics-release: <RELEASE_COMMIT>`. So the CORS
+**Headers** (replacing section 7.1's header rule): an answer carries the headers a client
+receives today from the server for the same request at the API addresses, and
+`x-statbotics-release: <RELEASE_COMMIT>`. The server's app in-process is the source for the
+headers its own middleware and routing give; for those Google's front end or Cloudflare adds
+or removes on the way to the client the source is a recorded real answer
+(`api-worker/test/r1/public_answers.json`, recorded Sun 2026-12-20 through both API
+addresses with its provenance, held by `api-worker/test/r1/public_answers.test.ts`). So the CORS
 headers are those of `CORSMiddleware(allow_origins=["*"], allow_credentials=True,
 allow_methods=["*"], allow_headers=["*"])` for the request's `Origin` and method, none when it
 has no `Origin` (`backend/tests/data/cors_vectors.json`, made by
@@ -1182,8 +1190,33 @@ carries no `age`, `last-modified` or `accept-ranges`; `Range`, `If-None-Match` a
 `If-Modified-Since` are ignored (200, the whole body). The three `x-row-store-*` headers
 are added at the test address only. A slash redirect (307) names the address the client
 asked, with `https`: the API Worker's own host, or for a forwarded request the
-`x-statbotics-address` it carries; it and a `HEAD` answered 405 carry the server's
-`content-type` and `content-length`. `cf-cache-status` is left as Cloudflare sets it.
+`x-statbotics-address` it carries. As a client receives the server's, it carries
+`content-type: text/html` and no `content-length`, with an empty body of no stated length
+(chunked over HTTP/1.1) and to a `HEAD` no body; Google's front end gives it these (the app
+in-process gives no content type and a length of 0). A `HEAD` answered 404 or 405 carries the
+server's `content-type` and `content-length`. `cf-cache-status` is left as Cloudflare sets it.
+
+**Routing as a client sees it.** A run of leading slashes is one before routing (`//v3/years`
+and `///v3/years` are `/v3/years`, `//` is `/`, `//info` is passed through as `/info`);
+slashes elsewhere stay (`/v3//years` and `/v3/year//2024` are 404), and so does a slash
+written `%2F`. A path ending in slashes that is no route is a 307 to the path with every last
+slash removed when that is one (Starlette's `rstrip("/")`: `/v3/years//` and `///v3/years//`
+are a 307 to `/v3/years`, `/v3//` is 404); any other path that is no route, a 307 to it with
+one slash added when that is one.
+
+**The browser cache header.** While the server answers, Cloudflare's cache takes from it by
+default a path whose last segment ends in one of Cloudflare's default cached extensions (any
+case; `ico`, `js`, `png`, `css`, `jpg` among them, `txt` and `json` not) and `/robots.txt`,
+answered to a `GET` or `HEAD` with 200, 206, 301, 302, 303, 404 or 410, and such an answer,
+having no cache header of its own, reaches the client with the zone's Browser Cache TTL as
+`cache-control: max-age=14400` (both API zones' `browser_cache_ttl`, read Sun 2026-12-20).
+No other answer carries it (the JSON routes, a 422 at an `.ico` path, a `POST`), and
+Cloudflare adds it to no answer a Worker makes itself (none at the test address carries
+it). So the API Worker adds `cache-control: max-age=14400` to exactly those answers
+(`routes.ts`, `browserCached`); a change of either zone's Browser Cache TTL is a change of
+`BROWSER_CACHE_TTL_S`. `/robots.txt` is answered at every address by Cloudflare's managed
+robots.txt (200 and its own bytes over the origin's or the Worker's 404, the Worker's
+headers kept).
 The route table is held to the server's: `backend/tests/data/api_routes.json` (every route
 of the server's app with its path and query parameters, made by
 `backend/scripts/make_api_routes.py`) is compared with `ROUTES` by
@@ -1454,8 +1487,12 @@ section, the line holds.
   the page, since `served()` knows the documentation paths; `index.ts` adds the CORS headers
   and `x-statbotics-release` to every answer, the copies' included (each `docsAnswer` is a
   new object). Held by `test/join/docs.test.ts`.
-- **16.3, the 307 carries no `content-type`**: the server's redirect has none, only
-  `content-length: 0` (`cors_vectors.json`), so the Worker sends none.
+- **16.3, the 307's `content-type` and length** (corrected Sun 2026-12-20): the app
+  in-process gives none and `content-length: 0` (`cors_vectors.json`), but a client receives
+  the server's redirect with `content-type: text/html` and no length, Google's front end
+  changing it (the synthetic test's run of Sun 2026-12-20, lines `http/134` to `http/160`;
+  `public_answers.json`). The Worker sends `text/html` and an empty body as a stream (no
+  stated length), to a `HEAD` no body and no length.
 - **16.3, a body's length**: the runtime sends the `content-length` of a body it holds with
   a `GET`'s answer, and with a `HEAD`'s only a length the Worker names itself (seen in
   workerd over HTTP at the join: a 22-byte body answers a `GET` with `content-length: 22` and
@@ -1548,3 +1585,294 @@ above. Besides them:
   minimum sample; user agents printed per like hour and after, `fell to none` only with at
   least `FELL_MIN` (10) expected.
 - **The copy token** is compared in one place, `request_class.ts`'s `carriesCopyToken`.
+
+### Settled after the preparatory ship
+
+Sun 2026-12-20, from two sets of evidence gathered after the release of Thu 2026-12-17
+13:10 PT: the publish step's run lines and log lines in production (below, "The publish
+step"), and the API Worker's latency under client bursts at the test address (below,
+"Bursts"). Where a line differs from 6.3, 6.4, 7.2, 7.3, 8, 8.4, 11 or 16.8, the line
+holds.
+
+#### The publish step
+
+The release of Thu 2026-12-17 13:10 PT changed how digests are typed
+(`rows._one_typing`), so every row of 2026 was built again: the run lines of the ticks of
+Thu 16:15 to 21:25 PT and the server's log lines are the evidence. Tests in
+`test_row_store_changed_rows.py`, `test_row_store_owed.py` and `test_sentry_setup.py`. The
+plan's "Differences from the approved design", item 14, lists what this changes in the
+design.
+
+- **What a tick pays**: only the rows whose inputs changed (`send.changed_only`, with the
+  deletes), of the live entries whose ledger `changed` is above 0; an entry that owes only a
+  release's rebuild is neither read nor paid. A release's rebuild is paid by the season's
+  next publishes, each keeping what its budget built, and by the daily sweep, with no
+  budget. Why: it answers a client the same before and after, so it holds the 26 h bound,
+  which the daily sweep meets; and a whole season's rebuild is 21.8 s of building beside
+  the tick's fixed costs, so a tick cannot pay it and each one that tries spends its 15 s
+  of the serving process's CPU under the pipeline lock. On Thu 62 ticks paid 842 of the
+  40,293 rows; the sweep paid the rest in about 67 s. At the measured rates (21.8 s, the
+  digests 3 s, the budget 15 s) the season's publishes pay a release's rebuild in 2.
+- **Which rows count as changed** (the rule, ruled after the after-prep review): each
+  record entry is `"d:v:g"`, the digest `d`, the code version `v` (`rows.inputs_version`,
+  every file of `src`) and the digest version `g` (`rows.digest_version`: the code that
+  makes a digest, the key columns and stored types, the stored columns of every table,
+  Python and pyarrow). A row is owed **only for a release** when its digest, made the way
+  the record's was (the same `g`), equals the record's and only `v` differs. A row whose
+  digest differs under the same `g` changed its inputs, whatever `v`. A row the record keeps
+  under another `g`, or with none (a record written before `g` was kept), cannot be told
+  apart, so it is **owed as changed**: the ticks pay it and past 15 minutes it is
+  `row-store-owed` with subject `row_store/{year}/changed`. A spurious 15-minute failure is
+  visible; a real change left to the 26 h bound would not be. Most releases leave `g`
+  alone, so a real change after a release stays known as one. On Thu every digest differed
+  (the typing was part of how digests are made): under this rule those rows are owed as
+  changed. Tests: `test_row_store_changed_rows.py` "after a release a real change whose
+  send failed is owed as changed and a tick pays it", "a release that changes how digests
+  are made is owed as changed", "the digest version covers every function of rows a digest
+  is made by".
+- **A payment reads one generation, no older than the record's** (the after-prep review,
+  findings 1, 2 and 5): a payment (a tick's, the sweep's) reads everything from one table
+  directory taken at a fresh check of the table index (`db_duckdb.snapshot`, which ignores
+  the API's 30 s `SYNC_TTL` and names the index's generation), so its objects and its
+  digests are of one generation. The last-sent record keeps `tables`, the table index
+  generation of its newest rows: a cycle's is the live index generation at its publish step
+  (its own index write is behind it), a payment's the one its tables were read at, the
+  fill's the one it read. A payment whose generation is older than the record's, or could
+  not be told, sends nothing, leaves the ledger as it was (the debt keeps its age and its
+  bounds) and notes `row-store-behind`. So the row store never takes older rows than the
+  record with nothing owed, whichever of a cycle, a tick, the sweep or the fill sent last,
+  across two instances. A record written before `tables` was kept holds none, and a
+  payment then goes ahead as before. Tests: `test_row_store_changed_rows.py` "a payment
+  from tables older than the last-sent record sends nothing and keeps the debt", "a
+  payment reads its objects and its tables from one directory"; `test_duckdb_sync.py` "a
+  snapshot checks the index whatever the API's TTL …".
+- **What the step holds** (finding 4): after a publish or payment of a season that is not
+  live, its digests (`rows.forget_season`) and records (`record.release_season`) are let
+  go. Held between publishes in the ordinary case: the live seasons and the teams table,
+  about 225 MB for 2026 (209 MB of Arrow columns, 12 MB of digests and keys, 3 MB of
+  records) with the current season's beside it; its bound is the live seasons plus one
+  past season while its own publish runs. Test: "what the step holds of a season no longer
+  live is let go".
+- **Two failures, each naming its bound**: a live entry's changed rows past `OWED_LIVE_S`
+  are `row-store-owed` with subject `row_store/{entry}/changed`, any debt past
+  `OWED_MAX_S` is `row-store-owed` with subject `row_store/{entry}`; both may stand at once
+  and each clears when its own rows are paid. The title and the run line name the bound
+  by the subject (`run_lines.owed_bound`): "Row store behind for over 15 min", "… 26 h". On
+  Thu the text said "over 26 h" while the bound applied was 0.25 h: the text was written
+  before the live bound existed.
+- **A budget spent before the publish opens** is the note `row-store-behind`, everything
+  planned owed, and no call is made. On Thu the cycle's publish and every tick refused
+  their own opening ("POST /publish: the send's budget is spent"), recorded as
+  `row-store-failed` naming `row_store/year/2026`, though the row store was never asked.
+- **A stopped publish keeps what it built**: when the budget ends, the rows built and not
+  yet sent go in one last batch.
+- **The run figure `row_store_plan_s`**: the step's time from its start to its first call,
+  the records' reads and the season's digests.
+- **`make runs`** reads every finish line of its period, a page of 100 at a time, up to
+  `RUN_PAGES` (30) pages a source; past that it prints the count with `+` and a line
+  saying the older lines were not read. Reading only the newest 100 lines hid Thu's 62
+  failed ticks. Under its table it prints, per source with runs whose publish step
+  planned (their finish lines carry `row_store_plan_s`), one line of the step's figures:
+  `row_store_plan_s` median and largest, the largest `row_store_send_s` and
+  `row_store_digested`, the runs that noted `row-store-behind`, and those that recorded
+  `row-store-owed` by bound. The cutover condition on the publish step's production
+  figures is read from it. Test: `test_sentry_setup.py` "runs prints the publish step's
+  figures …".
+
+- **A publish costs what changed** (`rows.table_digests`, `state_objects.read_held`):
+  - a cycle hands the step the tables it built for its Parquet files
+    (`parquet.build_parquet`, `publish_rows(..., tables=)`), and a tick or the sweep reads
+    the season's Parquet files straight into Arrow (`rows.arrow_from_tables`); a row's
+    digest is over its stored columns in their stored types, with the season and its board
+    inputs, so every path digests a row alike;
+  - the process keeps each table's last values and digests and digests again only the
+    rows whose values or board inputs differ, compared column by column in Arrow, floats
+    by their bits (the run figure `row_store_digested`); a new process digests every row
+    once;
+  - the last-sent records and the ledger are kept parsed and written through: a read is
+    one metadata call (its live generation), with a download only after another process
+    wrote it. A second Cloud Run instance (`maxScale` 2) or a job may write them, so the
+    metadata call stays;
+  - an idle tick with no debt makes that one call for the ledger and nothing else;
+  - the step runs with the objects the process already held frozen out of the garbage
+    collector (`send._collector_frozen`).
+  `test_row_store_changed_rows.py` "a publish's work is proportional to its change and an
+  idle tick reads nothing" counts the work, never the time; the equality proof runs as a
+  cycle publishes and across a restart.
+
+#### Where the step's time went
+
+On Thu the step spent, for 2026 (40,293 rows), about 15 s before its first call at the
+cycle and 8 to 17 s at the ticks, after the ticks' read of the tables (5 to 9 s). The plan
+had measured the season's digests at 1.3 to 2.7 s. Measured again on production's 2026
+tables, records and ledger, read-only, on an aarch64 Linux machine (CPU seconds):
+
+| Stage | Before | After |
+|---|---|---|
+| Last-sent records (3.4 MB, five objects) | 10 calls, parse 0.02 s, every publish | 5 metadata calls once held |
+| Digests, every row (a new process) | 2.75 to 2.88 s, every publish | 1.72 s, once a process |
+| Digests, after one scored match | 2.75 to 2.88 s | 0.51 s |
+| Digests, nothing changed | 2.75 to 2.88 s | 0.54 s with the records |
+| Idle tick, no debt | the ledger read twice, 4 calls | 1 metadata call |
+| Tick's read of the tables, a million objects held | 5.9 s | 2.0 s (collector frozen) |
+| Building rows | 0.57 ms a match row, 2,522 rows 1.45 s | unchanged |
+
+What made production slower than the plan's figure:
+
+- **Every publish digested every row.** The plan's 1.3 to 2.7 s was the whole season's
+  digests on a process holding one season; the step paid it at every publish, with ten
+  storage calls for the records.
+- **The garbage collector.** Each full pass walks every object the process holds. With a
+  million objects held (three rated seasons) the tables' read took 5.9 s against 2.0 s
+  with them frozen out. In production the instance holding 3.7 GB after hours of running
+  took 8 s to read and 16 s to plan on Thu; a fresh one holding 1.5 GB took 5 s and 9 s.
+- **The machine.** The same Python work took 3 to 5 times as long in production (2 vCPUs
+  shared with API requests under one interpreter lock) as here: the tick's read 5 to 9 s
+  against 1.6 to 2.0 s.
+- **Not the record's size**: 3.4 MB for 2026, parsed in 0.02 s, 3 MB held.
+
+**What the step holds between publishes**: for 2026, 209 MB of Arrow columns (the large
+JSON columns of `matches` and `team_years` most of it), 12 MB of digests and keys, 3 MB of
+records; the current season's tables beside it. The server has 8 GiB; its runs peaked at
+1.5 to 3.7 GB, and a full current-season cycle at 5.7 GB.
+
+**The budget and the 15 minutes, after this change.** A cycle's publish now costs, beside
+its calls, the rows it builds and about 0.5 s of digests (here; 1.5 to 2.5 s at
+production's rate), so a publish after a scored match fits the 15 s budget with its
+2,500-odd rows (1.45 s here, 4 to 7 s at production's rate). In the ordinary case the
+API's rows trail the prepared files by the step's own run, seconds after the snapshot.
+Rows a publish's budget left (a large change, or a row store that failed) are owed; each
+tick pays them, its read of the tables 2 s here (6 to 10 s at production's rate), and
+past 15 minutes unpaid they are `row-store-owed` with subject `row_store/{year}/changed`.
+The production times here are estimates from the measured ratio; `row_store_plan_s`,
+`row_store_digested` and `row_store_send_s` give the real ones from the next ship.
+
+#### Bursts
+
+From [the burst findings](2026-12-17-server-on-cloudflare-burst-findings.md); each with
+its test under `api-worker/test/burst/`. The plan's "Differences from the approved
+design", item 13, lists what this changes in the design.
+
+- **The publish number** (7.3, `cache.ts`). A number under 5 s old (`IN_FORCE_TTL_MS`) is
+  used as it is; one 5 to 30 s old (`IN_FORCE_MAX_AGE_MS`) is used and read again in the
+  background (`waitUntil`); one 30 s old or more, or none, is waited for. An isolate has at
+  most one in-force read in flight, which every request needing it shares. A cached answer
+  outlasts a publish's commit by at most 30 s. When the row store cannot be reached the
+  number held is used, as before (each failed read a Sentry error through `lines.error`).
+  Tests: `isolation.test.ts`.
+- **Identical requests in flight** (same cache key) in one isolate share one read of the
+  row store; each gets its own answer from the one body. A read that fails fails each of
+  them (a 500 apiece, as before). Test: `isolation.test.ts`.
+- **A list page of more than `LOOKUP_ROWS` (100) rows** (its `limit`, 1,000 when none is
+  given) lets every call already queued behind it in the row store go first (one
+  `setTimeout(0)` before the read); the read itself still runs whole. Test:
+  `yield.test.ts`.
+- **The side index** (`schema.ts` `SIDE_FILTERS`, `side_index.ts`): the row store's own
+  table `side_index (tbl, col, val, yr, rid)` of a filter's value → the rows holding it,
+  for `matches?team` (any of the six team columns) and the `country`, `state`, `district`
+  and (team events) `type` filters of `team_years`, `team_events` and `teams`. A list page
+  with such a filter and no `team` or `event` filter an index of the schema serves reads its
+  rows through it. The row store keeps the entries on each upsert and delete, writing only
+  the entries that change, and fills those of rows it held before in steps of at most
+  `FILL_STEP_ROWS` (2,000) rows, one an alarm, from its first start; a table is served once
+  its fill is done (meta `side_index`: `{done, after}`). The pipeline sends nothing for it;
+  schema.json is unchanged. Tests: `filters.test.ts`.
+- **An upsert of a row the table holds** reads it first; when no column an index of the
+  schema holds changes, it updates only the other columns, so it writes one row and no index
+  entry. A new row is an INSERT; a delete reads the row's side index entries first. Test:
+  `filters.test.ts`.
+- **`StoreTiming.rows_read`** replaces `query_ms` (7.2), and the header
+  `x-row-store-rows-read` replaces `x-row-store-query-ms`.
+- **`Answered.inForceMs`** and **`RequestFacts.inForceMs`, `RequestFacts.client`** (8): the
+  `slow` line gains `client` (the limits' keyed id; absent when the limits could not name
+  the client, which they report themselves), `in_force_ms` (the wait for the publish
+  number, 0 when the number held served) and `store_wait_ms` (`in_force_ms` plus
+  `store_ms`), and `rows_read` in place of `query_ms`. `store_ms` of a request that shared
+  an identical one's read is its wait for that read. Tests: `lines.test.ts`,
+  `wiring.test.ts`.
+- **`Admission.done(latency)` and `ClientQueue.leave(ticket, latency)`** (8.4): the
+  request leaves its queue with `{durationMs, storeWaitMs}`. The `client-limits` line gains
+  `answered`, `lat_b_0_05` … `lat_b_inf` (the latency lines' buckets), `lat_p50_s`,
+  `lat_p99_s`, `lat_max_s`, `lat_slow` (answers of 1 s or more), `store_wait_ms_max` and
+  `store_wait_ms_total`. The queue object keeps them in its interval in storage and writes
+  the line by its alarm, so no isolate's end loses them. An interval kept by the release
+  before carries on with none counted for the answers before the deploy. Test:
+  `lines.test.ts`.
+- **What the summary lines can lose.** An isolate writes an interval's summary lines at its
+  first request after the interval ends; one that ends before then loses that interval's
+  figures, at most five minutes of its own requests. `make limits-table` counts the loss:
+  the public requests the `client-limits` lines count against those the summary lines
+  count (families `row_store` and `compare` left out). It also prints other clients'
+  latency in the intervals in which a client had more than 4 in flight, against every
+  other interval.
+- **`make burst-measure`** (11): one measured burst at the test address, at most 33 in
+  flight (`api-worker/scripts/burst-measure.ts`; test `measure.test.ts`).
+- **A shared read outlives its first requester** (the after-prep review, "Not verified"):
+  the request that starts a shared read of the row store, or the isolate's in-force read,
+  holds it in its own `waitUntil` until it settles, so the requests sharing it are answered
+  when the first request's client goes away first (the runtime ends a request's pending
+  work at a disconnect unless `waitUntil` holds it, for up to 30 s). Tests:
+  `after_prep.test.ts` "the request that makes a shared read keeps it alive …", "a shared
+  in-force read is kept alive …".
+- **The side index's fill reports** (finding 6): a fill step that raises is a Sentry error
+  through `lines.error` (path `row store: side index fill`, family `row_store`) before it is
+  raised again; the row store's meta answer carries `side_index` (`{done, after}`), so a
+  check can require `done` to name the four tables. Tests: `after_prep.test.ts`.
+- **Tested since the review** (finding 7, `after_prep.test.ts`): a shared read that fails
+  fails each sharer and is not kept; a publish number 30 s old whose reading fails is used
+  as held, with one Sentry error; rows upserted and deleted before the fill reaches their
+  table and after it have exactly the entries a fill of them alone makes.
+- **The limits' second write** (finding 8): each answered request writes its client's
+  interval again, with its latency, beside the write at its entry. It is not a plain
+  duplicate (the leave carries the latency figures the line reports, kept so that no
+  restart of the object loses them), so it stays; its cost, 0.65 to 3 million more rows
+  written a month ($0.65 to $3.10 past the included rows), is in the plan's "Differences
+  from the approved design", item 13.
+
+#### Open: week 1, when every publish changes every row
+
+What it is: week 1's scored matches set the season's score averages, from which every
+team's starting rating is made, so each publish during week 1 changes every row of the
+season (the replay's finding, about 40,000 rows for 2026). Building them is 21.8 s here
+(65 to 110 s at production's rate); a publish builds what fits its 15 s budget, notes
+`row-store-behind`, and the rest is owed as changed. The ticks pay within their budget, so
+during week 1 the changed rows stay owed past 15 minutes and `row-store-owed` fires for
+the current season until the changes slow. A client of the API meanwhile gets rows up to
+one publish old for the rows not yet rebuilt.
+
+- **A: keep the 15 s budget** and take the failure during week 1. Nothing to build; the
+  owner hears of it every week 1.
+- **B: a larger budget while the season's averages move** (week 1 only). Costs the
+  serving process's CPU beside API requests, under the pipeline lock, for that week.
+- **C: build the season's rows outside the serving process**: phase 4 (the pipeline in its
+  own container), or a job as the replay is, when a publish owes most of the season. Costs
+  a job and its trigger, or phase 4 done before week 1.
+- **D: change what week 1 changes**: the backlog's two week 1 items ("Week 1: move the
+  season's score average on a timer", "Week 1: store ratings relative to the season's
+  average"), each with what a client sees there.
+
+Recommendation: A for 2027's week 1 unless C or D is in place by then, with the run
+figures read after it to size B or C. Not known: production's real per-row rate after this
+change (the figures above are estimates until the next ship). The progress file keeps this
+as an open item, to be resolved before week 1 of the 2027 season.
+
+### Settled after the synthetic test's first run
+
+Sun 2026-12-20, from the run of 07:26 to 10:56 UTC (Sat 12-19 23:26 to Sun 12-20 02:56 PT)
+and read-only requests to both API addresses and the test address afterwards (kept in
+`api-worker/test/r1/public_answers.json`). 16.3 is rewritten above for each; besides:
+
+- **The source of truth for headers** is what a client receives at the API addresses: the
+  app in-process (`cors_vectors.json`) for its own middleware's headers, a recorded answer
+  for every header Google's front end or Cloudflare adds or removes. `headers.test.ts`
+  leaves a 307's `content-type` and `content-length` to `public_answers.test.ts`.
+- **A run of leading slashes** is collapsed by `routes.ts`'s `publicPathname` before routing,
+  the request itself rebuilt so the cache key and a passed-through path's ask use the
+  collapsed path; the copy comparison's `uncompared` and a copy's family read the collapsed
+  path too, so a copy of `//v3/data/update_curr_year` is never asked of the server again
+  (before, its difference made the comparison ask the server's own address for it).
+- **The synthetic test** leaves out the server's `age` when its `cf-cache-status` is `HIT`
+  and the API Worker's side has none (`classify.ts`, `cacheAge`): the seconds Cloudflare's
+  cache has held the server's answer at a cache-eligible path, which no answer the API
+  Worker makes carries. Its legacy slice is paced as side A is, under the legacy zone's
+  rate limiting rule (the synthetic test document, "Pacing").

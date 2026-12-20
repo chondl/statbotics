@@ -8,6 +8,7 @@
 /// <reference types="vite/client" />
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { BROWSER_CACHE_TTL_S, browserCached } from "../../src/routes";
 import { storeClock } from "../../src/row_store";
 import { classify, judgeWalk, type Classification, type Observed, type RequestLine } from "../../src/synthetic";
 import type { UpsertRow } from "../../src/types";
@@ -64,10 +65,31 @@ const encoder = new TextEncoder();
  * over HTTP at the phase 3 join (interfaces, "Settled at the phase 3 join"); the synthetic
  * test's HTTP part sees it at Cloudflare.
  */
-function asSent(method: string, headers: Headers, body: Uint8Array): [string, string][] {
+// A slash redirect's empty body is given as a stream (routes.ts `slashRedirect`), which the
+// runtime sends with no stated length.
+function asSent(method: string, status: number, headers: Headers, body: Uint8Array): [string, string][] {
   const out = [...headers];
-  if (method !== "HEAD" && !headers.has("content-length")) out.push(["content-length", String(body.length)]);
+  if (method !== "HEAD" && status !== 307 && !headers.has("content-length")) out.push(["content-length", String(body.length)]);
   return out;
+}
+
+/**
+ * An in-process answer of the server's app as a client receives it at the API addresses,
+ * where Google's front end and Cloudflare shape it (interfaces 16.3; each rule held to real
+ * answers by r1/public_answers.test.ts): a slash redirect carries `content-type: text/html`
+ * and no length; an answer Cloudflare's cache takes by default carries the zone's browser
+ * cache header. (A run of leading slashes, made one before the app, is the recorder's:
+ * record_synthetic_answers.py asks the app the path as a client's request reaches it.)
+ */
+function asReceived(line: RequestLine, a: Observed): Observed {
+  let headers = a.headers;
+  if (a.status === 307) {
+    headers = [...headers.filter(([k]) => k !== "content-length" && k !== "content-type"), ["content-type", "text/html"]];
+  }
+  if (browserCached(line.method, line.path, a.status) && !headers.some(([k]) => k === "cache-control")) {
+    headers = [...headers, ["cache-control", `max-age=${BROWSER_CACHE_TTL_S}`]];
+  }
+  return { ...a, headers };
 }
 
 describe("the synthetic test's fixture run", () => {
@@ -125,8 +147,8 @@ describe("the synthetic test's fixture run", () => {
           redirect: "manual",
         });
         const body = new Uint8Array(await r.arrayBuffer());
-        const b: Observed = { status: r.status, headers: asSent(line.method, r.headers, body), body, headersMs: 0, endMs: 0, host: new URL(ORIGIN).host };
-        const a = recorded.get(line.id) as Observed;
+        const b: Observed = { status: r.status, headers: asSent(line.method, r.status, r.headers, body), body, headersMs: 0, endMs: 0, host: new URL(ORIGIN).host };
+        const a = asReceived(line, recorded.get(line.id) as Observed);
         if (line.walk !== undefined) {
           const w = walks.get(line.walk.key) ?? { lines: [], a: [], b: [] };
           w.lines.push(line);

@@ -33,6 +33,8 @@ CF_TOKEN = "planted-cloudflare-token-xyz"
 LEGACY_CF = {"CLOUDFLARE_API_TOKEN": "planted-legacy-token-abc", "CLOUDFLARE_ACCOUNT_ID": "LEGACY_ACCOUNT"}
 R2_SECRET = "planted-r2-secret-key-abc"
 RUN_APP = "https://statbotics-api-abc123-uc.a.run.app"
+# The server's request logs, which quiet-hours reads for the synthetic test's and the rig's own requests.
+QUIET_LOGS = ["--project", "statbotics-staging", "--service", "statbotics-api", "--region", "us-central1"]
 SERVICE_SETTINGS = ["PROD", "GCS_BUCKET", "TBA_AUTH_KEY", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID",
                     "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "BACKEND_URL", "API_BACKEND"]
 
@@ -1110,9 +1112,18 @@ class Phase3Targets(MakeCase):
             else:
                 self.assertNotIn("--part", args)
                 self.assertNotIn("--resume", args)
-        self.assertEqual([c["args"] for c in self.calls("sentry_setup")][0], ["quiet-hours", "--days", "7", "--hours", "6"])
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")][0],
+                         ["quiet-hours", "--days", "7", "--hours", "6"] + QUIET_LOGS)
         # The Worker's packages are installed first, so its pinned tsx is there.
         self.assertLess(self.index("yarn", "install"), self.index("node"))
+
+    def test_synthetic_test_takes_the_window_from_a_quiet_line_with_a_tail(self):
+        fakes.fake_bin(self.bin, "node")
+        self.answer("sentry_setup", ["quiet-hours"], "quiet-hours: 21:00 to 03:00 PT; not sharp: 12:00 to 18:00 PT"
+                    " has 28 requests a day more, under the day-to-day noise of 1,760\n", 0)
+        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.pairs(self.calls("node")[-1]["args"])["--window"], "21-03")
 
     def test_synthetic_test_without_a_quiet_window_runs_nothing(self):
         fakes.fake_bin(self.bin, "node")
@@ -1149,7 +1160,8 @@ class Phase3Targets(MakeCase):
              "--min-requests", "100", "--min-sample", "100"],
             ["cutover-report", "--at", "2026-12-20T18:00:00Z", "--before-hours", "48", "--after-hours", "1",
              "--min-requests", "10", "--min-sample", "20"],
-            ["quiet-hours", "--days", "7", "--hours", "6"], ["quiet-hours", "--days", "3", "--hours", "4"]])
+            ["quiet-hours", "--days", "7", "--hours", "6"] + QUIET_LOGS,
+            ["quiet-hours", "--days", "3", "--hours", "4"] + QUIET_LOGS])
         rc, out, err = self.make("cutover-report", "SENTRY_SETUP=sentry_setup")
         self.assertNotEqual(rc, 0)
         self.assertIn("AT=", out + err)

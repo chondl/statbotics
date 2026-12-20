@@ -99,6 +99,12 @@ FIGURES: Dict[str, Figure] = {
     "row_store_checked": Figure(COUNT, "tables the check after a publish compared with the row store"),
     "row_store_differs": Figure(COUNT, "tables whose count or checksum differed in the row store"),
     "row_store_send_s": Figure(GAUGE, "seconds the last send to the row store took, its check included"),
+    "row_store_digested": Figure(
+        COUNT, "rows whose input digest was computed again (their values differ from the ones last digested)"
+    ),
+    "row_store_plan_s": Figure(
+        GAUGE, "seconds the last publish step spent reading its records and digesting the season before its first call"
+    ),
     "row_store_owed_read_s": Figure(
         GAUGE, "seconds the tick's payment of live debts spent reading the pipeline tables, inside its budget"
     ),

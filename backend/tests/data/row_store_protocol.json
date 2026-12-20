@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "about": "The publish protocol's contract vectors (docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md, section 5). Each case runs against a fresh row store. `auth` is `token` (the right bearer token), `wrong` or `none`. In `call` paths and `detail` texts, {n} is the publish number of the case's first POST /publish answer and {n+K} that number plus K; in answers {\"rel\": K} stands for the same. In bodies and `detail` texts, {schema} is schema.json's column version. `raw_body` is sent as is. The keys `rows_written` and `committed_at` of an answer are not compared.",
+ "about": "The publish protocol's contract vectors (docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md, section 5). Each case runs against a fresh row store. `auth` is `token` (the right bearer token), `wrong` or `none`. In `call` paths and `detail` texts, {n} is the publish number of the case's first POST /publish answer and {n+K} that number plus K; in answers {\"rel\": K} stands for the same. In bodies and `detail` texts, {schema} is schema.json's column version. `raw_body` is sent as is. The keys `rows_written`, `committed_at` and `side_index` of an answer are not compared.",
  "token": "contract-token",
  "cases": [
   {

@@ -108,6 +108,15 @@ describe("equal under ties", () => {
     }
   });
 
+  it("a request with no limit is a page too, of the route's default limit", () => {
+    // `/v3/matches?district=ont` answers its first 1,000 of 7,030 rows (the synthetic test's
+    // run of Sat 2026-12-19): a page of the plan's choosing, like one with `limit`.
+    const rows = ["a", "b", "c", "d", "e"].map((key) => ({ key, event: "e1" }));
+    const whole = { a: rows, b: [rows[4], rows[3], rows[2], rows[1], rows[0]] };
+    expect(equalUnderTies(url("/v3/matches?district=ont"), answer([rows[3], rows[4]]), answer([rows[0], rows[1]]), undefined, whole))
+      .toEqual({ kind: "ties" });
+  });
+
   it("the server's whole list read page by page may hold a row twice and miss another", () => {
     // Its pages of such a list overlap: /v3/matches?district=ont read 1,000 rows a page
     // gave 7,030 rows, 6,196 of them distinct (the live differences document).

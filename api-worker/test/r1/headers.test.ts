@@ -33,12 +33,16 @@ function unreachable(): Env["ROW_STORE"] {
 }
 
 // The headers to compare: every one but those the runtime measures (content-length, where
-// the answer has a body the runtime sends) and those the Worker adds on purpose.
+// the answer has a body the runtime sends) and those the Worker adds on purpose. A
+// redirect's content type and length are not the app's as a client receives them: Google's
+// front end gives it `content-type: text/html` and no length, which only a recorded answer
+// shows (r1/public_answers.test.ts holds them).
 function compared(headers: Iterable<[string, string]>, status: number, method: string): Record<string, string> {
   const measured = !(status === 307 || method === "HEAD");
   const out: Record<string, string> = {};
   for (const [name, value] of headers) {
     if (ADDED.has(name) || (measured && name === "content-length")) continue;
+    if (status === 307 && (name === "content-length" || name === "content-type")) continue;
     out[name] = value;
   }
   return out;
@@ -98,20 +102,25 @@ describe("the server's headers", () => {
     }
   });
 
-  it("a slash redirect (307) carries the server's `content-type` and `content-length` and a `location` naming `https` and the address asked", async () => {
-    // The server's redirect has no content type and a length of 0 (cors_vectors.json).
+  it("a slash redirect (307) carries the `content-type` and no `content-length`, as a client receives the server's, and a `location` naming `https` and the address asked", async () => {
+    // The server's redirect as a client receives it: `content-type: text/html`, no length,
+    // an empty body (chunked on HTTP/1.1) (public_answers.json; the app in-process gives
+    // no content type and a length of 0, which Google's front end changes).
     for (const [origin, host] of [
       [API_ORIGIN, API_HOST],
       ["https://api-statbotics.iterativerefinement.com", "api-statbotics.iterativerefinement.com"],
       [`https://${env.TEST_ADDRESS}`, env.TEST_ADDRESS],
     ]) {
-      const r = await call("GET", "/v3/years/?limit=1&x=%2F", { auth: "none", origin });
-      expect([r.status, r.headers.get("location"), r.headers.get("content-type"), r.headers.get("content-length")]).toEqual([
-        307,
-        `https://${host}/v3/years?limit=1&x=%2F`,
-        null,
-        "0",
-      ]);
+      for (const method of ["GET", "HEAD"]) {
+        const r = await call(method, "/v3/years/?limit=1&x=%2F", { auth: "none", origin });
+        expect([method, r.status, r.headers.get("location"), r.headers.get("content-type"), r.headers.get("content-length")]).toEqual([
+          method,
+          307,
+          `https://${host}/v3/years?limit=1&x=%2F`,
+          "text/html",
+          null,
+        ]);
+      }
     }
     // A forwarded request names the API address it carries, not the host it reached.
     const forwarded = await call("GET", "/info/", {

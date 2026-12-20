@@ -103,6 +103,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -625,6 +626,10 @@ def logs_arrived(api: Sentry, mirror: Mirror, report: Report, mark: str, expect:
 SOURCES_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..",
                             "backend", "src", "failures", "sources.json")
 RUN_FIELDS = ["timestamp", "source", "outcome", "message"]
+# The publish step's figures on a finish line (backend/src/failures/figures.py); a run whose
+# step planned carries `row_store_plan_s`, any other run none.
+STEP_FIELDS = ["tags[row_store_plan_s,number]", "tags[row_store_send_s,number]",
+               "tags[row_store_digested,number]", "note_kinds", "failure_kinds"]
 PAGE = 100
 
 
@@ -640,34 +645,83 @@ def _seconds(message: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def runs(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int:
+# Pages of run lines read per source and period: 3,000 lines, ten days of the five-minute
+# tick. The table counts every line of the period up to it, and says so when it stopped.
+RUN_PAGES = 30
+
+
+def runs(api: Sentry, mirror: Mirror, report: Report, hours: int, now: datetime) -> int:
     """The run lines of the last `hours` (the run lines design): per source, the finish
-    lines read (the newest 100 at most, `100+` when there are more), how many ended ok,
-    failed and stopped, the slowest, and the last; then the skip lines."""
-    minutes = hours * 60
+    lines of the whole period (paged, up to RUN_PAGES pages), how many ended ok, failed
+    and stopped, the slowest, and the last; then the skip lines. A source with more lines
+    than that is shown as `N+`, and a line under the table says that the older lines were
+    not read and not counted."""
+    period = (now - timedelta(hours=hours), now)
     report.say(f"{'source':<20} {'runs':>5} {'ok':>4} {'failed':>6} {'stopped':>7} {'slowest':>8}  last finish")
+    unread: list[str] = []
+    steps: list[str] = []
     for source in _sources():
-        status, body = _log_rows(api, mirror, minutes, query=f"event:finish source:{source}", fields=RUN_FIELDS)
-        if status != 200:
-            report.say(f"sentry-runs: Sentry answered {detail(status, body)}")
+        refused, rows, complete = _paged(api, mirror, period, f"event:finish source:{source}",
+                                         RUN_FIELDS + STEP_FIELDS, "-timestamp", RUN_PAGES)
+        if refused is not None:
+            report.say(f"sentry-runs: Sentry answered {refused}")
             return 1
-        rows = body["data"]
-        n = f"{len(rows)}+" if len(rows) >= PAGE else str(len(rows))
+        n = str(len(rows)) if complete else f"{len(rows)}+"
+        if not complete:
+            unread.append(source)
         count = {o: sum(1 for r in rows if r["outcome"] == o) for o in ("ok", "failed", "stopped")}
         secs = [s for s in (_seconds(r["message"]) for r in rows) if s is not None]
         slowest = f"{max(secs)} s" if secs else "-"
         last = pacific(rows[0]["timestamp"]) if rows else "none"
         report.say(f"{source:<20} {n:>5} {count['ok']:>4} {count['failed']:>6} {count['stopped']:>7}"
                    f" {slowest:>8}  {last}")
-    status, body = _log_rows(api, mirror, minutes, query="event:skipped", fields=RUN_FIELDS)
-    if status != 200:
-        report.say(f"sentry-runs: Sentry answered {detail(status, body)}")
+        planned = [r for r in rows if r["tags[row_store_plan_s,number]"] is not None]
+        if planned:
+            steps.append(_step_line(source, planned))
+    for source in unread:
+        report.say(f"{source}: more than {RUN_PAGES * PAGE:,} finish lines in the last {hours} h; only the newest"
+                   f" {RUN_PAGES * PAGE:,} were read and counted, the older ones were not")
+    refused, rows, complete = _paged(api, mirror, period, "event:skipped", RUN_FIELDS, "-timestamp", RUN_PAGES)
+    if refused is not None:
+        report.say(f"sentry-runs: Sentry answered {refused}")
         return 1
     skipped: dict[str, int] = {}
-    for r in body["data"]:
+    for r in rows:
         skipped[r["source"]] = skipped.get(r["source"], 0) + 1
-    report.say("skipped as busy: " + (", ".join(f"{s} {n}" for s, n in sorted(skipped.items())) or "none"))
+    report.say("skipped as busy: " + (", ".join(f"{s} {n}" for s, n in sorted(skipped.items())) or "none")
+               + ("" if complete else f" (the newest {RUN_PAGES * PAGE:,} skip lines; older ones not read)"))
+    if steps:
+        report.say("row store step, the runs whose publish step planned:")
+        for line in steps:
+            report.say(line)
     return 0
+
+
+def _kinds(text) -> set[str]:
+    """The kinds of a finish line's `note_kinds` or `failure_kinds` (`kind:count,…`)."""
+    return {part.split(":")[0] for part in (text or "").split(",") if part}
+
+
+def _step_line(source: str, planned: list) -> str:
+    """One source's publish step figures over its runs whose step planned: the step's fixed
+    cost before its first call (`row_store_plan_s`), its whole send (`row_store_send_s`), the
+    rows digested again, the runs that noted `row-store-behind`, and those that recorded
+    `row-store-owed` by its bound (the finish line's message names the bound). A figure no
+    line of the source carries (a step stopped before its send) is printed `-`."""
+    plan = sorted(float(r["tags[row_store_plan_s,number]"]) for r in planned)
+    send = [float(r["tags[row_store_send_s,number]"]) for r in planned
+            if r["tags[row_store_send_s,number]"] is not None]
+    digested = [int(r["tags[row_store_digested,number]"]) for r in planned
+                if r["tags[row_store_digested,number]"] is not None]
+    behind = sum(1 for r in planned if "row-store-behind" in _kinds(r["note_kinds"]))
+    owed = [r for r in planned if "row-store-owed" in _kinds(r["failure_kinds"])]
+    live = sum(1 for r in owed if "for over 15 min" in r["message"])
+    p50 = plan[(len(plan) + 1) // 2 - 1]
+    send_max = f"{max(send):.1f}" if send else "-"
+    digested_max = f"{max(digested):,}" if digested else "-"
+    return (f"  {source:<20} {len(planned)} planned  plan_s p50 {p50:.1f} max {plan[-1]:.1f}"
+            f"  send_s max {send_max}  digested max {digested_max}"
+            f"  row-store-behind {behind}  row-store-owed 15 min {live}, 26 h {len(owed) - live}")
 
 
 # The API latency lines (docs/superpowers/specs/2026-12-15-api-latency-lines-design.md); the
@@ -1084,6 +1138,102 @@ def limits_table(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int
         report.say(f"more than {PAGE} clients in the last {hours} h; the {len(rows)} nearest a limit shown")
     else:
         report.say(f"{len(rows)} client{'' if len(rows) == 1 else 's'} in the last {hours} h, all shown")
+    return burst_neighbours(api, mirror, report, hours)
+
+
+# -- other clients during a burst (the burst findings, fault D) ---------------------------------
+# A burst: a five-minute interval in which a client had more than CAP_IN_FLIGHT requests in
+# flight. Each client-limits line carries its client's latency at the API Worker in the
+# latency lines' buckets, prefixed `lat_` (api-worker/src/limits).
+LAT_BUCKETS = tuple(f"lat_{b}" for b in BUCKETS)
+NEIGHBOUR_PAGES = 30
+NEIGHBOUR_FIELDS = (["interval_start", "client", f"max({_num('max_in_flight')})", f"sum({_num('requests')})",
+                     f"sum({_num('answered')})", f"sum({_num('lat_slow')})", f"max({_num('lat_max_s')})",
+                     f"max({_num('store_wait_ms_max')})"] + [f"sum({_num(b)})" for b in LAT_BUCKETS])
+# The summary lines' families that are no public request, which the limits do not see.
+UNLIMITED_FAMILIES = ("row_store", "compare")
+
+
+def _figure(r: dict, f: str, name: str):
+    return r[f"{f}({_num(name)})"]
+
+
+def burst_neighbours(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int:
+    """Other clients' latency in the intervals of a burst against every other interval, from
+    the client-limits lines (which each client's queue object writes by an alarm, so no
+    isolate's end loses one); then the requests the summary lines lost, counted against them."""
+    minutes = hours * 60
+    rows: list = []
+    complete = False
+    for page in range(NEIGHBOUR_PAGES):
+        status, body = _log_rows(api, mirror, minutes, query="event:client-limits", fields=NEIGHBOUR_FIELDS,
+                                 sort="interval_start", per_page=PAGE, cursor=f"0:{page * PAGE}:0")
+        if status != 200:
+            report.say(f"limits-table: Sentry answered {detail(status, body)}")
+            return 1
+        rows += body["data"]
+        if len(body["data"]) < PAGE:
+            complete = True
+            break
+    # Lines written before the release that counts latency carry none.
+    measured = [r for r in rows if _figure(r, "sum", "answered") is not None]
+    unmeasured = len(rows) - len(measured)
+    bursting: dict = {}
+    for r in measured:
+        if _figure(r, "max", "max_in_flight") > CAP_IN_FLIGHT:
+            bursting.setdefault(r["interval_start"], set()).add(r["client"])
+
+    def merged(members: list) -> tuple:
+        counts = [sum(int(_figure(r, "sum", b)) for r in members) for b in LAT_BUCKETS]
+        max_s = max((float(_figure(r, "max", "lat_max_s")) for r in members), default=0.0)
+        slow = sum(int(_figure(r, "sum", "lat_slow")) for r in members)
+        wait = max((float(_figure(r, "max", "store_wait_ms_max")) for r in members), default=0.0)
+        return counts, max_s, slow, wait
+
+    def say(label: str, members: list) -> None:
+        counts, max_s, slow, wait = merged(members)
+        n = sum(counts)
+        if n == 0:
+            report.say(f"  {label}: no answered request")
+            return
+        report.say(f"  {label}: {n:,} answered, median {_secs(_percentile(counts, 0.5, max_s))},"
+                   f" 99% {_secs(_percentile(counts, 0.99, max_s))}, max {_secs(max_s)}, {slow:,} of 1 s or more,"
+                   f" longest wait on the row store {int(round(wait)):,} ms")
+
+    report.say(f"Other clients during a burst (an interval in which a client had more than {CAP_IN_FLIGHT} in flight),"
+               f" last {hours} h (client-limits lines):")
+    if unmeasured:
+        report.say(f"  {unmeasured:,} client interval{'' if unmeasured == 1 else 's'} without latency figures"
+                   " (written before the release that counts them) left out")
+    during = [r for r in measured if r["interval_start"] in bursting and r["client"] not in bursting[r["interval_start"]]]
+    outside = [r for r in measured if r["interval_start"] not in bursting]
+    say(f"during {len(bursting)} burst interval{'' if len(bursting) == 1 else 's'}", during)
+    say("outside them", outside)
+    for start in sorted(bursting):
+        others = [r for r in during if r["interval_start"] == start]
+        counts, max_s, slow, _ = merged(others)
+        report.say(f"  {pacific(start)}: bursting {', '.join(sorted(bursting[start]))};"
+                   f" others {sum(counts):,} answered, max {_secs(max_s)}, {slow:,} of 1 s or more")
+    if not complete:
+        report.say(f"  more than {NEIGHBOUR_PAGES * PAGE:,} client intervals; the earliest {len(rows):,} read")
+    return summaries_lost(api, mirror, report, hours, sum(int(_figure(r, "sum", "requests")) for r in rows))
+
+
+def summaries_lost(api: Sentry, mirror: Mirror, report: Report, hours: int, limited: int) -> int:
+    """The public requests the summary lines count against those the client-limits lines
+    count: an isolate that ends loses the figures of its open interval, at most five minutes
+    of its own requests."""
+    fields = ["family", f"sum({_num('count')})"]
+    status, body = _log_rows(api, mirror, hours * 60, query="event:summary part:api-worker", fields=fields,
+                             sort="family", per_page=PAGE)
+    if status != 200:
+        report.say(f"limits-table: Sentry answered {detail(status, body)}")
+        return 1
+    summarised = sum(int(r[f"sum({_num('count')})"]) for r in body["data"] if r["family"] not in UNLIMITED_FAMILIES)
+    lost = limited - summarised
+    report.say(f"Requests counted, last {hours} h: {limited:,} by the client-limits lines, {summarised:,} by the"
+               f" summary lines; the summaries lost {lost:,} ({lost / limited:.0%})" if limited else
+               f"Requests counted, last {hours} h: none by the client-limits lines, {summarised:,} by the summary lines")
     return 0
 
 
@@ -1449,15 +1599,91 @@ def _new_refused(api: Sentry, mirror: Mirror, report: Report, before, after) -> 
     return 0
 
 
-def quiet_hours(api: Sentry, mirror: Mirror, report: Report, days: int, hours: int) -> int:
+# The user agents of the synthetic test and of the rig's own commands: their requests are left
+# out of the quiet hours, so a run (or a catalogue, a check) cannot move the window it runs in.
+OWN_USER_AGENTS = ("statbotics-synthetic-test/", "statbotics-rig")
+# A path's first segment after /v3/ that names a public family (the server's `api_lines`).
+PUBLIC_SEGMENTS = {f: f for f in PUBLIC} | {"team_years": "team_year", "events": "event",
+                                            "team_events": "team_event", "matches": "match",
+                                            "team_matches": "team_match", "years": "year"}
+
+
+def own_requests(run, project: str, service: str, region: str, since: datetime) -> dict[int, int] | str:
+    """The server's public requests from the synthetic test's and the rig's user agents since
+    `since`, by the epoch second of each hour's start, read from the service's request logs
+    (their user agent is there; the server's summary lines do not carry it); or why not."""
+    agents = "|".join(OWN_USER_AGENTS)
+    query = " AND ".join([
+        'resource.type="cloud_run_revision"', f'resource.labels.service_name="{service}"',
+        f'resource.labels.location="{region}"', f'logName="projects/{project}/logs/run.googleapis.com%2Frequests"',
+        f'timestamp>="{since.strftime("%Y-%m-%dT%H:%M:%SZ")}"', f'httpRequest.userAgent=~"^({agents})"'])
+    p = run(["gcloud", "--project", project, "logging", "read", query,
+             "--format=json(timestamp,httpRequest.requestUrl,httpRequest.userAgent)"],
+            capture_output=True, text=True)
+    if p.returncode != 0:
+        return f"gcloud logging read failed (exit {p.returncode}): {(p.stderr or '').strip()}"
+    found: dict[int, int] = {}
+    for e in json.loads(p.stdout or "[]"):
+        req = e["httpRequest"]
+        if not req["userAgent"].startswith(OWN_USER_AGENTS):
+            raise ValueError(f"quiet-hours: the request logs answered a user agent the query left out: {req['userAgent']}")
+        m = re.match(r"/v3/([a-z_]+)(/|$)", urllib.parse.urlsplit(req["requestUrl"]).path)
+        if m is None or m.group(1) not in PUBLIC_SEGMENTS:
+            continue
+        t = datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00"))
+        hour = int(t.timestamp()) // 3600 * 3600
+        found[hour] = found.get(hour, 0) + 1
+    return found
+
+
+def _sharpness(by_hour: dict[int, int], best: int, per_hour: list[int], hours: int, days: int,
+               start: int, end: int) -> str:
+    """The quiet line's tail: empty when the quietest window wins by more than the day-to-day
+    noise; else what it is not sure of. The rival is the quietest window sharing no hour with
+    the quietest; the noise is the sample standard deviation of the two windows' differences,
+    whole window against whole window, the latest of each paired with the latest of the other."""
+    def total(s):
+        return sum(per_hour[(s + i) % 24] for i in range(hours))
+    taken = {(best + i) % 24 for i in range(hours)}
+    rivals = [s for s in range(24) if not taken & {(s + i) % 24 for i in range(hours)}]
+    if not rivals:
+        return ""
+    rival = min(rivals, key=lambda s: (total(s), s))
+
+    def instances(s):
+        out = []
+        for h0 in sorted(by_hour):
+            if datetime.fromtimestamp(h0, timezone.utc).astimezone(PACIFIC).hour != s:
+                continue
+            span = [h0 + i * 3600 for i in range(hours)]
+            if span[0] >= start and span[-1] + 3600 <= end:
+                out.append(sum(by_hour.get(h, 0) for h in span))
+        return out[::-1]
+    pairs = list(zip(instances(best), instances(rival)))
+    if len(pairs) < 2:
+        return "; not known whether sharp: fewer than 2 whole days of both windows read"
+    diffs = [r - b for b, r in pairs]
+    mean = sum(diffs) / len(diffs)
+    noise = (sum((d - mean) ** 2 for d in diffs) / (len(diffs) - 1)) ** 0.5
+    more = round((total(rival) - total(best)) / days)
+    if more >= noise:
+        return ""
+    return (f"; not sharp: {rival:02d}:00 to {(rival + hours) % 24:02d}:00 PT has {more:,}"
+            f" request{'' if more == 1 else 's'} a day more, under the day-to-day noise of {noise:,.0f}")
+
+
+def quiet_hours(api: Sentry, mirror: Mirror, report: Report, days: int, hours: int, own, now: datetime) -> int:
     """The server's public API requests per Pacific hour over the last `days`, from its summary
-    lines, a day on average; then the quietest window of `hours` consecutive hours, midnight
-    crossed where it is quietest, as the last line `quiet-hours: HH:00 to HH:00 PT`."""
+    lines, the synthetic test's and the rig's own requests (`own`: `own_requests` for a start
+    time) left out, a day on average; then the quietest window of `hours` consecutive hours,
+    midnight crossed where it is quietest, as the last line
+    `quiet-hours: HH:00 to HH:00 PT[; …]`, its tail saying when the choice is within the
+    day-to-day noise."""
     if not 1 <= hours <= 23:
         sys.exit(f"quiet-hours: --hours {hours} is not a window of 1 to 23 hours")
     query = "event:summary part:server family:[" + ",".join(PUBLIC) + "]"
     total = f"sum({_num('count')})"
-    per_hour = [0] * 24
+    by_hour: dict[int, int] = {}
     seen = False
     for page in range(days * 288 // PAGE + 2):
         status, body = _log_rows(api, mirror, days * 1440, query=query, fields=["interval_start", total],
@@ -1466,8 +1692,9 @@ def quiet_hours(api: Sentry, mirror: Mirror, report: Report, days: int, hours: i
             report.say(f"quiet-hours: Sentry answered {detail(status, body)}")
             return 1
         for row in body["data"]:
-            start = datetime.fromisoformat(row["interval_start"].replace("Z", "+00:00")).astimezone(PACIFIC)
-            per_hour[start.hour] += int(float(row[total]))
+            start = datetime.fromisoformat(row["interval_start"].replace("Z", "+00:00"))
+            hour = int(start.timestamp()) // 3600 * 3600
+            by_hour[hour] = by_hour.get(hour, 0) + int(float(row[total]))
             seen = True
         if len(body["data"]) < PAGE:
             break
@@ -1477,11 +1704,24 @@ def quiet_hours(api: Sentry, mirror: Mirror, report: Report, days: int, hours: i
     if not seen:
         report.say(f"quiet-hours: no summary lines of the server in the last {days} days")
         return 1
-    report.say(f"The server's public API requests per Pacific hour, a day on average over the last {days} days:")
+    since = now - timedelta(days=days)
+    mine = own(since)
+    if isinstance(mine, str):
+        report.say(f"quiet-hours: {mine}")
+        return 1
+    for hour, n in mine.items():
+        by_hour[hour] = by_hour.get(hour, 0) - n
+    per_hour = [0] * 24
+    for hour, n in by_hour.items():
+        per_hour[datetime.fromtimestamp(hour, timezone.utc).astimezone(PACIFIC).hour] += n
+    report.say(f"The server's public API requests per Pacific hour, a day on average over the last {days} days,"
+               " the synthetic test's and the rig's own requests left out:")
     for h in range(24):
         report.say(f"  {h:02d}:00 {per_hour[h] / days:>10,.0f}")
     best = min(range(24), key=lambda s: (sum(per_hour[(s + i) % 24] for i in range(hours)), s))
-    report.say(f"quiet-hours: {best:02d}:00 to {(best + hours) % 24:02d}:00 PT")
+    tail = _sharpness(by_hour, best, per_hour, hours, days, int(since.timestamp()) // 3600 * 3600,
+                      int(now.timestamp()))
+    report.say(f"quiet-hours: {best:02d}:00 to {(best + hours) % 24:02d}:00 PT{tail}")
     return 0
 
 
@@ -1632,7 +1872,7 @@ def _parse_at(text: str | None) -> datetime:
 
 
 def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sys.stdout,
-         now=lambda: datetime.now(timezone.utc), sleep=time.sleep) -> int:
+         now=lambda: datetime.now(timezone.utc), sleep=time.sleep, run=subprocess.run) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived", "runs",
                                         "api-latency", "copy-differences",
@@ -1648,6 +1888,9 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
     ap.add_argument("--after-hours", type=int, default=24)
     ap.add_argument("--min-requests", type=int, default=100)
     ap.add_argument("--min-sample", type=int, default=100)
+    ap.add_argument("--project", help="quiet-hours: the Google project whose request logs name the own requests")
+    ap.add_argument("--service", help="quiet-hours: the server's Cloud Run service")
+    ap.add_argument("--region", help="quiet-hours: the service's region")
     ap.add_argument("--mark")
     ap.add_argument("--expect", type=int, default=1)
     ap.add_argument("--settings", default=SETTINGS, help=argparse.SUPPRESS)
@@ -1674,6 +1917,8 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return 0
     if args.command == "open" and not args.failure_check_url:
         sys.exit("sentry-open: --failure-check-url is needed")
+    if args.command == "quiet-hours" and not (args.project and args.service and args.region):
+        sys.exit("quiet-hours: --project, --service and --region are needed (the request logs)")
     if args.command == "logs-arrived" and not args.mark:
         sys.exit("sentry-logs-arrived: --mark is needed")
     # Every other command reads only the mirror's two projects.
@@ -1686,7 +1931,7 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
     if args.command == "recent-logs":
         return recent_logs(api, mirror, report, args.minutes)
     if args.command == "runs":
-        return runs(api, mirror, report, args.hours)
+        return runs(api, mirror, report, args.hours, now())
     if args.command == "api-latency":
         return api_latency(api, mirror, report, args.days * 24 if args.days else args.hours, now())
     if args.command == "copy-differences":
@@ -1697,7 +1942,8 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return cutover_report(api, mirror, report, at, args.before_hours, args.after_hours, args.min_requests,
                               args.min_sample, now())
     if args.command == "quiet-hours":
-        return quiet_hours(api, mirror, report, args.days or 7, args.hours)
+        return quiet_hours(api, mirror, report, args.days or 7, args.hours,
+                           lambda since: own_requests(run, args.project, args.service, args.region, since), now())
     if args.command == "open":
         return open_issues(api, mirror, report, args.failure_check_url, now())
     if args.command == "archive-tests":

@@ -32,8 +32,10 @@ BELIEVED: List[str] = [
     "the publish number answered at a publish's start is the largest opened + 1",
 ]
 
-# Answer keys the vectors do not compare: they depend on the runtime or the clock.
-IGNORED_KEYS = ("rows_written", "committed_at")
+# Answer keys the vectors do not compare: they depend on the runtime or the clock
+# (`side_index`: how far the Worker's own fill of its side index has come, which its
+# alarms move; the fake keeps no side index).
+IGNORED_KEYS = ("rows_written", "committed_at", "side_index")
 # The most upserts and deletes one batch may hold (the Worker's own bound).
 MAX_BATCH_ROWS = 1000
 STORES = ("main", "replay")

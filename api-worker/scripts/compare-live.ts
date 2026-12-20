@@ -23,7 +23,7 @@ export type Io = {
 // Headers the API Worker adds on purpose (interfaces 7.1).
 const ADDED_ON_PURPOSE = new Set([
   "x-statbotics-release",
-  "x-row-store-query-ms",
+  "x-row-store-rows-read",
   "x-row-store-age-ms",
   "x-row-store-idle-ms",
 ]);
@@ -103,7 +103,9 @@ async function judgedWithTheirOrder(
     const values = await sortValues(io, args.b, request, url.pathname, metric, keys);
     return equalUnderTies(url, a, b, (key) => values.get(key));
   }
-  if (orderUndefined(url) && (url.searchParams.has("limit") || url.searchParams.has("offset"))) {
+  // Every answer of such a list is a page: with no `limit` the route's default keeps rows of
+  // the plan's choosing.
+  if (orderUndefined(url)) {
     const whole = { a: await wholeList(io, args.a, url), b: await wholeList(io, args.b, url) };
     return equalUnderTies(url, a, b, undefined, whole);
   }

@@ -31,14 +31,18 @@ from src.row_store.client import RowStoreClient
 SOURCE = "job-row-store-fill"
 
 
-def _season_tables(year: int, newest: int) -> Tuple[rs.Tables, Dict[str, Dict[str, str]]]:
-    """The season's rows and each row's input digest, so the record the fill makes lets
-    the next publish build only the rows whose inputs changed."""
-    objs = rs.objs_from_tables(year)
-    teams = rs.teams_from_tables() if year == newest else None
+def _season_tables(year: int, newest: int) -> Tuple[rs.Tables, Dict[str, Dict[str, str]], Optional[int]]:
+    """The season's rows, each row's input digest (so the record the fill makes lets the
+    next publish build only the rows whose inputs changed), and the generation of the
+    table index they came from: rows, digests and generation all of one table directory
+    (``duck.snapshot``)."""
+    base, generation = duck.snapshot()
+    objs = rs.objs_from_tables(year, base)
+    teams = rs.teams_from_tables(base) if year == newest else None
     tables = rs.with_boards(year, objs, rs.build_rows(year, objs, teams))
-    _, digests, _ = sd.season_inputs(year, objs, teams, list(tables))
-    return tables, digests
+    arrow = rs.arrow_from_tables(year, list(tables), base)
+    _, digests, _ = sd.season_inputs(year, objs, teams, list(tables), arrow)
+    return tables, digests, generation
 
 
 def _owed(rows: Dict[str, rs.Row], held: Dict[str, str]) -> Dict[str, int]:
@@ -50,7 +54,7 @@ def _owed(rows: Dict[str, rs.Row], held: Dict[str, str]) -> Dict[str, int]:
 
 def fill_season(year: int, newest: int, client: RowStoreClient, store: str, check_only: bool) -> bool:
     """One season; whether every table is equal."""
-    tables, digests = _season_tables(year, newest)
+    tables, digests, generation = _season_tables(year, newest)
     held = {t: client.keys(t, sd.season_of(t, year)) for t in tables}
     owed = {t: _owed(tables[t], held[t]) for t in tables}
     if not check_only:
@@ -69,7 +73,13 @@ def fill_season(year: int, newest: int, client: RowStoreClient, store: str, chec
                     now[k] = h
             # A complete send: the row store holds every row built, each from its inputs.
             record.replace_record(
-                store, table, sd.season_of(table, year), result.publish, now, {k: digests[table][k] for k in now}
+                store,
+                table,
+                sd.season_of(table, year),
+                result.publish,
+                now,
+                {k: digests[table][k] for k in now},
+                generation,
             )
         # Nothing of the season (and the teams, with the newest) is owed any more.
         ledger = record.read_owed(store)

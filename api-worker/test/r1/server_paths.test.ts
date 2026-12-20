@@ -82,6 +82,14 @@ describe("the passed-through paths", () => {
     ]);
   });
 
+  it("a run of leading slashes is one: `//info` asks the server for `/info` (r1/public_answers.json)", async () => {
+    serverAnswers(async () => new Response(INFO, { headers: { "content-type": "application/json" } }));
+    const r = await get("//info?x=1", { origin: API_ORIGIN });
+    expect([r.status, r.body]).toEqual([200, INFO]);
+    expect(asked.map((a) => a.url)).toEqual([`${env.SERVER_ORIGIN}/info?x=1`]);
+    expect(lines.request.mock.calls.map(([facts]) => facts.family)).toEqual(["server_path"]);
+  });
+
   it("another method is the server's 405 and the server is not asked", async () => {
     const posted = await call("POST", "/info", { auth: "none", origin: API_ORIGIN });
     expect([posted.status, await posted.text(), posted.headers.get("allow")]).toEqual([405, '{"detail":"Method Not Allowed"}', "GET"]);

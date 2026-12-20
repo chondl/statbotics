@@ -78,17 +78,14 @@ export function equalUnderTies(
       if (verdict !== undefined) return verdict;
     } else if (orderUndefined(req)) {
       if (sameMultiset(ja, jb)) return { kind: "ties" };
-      if (whole !== undefined && isPage(req) && ja.length === jb.length) {
+      // Every answer is a page: with no `limit` the route's default limit keeps the plan's
+      // choice of rows (`/v3/matches?district=ont`: its first 1,000 of 7,030).
+      if (whole !== undefined && ja.length === jb.length) {
         return pagesOfOneList(ja, jb, whole as { a: Json[]; b: Json[] });
       }
     }
   }
   return differ(ja, jb, a.body, b.body);
-}
-
-// A request that asks for a part of the list.
-function isPage(req: URL): boolean {
-  return req.searchParams.has("limit") || req.searchParams.has("offset");
 }
 
 // Two pages of a list whose order the server leaves to its plan: its LIMIT and OFFSET keep

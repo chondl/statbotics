@@ -7,7 +7,7 @@ import { SCHEMA, storedColumns, TABLE_NAMES } from "../../src/schema";
 type Info = { name: string; type: string; notnull: number; pk: number };
 
 describe("the row store's tables", () => {
-  it("the DDL makes the six tables and meta from schema.json", async () => {
+  it("the DDL makes the six tables and meta from schema.json, and the row store's side index", async () => {
     const stub = rowStore(env, "main");
     await runInDurableObject(stub, (_instance, state) => {
       const sql = state.storage.sql;
@@ -15,7 +15,7 @@ describe("the row store's tables", () => {
         .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_%' ESCAPE '\\' ORDER BY name")
         .toArray()
         .map((r) => r.name);
-      expect(tables).toEqual([...TABLE_NAMES, "meta"].sort());
+      expect(tables).toEqual([...TABLE_NAMES, "meta", "side_index"].sort());
       for (const table of TABLE_NAMES) {
         const info = sql.exec<Info>(`PRAGMA table_info("${table}")`).toArray();
         const names = info.map((c) => c.name);

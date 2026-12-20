@@ -1,5 +1,6 @@
 import io
-from typing import Any, Dict, List, Type
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Type
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -37,7 +38,9 @@ def parquet_logical(year: int, table: str) -> str:
     return f"{PARQUET_PREFIX}/{year}/{table}.parquet"
 
 
-def serialize_table(objs: List[Model], orm_type: Type[ModelORM]) -> bytes:
+def arrow_table(objs: List[Model], orm_type: Type[ModelORM]) -> pa.Table:
+    """The objects as their Parquet table holds them, in key order: each column in its
+    stored type (``ARROW_TYPES``)."""
     cols = columns(orm_type)
     rows = [to_row(o, cols) for o in sorted(objs, key=lambda o: o.pk())]
     columns_data = list(zip(*rows)) if rows else [() for _ in cols]
@@ -45,15 +48,30 @@ def serialize_table(objs: List[Model], orm_type: Type[ModelORM]) -> bytes:
         pa.array(list(values), type=ARROW_TYPES[kind])
         for (_, kind, _), values in zip(cols, columns_data)
     ]
-    table = pa.Table.from_arrays(arrays, names=[name for name, _, _ in cols])
+    return pa.Table.from_arrays(arrays, names=[name for name, _, _ in cols])
+
+
+def table_bytes(table: pa.Table) -> bytes:
     buf = io.BytesIO()
     pq.write_table(table, buf)
     return buf.getvalue()
 
 
-def build_parquet_uploads(
-    year: int, objs: objs_type, teams: List[Team]
-) -> Dict[str, bytes]:
+def serialize_table(objs: List[Model], orm_type: Type[ModelORM]) -> bytes:
+    return table_bytes(arrow_table(objs, orm_type))
+
+
+@dataclass
+class ParquetBuild:
+    """A season's tables as one run built them: the files to upload (logical path ->
+    bytes) and the same tables in memory (table name -> Arrow table), which the row
+    store's step digests rather than encoding the objects a second time."""
+
+    uploads: Dict[str, bytes]
+    tables: Dict[str, pa.Table]
+
+
+def build_parquet(year: int, objs: objs_type, teams: List[Team]) -> ParquetBuild:
     sources: List[Any] = [
         ("team_years", list(objs[1].values()), TeamYearORM),
         ("events", list(objs[2].values()), EventORM),
@@ -62,13 +80,20 @@ def build_parquet_uploads(
         ("teams", teams, TeamORM),
         ("year", [objs[0]], YearORM),
     ]
-    return {
-        parquet_logical(year, table): serialize_table(rows, orm_type)
-        for table, rows, orm_type in sources
-    }
+    tables = {table: arrow_table(rows, orm_type) for table, rows, orm_type in sources}
+    uploads = {parquet_logical(year, table): table_bytes(t) for table, t in tables.items()}
+    return ParquetBuild(uploads=uploads, tables=tables)
 
 
-def write_parquet(year: int, objs: objs_type, teams: List[Team]) -> None:
+def build_parquet_uploads(
+    year: int, objs: objs_type, teams: List[Team]
+) -> Dict[str, bytes]:
+    return build_parquet(year, objs, teams).uploads
+
+
+def write_parquet(
+    year: int, objs: objs_type, teams: List[Team], built: Optional[ParquetBuild] = None
+) -> None:
     # Standalone path for historical (non-current) years, which publish parquet
     # without a co-occurring site-blob publish. The current-year cycle folds parquet
     # into the single site manifest write (see storage.write_objs).
@@ -86,7 +111,8 @@ def write_parquet(year: int, objs: objs_type, teams: List[Team]) -> None:
         raise
 
     updates: Dict[str, str] = {}
-    for logical, data in build_parquet_uploads(year, objs, teams).items():
+    uploads = (built or build_parquet(year, objs, teams)).uploads
+    for logical, data in uploads.items():
         digest = content_hash(data)
         if manifest.hash_for(logical) == digest:
             continue

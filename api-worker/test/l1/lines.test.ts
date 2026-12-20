@@ -51,6 +51,8 @@ function request(over: Partial<lines.RequestFacts> = {}): void {
     status: 200,
     durationMs: 40,
     storeMs: 12,
+    inForceMs: 0,
+    client: null,
     cached: false,
     colo: "SJC",
     timing: null,

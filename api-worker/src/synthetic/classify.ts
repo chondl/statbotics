@@ -6,7 +6,7 @@
 // evidence; judgeAgain); Worker defect (everything else, any 5xx of the API Worker, a walk
 // of the API Worker whose pages overlap, drop a row or disagree in length, and a header
 // outside the allowed list).
-import { equalUnderTies, firstDifference, orderUndefined, parseJson, rowKey } from "../compare";
+import { equalUnderTies, firstDifference, orderUndefined, parseJson, rowKey, type WholeLists } from "../compare";
 import type { Answer } from "../types";
 import type { Classification, Observed, RequestLine } from "./index";
 
@@ -23,7 +23,7 @@ export const ALLOWED_HEADERS: ReadonlySet<string> = new Set([
   "cf-cache-status",
   "x-cloud-trace-context",
   "x-statbotics-release",
-  "x-row-store-query-ms",
+  "x-row-store-rows-read",
   "x-row-store-age-ms",
   "x-row-store-idle-ms",
 ]);
@@ -58,10 +58,18 @@ export function lineUrl(line: RequestLine): URL {
   return new URL(`https://line.invalid${line.path}${line.query === "" ? "" : `?${line.query}`}`);
 }
 
+// The server's `age` when Cloudflare's own cache answered for it (`cf-cache-status: HIT`): the
+// seconds that cache has held the answer, which no answer the API Worker makes can carry
+// (the synthetic test document, "The allowed headers"). The API Worker's side carries none.
+function cacheAge(a: Observed, b: Observed): boolean {
+  return header(a, "cf-cache-status") === "HIT" && header(b, "age") === undefined;
+}
+
 // Every header, outside the allowed list, whose value differs between the two answers.
 function differingHeaders(a: Observed, b: Observed): string[] {
   const names = new Set([...a.headers, ...b.headers].map(([k]) => k.toLowerCase()));
-  return [...names].filter((n) => !ALLOWED_HEADERS.has(n) && header(a, n) !== header(b, n)).sort();
+  const excused = (n: string) => ALLOWED_HEADERS.has(n) || (n === "age" && cacheAge(a, b));
+  return [...names].filter((n) => !excused(n) && header(a, n) !== header(b, n)).sort();
 }
 
 // Headers are compared in the HTTP part and the legacy slice only (the synthetic test
@@ -90,6 +98,41 @@ function redirectOrigin(a: Observed, b: Observed, headersDiffer: string[]): bool
   return ma !== null && mb !== null && mb[1] === b.host && ma[1] === mb[2] && sameBytes(a.body, b.body);
 }
 
+// `path-integer-too-large`: the server answers 500 for a path number its query cannot hold
+// (read-only GETs at the server's own address, Sat 2026-12-19 23:30 PT: `/v3/team/{team}` and
+// `/v3/team_year/{team}/…` above 2^127 − 1; `/v3/year/{year}`, `/v3/team_year/…/{year}` and
+// `/v3/team_event/{team}/…` above 2^128 − 1; each below −2^127), where it answers 404 for a
+// number it holds and no row has. The signature covers the whole difference: the server's
+// 500 with exactly SERVER_ERROR_BODY, the API Worker's 404 with the body the server gives for
+// a not-found entity of the route, one content type, and a path number outside a signed
+// 128-bit integer (the narrower of the two bounds; between them the server answers 404 and
+// the line is equal).
+export const SERVER_ERROR_BODY = '{"detail":"Internal Server Error"}';
+const INT128_MAX = (1n << 127n) - 1n;
+const INT128_MIN = -(1n << 127n);
+// The one-row routes that take a path number, with the server's not-found detail.
+const NOT_FOUND: [RegExp, (m: RegExpExecArray) => string, number[]][] = [
+  [/^\/v3\/team\/(-?\d+)$/, (m) => `Team ${m[1]} not found`, [1]],
+  [/^\/v3\/year\/(-?\d+)$/, (m) => `Year ${m[1]} not found`, [1]],
+  [/^\/v3\/team_year\/(-?\d+)\/(-?\d+)$/, (m) => `Team year ${m[1]} ${m[2]} not found`, [1, 2]],
+  [/^\/v3\/team_event\/(-?\d+)\/([^/]+)$/, (m) => `Team event ${m[1]} ${m[2]} not found`, [1]],
+];
+
+function pathIntegerTooLarge(line: RequestLine, a: Observed, b: Observed): boolean {
+  if (a.status !== 500 || b.status !== 404 || bodyText(a) !== SERVER_ERROR_BODY) return false;
+  if (header(a, "content-type") !== header(b, "content-type")) return false;
+  for (const [pattern, detail, numbers] of NOT_FOUND) {
+    const m = pattern.exec(line.path);
+    if (m === null) continue;
+    const outside = numbers.some((i) => {
+      const n = BigInt(m[i]);
+      return n > INT128_MAX || n < INT128_MIN;
+    });
+    return outside && bodyText(b) === JSON.stringify({ detail: detail(m) });
+  }
+  return false;
+}
+
 // The failure check's path, passed through to the server (interfaces 16.5).
 const FAILURE_CHECK = "/v3/data/failures";
 // The fields of a passed-through answer that are clocks by definition: the failure check's
@@ -112,10 +155,14 @@ export function classify(
   a: Observed,
   b: Observed,
   sortValueOf?: (key: string) => unknown,
+  whole?: WholeLists,
 ): Classification {
   // The failure check answers 503 when a source fails: its answer, not a fault of the side.
   const failedHere = (o: Observed) => failed(o) && !(line.path === FAILURE_CHECK && o.status === 503);
   if (failedHere(b)) return defect(`the API Worker answered ${b.status === 0 ? "nothing" : b.status}`);
+  if (pathIntegerTooLarge(line, a, b)) {
+    return { kind: "server_defect", signature: "path-integer-too-large", detail: "the server answered 500 for a path number past a signed 128-bit integer" };
+  }
   if (failedHere(a)) {
     return { kind: "server_defect", signature: "transient-5xx", detail: `the server answered ${a.status === 0 ? "nothing" : a.status}` };
   }
@@ -160,7 +207,7 @@ export function classify(
   if (bodiesEqual) {
     return headersDiffer.length === 0 ? { kind: "equal" } : headerDefect(a, b, headersDiffer);
   }
-  const verdict = equalUnderTies(lineUrl(line), ra, rb, sortValueOf);
+  const verdict = equalUnderTies(lineUrl(line), ra, rb, sortValueOf, whole);
   if (verdict.kind === "ties") {
     // Bodies equal under ties may differ in length; each side's `content-length` is then
     // held to its own body instead of to the other side's.
@@ -283,9 +330,15 @@ export function judgeWalk(
     const twice = bKeys.find((k, i) => bKeys.indexOf(k) !== i);
     return defect(`the API Worker's pages overlap: row ${cut(twice)} twice`);
   }
-  for (let i = 0; i < bPages.length - 1; i++) {
-    const n = (bPages[i] as Row[]).length;
-    if (n !== walk.limit) return defect(`the API Worker's page ${i} holds ${n} rows of ${walk.limit} before the last`);
+  // A walk ends at its first page holding fewer rows than its limit; the pages planned after
+  // it (planned from the scope's rows, which a metric's sort can hold fewer of) are empty.
+  const sizes = (bPages as Row[][]).map((p) => p.length);
+  const end = sizes.findIndex((n) => n !== walk.limit);
+  if (end !== -1) {
+    const late = sizes.findIndex((n, i) => i > end && n > 0);
+    if (late !== -1) {
+      return defect(`the API Worker's page ${end} holds ${sizes[end]} rows of ${walk.limit} before the last, and page ${late} after its short page holds ${sizes[late]}`);
+    }
   }
   if (aRows.length !== bRows.length) {
     return defect(`the whole list's length: the server's walk ${aRows.length} rows, the API Worker's ${bRows.length}`);

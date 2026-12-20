@@ -176,9 +176,15 @@ def pipeline(monkeypatch):
     monkeypatch.setattr(data_main.tba_cache, "persist", lambda: order.append("persist"))
     for name in (
         "write_parquet", "render_site_blobs", "publish_past_year", "publish_records", "publish_events_order",
-        "trailing_publish", "write_snapshot", "publish_home", "build_parquet_uploads",
+        "trailing_publish", "write_snapshot", "publish_home",
     ):
         monkeypatch.setattr(data_main, name, lambda *a, _n=name, **k: order.append(_n) or {})
+
+    def build_parquet(*a, **k):
+        order.append("build_parquet")
+        return BUILT
+
+    monkeypatch.setattr(data_main, "build_parquet", build_parquet)
 
     def write_objs(*a, **k):
         order.append("write_objs_storage")
@@ -188,11 +194,17 @@ def pipeline(monkeypatch):
     return holder
 
 
+# The tables a run built for its Parquet files, which the row store's step is handed.
+BUILT = type("Built", (), {"uploads": {}, "tables": {"marker": "the run's tables"}})()
+
+
 def _spy(monkeypatch, order):
     sent = []
 
-    def publish_rows(year, objs, teams, *, only=None):
+    def publish_rows(year, objs, teams, *, only=None, tables=None):
         order.append("rows")
+        # Every publish of a season's tables hands the step the tables it built.
+        assert tables is BUILT.tables
         sent.append((year, teams, only))
 
     monkeypatch.setattr(data_main, "publish_rows", publish_rows)
@@ -215,7 +227,7 @@ def test_each_of_the_five_publish_places_sends_its_season_s_rows_after_every_pre
     with failures.run("cycle-current", long=True):
         data_main.process_year(curr, True, True, False, teams, pipeline.given[curr], {})
     assert pipeline.order[: pipeline.order.index("rows") + 1] == [
-        "build_parquet_uploads", "write_objs_storage", "publish_home", "publish_records",
+        "build_parquet", "write_objs_storage", "publish_home", "publish_records",
         "publish_events_order", "write_snapshot", "rows",
     ]
     assert sent[-1] == (curr, teams, None)
@@ -223,15 +235,18 @@ def test_each_of_the_five_publish_places_sends_its_season_s_rows_after_every_pre
     # 2. The trailing publish: its season, no teams.
     pipeline.order.clear()
     data_main.process_year(trailing_year, False, False, True, teams, pipeline.given[trailing_year], {})
-    assert pipeline.order[:5] == ["trailing_publish", "publish_records", "publish_events_order", "write_snapshot", "rows"]
+    assert pipeline.order[:6] == [
+        "build_parquet", "trailing_publish", "publish_records", "publish_events_order", "write_snapshot", "rows",
+    ]
     assert sent[-1] == (trailing_year, None, None)
 
     # 3. A past season's recompute: after its record and Events order files, no teams.
     monkeypatch.setattr(data_main.trailing, "trailing_window_open", lambda now=None: False)
     pipeline.order.clear()
     data_main.process_year(PAST, False, False, True, teams, pipeline.given[PAST], {})
-    assert pipeline.order[:6] == [
-        "write_parquet", "render_site_blobs", "publish_past_year", "publish_records", "publish_events_order", "rows",
+    assert pipeline.order[:7] == [
+        "build_parquet", "write_parquet", "render_site_blobs", "publish_past_year", "publish_records",
+        "publish_events_order", "rows",
     ]
     assert sent[-1] == (PAST, None, None)
 
@@ -243,7 +258,7 @@ def test_each_of_the_five_publish_places_sends_its_season_s_rows_after_every_pre
     with failures.run("cycle-current", long=True):
         data_main.publish_curr_year(objs, teams, {})
     assert pipeline.order == [
-        "build_parquet_uploads", "write_objs_storage", "publish_home", "publish_records",
+        "build_parquet", "write_objs_storage", "publish_home", "publish_records",
         "publish_events_order", "write_snapshot", "rows",
     ]
     assert sent[-1] == (curr, teams, None)
@@ -291,7 +306,10 @@ def test_a_send_refused_after_two_of_five_batches_records_row_store_failed_repea
     transport.adapter = Store(fake, clock, refuse_at={3: 400})
     with failures.run("job-reprocess", long=True, season=PAST) as run:
         data_main.process_year(PAST, False, False, True, [], pipeline.given[PAST], {})
-    files = ["write_parquet", "render_site_blobs", "publish_past_year", "publish_records", "publish_events_order"]
+    files = [
+        "build_parquet", "write_parquet", "render_site_blobs", "publish_past_year", "publish_records",
+        "publish_events_order",
+    ]
     assert pipeline.order == files + ["persist", "invariants"]
     assert ("job-reprocess", "fail", "row-store-failed", f"row_store/team_years/{PAST}") in failures_seen
     assert run.failed and run.figures["row_store_batches"] == 2
@@ -358,7 +376,7 @@ def test_the_sweep_s_payment_of_what_is_owed_ends_at_a_row_store_that_does_not_a
     }
     record.write_owed("main", owed)
     built = []
-    monkeypatch.setattr(rs, "objs_from_tables", lambda year: built.append(year))
+    monkeypatch.setattr(rs, "objs_from_tables", lambda year, base=None: built.append(year))
     transport.adapter = Store(fake, clock, hang=True)
     start = clock.t
     with failures.run("job-tba-sweep", long=True) as run:
@@ -377,12 +395,14 @@ def test_the_sweep_s_payment_stops_at_the_first_entry_whose_payment_failed(monke
     record.write_owed("main", {str(y): {"since": 1_000.0 + y, "rows": 10, "changed": 1} for y in (2019, 2024, 2025)})
     paid = []
 
-    def publish(year, objs, teams, *, only=None, budget=True):
+    def publish(year, objs, teams, *, only=None, budget=True, tables=None, payment=None):
         paid.append(year)
         return year != 2019  # the first entry's payment fails
 
     monkeypatch.setattr(sd, "publish_rows", publish)
-    monkeypatch.setattr(rs, "objs_from_tables", lambda year: {})
+    monkeypatch.setattr(sd.duck, "snapshot", lambda: ("the tables", 1))
+    monkeypatch.setattr(rs, "objs_from_tables", lambda year, base=None: {})
+    monkeypatch.setattr(rs, "arrow_from_tables", lambda year, names, base=None: {})
     with failures.run("job-tba-sweep", long=True):
         sd.pay_owed()
     assert paid == [2019]
@@ -513,10 +533,10 @@ def test_a_last_sent_record_that_cannot_be_read_records_row_store_failed_sends_n
 ):
     from src.row_store import record
 
-    def unreadable(bucket, name):
+    def unreadable(bucket, name, parse):
         raise RuntimeError("the store did not answer")
 
-    monkeypatch.setattr(record.state_objects, "read", unreadable)
+    monkeypatch.setattr(record.state_objects, "read_held", unreadable)
     _reprocess(pipeline, season)
     assert pipeline.order[-2:] == AFTER
     assert _row_store_failures(failures_seen) == [

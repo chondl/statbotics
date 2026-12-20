@@ -12,7 +12,8 @@ import { BEGIN, call, load, reset, row } from "./helpers";
 
 vi.mock("../../src/lines", () => import("./fake_lines"));
 
-const IGNORED = new Set(["rows_written", "committed_at"]);
+// `side_index`: how far the row store's own fill has come, which its alarms move.
+const IGNORED = new Set(["rows_written", "committed_at", "side_index"]);
 
 const numbered = (text: string, base: number) =>
   text
