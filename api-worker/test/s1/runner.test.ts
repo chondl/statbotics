@@ -57,6 +57,7 @@ function standIns(opts: { start?: number; handler?: Handler; meta?: (n: number) 
     },
     print: (line) => out.push(line),
     now: () => now,
+    mono: () => now,
     sleep: async (ms) => {
       now += ms;
     },
@@ -151,7 +152,7 @@ describe("the synthetic test's runner", () => {
     expect(await run([...ARGS, "--part", "seasons"], s.io)).toBe(1);
     const records = recordsOf(s.files[runFileOf(s.files)]);
     const stop = records.find((r) => r.stop !== undefined);
-    expect(stop.reason).toContain("over 3 times the part's baseline of 100 ms");
+    expect(stop.reason).toContain("over 3 times the part's baseline for that size of 100 ms");
     expect(stop.at).toBe("seasons/30");
     expect(records.filter((r) => r.class !== undefined).length).toBe(31);
     expect(s.out.at(-1)).toContain("stops 1; verdict fail");
@@ -179,6 +180,38 @@ describe("the synthetic test's runner", () => {
     expect(new Set(records.map((r) => r.id)).size).toBe(162);
     expect(resumed.out.at(-1)).toContain("synthetic-test: 162 lines, 162 equal");
     expect(resumed.out.at(-1)).toContain("stops 1; verdict pass");
+  });
+
+  it("the slowness rule compares answers of one size band: large answers slower than small ones do not stop the run", async () => {
+    // seasons: the first 40 answers small at 100 ms, then large ones (a 600 KB body) at 1,500 ms.
+    let asked = 0;
+    const big = JSON.stringify("x".repeat(600_000));
+    const s = standIns({ handler: (side) => (side === "server" ? (++asked <= 40 ? { ms: 100 } : { ms: 1500, body: big }) : side === "worker" && asked > 40 ? { body: big } : undefined) });
+    await run([...ARGS, "--part", "seasons"], s.io);
+    expect(recordsOf(s.files[runFileOf(s.files)]).find((r) => r.stop !== undefined)).toBeUndefined();
+    // Large answers that slow down against the first large ones still stop it.
+    let n = 0;
+    const t = standIns({ handler: (side) => (side === "server" ? { ms: ++n <= 20 ? 1500 : 6000, body: big } : { body: big }) });
+    expect(await run([...ARGS, "--part", "seasons"], t.io)).toBe(1);
+    expect(recordsOf(t.files[runFileOf(t.files)]).find((r) => r.stop !== undefined).reason).toContain("over 3 times");
+  });
+
+  it("an answer's time is measured on a clock that never runs backwards, whatever the wall clock does", async () => {
+    const s = standIns();
+    let wall = s.now();
+    let mono = 0;
+    const io: RunnerIo = { ...s.io, now: () => wall, mono: () => mono, sleep: async (ms) => { wall += ms; mono += ms; await s.io.sleep(ms); } };
+    const fetch = io.fetch;
+    io.fetch = async (input, init) => {
+      // The wall clock steps back a second during every answer; 50 ms pass.
+      const r = await fetch(input, init);
+      wall -= 1000;
+      mono += 50;
+      return r;
+    };
+    await run([...ARGS, "--part", "seasons"], io);
+    const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined);
+    expect(records.every((r) => r.a.end_ms >= 0 && r.b.end_ms >= 0)).toBe(true);
   });
 
   it("a 5xx a listed server defect explains does not count toward the stop rule; an unexplained one does", async () => {

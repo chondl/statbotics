@@ -52,7 +52,11 @@ export type RunnerIo = {
   readFile: (name: string) => Promise<string>;
   fetch: (input: string, init?: RequestInit) => Promise<Response>;
   print: (line: string) => void;
+  // The wall clock, for the window and the run file's times.
   now: () => number;
+  // A clock that never runs backwards, in ms, for durations: an answer's times, the publish
+  // watch's intervals. The wall clock can step back (a time sync), which once gave -27 ms.
+  mono: () => number;
   sleep: (ms: number) => Promise<void>;
   // Added by unit S1 to the step 0 skeleton: the run file is written line by line, the
   // fixture's lines and the catalogue are written whole, and the two tokens are read from
@@ -75,6 +79,16 @@ const PAUSE_FACTOR = 2;
 const STOP_WINDOW = 20;
 const STOP_SLOWER = 3;
 const STOP_FAILED = 3;
+// The stop rule's size bands: every answer under SMALL_BYTES in one band (its size does not
+// change its time), then bands doubling in size.
+const SMALL_BYTES = 4096;
+function sizeBand(bytes: number): number {
+  return bytes < SMALL_BYTES ? 0 : Math.floor(Math.log2(bytes / SMALL_BYTES)) + 1;
+}
+function bandName(band: number): string {
+  if (band === 0) return `under ${SMALL_BYTES / 1024} KB`;
+  return `${(SMALL_BYTES * 2 ** (band - 1)) / 1024} to ${(SMALL_BYTES * 2 ** band) / 1024} KB`;
+}
 // The server defects whose 5xx the request alone explains: not counted by the stop rule.
 const EXPLAINS_5XX: ReadonlySet<string> = new Set(["path-integer-too-large"]);
 // A side that has not answered within this is "no answer".
@@ -215,7 +229,7 @@ class Stopped extends Error {
 
 class Runner {
   private records: (RunLine | StopLine)[] = [];
-  private aTimes = new Map<PartName, { ms: number[]; failed: boolean[] }>();
+  private aTimes = new Map<PartName, { ms: number[]; failed: boolean[]; band: number[] }>();
   private tokens = new Map<string, string>();
   private lastMeta = -Infinity;
   private watch: { open: number | null; committedAt: number | null; reaskLine: RequestLine | null; seen: number[] } = {
@@ -265,17 +279,17 @@ class Runner {
     for (const [k, v] of [...line.headers, ...extra]) headers.set(k, v);
     const url = `${origin.replace(/\/$/, "")}${line.path}${line.query === "" ? "" : `?${line.query}`}`;
     const host = new URL(origin).host;
-    const started = this.io.now();
+    const started = this.io.mono();
     let response: Response;
     try {
       response = await this.io.fetch(url, { method: line.method, headers, redirect: "manual", signal: AbortSignal.timeout(NO_ANSWER_MS) });
     } catch (e) {
-      const ms = this.io.now() - started;
+      const ms = this.io.mono() - started;
       return { status: 0, headers: [["x-synthetic-no-answer", String(e).slice(0, 200)]], body: new Uint8Array(), headersMs: ms, endMs: ms, host };
     }
-    const headersMs = this.io.now() - started;
+    const headersMs = this.io.mono() - started;
     const body = new Uint8Array(await response.arrayBuffer());
-    const endMs = this.io.now() - started;
+    const endMs = this.io.mono() - started;
     return { status: response.status, headers: [...response.headers], body, headersMs, endMs, host };
   }
 
@@ -287,9 +301,10 @@ class Runner {
       throw new Error(`synthetic-test: ${line.id} ${line.path} is a pipeline path; it is never sent to the server`);
     }
     const o = await this.ask(origin, line);
-    const times = this.aTimes.get(line.part) ?? { ms: [], failed: [] };
+    const times = this.aTimes.get(line.part) ?? { ms: [], failed: [], band: [] };
     times.ms.push(o.endMs);
     times.failed.push(o.status === 0 || o.status >= 500);
+    times.band.push(sizeBand(o.body.length));
     this.aTimes.set(line.part, times);
     await this.pause(Math.max(MIN_PAUSE_MS, PAUSE_FACTOR * o.endMs));
     return o;
@@ -307,11 +322,16 @@ class Runner {
     if (t === undefined) return;
     const lastFailed = t.failed.slice(-STOP_WINDOW).filter(Boolean).length;
     if (lastFailed >= STOP_FAILED) throw new Stopped(at, `${lastFailed} of the server's last ${STOP_WINDOW} answers were 5xx or none`);
-    if (t.ms.length < STOP_WINDOW) return;
-    const baseline = median(t.ms.slice(0, STOP_WINDOW));
-    const recent = median(t.ms.slice(-STOP_WINDOW));
+    // Slowness is judged within the size band of the latest answer: the server's time grows
+    // with its answer's size (a 1 MB list takes 1.5 s where an empty one takes 0.2 s, Sat
+    // 2026-12-19), so only answers of like size show whether it is slowing.
+    const band = t.band[t.band.length - 1];
+    const ms = t.ms.filter((_, i) => t.band[i] === band);
+    if (ms.length < STOP_WINDOW) return;
+    const baseline = median(ms.slice(0, STOP_WINDOW));
+    const recent = median(ms.slice(-STOP_WINDOW));
     if (recent > STOP_SLOWER * baseline) {
-      throw new Stopped(at, `the median of the server's last ${STOP_WINDOW} answers, ${Math.round(recent)} ms, is over ${STOP_SLOWER} times the part's baseline of ${Math.round(baseline)} ms`);
+      throw new Stopped(at, `the median of the server's last ${STOP_WINDOW} answers of ${bandName(band)}, ${Math.round(recent)} ms, is over ${STOP_SLOWER} times the part's baseline for that size of ${Math.round(baseline)} ms`);
     }
   }
 
@@ -347,7 +367,7 @@ class Runner {
     if (this.args.part !== undefined && this.args.part !== "publish") return;
     // The watch asks the server (its later read), whose pause would watch again.
     if (this.watching) return;
-    const now = this.io.now();
+    const now = this.io.mono();
     if (now - this.lastMeta < META_EVERY_MS) return;
     this.lastMeta = now;
     this.watching = true;
@@ -386,7 +406,7 @@ class Runner {
         await this.recordWorkerOnly(line, b, { publish: w.open });
       }
     }
-    if (w.open !== null && meta.writing !== w.open && meta.in_force >= w.open) w.committedAt = this.io.now();
+    if (w.open !== null && meta.writing !== w.open && meta.in_force >= w.open) w.committedAt = this.io.mono();
   }
 
   publishesSeen(): number {
@@ -810,6 +830,7 @@ async function nodeIo(): Promise<RunnerIo> {
     fetch: (input, init) => fetch(input, init),
     print: (line) => console.log(line),
     now: () => Date.now(),
+    mono: () => performance.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     secret: (project, name) =>
       new Promise((resolve, reject) => {

@@ -206,10 +206,14 @@ reading gives, so the window cannot move under a run. The runner refuses to star
 part outside the window, and pauses at the window's end, writing where. Parts that ask only
 the test address or the legacy API address run at any hour.
 
-**The stop rule.** For each part the runner keeps a baseline, the median time of side A's
-first 20 answers in that part. It stops, writing the last line done, when the median of side
-A's last 20 answers is over three times the baseline, or when three of side A's last 20
-answers are 5xx or no answer. A 5xx that a server defect explains by the request alone
+**The stop rule.** For each part and size band the runner keeps a baseline, the median time
+of side A's first 20 answers of that size in that part; the bands are every answer under
+4 KB together, then bands doubling in size (the server's time grows with its answer: on
+Sat 2026-12-19 a `team_years` list of 1 MB took 1.5 s where an empty one took 0.2 s). It
+stops, writing the last line done, when the median of side A's last 20 answers in the
+latest answer's band is over three times that band's baseline, or when three of side A's
+last 20 answers are 5xx or no answer. Answer times are read on a clock that never runs
+backwards. A 5xx that a server defect explains by the request alone
 (`path-integer-too-large`, on every ask of its line) is not counted; a `transient-5xx` is. `make synthetic-test RESUME=<run file>` goes on from the line
 after the last one written, inside the run's recorded window (on a later night if need be).
 
