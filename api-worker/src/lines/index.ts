@@ -20,6 +20,7 @@
 // API Worker refuses is seen without a line per request.
 import * as Sentry from "@sentry/cloudflare";
 import { env } from "cloudflare:workers";
+import { API_SLOW_S, BOUNDS, BUCKETS, bucketOf, percentile, round3, storeWaitMs } from "../latency";
 import { SERVER_PATHS } from "../server_paths";
 import type { Address, Size, StoreTiming } from "../types";
 
@@ -29,6 +30,12 @@ export type RequestFacts = {
   status: number;
   durationMs: number;
   storeMs: number | null;
+  // The time the request waited for the publish number (0 when the number held served);
+  // null for a path that needs none.
+  inForceMs: number | null;
+  // The client's id (the limits' keyed hash, never an address); null when the limits could
+  // not name the client, a failure they report themselves (lines.observeFailed).
+  client: string | null;
   cached: boolean;
   colo: string;
   timing: StoreTiming | null;
@@ -49,10 +56,8 @@ export type Observer = "copy" | "limits";
 // The server's interval, slow threshold, path cut and histogram (api_lines.py: API_SUMMARY_S,
 // API_SLOW_S, PATH_BYTES, BOUNDS, BUCKETS), so the readers sum both parts' buckets alike.
 export const API_SUMMARY_S = 300;
-export const API_SLOW_S = 1;
+export { API_SLOW_S, BOUNDS, BUCKETS, percentile };
 export const PATH_BYTES = 200;
-export const BOUNDS = [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 300.0];
-export const BUCKETS = ["b_0_05", "b_0_1", "b_0_25", "b_0_5", "b_1", "b_2", "b_5", "b_10", "b_30", "b_60", "b_300", "b_inf"];
 // The row store's time on a request, in milliseconds, for `store_ms_p99`: a fixed
 // histogram, so an isolate's figures stay a fixed size however many requests it answers.
 const STORE_BOUNDS_MS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
@@ -231,37 +236,6 @@ function log(message: string, attributes: Record<string, string | number | boole
 
 // --- the figures ---------------------------------------------------------------------------
 
-function bucketOf(bounds: number[], value: number): number {
-  // As Python's bisect_left: the first bound at or above the value.
-  let i = 0;
-  while (i < bounds.length && bounds[i] < value) i += 1;
-  return i;
-}
-
-// As api_lines.percentile: the bucket where the rank falls, interpolated inside it (the
-// last bucket ends at the maximum), never above the maximum; 0 for no request.
-export function percentile(counts: number[], bounds: number[], p: number, max: number): number {
-  const total = counts.reduce((a, b) => a + b, 0);
-  if (total === 0) return 0;
-  const rank = p * total;
-  let seen = 0;
-  for (let i = 0; i < counts.length; i++) {
-    const c = counts[i];
-    if (c && seen + c >= rank) {
-      const lo = i === 0 ? 0 : bounds[i - 1];
-      let hi = i < bounds.length ? bounds[i] : max;
-      if (lo <= max && max < hi) hi = max;
-      return round3(Math.min(lo + ((hi - lo) * (rank - seen)) / c, max));
-    }
-    seen += c;
-  }
-  return round3(max);
-}
-
-function round3(x: number): number {
-  return Math.round(x * 1000) / 1000;
-}
-
 function secs(s: number): string {
   if (s < 1) return `${s.toFixed(2)} s`;
   if (s < 100) return `${s.toFixed(1)} s`;
@@ -285,7 +259,7 @@ function iso(ms: number): string {
 
 function timingAttrs(t: StoreTiming | null): Record<string, number | boolean> {
   if (t === null) return {};
-  const out: Record<string, number | boolean> = { query_ms: t.query_ms, instance_age_ms: t.instance_age_ms, first: t.first };
+  const out: Record<string, number | boolean> = { rows_read: t.rows_read, instance_age_ms: t.instance_age_ms, first: t.first };
   if (t.idle_ms !== null) out.idle_ms = t.idle_ms;
   return out;
 }
@@ -411,6 +385,11 @@ export function request(e: RequestFacts): void {
         ...timingAttrs(e.timing),
       };
       if (e.storeMs !== null) attrs.store_ms = e.storeMs;
+      if (e.inForceMs !== null) {
+        attrs.in_force_ms = e.inForceMs;
+        attrs.store_wait_ms = storeWaitMs(e);
+      }
+      if (e.client !== null) attrs.client = e.client;
       if (e.queueMs !== null) attrs.queue_ms = e.queueMs;
       const store = e.storeMs === null ? "" : `, the row store ${Math.round(e.storeMs)} ms`;
       log(`Slow API answer: ${attrs.path} took ${secs(seconds)} (API Worker, ${e.status}${store})`, attrs);

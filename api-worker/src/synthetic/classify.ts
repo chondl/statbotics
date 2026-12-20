@@ -23,7 +23,7 @@ export const ALLOWED_HEADERS: ReadonlySet<string> = new Set([
   "cf-cache-status",
   "x-cloud-trace-context",
   "x-statbotics-release",
-  "x-row-store-query-ms",
+  "x-row-store-rows-read",
   "x-row-store-age-ms",
   "x-row-store-idle-ms",
 ]);

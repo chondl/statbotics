@@ -58,8 +58,13 @@ export type UpsertRow = {
 
 export type RowsBody = { table: string; upserts: UpsertRow[]; deletes: string[] };
 
+// The row store's account of one read. Its clock does not move during synchronous work, so
+// a query's own time cannot be read inside the object (Cloudflare's "Performance and
+// timers"): `rows_read` is the query's work instead, the rows SQLite read for it. The
+// object's age and idle time are as its clock reads them when the read starts: reads run
+// one after another without the clock moving read the same age, with `idle_ms` 0.
 export type StoreTiming = {
-  query_ms: number;
+  rows_read: number;
   instance_age_ms: number;
   idle_ms: number | null;
   first: boolean;

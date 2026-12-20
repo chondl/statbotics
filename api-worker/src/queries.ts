@@ -10,7 +10,7 @@ import { parseRequest } from "./params";
 import type { Values } from "./params";
 import { ROUTES_BY_NAME } from "./routes";
 import type { RouteDef } from "./routes";
-import { SCHEMA } from "./schema";
+import { SCHEMA, SIDE_FILTERS } from "./schema";
 import { answerNoteworthy, answerUpcoming } from "./site";
 import type { NoteworthyParams, UpcomingParams } from "./site";
 import type { Meta, ReadRequest } from "./types";
@@ -25,6 +25,8 @@ export const SORT_VALUES = "sort_values";
 export type SortValuesParams = { table: string; metric: string; keys: string[] };
 
 const CA_HALVES = new Set(["norcal", "socal"]);
+// No table served by the side index: every filter read from the table itself.
+const NONE: ReadonlySet<string> = new Set();
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const detail = (text: string) => JSON.stringify({ detail: text });
 
@@ -118,10 +120,34 @@ function sortValueSql(table: string, metric: string): string | Answer {
   return table === "year" && metric !== "year" ? `json_extract("cols", '$."${metric}"')` : quote(metric);
 }
 
-// The SQL of one list page: the page's rows by rid, then their bodies by primary key.
-export function listSql(def: RouteDef, v: Values): { sql: string; params: (string | number)[] } | Answer {
+// The filter a list page is found through in the side index (schema.ts SIDE_FILTERS), or
+// null: none when the side index does not yet serve the table, and none when the request
+// holds a filter an index of the schema serves (a team or an event of a table indexed by
+// it). Of several, the first in SIDE_FILTERS's order, the most selective.
+export function sideFilter(def: RouteDef, v: Values, served: ReadonlySet<string>): { col: string; val: string | number } | null {
+  const own = SIDE_FILTERS[def.table];
+  if (own === undefined || !served.has(def.table)) return null;
+  for (const p of ["team", "event"]) if (v[p] !== undefined && !(p in own)) return null;
+  for (const col of Object.keys(own)) {
+    const val = v[col];
+    if (val === undefined) continue;
+    if (col === "district" && CA_HALVES.has(val as string)) {
+      // A half of California: `district` "ca" where the table holds its half, else (through
+      // the row's event) not a filter of the side index.
+      if (def.name === "team_events") continue;
+      return { col, val: "ca" };
+    }
+    return { col, val: bound(val as string | number | boolean) };
+  }
+  return null;
+}
+
+// The SQL of one list page: the page's rows by rid, then their bodies by primary key. With a
+// side filter, the page's rows are read from the side index's entries of that filter.
+export function listSql(def: RouteDef, v: Values, served: ReadonlySet<string> = NONE): { sql: string; params: (string | number)[] } | Answer {
   const table = def.table;
   const w = filters(def, v);
+  const side = sideFilter(def, v, served);
   const metric = asStr(v.metric);
   let sortValue = "NULL";
   let direction = "";
@@ -135,17 +161,29 @@ export function listSql(def: RouteDef, v: Values): { sql: string; params: (strin
   const order = metric === undefined ? "ord" : `sv ${direction}, ord`;
   const limit = v.limit === undefined ? 1000 : (v.limit as number);
   const offset = v.offset === undefined ? 0 : (v.offset as number);
+  let from = quote(table);
+  let where = w.text();
+  let params = w.params;
+  if (side !== null) {
+    const s = new Where();
+    s.add("s.tbl = ? AND s.col = ? AND s.val = ?", table, side.col, side.val);
+    if (SCHEMA.tables[table].seasonal && v.year !== undefined) s.add("s.yr = ?", v.year as number);
+    // CROSS JOIN keeps the side index first: SQLite never reorders it.
+    from = `side_index AS s CROSS JOIN ${quote(table)} AS t ON t.rid = s.rid`;
+    where = ` WHERE ${[...s.clauses, ...w.clauses].join(" AND ")}`;
+    params = [...s.params, ...w.params];
+  }
   const page =
-    `SELECT rid, ${sortValue} AS sv, ord FROM ${quote(table)}${w.text()} ` + `ORDER BY ${order} LIMIT ? OFFSET ?`;
+    `SELECT ${side === null ? "rid" : "t.rid"} AS rid, ${sortValue} AS sv, ord FROM ${from}${where} ` + `ORDER BY ${order} LIMIT ? OFFSET ?`;
   const outerOrder = metric === undefined ? "p.ord" : `p.sv ${direction}, p.ord`;
   return {
     sql: `SELECT r.body AS body FROM (${page}) AS p JOIN ${quote(table)} AS r ON r.rid = p.rid ORDER BY ${outerOrder}`,
-    params: [...w.params, limit, offset],
+    params: [...params, limit, offset],
   };
 }
 
-function list(sql: SqlStorage, def: RouteDef, v: Values): Answer {
-  const q = listSql(def, v);
+function list(sql: SqlStorage, def: RouteDef, v: Values, served: ReadonlySet<string>): Answer {
+  const q = listSql(def, v, served);
   if ("status" in q) return q;
   const bodies = sql.exec<{ body: string }>(q.sql, ...q.params).toArray();
   return { status: 200, body: `[${bodies.map((r) => r.body).join(",")}]` };
@@ -211,8 +249,19 @@ function sortValues(sql: SqlStorage, table: string, metric: string, keys: string
   return { status: 200, body: JSON.stringify({ values }) };
 }
 
+// The most rows a read's answer may hold: a list page's limit (1,000 when none is given),
+// 0 for any other read and for a request the route refuses.
+export function pageRows(req: ReadRequest, meta: Meta): number {
+  const def = ROUTES_BY_NAME[req.route];
+  if (def === undefined || def.kind !== "list" || meta.curr_year === null) return 0;
+  const { path, query } = req.params as RouteParams;
+  const parsed = parseRequest(def.path, path, def.query, query, meta.curr_year);
+  if (!parsed.ok) return 0;
+  return parsed.values.limit === undefined ? 1000 : (parsed.values.limit as number);
+}
+
 // One read of the row store: a public route's request, or the sort values read.
-export function answerRead(sql: SqlStorage, req: ReadRequest, meta: Meta, nowMs: number): Answer {
+export function answerRead(sql: SqlStorage, req: ReadRequest, meta: Meta, nowMs: number, served: ReadonlySet<string> = NONE): Answer {
   if (req.route === SORT_VALUES) {
     const { table, metric, keys } = req.params as SortValuesParams;
     return sortValues(sql, table, metric, keys);
@@ -224,6 +273,6 @@ export function answerRead(sql: SqlStorage, req: ReadRequest, meta: Meta, nowMs:
   const parsed = parseRequest(def.path, path, def.query, query, meta.curr_year);
   if (!parsed.ok) return { status: parsed.status, body: parsed.body };
   if (def.kind === "one") return one(sql, def, parsed.values);
-  if (def.kind === "list") return list(sql, def, parsed.values);
+  if (def.kind === "list") return list(sql, def, parsed.values, served);
   return site(sql, def, parsed.values, meta, nowMs);
 }

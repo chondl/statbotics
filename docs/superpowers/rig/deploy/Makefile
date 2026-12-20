@@ -635,7 +635,7 @@ EDGE_COPY_CHECK_PY = python3 $(RIG_DIR)/edge_copy_check.py
 CF_ZONE_NAME ?= popcornpenguins.com
 COMPARE_REQUESTS = $(or $(REQUESTS),$(MAIN_DIR)/backend/tests/data/api_fixture/requests_real.txt $(MAIN_DIR)/backend/tests/data/api_fixture/requests_edge.txt)
 
-.PHONY: row-store-token copy-token api-worker-sentry-test edge-copy-check compare-live
+.PHONY: row-store-token copy-token api-worker-sentry-test edge-copy-check compare-live burst-measure
 row-store-token: ## Make the row store's token once at Google (granted to the compute account) and copy it into the API Worker when it exists. ROTATE=1 adds a new value; `make ship` must follow
 	@set -e; \
 	$(API_WORKER_DEPS_CMD) >/dev/null; \
@@ -670,6 +670,10 @@ compare-live: ## Send both request sets to the server's own address and the test
 	cd $(API_WORKER_DIR); \
 	node --import tsx scripts/compare-live.ts --a $$url --b https://$(TEST_ADDRESS) \
 	  --requests $(COMPARE_REQUESTS) $(if $(filter 1,$(HEADERS)),--headers)
+
+burst-measure: ## One measured burst at the test address (at most 33 in flight; the burst findings). Usage: make burst-measure [BULK=8] [LOOKUPS=21] [CACHED=4] [CACHED_AT=5500]
+	@node $(API_WORKER_DIR)/scripts/burst-measure.ts --base https://$(TEST_ADDRESS) \
+	  --bulk $(or $(BULK),8) --lookups $(or $(LOOKUPS),21) --cached $(or $(CACHED),4) --cached-at $(or $(CACHED_AT),5500)
 
 # ---------------------- THE CUTOVER (phase 3, interfaces 16.9) ----------------------
 # The synthetic test (its script is api-worker/scripts/synthetic-test.ts; DEPLOY.md §3, "The

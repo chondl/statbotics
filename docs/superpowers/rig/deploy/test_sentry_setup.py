@@ -1154,11 +1154,50 @@ class LogTests(Base):
         self.assertEqual(rows, [["1.50", "6", "33", "33", "3", "31,000", "1", "0", "c" * 16, "bulk-reader"],
                                 ["0.90", "1", "540", "1,200", "0", "0", "0", "0", "b" * 16, "python-requests/2.32"],
                                 ["0.50", "2", "50", "40", "0", "0", "0", "0", "a" * 16, "scouting-app/2.1"]])
-        self.assertEqual(lines[6:], ["3 clients in the last 72 h, all shown"])
-        q = self.fake.stats_queries
+        self.assertEqual(lines[6], "3 clients in the last 72 h, all shown")
+        q = [x for x in self.fake.stats_queries if "-max" in x["sort"][0]]
         self.assertTrue(all(x["query"] == ["event:client-limits"] and x["statsPeriod"] == ["4320m"] for x in q))
         self.assertEqual({x["sort"][0] for x in q},
                          {"-max(tags[max_in_flight,number])", "-max(tags[max_per_minute,number])"})
+
+    def latency_line(self, client, start, max_in_flight, requests, buckets, slow=0, max_s=0.0, wait_ms=0):
+        """A client-limits line with its client's latency (the burst findings, fault D)."""
+        lat = {f"lat_{b}": buckets.get(b, 0) for b in ss.BUCKETS}
+        self.fake.add_log_line(f"Client limits: {client}", severity="info", event="client-limits", client=client,
+                               user_agent="app", interval_start=start, requests=requests, max_in_flight=max_in_flight,
+                               max_per_minute=requests, would_wait=0, would_wait_ms_max=0, would_refuse_queue=0,
+                               would_refuse_budget=0, answered=sum(buckets.values()), lat_slow=slow, lat_max_s=max_s,
+                               store_wait_ms_max=wait_ms, part="api-worker", **lat)
+
+    def test_limits_table_compares_other_clients_during_a_burst_with_outside_one(self):
+        # 19:40: client b sends 30 at once (30 in flight); a's 10 requests meet it, two of
+        # them slow. 19:45 and 19:50: a alone, all fast.
+        self.latency_line("b" * 16, "2026-12-15T19:40:00Z", 30, 30, {"b_5": 30}, slow=30, max_s=4.8, wait_ms=4500)
+        self.latency_line("a" * 16, "2026-12-15T19:40:00Z", 1, 10, {"b_0_1": 8, "b_2": 2}, slow=2, max_s=1.9, wait_ms=1800)
+        self.latency_line("a" * 16, "2026-12-15T19:45:00Z", 1, 10, {"b_0_1": 10}, max_s=0.09, wait_ms=20)
+        self.latency_line("a" * 16, "2026-12-15T19:50:00Z", 1, 10, {"b_0_1": 10}, max_s=0.08, wait_ms=20)
+        # An older line without latency figures.
+        self.limits_line("c" * 16, "old-app", 3, 1, 3, start="2026-12-15T19:45:00Z")
+        # The summary lines counted 55 of the 63 public requests (and a publish's call, not limited).
+        for family, count in (("team", 40), ("match", 15), ("row_store", 4)):
+            self.fake.add_log_line("API latency", severity="info", event="summary", part="api-worker",
+                                   family=family, count=count)
+        code, out = self.run_logs("limits-table", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        tail = out.splitlines()[out.splitlines().index("3 clients in the last 24 h, all shown") + 1:]
+        self.assertEqual(tail, [
+            "Other clients during a burst (an interval in which a client had more than 4 in flight), last 24 h"
+            " (client-limits lines):",
+            "  1 client interval without latency figures (written before the release that counts them) left out",
+            "  during 1 burst interval: 10 answered, median 0.08 s, 99% 1.9 s, max 1.9 s, 2 of 1 s or more,"
+            " longest wait on the row store 1,800 ms",
+            "  outside them: 20 answered, median 0.07 s, 99% 0.09 s, max 0.09 s, 0 of 1 s or more,"
+            " longest wait on the row store 20 ms",
+            f"  {ss.pacific('2026-12-15T19:40:00Z')}: bursting {'b' * 16}; others 10 answered, max 1.9 s,"
+            " 2 of 1 s or more",
+            "Requests counted, last 24 h: 63 by the client-limits lines, 55 by the summary lines; the summaries"
+            " lost 8 (13%)",
+        ])
 
     def test_limits_table_with_none_says_so(self):
         code, out = self.run_logs("limits-table")

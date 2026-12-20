@@ -54,7 +54,7 @@ def answer_of(host, method, path, headers):
         return 404, common, b'{"detail":"Team not found"}'
     else:
         return 422, common, b'{"detail":[{"loc":["query","limit"]}]}'
-    extra = {"x-row-store-query-ms": "3"} if host == "test-direct" else {}
+    extra = {"x-row-store-rows-read": "3"} if host == "test-direct" else {}
     return 200, {**common, "content-length": str(len(body)), **extra}, b"" if method == "HEAD" else body
 
 

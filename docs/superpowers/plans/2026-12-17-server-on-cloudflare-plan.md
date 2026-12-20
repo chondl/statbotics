@@ -213,6 +213,28 @@ adds" or in its item.
     row stores taking turns (T1) are not built. The replay's timing ended with these two
     slices: phase 3's step 0 removed the publish probe and the idle probe that timed its
     reads (DEPLOY.md §3, "The row store").
+13. **Bursts: what changed after the preparatory ship** (Sun 2026-12-20,
+    [the burst findings](2026-12-17-server-on-cloudflare-burst-findings.md); interfaces,
+    "Settled after the preparatory ship: bursts"). Five differences from the design:
+    (a) "The API Worker and the row store" reads the publish number at most every 5 s, so
+    a cached answer outlasts a publish by at most 5 s; it now outlasts one by at most 30 s,
+    because a number 5 to 30 s old is used while it is read again in the background, so a
+    cached answer never waits behind other clients' reads (within the owner's rule that
+    identical requests may be cached at least one minute); (b) identical requests in flight
+    in one isolate share one read of the row store, and an isolate has at most one in-force
+    read in flight; (c) a list page of more than 100 rows lets the calls queued behind it in
+    the row store go first; (d) the design's "What is not known" item "The cause of the two
+    slow first requests after an idle period" is answered in part: the row store hibernates
+    after 10 s without a call and wakes in well under a second; what made the first answers
+    of a burst slow is that the row store runs every queued call before any answer leaves,
+    and that a team's matches in a season are read by scanning the season; (e) the filters
+    no index of the schema serves that would read a season or more (a team's matches; the
+    location and type filters of team years, team events and teams) are served by the row
+    store's own side index, filled in bounded steps after the ship, and an upsert writes a
+    row's indexes only when one of their columns changes (a usual upsert 1 row written, not
+    4). The header
+    `x-row-store-query-ms` and the field `query_ms`, always 0, are replaced by the rows each
+    read touched (`x-row-store-rows-read`, `rows_read`).
 
 ## Server defects found
 

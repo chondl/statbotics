@@ -71,6 +71,33 @@ export function reconcile(sql: SqlStorage): string[] {
   return problems;
 }
 
+// The columns of a table that an index of the row store holds (its key `k` aside, which an
+// upsert never changes): an upsert that leaves them unchanged writes none of its indexes.
+export function indexedColumns(table: string): ReadonlySet<string> {
+  return new Set(SCHEMA.tables[table].indexes.flat());
+}
+
+/**
+ * The side index: the row store's own table of a filter's value → the rows holding it, for
+ * the public routes' filters that no index of the schema serves and that would otherwise
+ * read every row of a season or more (the burst findings, "The row store's filters"). Each
+ * filter is a route parameter and the columns it matches: `team` of `matches` is any of the
+ * six team columns. The row store keeps it on every row it writes, and fills it for the
+ * rows it already holds in bounded steps (`RowStore.alarm`). The pipeline sends nothing for
+ * it.
+ */
+export const SIDE_FILTERS: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  matches: { team: ["red_1", "red_2", "red_3", "blue_1", "blue_2", "blue_3"] },
+  team_events: { district: ["district"], state: ["state"], type: ["type"], country: ["country"] },
+  team_years: { district: ["district"], state: ["state"], country: ["country"] },
+  teams: { district: ["district"], state: ["state"], country: ["country"] },
+};
+// The tables the side index serves, in the order their existing rows are filled.
+export const SIDE_TABLES: readonly string[] = Object.keys(SIDE_FILTERS);
+export const SIDE_INDEX_DDL =
+  "CREATE TABLE IF NOT EXISTS side_index (tbl TEXT NOT NULL, col TEXT NOT NULL, val NOT NULL, " +
+  "yr INTEGER NOT NULL, rid INTEGER NOT NULL, PRIMARY KEY (tbl, col, val, yr, rid)) WITHOUT ROWID";
+
 // Every statement that makes the row store's tables, indexes and meta; each may run again.
 export function ddl(): string[] {
   const out: string[] = [];
@@ -88,5 +115,6 @@ export function ddl(): string[] {
     }
   }
   out.push("CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  out.push(SIDE_INDEX_DDL);
   return out;
 }

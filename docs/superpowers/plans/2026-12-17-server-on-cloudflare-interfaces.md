@@ -479,13 +479,16 @@ class RowStore extends DurableObject {
   read(req: ReadRequest): Promise<ReadAnswer>;
 }
 type ReadAnswer = { status: number; body: string; timing: StoreTiming };
-type StoreTiming = { query_ms: number; instance_age_ms: number; idle_ms: number | null; first: boolean };
+type StoreTiming = { rows_read: number; instance_age_ms: number; idle_ms: number | null; first: boolean };
 ```
 
-`StoreTiming`: `query_ms` measured inside the object; `instance_age_ms` since its
-constructor ran; `idle_ms` since the request before this one, `null` when this is the
-object's first since it started (`first: true`). The Worker sets them on the answer as
-`x-row-store-query-ms`, `x-row-store-age-ms`, `x-row-store-idle-ms` and passes them to
+`StoreTiming`: `rows_read`, the rows SQLite read for the query (the object's clock does not
+move during a query, so its time cannot be measured inside the object: "Settled after the
+preparatory ship: bursts"); `instance_age_ms` since its constructor ran; `idle_ms` since
+the request before this one, `null` when this is the object's first since it started
+(`first: true`), both as the object's clock reads them when the read starts. The Worker
+sets them on the answer as `x-row-store-rows-read`, `x-row-store-age-ms`,
+`x-row-store-idle-ms` and passes them to
 the lines. Every stub of a row store is got through one function, `rowStore(env, name)`
 in `row_store.ts`, which passes `{ locationHint: "enam" }`; a test holds it.
 
@@ -1551,11 +1554,18 @@ above. Besides them:
 
 ### Settled after the preparatory ship
 
-Sun 2026-12-20, from production after the release of Thu 2026-12-17 13:10 PT, which changed
-how digests are typed (`rows._one_typing`), so every row of 2026 was built again: the run
-lines of the ticks of Thu 16:15 to 21:25 PT and the server's log lines. Where a line
-differs from 6.3, 6.4 or 16.8, the line holds. Tests in `test_row_store_changed_rows.py`,
-`test_row_store_owed.py` and `test_sentry_setup.py`.
+Sun 2026-12-20, from two sets of evidence gathered after the release of Thu 2026-12-17
+13:10 PT: the publish step's run lines and log lines in production (below, "The publish
+step"), and the API Worker's latency under client bursts at the test address (below,
+"Bursts"). Where a line differs from 6.3, 6.4, 7.2, 7.3, 8, 8.4, 11 or 16.8, the line
+holds.
+
+#### The publish step
+
+The release of Thu 2026-12-17 13:10 PT changed how digests are typed
+(`rows._one_typing`), so every row of 2026 was built again: the run lines of the ticks of
+Thu 16:15 to 21:25 PT and the server's log lines are the evidence. Tests in
+`test_row_store_changed_rows.py`, `test_row_store_owed.py` and `test_sentry_setup.py`.
 
 - **What a tick pays**: only the rows whose inputs changed (`send.changed_only`, with the
   deletes), of the live entries whose ledger `changed` is above 0; an entry that owes only a
@@ -1663,6 +1673,67 @@ past 15 minutes unpaid they are `row-store-owed` with subject `row_store/{year}/
 The production times here are estimates from the measured ratio; `row_store_plan_s`,
 `row_store_digested` and `row_store_send_s` give the real ones from the next ship.
 
+#### Bursts
+
+From [the burst findings](2026-12-17-server-on-cloudflare-burst-findings.md); each with
+its test under `api-worker/test/burst/`. The plan's "Differences from the approved
+design", item 13, lists what this changes in the design.
+
+- **The publish number** (7.3, `cache.ts`). A number under 5 s old (`IN_FORCE_TTL_MS`) is
+  used as it is; one 5 to 30 s old (`IN_FORCE_MAX_AGE_MS`) is used and read again in the
+  background (`waitUntil`); one 30 s old or more, or none, is waited for. An isolate has at
+  most one in-force read in flight, which every request needing it shares. A cached answer
+  outlasts a publish's commit by at most 30 s. When the row store cannot be reached the
+  number held is used, as before (each failed read a Sentry error through `lines.error`).
+  Tests: `isolation.test.ts`.
+- **Identical requests in flight** (same cache key) in one isolate share one read of the
+  row store; each gets its own answer from the one body. A read that fails fails each of
+  them (a 500 apiece, as before). Test: `isolation.test.ts`.
+- **A list page of more than `LOOKUP_ROWS` (100) rows** (its `limit`, 1,000 when none is
+  given) lets every call already queued behind it in the row store go first (one
+  `setTimeout(0)` before the read); the read itself still runs whole. Test:
+  `yield.test.ts`.
+- **The side index** (`schema.ts` `SIDE_FILTERS`, `side_index.ts`): the row store's own
+  table `side_index (tbl, col, val, yr, rid)` of a filter's value → the rows holding it,
+  for `matches?team` (any of the six team columns) and the `country`, `state`, `district`
+  and (team events) `type` filters of `team_years`, `team_events` and `teams`. A list page
+  with such a filter and no `team` or `event` filter an index of the schema serves reads its
+  rows through it. The row store keeps the entries on each upsert and delete, writing only
+  the entries that change, and fills those of rows it held before in steps of at most
+  `FILL_STEP_ROWS` (2,000) rows, one an alarm, from its first start; a table is served once
+  its fill is done (meta `side_index`: `{done, after}`). The pipeline sends nothing for it;
+  schema.json is unchanged. Tests: `filters.test.ts`.
+- **An upsert of a row the table holds** reads it first; when no column an index of the
+  schema holds changes, it updates only the other columns, so it writes one row and no index
+  entry. A new row is an INSERT; a delete reads the row's side index entries first. Test:
+  `filters.test.ts`.
+- **`StoreTiming.rows_read`** replaces `query_ms` (7.2), and the header
+  `x-row-store-rows-read` replaces `x-row-store-query-ms`.
+- **`Answered.inForceMs`** and **`RequestFacts.inForceMs`, `RequestFacts.client`** (8): the
+  `slow` line gains `client` (the limits' keyed id; absent when the limits could not name
+  the client, which they report themselves), `in_force_ms` (the wait for the publish
+  number, 0 when the number held served) and `store_wait_ms` (`in_force_ms` plus
+  `store_ms`), and `rows_read` in place of `query_ms`. `store_ms` of a request that shared
+  an identical one's read is its wait for that read. Tests: `lines.test.ts`,
+  `wiring.test.ts`.
+- **`Admission.done(latency)` and `ClientQueue.leave(ticket, latency)`** (8.4): the
+  request leaves its queue with `{durationMs, storeWaitMs}`. The `client-limits` line gains
+  `answered`, `lat_b_0_05` … `lat_b_inf` (the latency lines' buckets), `lat_p50_s`,
+  `lat_p99_s`, `lat_max_s`, `lat_slow` (answers of 1 s or more), `store_wait_ms_max` and
+  `store_wait_ms_total`. The queue object keeps them in its interval in storage and writes
+  the line by its alarm, so no isolate's end loses them. An interval kept by the release
+  before carries on with none counted for the answers before the deploy. Test:
+  `lines.test.ts`.
+- **What the summary lines can lose.** An isolate writes an interval's summary lines at its
+  first request after the interval ends; one that ends before then loses that interval's
+  figures, at most five minutes of its own requests. `make limits-table` counts the loss:
+  the public requests the `client-limits` lines count against those the summary lines
+  count (families `row_store` and `compare` left out). It also prints other clients'
+  latency in the intervals in which a client had more than 4 in flight, against every
+  other interval.
+- **`make burst-measure`** (11): one measured burst at the test address, at most 33 in
+  flight (`api-worker/scripts/burst-measure.ts`; test `measure.test.ts`).
+
 #### Open: week 1, when every publish changes every row
 
 What it is: week 1's scored matches set the season's score averages, from which every
@@ -1678,9 +1749,14 @@ one publish old for the rows not yet rebuilt.
   owner hears of it every week 1.
 - **B: a larger budget while the season's averages move** (week 1 only). Costs the
   serving process's CPU beside API requests, under the pipeline lock, for that week.
-- **C: build the season's rows outside the serving process** (a job, as the replay is)
-  when a publish owes most of the season. Costs a job and its trigger.
+- **C: build the season's rows outside the serving process**: phase 4 (the pipeline in its
+  own container), or a job as the replay is, when a publish owes most of the season. Costs
+  a job and its trigger, or phase 4 done before week 1.
+- **D: change what week 1 changes**: the backlog's two week 1 items ("Week 1: move the
+  season's score average on a timer", "Week 1: store ratings relative to the season's
+  average"), each with what a client sees there.
 
-Recommendation: A for 2027's week 1, with the run figures read after it to size B or C.
-Not known: production's real per-row rate after this change (the figures above are
-estimates until the next ship).
+Recommendation: A for 2027's week 1 unless C or D is in place by then, with the run
+figures read after it to size B or C. Not known: production's real per-row rate after this
+change (the figures above are estimates until the next ship). The progress file keeps this
+as an open item, to be resolved before week 1 of the 2027 season.

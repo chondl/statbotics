@@ -50,7 +50,7 @@ ORIGIN = "https://example.org"
 # The synthetic test's allowed headers (its document, "How results are classified"): each may
 # differ between two addresses for a reason that is no fault.
 ALLOWED = {"date", "server", "cf-ray", "alt-svc", "nel", "report-to", "cf-cache-status", "x-cloud-trace-context",
-           "x-statbotics-release", "x-row-store-query-ms", "x-row-store-age-ms", "x-row-store-idle-ms",
+           "x-statbotics-release", "x-row-store-rows-read", "x-row-store-age-ms", "x-row-store-idle-ms",
            "server-timing"}
 # The release's wait: the check runs seconds after the API Worker's upload, and a new version
 # of a Worker takes time to reach every location, the previous one answering meanwhile
