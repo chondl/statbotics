@@ -41,6 +41,9 @@ export type RequestLine = {
   headers: [string, string][];
   sides: "both" | "worker";
   walk?: { key: string; page: number; limit: number };
+  // The status the answer must have, where the catalogue says it: every line of the publish
+  // part, whose answers are judged by it (404 for a lettered team, 200 otherwise).
+  status?: number;
 };
 
 export type TableName = "team_years" | "events" | "team_events" | "matches" | "teams" | "year";
