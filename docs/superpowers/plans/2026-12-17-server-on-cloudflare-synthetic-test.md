@@ -251,8 +251,9 @@ Each line asked of both sides gets one class, in this order:
    other difference is a Worker defect. Its 503 (a source failing) is its answer, not a 5xx
    of the side. In the legacy slice both sides are the API Worker, which names in a
    redirect's `location` `https://` and the address its client asked: an answer with a
-   `location` is equal when both sides answer 307 to the same path and query, side A's
-   `location` naming the legacy API address and side B's the test address, the bodies the
+   `location` is equal when both sides answer 307 to the request's path without its trailing
+   slash, with the request's query, side A's `location` naming the legacy API address and
+   side B's the test address, the bodies the
    same bytes and no other header differing; any other `location` there, the same one at
    both sides included, is a Worker defect.
 2. **Equal under ties**: [the interfaces](2026-12-17-server-on-cloudflare-interfaces.md),
@@ -260,14 +261,15 @@ Each line asked of both sides gets one class, in this order:
    `GET /_compare/sort-values`.
 3. **Order undefined at the server**: section 9.4's rule (c) for a page; for a walk, the
    API Worker's pages are a partition of its whole list, every row the server gave is a row
-   of it, both lists have one length, and either
+   of it with every field equal (rows are compared whole, never by their keys alone), both
+   lists have one length, and either
    - the server's pages overlap or drop rows (seen in its own pages) and the metric's values
      come in the same sequence on both; or
    - the walk has no `metric` and is of a list whose order the server leaves to its plan
      (`/v3/matches` with a `district`, `/v3/team_events` with `norcal` or `socal`: its query
      has no `ORDER BY`, and the join of the rows to the district's events gives them in a
-     sequence each request decides afresh), its pages hold the same rows at both sides and
-     overlap at neither, and both sides' whole lists (the request without its `limit` and
+     sequence that depends on the request), its pages hold the same rows, whole, at both
+     sides and overlap at neither, and both sides' whole lists (the request without its `limit` and
      `offset`, read 1,000 rows a page, read only for such a walk with a page that differs)
      show the server keeping no order: the server's whole list holds the walk's rows, each
      once and no other, in another sequence than its own pages gave them, and the API
@@ -275,7 +277,9 @@ Each line asked of both sides gets one class, in this order:
 
    A walk whose order the server defines (one with a `metric`, or of any other list) is
    never in this class when its order differs, nor such a walk whose server pages follow its
-   own whole list.
+   own whole list. A walk is not asked again: a row whose value changed between the walk's
+   page reads and the whole-list read (a publish in between) is a Worker defect, judged from
+   the run file's publish lines and the progress file, never excused by the rule.
 4. **Server defect**: the whole difference of the line, every differing header and the
    body, is what a signature of the list below covers. A signature excuses only the fields
    it names; a line with a listed defect and any other difference is a Worker defect.

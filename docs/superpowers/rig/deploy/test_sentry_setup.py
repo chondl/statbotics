@@ -149,7 +149,7 @@ class FakeSentry:
         " the mirror's two ids)",
         # The cutover report's read of the API Worker's lines, Sun 12-20 night (the progress
         # file's night of Sun 2026-12-20, on the synthetic test's run of that night).
-        "a boolean attribute of a log line (the API Worker's `synthetic`) is named"
+        "a boolean attribute of the API Worker's log lines (its `synthetic`) is named"
         " tags[name,boolean] in field, and answers a JSON boolean (true on the synthetic test's"
         " lines); asked by its bare name (field=synthetic) it answers empty on every line",
     ]
@@ -193,6 +193,9 @@ class FakeSentry:
         "query=family:[a,b,c] (Sentry's search syntax for a list) keeps the lines whose"
         " attribute is any of the values",
         "a boolean attribute named tags[name,boolean] in field groups the rows by its value",
+        "the server's slow lines' first_request (a Python bool) is a boolean attribute read as"
+        " tags[first_request,boolean], as the API Worker's synthetic is; until make api-latency"
+        " shows a 'first request' line",
     ]
 
     def __init__(self):
@@ -216,6 +219,9 @@ class FakeSentry:
         self.stats_queries: list[dict] = []
         self.failure_check_status = 503
         self.failure_check_body: dict = {"ok": False}
+        # Fields of log lines answered empty on every line, as `synthetic` asked by its bare
+        # name was on Sun 12-20: a test's way to make a read come back empty.
+        self.blank_fields: set[str] = set()
         # Issues, as GET organizations/{org}/issues/ answers them, each with the tags of its
         # latest event (`tags`) and that event's release (`release`), which only the
         # event read gives.
@@ -526,7 +532,7 @@ class FakeSentry:
         if any("(" in f for f in fields):
             rows = self._aggregate(rows, fields)
         else:
-            rows = [{k: self._value(row, k) for k in fields} | {"timestamp_precise": row["timestamp_precise"]}
+            rows = [{k: self._field(row, k) for k in fields} | {"timestamp_precise": row["timestamp_precise"]}
                     for row in rows]
         sort = query.get("sort", ["-timestamp"])[0]
         if sort != "-timestamp":
@@ -537,6 +543,9 @@ class FakeSentry:
         rows = rows[offset: offset + int(query["per_page"][0])]
         return {"data": rows, "meta": {"dataset": "logs",
                                        "ingestion": {"status": "idle", "delaySeconds": 61.5}}}
+
+    def _field(self, row: dict, field: str):
+        return "" if field in self.blank_fields else self._value(row, field)
 
     @staticmethod
     def _value(row: dict, field: str):
@@ -558,7 +567,7 @@ class FakeSentry:
         keys = [f for f in fields if "(" not in f]
         groups: dict = {}
         for row in rows:
-            groups.setdefault(tuple(self._value(row, k) for k in keys), []).append(row)
+            groups.setdefault(tuple(self._field(row, k) for k in keys), []).append(row)
         out = []
         for values, members in groups.items():
             result = dict(zip(keys, values))
@@ -1523,6 +1532,26 @@ class LogTests(Base):
         fields = [f for q in self.fake.stats_queries for f in q.get("field", [])]
         self.assertIn("tags[synthetic,boolean]", fields)
         self.assertNotIn("synthetic", fields)
+
+    def test_cutover_report_fails_naming_the_field_when_synthetic_comes_back_empty(self):
+        # Every line the API Worker writes with an address carries a boolean `synthetic`: an
+        # empty answer is a broken read, which counted the synthetic test's hours as a
+        # client's on Sun 12-20. The report stops, naming the field, instead.
+        self.cutover_world()
+        self.fake.blank_fields = {"tags[synthetic,boolean]"}
+        with self.assertRaises(SystemExit) as stop:
+            self.run_logs("cutover-report", "--at", self.AT, "--before-hours", "72", "--after-hours", "12",
+                          "--min-requests", "100", "--min-sample", "100")
+        self.assertIn("tags[synthetic,boolean]", str(stop.exception))
+        self.assertIn("answered ''", str(stop.exception))
+
+    def test_cutover_report_reads_synthetic_strictly_on_the_refused_lines_too(self):
+        self.cutover_world()
+        self.refused("2026-12-15T11:30:00+00:00", "event", 422, "week", "/v3/events?week=x", synthetic=None)
+        with self.assertRaises(SystemExit) as stop:
+            self.run_logs("cutover-report", "--at", self.AT, "--before-hours", "72", "--after-hours", "12",
+                          "--min-requests", "100", "--min-sample", "100")
+        self.assertIn("tags[synthetic,boolean] answered None", str(stop.exception))
 
     def test_a_share_is_above_the_server_s_only_past_one_request_in_the_minimum_sample(self):
         # The phase 3 review's finding 5: one 5xx in 100 against a server's none is no verdict.

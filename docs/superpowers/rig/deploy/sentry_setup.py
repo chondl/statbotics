@@ -743,7 +743,8 @@ def _num(name: str) -> str:
 
 def _bool(name: str) -> str:
     """A boolean attribute of a log line, as Sentry's interface names it: by its bare name it
-    answers empty on every line (seen, Sun 2026-12-20, on the API Worker's `synthetic`)."""
+    answers empty on every line (seen, Sun 2026-12-20, on the API Worker's `synthetic`;
+    believed for the server's `first_request`, a Python bool)."""
     return f"tags[{name},boolean]"
 
 
@@ -1278,9 +1279,25 @@ def _paged(api: Sentry, mirror: Mirror, period, query: str, fields: list, sort: 
 
 
 def _is_true(value) -> bool:
-    """A boolean attribute read as `tags[name,boolean]` (_bool), as Sentry gives it back: a
-    JSON boolean (seen), or null on a line without it."""
+    """A boolean attribute read as `tags[name,boolean]` (_bool) on a line that need not carry
+    it (the server's slow lines' `first_request`): a JSON boolean, or null without it."""
     return str(value).lower() == "true"
+
+
+def _synthetic(row: dict) -> bool:
+    """Whether a line of the API Worker is the synthetic test's. Every line it writes with an
+    address carries `synthetic`, a JSON boolean (api-worker/src/lines); a line with no
+    address was written before those attributes and carries neither. Any other value means
+    the read is broken, as the bare field name's empty answer was on Sun 2026-12-20, which
+    counted the synthetic test's hours as clients': the report stops, naming the field."""
+    value = row[SYNTHETIC]
+    if row["address"] is None and value is None:
+        return False
+    if not isinstance(value, bool):
+        sys.exit(f"cutover-report: {SYNTHETIC} answered {value!r} on an API Worker line"
+                 f" (address {row['address']!r}); every line of the API Worker with an address carries a"
+                 " boolean, so the read is broken")
+    return value
 
 
 def _block() -> dict:
@@ -1416,7 +1433,7 @@ def cutover_report(api: Sentry, mirror: Mirror, report: Report, at: datetime, be
     # The synthetic test's hours inside the bake: the server's lines cannot tell its requests
     # apart, the API Worker's can, so those hours are left out of every block of the bake.
     refused, rows, complete = _paged(api, mirror, before, "event:summary part:api-worker",
-                                     ["interval_start", SYNTHETIC, f"sum({_num('count')})"], "interval_start",
+                                     ["interval_start", "address", SYNTHETIC, f"sum({_num('count')})"], "interval_start",
                                      before_hours * 24 // PAGE + 2)
     if refused is not None:
         report.say(f"cutover-report: Sentry answered {refused}")
@@ -1426,7 +1443,7 @@ def cutover_report(api: Sentry, mirror: Mirror, report: Report, at: datetime, be
         return 1
     synthetic: dict[int, int] = {}
     for row in rows:
-        if _is_true(row[SYNTHETIC]):
+        if _synthetic(row):
             start = datetime.fromisoformat(row["interval_start"].replace("Z", "+00:00"))
             hour = int(start.timestamp()) // 3600 * 3600
             synthetic[hour] = synthetic.get(hour, 0) + int(float(row[f"sum({_num('count')})"]))
@@ -1456,7 +1473,7 @@ def cutover_report(api: Sentry, mirror: Mirror, report: Report, at: datetime, be
                 if kind != "after":
                     _block_add((server if kind == "bake" else like).setdefault(row["family"], _block()), row)
                 continue
-            if row["part"] != "api-worker" or _is_true(row[SYNTHETIC]):
+            if row["part"] != "api-worker" or _synthetic(row):
                 continue
             if row["address"] is None:
                 left_out += int(float(row[f"sum({_num('count')})"]))
@@ -1575,14 +1592,15 @@ def _new_refused(api: Sentry, mirror: Mirror, report: Report, before, after) -> 
     # The synthetic test's refused lines are left out on both sides: in the bake they would
     # hide a client's form, after the cutover they are no client's.
     refused, rows, complete = _paged(api, mirror, before, "event:refused",
-                                     ["family", status_field, "keys", SYNTHETIC, "count()"], "family", CUTOVER_PAGES)
+                                     ["family", status_field, "keys", "address", SYNTHETIC, "count()"], "family",
+                                     CUTOVER_PAGES)
     if refused is None and not complete:
         refused = f"more than {CUTOVER_PAGES * PAGE:,} refused forms in the bake"
     if refused is not None:
         report.say(f"cutover-report: the refused lines: {refused}")
         return 1
     # An empty set of keys may come back from Sentry as no value (believed, as a root pointer).
-    seen = {(r["family"], int(float(r[status_field])), r["keys"] or "") for r in rows if not _is_true(r[SYNTHETIC])}
+    seen = {(r["family"], int(float(r[status_field])), r["keys"] or "") for r in rows if not _synthetic(r)}
     refused, rows, complete = _paged(api, mirror, after, "event:refused",
                                      ["timestamp", "family", status_field, "keys", "path", "address", SYNTHETIC],
                                      "-timestamp", CUTOVER_PAGES)
@@ -1592,7 +1610,7 @@ def _new_refused(api: Sentry, mirror: Mirror, report: Report, before, after) -> 
     groups: dict[tuple[str, int, str], list] = {}
     for r in rows:
         form = (r["family"], int(float(r[status_field])), r["keys"] or "")
-        if form not in seen and not _is_true(r[SYNTHETIC]):
+        if form not in seen and not _synthetic(r):
             groups.setdefault(form, []).append(r)
     if not groups:
         report.say(f"{title}: none")

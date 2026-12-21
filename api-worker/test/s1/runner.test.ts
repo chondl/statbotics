@@ -425,8 +425,10 @@ describe("the synthetic test's runner", () => {
     const failures = (rs: RunLine[]) => summarise(rs, lines, ["publish"]).failures;
     // As recorded, the three later reads are Worker defects: the verdict names them alone.
     expect(failures(records)).toEqual(["3 Worker defects", "a publish's answer not its expected status within its line, or its later read not a fresh one"]);
-    // Judged as the runner now judges them (equal under ties by the row store's sort values,
-    // 15.53 for both teams 4481 and 341), the publish part passes, its 404s included.
+    // With the three later reads relabelled by hand as equal under ties (what the night's
+    // sort values, 15.53 for both teams 4481 and 341, show; the run file keeps no bodies, so
+    // the runner's judging of them is shown by the scaled-down test above, not here), the
+    // verdict passes, the lettered teams' 404s included.
     const judged = records.map((r) => (r.class === "worker_defect" ? { ...r, class: "ties" as const } : r));
     expect(failures(judged)).toEqual([]);
   });
@@ -438,16 +440,16 @@ describe("the synthetic test's runner", () => {
     const rows = Array.from({ length: 250 }, (_, i) => ({ team: 1000 + i, event: i < 120 ? "2026cafr" : "2027cafr", year: i < 120 ? 2026 : 2027 }));
     const serverPages = [...rows.slice(120), ...rows.slice(0, 120)];
     const serverWhole = [...rows.slice(120).reverse(), ...rows.slice(0, 120)];
-    const norcal = (serverWholeList: typeof rows): Handler => (side, path, query) => {
+    const norcal = (serverWholeList: typeof rows, workerRows: typeof rows): Handler => (side, path, query) => {
       if (path !== "/v3/team_events" || !/^district=norcal&/.test(query) || query.includes("metric=")) return undefined;
       const p = new URLSearchParams(query);
       const offset = Number(p.get("offset"));
       const limit = Number(p.get("limit"));
-      const list = side === "worker" ? rows : limit === 1000 ? serverWholeList : serverPages;
+      const list = side === "worker" ? workerRows : limit === 1000 ? serverWholeList : serverPages;
       return { body: JSON.stringify(list.slice(offset, offset + limit)) };
     };
-    const classes = async (serverWholeList: typeof rows) => {
-      const s = standIns({ handler: norcal(serverWholeList) });
+    const classes = async (serverWholeList: typeof rows, workerRows = rows) => {
+      const s = standIns({ handler: norcal(serverWholeList, workerRows) });
       await run([...ARGS, "--part", "walks"], s.io);
       const walk = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.path === "/v3/team_events" && /^district=norcal&limit=100&offset=\d+$/.test(r.query));
       return { s, walk };
@@ -464,6 +466,10 @@ describe("the synthetic test's runner", () => {
     const held = await classes(serverPages);
     expect(held.walk.filter((r) => r.class === "worker_defect").length).toBeGreaterThan(0);
     expect(held.walk.some((r) => r.class === "order_undefined")).toBe(false);
+    // The API Worker's rows with the server's keys and another value: its defect, on every
+    // page that differs (the review of PR 134).
+    const wrong = await classes(serverWhole, rows.map((r) => (r.team === 1000 ? { ...r, year: 1999 } : r)));
+    expect(wrong.walk.map((r) => r.class)).toEqual(["worker_defect", "worker_defect", "worker_defect", "equal"]);
   });
 
   it("the legacy slice's slash redirects: the legacy side's location names the legacy address, the test address's its own", async () => {
