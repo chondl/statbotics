@@ -1,6 +1,6 @@
 # The mirror's server on Cloudflare: overview and where it stands
 
-State as of Sun 2026-12-20 18:45 PT. This page is the whole of the work in one place: what
+State as of Mon 2026-12-21 00:10 PT, after the measurements of the night of Sun 2026-12-20. This page is the whole of the work in one place: what
 it is for, what is live, what the evidence says, what is left, and what waits on the
 owner. The other documents of the work are detail behind it, listed in the last section.
 
@@ -18,11 +18,10 @@ and Google can be removed.
   decides whether the server or the API Worker answers clients. It still names the
   server. Changing it is the **cutover**, and it is the owner's call.
 - **Nothing a client or a visitor can see has changed so far.**
-- **The cutover is not yet ready.** Of its seventeen conditions, six are met, seven are
-  recorded as not met and four are partly read. One of the seven is the three days, which
-  have since passed; most of the others are measurements not yet taken on
-  **the live release** (the sixth ship, Sun 2026-12-20 03:42 PT), not known defects. The
-  next measurements run in the night of Sun 2026-12-20.
+- **The cutover is not yet ready.** Of its seventeen conditions, eleven are met and six
+  are not. No wrong answer of the API Worker is known on **the live release** (the sixth
+  ship, Sun 2026-12-20 03:42 PT). What is left is listed under "What stands between now
+  and the cutover".
 - **Phases 4 to 6 are held** until the owner says to go on.
 
 ## Terms
@@ -51,7 +50,7 @@ The requirements the owner set, and what the evidence says of each so far.
 
 | Requirement | Evidence so far |
 |---|---|
-| An ordinary API request answers within 2 s at the 99th percentile, a 1,000-row page within 5 s | The synthetic test's paced requests, 99th percentile: ordinary 1.3 s, 1,000-row pages 1.5 s. Measured on the release before the live one; to be measured again |
+| An ordinary API request answers within 2 s at the 99th percentile, a 1,000-row page within 5 s | The synthetic test's paced requests, 99th percentile: ordinary 1.3 s, 1,000-row pages 1.5 s. Measured on the live release: ordinary 1.13 s, 1,000-row pages 1.25 s. One answer took 20.8 s, cause not known |
 | A client that sends a burst does not slow other clients | Met in the measured bursts; the bursting client itself still passes 5 s in the heaviest case. Figures under "Bursts" below |
 | Answers identical to upstream Statbotics, so no client changes code | About 51,000 real requests compared in the first 62 hours of the three days: none wrong. Seven differed on the first morning, explained below. After the cutover a client can meet the four intended differences of the next section |
 | API reads stay fast while rows are written | In a replay (a past match day's publishes run again into a second, separate row store), during publishes, 99th percentile: single lookups 0.74 s, 1,000-row pages 0.94 s. The design's line for building a second row store was 1 s |
@@ -135,20 +134,19 @@ under ties; none differs otherwise.
 legacy API address were all equal. At the primary API address 17,599 were compared:
 17,508 equal, 83 equal under ties, 6 differing and 1 whose data changed between the two
 answers (the record's four counts add to one fewer than its total). The six are from the
-first morning and are status and documentation pages that phase 2 did not yet serve. 563 distinct clients were seen. The whole three days
-have not yet been read.
+first morning and are status and documentation pages that phase 2 did not yet serve. 563 distinct clients were seen. The whole three days are under "What stands between now and the cutover".
 
 **The row store stayed current, but its sending had a defect.** These were offseason
 days with few data changes, and each was sent. After phase 3's first ship, however,
 40,293 rows had to be re-sent only because the release changed how rows are checked, not
 because their content changed, and 62 runs in a row each spent their 15 seconds without
-sending any. No answer was wrong meanwhile. The live release fixes this; no publish has
-happened on it yet, so the fix is not yet seen in production.
+sending any. No answer was wrong meanwhile. The live release fixes this: its first daily sweep sent
+its rows in 13.4 s and left none owed.
 
 **The synthetic test found real defects, now fixed.** Its first run found three defects
 of the API Worker (a missing header on a redirect, a doubled slash at the start of a
 path, and a cache header on two not-found answers). All three are fixed in the live
-release. The synthetic test has not yet been run on the live release.
+release. Its second run, on the live release, found no wrong answer but did not pass: see "What stands between now and the cutover".
 
 **The row counts match the design.** In a replayed day of an ordinary week a scored
 match changed about 1,170 rows (the design said 1,140). In week 1, the first competition
@@ -180,38 +178,42 @@ build work.
 
 ## What stands between now and the cutover
 
-[The plan](2026-12-17-server-on-cloudflare-plan.md) names seventeen conditions. Six are
-met. The eleven others, grouped by what would settle them:
+[The plan](2026-12-17-server-on-cloudflare-plan.md) names seventeen conditions. In the
+night of Sun 2026-12-20 the three days were read whole and the synthetic test was run on
+the live release. Eleven conditions are met. The six that are not:
 
-**Time** (1, recorded as not met before the three days ended on Sun 2026-12-20 08:49
-PT, and met since unless the owner wants longer).
+- **The synthetic test's verdict is "fail"** (two conditions), though it found no wrong
+  answer. Of 5,654 requests it classed 24 as defects of the API Worker, and each is a
+  gap in the test's own rules: seven where both sides hold the same rows and the server
+  orders them by accident of its query, fourteen where a redirect through the legacy API
+  address correctly names the legacy API address, and three tied rows asked during a
+  publish. The rules need correcting and the test running again, which can only happen
+  in its quiet hours, 21:00 to 03:00 PT.
+- **The latency verdict** (one condition). At the 99th percentile ordinary requests took
+  1.13 s against 2 s and 1,000-row pages 1.25 s against 5 s. Two things keep it open.
+  One client sending five bursts in a row saw its own 1,000-row pages reach 6.4 s (other
+  clients stayed under 1.7 s). And one answer took 20.8 s, with the row store held for
+  20.5 s at Sun 2026-12-20 22:02 PT; the cause is not known.
+- **The cost of a real publish** (one condition). The daily sweep sent its rows in 13.4
+  s of the 15 s allowed, with 49,660 rows checked and none left owed. No publish of a
+  scored match has happened, since no event is playing; the condition asks for one.
+- **Changing the routing while requests are in flight** (one condition): its command has
+  not been run.
+- **Phase 1's four remaining verification steps** (one condition): not started.
 
-**Reading what the three days recorded** (1 not met, 1 partly read; due in the night of
-Sun 2026-12-20): every difference classified over the whole period, and the latency
-verdict.
+The three days, read whole (85 hours to the night's reading): 46,088 answers at the
+legacy API address, all equal; 27,057 at the primary API address, of which 20 differed.
+All 20 are explained: 13 from the first morning, and 10 lines on Sun 2026-12-20 at 03:01
+to 03:06 PT from the three defects the live release fixed. Since the live release:
+7,081 compared, none differing. During ten bursts of real clients in the last day, other
+clients' 99th percentile was 0.31 s.
 
-**A measurement on the live release** (4 not met, 3 partly read):
+A defect of the reporting command was also found: it has never left the synthetic test's
+own requests out of the three days' figures.
 
-- the synthetic test passing, which counts for two conditions and settles two more that
-  are partly read. Its part at the legacy API address cannot pass while the rate
-  limiting rule in "Waiting on the owner" refuses its requests;
-- the cost of a real publish in production, first expected with the daily sweep at
-  about 21:30 PT Sun 2026-12-20;
-- other clients' latency during a burst of real traffic, over a full day (partly read:
-  the measured bursts pass);
-- changing the routing while requests are in flight, which has a command that has not
-  been run.
-
-**Work not yet done** (1 not met): phase 1's four remaining verification steps. Nothing
-has scheduled them.
-
-None of these waits on the owner except the legacy part of the synthetic test. The
-reading and the measurements of the night of Sun 2026-12-20 are scheduled in the build
-session; the routing change under requests and phase 1's steps are for the session that
-prepares the cutover.
-
-When these are read, the state of each condition goes into
-[the progress file](2026-12-17-server-on-cloudflare-progress.md) and the owner decides.
+The state of each condition with its evidence is in
+[the progress file](2026-12-17-server-on-cloudflare-progress.md), "Before the cutover
+ship: the conditions on Sun 2026-12-20 night".
 
 ## Waiting on the owner
 
