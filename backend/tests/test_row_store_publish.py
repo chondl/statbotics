@@ -413,9 +413,9 @@ def test_a_send_stopped_by_the_budget_records_the_note_row_store_behind(
 ):
     monkeypatch.setenv("ROW_STORE_BATCH_ROWS", "65")
     pipeline.given[PAST] = season(PAST, matches=60)
-    # 1.5 s a call in a budget of 15 s: the opening, then a batch only while a batch, the
-    # commit and the check's five calls still fit (13.5 s and 12 s left, then 10.5 s).
-    transport.adapter = Store(fake, clock, cost=1.5)
+    # 3 s a call in a budget of 15 s: the opening, then a batch only while a batch and the
+    # commit still fit (12 s and 9 s left, then 6 s).
+    transport.adapter = Store(fake, clock, cost=3.0)
     with failures.run("job-reprocess", long=True, season=PAST) as run:
         data_main.process_year(PAST, False, False, True, [], pipeline.given[PAST], {})
     assert ("job-reprocess", "note", "row-store-behind", f"row_store/team_years/{PAST}") in failures_seen

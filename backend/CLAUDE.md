@@ -1121,14 +1121,13 @@ it, while the server keeps the pipeline and this step.
   budget") counts from the step's start: the
   record's reads, the digests, building the rows, every call, the waits and pauses, and
   the check. Each call's time-out is the smaller of `ROW_STORE_TIMEOUT_S` and what is left,
-  no call starts once it is spent (but the commit's first try, which has its whole time-out
-  so a publish always closes), and no rows are built and no batch is sent unless
-  building them (at the slowest build so far), the batch (at the slowest call so far), the
-  commit and the check's calls (one a table) still fit, the commit and each check priced at
-  the slowest of the newest 20 calls of its kind in the process (`client.observed_s`; before
-  one is seen, the slowest call so far). A tick's payment begins a season's read only while
-  the read and planning, at the slowest of the newest 20 payments (`send._before_send`), and
-  the closing calls still fit. Tests reset both per test (`tests/conftest.py`). A send stopped by the budget commits
+  no call starts once it is spent, and no rows are built and no batch is sent unless
+  building them (at the slowest build so far), the batch and the commit
+  (`send.CLOSING_CALLS`) still fit, each at the slowest call of this budget so far; nothing
+  is kept from one budget to the next. The check's calls are not kept back while sending:
+  after a complete send the check runs only while its calls fit (`send.check_fits`). A
+  tick's payment begins a later entry's read only while more is left than this tick's
+  slowest read of the same kind (a season's, the teams'). A send stopped by the budget commits
   what it sent and records the note `row-store-behind`, as does a complete send that left
   no time for the check; what is left is owed (above). Measured on production's 2026
   tables (40,293 rows) on an aarch64 Linux machine, after the change that made a publish

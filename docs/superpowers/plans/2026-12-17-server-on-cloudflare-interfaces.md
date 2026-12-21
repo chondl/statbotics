@@ -216,17 +216,17 @@ row store. Base: `{ROW_STORE_URL}/_row-store/{store}`.
   `ROW_STORE_SEND_BUDGET_S` inside the server: the last-sent record's reads, the
   input digests, building the rows, the calls, waits and pauses, and the check. The
   setting is required, with no default in production, and every roll sets it from the
-  routing switch: 15 s at `statbotics-proxy`, 30 s at `statbotics-api-worker`, so a tick's
-  two sends (its cycle's publish and its payment) hold the pipeline for at most 60 s once the
-  server answers no API client (DEPLOY.md §3, "The send budget"). Each
+  routing switch: 15 s at `statbotics-proxy`, 30 s at `statbotics-api-worker`. A tick's two
+  sends (its cycle's publish and its payment) and the one read of the tables and digests a
+  payment cannot cut short hold the pipeline for at most about 42 s and 72 s (DEPLOY.md §3,
+  "The send budget"). Each
   call's time-out is the smaller of `ROW_STORE_TIMEOUT_S` and what is left of the budget,
-  no call starts once it is spent (but the commit's first try, which has its whole time-out,
-  so a stopped publish always closes), and no rows are built unless building them (at the
-  slowest build so far), their batch (at the slowest call so far), the commit and the check's
-  calls still fit, the commit and each check priced at the slowest of the newest 20 calls of
-  their own kind (before one is seen, at the slowest call so far). A tick's payment begins a
-  season's read of the tables only while the read and planning, at the slowest of the newest
-  20 payments, and the closing calls still fit. Why
+  no call starts once it is spent, and no rows are built unless building them (at the
+  slowest build so far), their batch and the commit still fit, each at the slowest call of
+  this budget so far; the check's calls are not kept back while sending, and a check that
+  does not fit after a complete send is skipped with the note `row-store-behind`. A tick's
+  payment begins a later entry's read only while more is left than this tick's slowest read
+  of the same kind. Nothing is kept from one budget to the next. Why
   15 s while the server answers API clients: the largest publish the design foresees (week 1, about 20,000 rows) is about 5 s
   of paced writes, so a healthy send stays well inside it, and a dead or slow row store
   holds the server's process for no longer than a third of a slow partial run (51 s) once

@@ -1,6 +1,7 @@
-"""The send's stop rule (interfaces, section 5, "The budget"): a publish keeps back one batch
-at its slowest call so far, and for the commit and the check's calls what those calls take,
-measured from their own observed times; the commit closes a publish whose reserve fell short.
+"""The send's stop rule (interfaces, section 5, "The budget"): while sending, a publish keeps
+back one batch and the commit, each at the slowest call of its own budget so far, and nothing
+for the check, which is skipped with a note when it does not fit. Nothing is kept from one
+budget to the next, so a slow spell is forgotten at the next send.
 
 Every test runs the real client and ``send.send_plan`` on a clock the test moves, behind a
 transport whose calls cost what the row store's calls were measured to cost (the findings of
@@ -136,62 +137,75 @@ def _close(client, plan, record, budget_s):
                           source="tick", budget_s=budget_s)
     for t, acked in result.acknowledged.items():
         record[t].update(acked)
-    if result.complete and not client.nearly_spent(batches=0, commit=False, checks=len(plan)):
+    if result.complete and sd.check_fits(client, list(ORDER)):
         for t in ORDER:
             client.check(t, 2026)
     return result
 
 
-def _prime(client, clock):
-    """A publish of nothing, complete and checked: the commit's and the check's calls are
-    observed, as the publishes before a busy spell observe them."""
-    _close(client, _plan(clock, {}, "p", 0.0), {}, None)
+def _events(n, tag="e"):
+    return {"events": [f"2026{tag}{i:05d}" for i in range(n)]}
 
 
-def _events(n):
-    return {"events": [f"2026e{i:05d}" for i in range(n)]}
+# --- (1) the stop rule at today's budget -----------------------------------------------
 
 
-# --- (1) today's budget, the switch at the proxy ---------------------------------------
-
-
-def test_before_any_commit_or_check_is_seen_the_stop_rule_keeps_back_what_it_did_before(monkeypatch, clock):
-    """The first publish of a process prices the commit and each check at the budget's
-    slowest call, as the rule did before: at 2 s a call and 15 s it keeps back eight calls."""
+def test_a_publish_keeps_back_one_batch_and_the_commit_at_its_slowest_call(monkeypatch, clock):
+    """At 2 s a call and 15 s: the rule before kept back eight calls (16 s) and sent nothing;
+    now one batch and the commit (4 s), so five batches go and the publish ends inside its
+    budget with less than those two calls unused."""
     client, adapter = _client(monkeypatch, clock, lambda kind, n, i, r: 2.0)
-    result = _close(client, _plan(clock, _events(20_000), "a", 0.0), {}, 15.0)
-    assert not result.complete and adapter.calls.count("commit") == 1
-    # Opening 2 s; a batch only while more than 1 + 1 + 6 slowest calls (16 s) is left: none.
-    assert adapter.calls == ["begin", "commit"]
-    assert result.tables["events"]["upserts"] == 0
-
-
-def test_once_the_commit_and_the_checks_are_seen_a_publish_keeps_back_only_what_they_take(monkeypatch, clock):
-    costs = {"begin": 2.0, "rows": 2.0, "commit": 0.1, "check": 0.1}
-    client, adapter = _client(monkeypatch, clock, lambda kind, n, i, r: costs[kind])
-    _prime(client, clock)
     began = clock.t
     result = _close(client, _plan(clock, _events(20_000), "a", 0.0), {}, 15.0)
-    # Kept back: one batch (2 s), the commit (0.1 s), six checks (0.6 s).
-    assert not result.complete
-    assert result.tables["events"]["batches"] == 6
+    assert not result.complete and adapter.calls[-1] == "commit"
+    assert result.tables["events"]["batches"] == 5
     assert clock.t - began <= 15.0
-    assert 15.0 - (clock.t - began) <= 2.0 + 0.1 + 0.6
+    assert 15.0 - (clock.t - began) <= 2 * 2.0
 
 
-def test_a_commit_slower_than_its_reserve_still_closes_the_publish_overrunning_by_the_difference(
-    monkeypatch, clock
-):
-    seen = {"commit": 0.1, "check": 0.1}
-    client, adapter = _client(monkeypatch, clock, lambda kind, n, i, r: seen.get(kind, 0.5))
-    _prime(client, clock)
-    seen["commit"] = 3.0
-    began = clock.t
-    result = _close(client, _plan(clock, _events(20_000), "a", 0.0), {}, 15.0)
-    assert adapter.calls[-1] == "commit" and result.publish is not None
-    # It started with the reserve's 0.1 s of the budget and took 3 s.
-    assert 15.0 < clock.t - began <= 15.0 + 3.0 - 0.1 + 0.6
-    assert rc.observed_s("commit") == 3.0
+def test_one_slow_spell_of_checks_leaves_every_later_publish_free_to_open_and_send(monkeypatch, clock):
+    """The review of PR 140, High 1: a price kept from one send to the next sealed itself.
+    Six checks of 2.2 s once (a sweep's publish, no budget); then 50 publishes of 12.5 s each
+    open and send, the row store healthy again."""
+    cost = {"begin": 0.1, "rows": 0.3, "commit": 0.1, "check": 2.2}
+    client, adapter = _client(monkeypatch, clock, lambda kind, n, i, r: cost[kind])
+    _close(client, _plan(clock, {}, "p", 0.0), {}, None)
+    cost["check"] = 0.1
+    for i in range(50):
+        before = len(adapter.calls)
+        result = _close(client, _plan(clock, _events(1000, f"k{i}"), f"t{i}", 0.002), {}, 12.5)
+        assert result.publish is not None and adapter.calls[before:].count("rows") >= 2
+
+
+def test_one_timed_out_commit_leaves_every_later_payment_free_to_open(monkeypatch, clock):
+    """High 1's other form: one commit that is not answered (a refusal: the acknowledged rows
+    recorded, the rest owed), then 50 payments with 7.5 s each (15 s less a read of 5 s and
+    planning of 2.5 s) open, the row store healthy again."""
+    cost = {"begin": 0.1, "rows": 0.3, "commit": 11.0, "check": 0.1}
+    client, adapter = _client(monkeypatch, clock, lambda kind, n, i, r: cost[kind])
+    with pytest.raises(rc.RowStoreRefused):
+        _close(client, _plan(clock, _events(10, "x"), "x", 0.0), {}, 12.5)
+    cost["commit"] = 0.1
+    for i in range(50):
+        result = _close(client, _plan(clock, _events(1000, f"k{i}"), f"t{i}", 0.002), {}, 7.5)
+        assert result.publish is not None
+
+
+def test_a_slow_spell_skips_the_check_where_it_does_not_fit_and_starts_no_check_call(monkeypatch, clock):
+    """Medium 3: the row store slow (every call 2 s) for one publish whose rows all fit. Its
+    check's six calls do not fit in the 2.35 s left at this budget's 2 s a call, so no check
+    call starts (``_publish`` then records the note row-store-behind, "left no time for the
+    check"); the check is never started and cut by the budget into row-store-failed."""
+    cost = {"begin": 0.1, "rows": 0.3, "commit": 0.1, "check": 0.1}
+    client, adapter = _client(monkeypatch, clock, lambda kind, n, i, r: cost[kind])
+    _close(client, _plan(clock, {}, "p", 0.0), {}, None)
+    for k in cost:
+        cost[k] = 2.0
+    before = len(adapter.calls)
+    result = _close(client, _plan(clock, _events(1500, "s"), "s", 0.0), {}, 12.5)
+    assert result.complete and adapter.calls[-1] == "commit"
+    assert "check" not in adapter.calls[before:]
+    assert not sd.check_fits(client, list(ORDER))
 
 
 # --- (2) production's call times -------------------------------------------------------
@@ -203,7 +217,6 @@ def test_with_production_s_call_times_a_publish_uses_its_budget_to_within_the_re
     """Calls of 0.3 s, every tenth 0.9 s (the row store's median and 90th percentile, Mon
     2026-12-21); rows built at 2 ms each. The rule before kept back eight calls at 0.9 s."""
     client, adapter = _client(monkeypatch, clock, lambda kind, n, i, r: 0.9 if i % 10 == 9 else 0.3)
-    _prime(client, clock)
     for budget_s in (15.0, 30.0, 60.0):
         keys = {"team_years": [f"2026ty{i:05d}" for i in range(3000)], "matches": [f"2026m{i:05d}" for i in range(30_000)]}
         record: Dict[str, Dict[str, str]] = {}
@@ -211,7 +224,8 @@ def test_with_production_s_call_times_a_publish_uses_its_budget_to_within_the_re
         began = clock.t
         result = _close(client, plan, record, budget_s)
         used = clock.t - began
-        reserve = 0.9 + 500 * 0.002 + 0.05 + client.priced_s("commit") + 6 * client.priced_s("check")
+        # Kept back: building a batch (1 s), a batch and the commit at the slowest call, a pause.
+        reserve = 500 * 0.002 + 2 * 0.9 + 0.05
         assert not result.complete
         assert used <= budget_s
         assert budget_s - used <= reserve < 8 * 0.9
@@ -227,9 +241,11 @@ def test_with_production_s_call_times_a_publish_uses_its_budget_to_within_the_re
 # Rows a table holds that a tick can change (2026: every team season, team event and event,
 # and the season's matches, scored and predicted).
 HELD = {"year": 1, "events": 341, "team_years": 3835, "team_events": 11_400, "matches": 24_000}
-# The arrival of Sat 2026-03-21 (rows changed in a tick that existed that day, with the
-# ranking and alliance estimate): 169 played ticks, median 4,209, 90% 5,737, peak 7,676;
-# then the 13 ticks after play to the daily sweep, which change nothing.
+# A synthetic day shaped on the arrival of Sat 2026-03-21 (rows changed in a tick that existed
+# that day, with the ranking and alliance estimate): 169 played ticks whose sizes run on
+# straight lines through the day's median 4,209, 90th percentile 5,737 and peak 7,676, from
+# an assumed smallest tick of 1,000, in a fixed shuffled order (not the day's sequence); then
+# the 13 ticks after play to the daily sweep, which change nothing.
 QUANTILES = ((0.0, 1000.0), (0.5, 4209.0), (0.9, 5737.0), (1.0, 7676.0))
 PLAYED, AFTER_PLAY = 169, 13
 # By table, the day's medians' shares: events 61, team seasons 2,698, team events 904.
@@ -273,9 +289,11 @@ def _held():
 
 
 def busy_saturday(monkeypatch, clock, budget_s):
-    """Each tick, the real sending code on the clock at the central rates: the cycle's publish
-    of what is owed and what changed, then, when rows are still owed, the tick's payment, each
-    with its own budget less what it spends before its first call. Returns the figures."""
+    """Each tick, the real ``send_plan`` and client on the clock at the central rates: the
+    cycle's publish of what is owed and what changed, then, when rows are still owed, the
+    tick's payment, each with its own budget less what it spends before its first call. The
+    rest of the step (``_publish``, the ledger, ``_pay_live``) is modelled here: the check by
+    ``_close``, the ledger by a dict of owed keys. Returns the figures."""
 
     def cost(kind, n, i, rows_calls):
         if kind == "rows":
@@ -283,7 +301,6 @@ def busy_saturday(monkeypatch, clock, budget_s):
         return CALL_S
 
     client, _ = _client(monkeypatch, clock, cost)
-    _prime(client, clock)
     held, versions = _held()
     record: Dict[str, Dict[str, str]] = {}
 
@@ -320,12 +337,12 @@ def busy_saturday(monkeypatch, clock, budget_s):
 
 
 def test_a_busy_saturday_owes_rows_at_15_s_and_none_at_the_api_worker_s_30_s(monkeypatch, clock):
-    """The arrival of Sat 2026-03-21 tick by tick through the real sending code, at the central
-    rates. With today's 15 s a send, rows are owed through the day (scores up to six ticks
-    late) and all are paid by the end of play; with the API Worker's 30 s a send (60 s for a
-    tick's two), every score is sent in the tick that sees it. No send overruns its budget."""
+    """A day shaped on Sat 2026-03-21, tick by tick through the real ``send_plan`` at the
+    central rates. With today's 15 s a send, rows are owed through the day (scores up to seven
+    ticks late) and all are paid by the end of play; with the API Worker's 30 s a send, every
+    score is sent in the tick that sees it. No send overruns its budget."""
     at_15 = busy_saturday(monkeypatch, clock, 15.0)
-    assert (at_15["owed_peak"], at_15["match_delay_max"], at_15["owed_after_play"]) == (2743, 6, 0), at_15
+    assert (at_15["owed_peak"], at_15["match_delay_max"], at_15["owed_after_play"]) == (2743, 7, 0), at_15
     assert at_15["overrun_max"] <= 0.0
     at_30 = busy_saturday(monkeypatch, clock, 30.0)
     assert (at_30["owed_peak"], at_30["match_delay_max"]) == (0, 0), at_30

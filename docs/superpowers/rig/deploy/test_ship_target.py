@@ -306,15 +306,24 @@ class Ship(MakeCase):
             self.assertNotIn(flag, args)
         self.assertNotIn("deploy", args)
 
-    def test_the_send_budget_follows_the_routing_switch_and_a_tick_s_two_sends_stay_within_60_s(self):
+    def test_the_send_budget_follows_the_routing_switch_and_the_documents_state_the_true_lock_bound(self):
         """The budget the roll and the jobs get is the switch's: today's 15 s while the server
-        answers API clients, and once the API Worker does, a budget whose two sends a tick (the
-        cycle's publish and the payment) hold the pipeline for at most 60 s. Any other value of
-        the switch gives none, and the ship refuses it before anything changes."""
+        answers API clients, the API Worker's figure once it does. A tick holds the pipeline for
+        at most its two sends' budgets (the cycle's publish, the payment) and the one read of the
+        tables and its digests a payment cannot cut short (READ_AND_DIGESTS_S, measured): the
+        documents state that bound for each value of the switch. Any other value of the switch
+        gives no budget, and the ship refuses it before anything changes."""
+        read_and_digests_s = 12  # the details file's slowest read (9 s) and digests (3 s)
         with open(os.path.join(HERE, "ship.env")) as f:
             env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+        with open(os.path.join(HERE, "DEPLOY.md")) as f:
+            deploy = f.read()
         self.assertEqual(env["ROW_STORE_SEND_BUDGET_S_PROXY"], "15")
-        self.assertEqual(2 * float(env["ROW_STORE_SEND_BUDGET_S_API_WORKER"]), 60.0)
+        for name in ("ROW_STORE_SEND_BUDGET_S_PROXY", "ROW_STORE_SEND_BUDGET_S_API_WORKER"):
+            budget = float(env[name])
+            bound = f"{2 * budget + read_and_digests_s:g} s"
+            self.assertIn(f"about {bound} ({budget:g} + {budget:g} + {read_and_digests_s})", deploy)
+            self.assertIn(f"`{name}`, {budget:g} s a send; a tick holds the lock about {bound} at most", deploy)
         self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S"), "15")
         worker = "API_ADDRESSES_SERVED_BY=statbotics-api-worker"
         self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S", worker), env["ROW_STORE_SEND_BUDGET_S_API_WORKER"])

@@ -125,13 +125,6 @@ def row_store(monkeypatch):
     monkeypatch.setenv("ROW_STORE_TOKEN", ROW_STORE_TEST_TOKEN)
     monkeypatch.setenv("ROW_STORE_PAUSE_S", "0")
     monkeypatch.setattr(rc, "_sleep", lambda s: None)
-    # The calls' and payments' observed times are the process's; each test starts with none.
-    from collections import deque
-
-    from src.row_store import send as sd
-
-    monkeypatch.setattr(rc, "_observed", rc.new_observed())
-    monkeypatch.setattr(sd, "_before_send", deque(maxlen=rc.PRICED_CALLS))
 
     def session():
         s = requests.Session()

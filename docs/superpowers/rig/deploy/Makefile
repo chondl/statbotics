@@ -464,7 +464,8 @@ REPROCESS_DRIVER = import src.db.models, src.data.main as dm; dm.reprocess_year(
 JOB_ENV = PROD=True|GCS_BUCKET=$(BUCKET_NAME)|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)|R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET)|SENTRY_DSN=$(SENTRY_DSN_SERVER)|ROW_STORE_URL=$(ROW_STORE_URL)|ROW_STORE_SEND_BUDGET_S=$(ROW_STORE_SEND_BUDGET_S)
 JOB_SECRETS = TBA_AUTH_KEY=tba-auth-key:latest,R2_ACCESS_KEY_ID=$(R2_KEY_ID_SECRET):latest,R2_SECRET_ACCESS_KEY=$(R2_SECRET_SECRET):latest,ROW_STORE_TOKEN=$(ROW_STORE_TOKEN_SECRET):latest
 REQUIRE_JOB_SETTINGS = test -n "$(R2_ACCOUNT_ID)" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (R2_ACCOUNT_ID) is not set" >&2; exit 1; }; \
-  test -n "$(SENTRY_DSN_SERVER)" || { echo "ERROR: SENTRY_DSN_SERVER is empty in ship.env (make sentry-setup writes it)" >&2; exit 1; }
+  test -n "$(SENTRY_DSN_SERVER)" || { echo "ERROR: SENTRY_DSN_SERVER is empty in ship.env (make sentry-setup writes it)" >&2; exit 1; }; \
+  test -n "$(ROW_STORE_SEND_BUDGET_S)" || { echo "ERROR: no send budget in ship.env for the routing switch '$(API_ADDRESSES_SERVED_BY)'" >&2; exit 1; }
 
 # Resume every job and delete the pause window; `rfail` is set when one of them failed.
 RESUME_ALL = for j in $(SCHED_JOBS); do $(GC) scheduler jobs resume $$j --location $(REGION) || rfail=1; done; \

@@ -390,36 +390,51 @@ def test_the_tick_s_read_of_the_tables_is_inside_its_budget_and_is_a_run_figure(
     assert str(curr) in record.read_owed("main")
 
 
-def test_a_payment_starts_its_read_only_while_its_read_planning_and_closing_calls_fit(
+def test_a_tick_starts_a_later_season_s_read_only_while_more_is_left_than_its_slowest_read(
     gcs, paid, tick, trailing_open, clock, monkeypatch, capsys
 ):
-    """What a payment spends before its first call cannot be cut short, so it is kept back,
-    at the slowest of the newest payments: a read of 5 s and planning of 2.5 s leave the
-    second payment 6 s of 15, too little for 7.5 s and its closing calls; it is not begun,
-    so the tick ends inside its budget. The first payment of a process keeps nothing back."""
+    """A read cannot be cut short once begun: after a season's read of 8 s and a payment of
+    1 s, 6 s of 15 are left, less than that read, so the second season's read is not begun
+    and the tick ends inside its budget. The first read of a tick always starts."""
     curr, trail = constants.CURR_YEAR, constants.CURR_YEAR - 1
     record.write_owed("main", _ledger(**{f"y{curr}": 300, f"y{trail}": 200}))
     reads = []
 
     def read(year, base=None):
         reads.append(year)
-        clock.t += 5.0
+        clock.t += 8.0
         return {}
 
-    def planned(*a, **k):
-        sd._plan_s[0] = 2.5
-        return publish(*a, **k)
-
-    publish = sd.publish_rows
-    monkeypatch.setattr(sd, "publish_rows", planned)
     monkeypatch.setattr(rs, "objs_from_tables", read)
-    paid.cost = 4.0
+    paid.cost = 1.0
     with failures.run("tick"):
         sd.pay_owed(store="main", live_only=True)
     assert reads == [curr] and [c[0] for c in paid.calls] == [str(curr)]
-    assert list(sd._before_send) == [7.5]
     assert "stopped before" in capsys.readouterr().out
     assert clock.t - 1000.0 == 9.0
+
+
+def test_one_slow_read_leaves_every_later_tick_free_to_pay(gcs, paid, tick, clock, monkeypatch):
+    """The review of PR 140, High 2: a read's price kept from tick to tick sealed itself. A
+    process's first read of 9 s; then 30 ticks with fast reads each read and pay."""
+    curr = constants.CURR_YEAR
+    record.write_owed("main", _ledger(**{f"y{curr}": 300}))
+    cost = {"read": 9.0}
+
+    def read(year, base=None):
+        clock.t += cost["read"]
+        return {}
+
+    monkeypatch.setattr(rs, "objs_from_tables", read)
+    paid.cost = 4.5
+    with failures.run("tick"):
+        sd.pay_owed(store="main", live_only=True)
+    cost["read"] = 2.0
+    for _ in range(30):
+        clock.t += 300
+        with failures.run("tick"):
+            sd.pay_owed(store="main", live_only=True)
+    assert len(paid.calls) == 31
 
 
 def test_a_tick_that_schedules_a_cycle_pays_after_the_cycle_never_ahead_of_it(gcs, paid, tick, clock, monkeypatch):

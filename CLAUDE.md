@@ -42,8 +42,9 @@ addresses: `statbotics-proxy` (the server answers every request, as before) or
 from the row store, passes `/info` and the failure check through to the server, and
 answers the pipeline's paths 404; the legacy proxy forwards to the primary API address).
 The switch also picks the row store's send budget, `ROW_STORE_SEND_BUDGET_S`, which every
-roll sets: 15 s a send at `statbotics-proxy`, 30 s at `statbotics-api-worker` (60 s for a
-tick's two sends; DEPLOY.md §3, "The send budget").
+roll sets: 15 s a send at `statbotics-proxy`, 30 s at `statbotics-api-worker` (a tick's two
+sends and one read of the tables hold the pipeline about 42 s and 72 s at most; DEPLOY.md §3,
+"The send budget").
 The server's own calls, Cloud Scheduler and the rig call the server's own `run.app`
 address. `make ship` deploys the API Worker with everything else, points the primary API
 address's route at the switch (`api-routes`) and checks both API addresses against it
