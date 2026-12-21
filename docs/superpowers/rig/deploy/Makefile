@@ -671,9 +671,10 @@ compare-live: ## Send both request sets to the server's own address and the test
 	node --import tsx scripts/compare-live.ts --a $$url --b https://$(TEST_ADDRESS) \
 	  --requests $(COMPARE_REQUESTS) $(if $(filter 1,$(HEADERS)),--headers)
 
-burst-measure: ## One measured burst at the test address (at most 33 in flight; the burst findings). Usage: make burst-measure [BULK=8] [LOOKUPS=21] [CACHED=4] [CACHED_AT=5500]
+burst-measure: ## One measured burst at the test address (at most 33 in flight; the burst findings). Usage: make burst-measure [BULK=8] [LOOKUPS=21] [CACHED=4] [CACHED_AT=5500] [SORTS=0] [LOOKUPS_AT=0]
 	@node $(API_WORKER_DIR)/scripts/burst-measure.ts --base https://$(TEST_ADDRESS) \
-	  --bulk $(or $(BULK),8) --lookups $(or $(LOOKUPS),21) --cached $(or $(CACHED),4) --cached-at $(or $(CACHED_AT),5500)
+	  --bulk $(or $(BULK),8) --lookups $(or $(LOOKUPS),21) --cached $(or $(CACHED),4) --cached-at $(or $(CACHED_AT),5500) \
+	  --sorts $(or $(SORTS),0) --lookups-at $(or $(LOOKUPS_AT),0)
 
 # ---------------------- THE CUTOVER (phase 3, interfaces 16.9) ----------------------
 # The synthetic test (its script is api-worker/scripts/synthetic-test.ts; DEPLOY.md §3, "The

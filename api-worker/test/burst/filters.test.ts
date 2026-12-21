@@ -109,7 +109,7 @@ describe("the row store's filters", () => {
     });
   });
 
-  it("rows written: a usual upsert one, a new match eleven, a changed team three", async () => {
+  it("rows written: a usual upsert one, the same row again none, a new match eleven, a changed team three", async () => {
     const stub = rowStore(env, "main");
     const match = (score: number, red1 = 254) =>
       row("matches", "2026casj_qm9", "2026\t2026casj_qm9", { key: "2026casj_qm9", year: 2026, event: "2026casj", week: 1, elim: 0, red_1: red1, red_2: 1, red_3: 2, blue_1: 3, blue_2: 4, blue_3: 5, red_score: score }, `{"k":"2026casj_qm9","s":${score}}`);
@@ -124,7 +124,8 @@ describe("the row store's filters", () => {
     expect(await written([match(0)])).toBe(11);
     // The usual publish: scores and predictions change, the teams and indexed columns do not.
     expect(await written([match(50)])).toBe(1);
-    expect(await written([match(50)])).toBe(1);
+    // The same row again (its hash the held row's): nothing to write.
+    expect(await written([match(50)])).toBe(0);
     // A team changes: the row, one side index entry removed and one added.
     expect(await written([match(50, 999)])).toBe(3);
     // The answers follow the change.

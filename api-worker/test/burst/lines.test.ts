@@ -38,7 +38,7 @@ const FACTS: lines.RequestFacts = {
   client: "0123456789abcdef",
   cached: false,
   colo: "EWR",
-  timing: { rows_read: 18_000, instance_age_ms: 71, idle_ms: 0, first: false },
+  timing: { rows_read: 18_000, instance_age_ms: 71, idle_ms: 0, first: false, steps: 0, passes: 0, walk: null, turn: false },
   queueMs: null,
   address: "primary",
   size: "ordinary",
@@ -64,6 +64,18 @@ describe("the slow line", () => {
     // observer's, reported through lines.observeFailed).
     expect(hit).toMatchObject({ in_force_ms: 0, store_wait_ms: 0, cached: true });
     expect(hit).not.toHaveProperty("client");
+    // A read that is not a list names no steps.
+    expect(miss).not.toHaveProperty("steps");
+    expect(miss).not.toHaveProperty("walk");
+  });
+
+  it("a list read carries its steps, passes, walk and turn beside its rows read and waits", async () => {
+    const timing = { ...FACTS.timing!, rows_read: 482_300, steps: 242, passes: 2, walk: "rid", turn: true };
+    lines.request({ ...FACTS, path: "/v3/matches?metric=key&offset=240000", durationMs: 41_000, timing });
+    const ctx = createExecutionContext();
+    lines.flush(ctx);
+    await waitOnExecutionContext(ctx);
+    expect(slowLines()[0]).toMatchObject({ rows_read: 482_300, steps: 242, passes: 2, walk: "rid", turn: true, in_force_ms: 900, store_wait_ms: 2400 });
   });
 });
 

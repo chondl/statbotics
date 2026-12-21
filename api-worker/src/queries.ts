@@ -63,13 +63,30 @@ function ownDistrict(w: Where, district: string | undefined): void {
   else w.eq("district", district);
 }
 
-// `district` through the row's event, for a table without the column it needs.
-function districtThroughEvents(w: Where, district: string, year: number | undefined): void {
+// The events of a district (and season): the filter of a table that reaches `district`
+// through the row's event.
+function districtEvents(district: string, year: number | undefined): Where {
   const inner = new Where();
   if (CA_HALVES.has(district)) inner.add(`"district" = ? AND "ca_half" = ?`, "ca", district);
   else inner.eq("district", district);
   inner.eq("year", year);
+  return inner;
+}
+
+// `district` through the row's event, for a table without the column it needs.
+function districtThroughEvents(w: Where, district: string, year: number | undefined): void {
+  const inner = districtEvents(district, year);
   w.add(`"event" IN (SELECT k FROM "events"${inner.text()})`, ...inner.params);
+}
+
+// The query of the events a list's `district` reaches its rows through, in key order, or
+// null when the list's table holds the district itself (as `filters` decides).
+export function eventsOfDistrict(def: RouteDef, v: Values): { sql: string; params: (string | number)[] } | null {
+  const district = asStr(v.district);
+  if (district === undefined) return null;
+  if (def.name !== "matches" && !(def.name === "team_events" && CA_HALVES.has(district))) return null;
+  const inner = districtEvents(district, asNum(v.year));
+  return { sql: `SELECT k FROM "events"${inner.text()} ORDER BY k`, params: inner.params };
 }
 
 function filters(def: RouteDef, v: Values): Where {
@@ -142,15 +159,29 @@ export function sideFilter(def: RouteDef, v: Values, served: ReadonlySet<string>
   return null;
 }
 
-// The SQL of one list page: the page's rows by rid, then their bodies by primary key. With a
-// side filter, the page's rows are read from the side index's entries of that filter.
-export function listSql(def: RouteDef, v: Values, served: ReadonlySet<string> = NONE): { sql: string; params: (string | number)[] } | Answer {
+// One list page's parts: its table, the filter clauses and their values, the sort value and
+// direction (none with no `metric`), the limit and offset, and the side filter it is found
+// through (null for none). `listSql` makes the page's one query of them, and a whole-table
+// sort (stepped.ts) its steps.
+export type PageParts = {
+  table: string;
+  clauses: string[];
+  params: (string | number)[];
+  metric: string | undefined;
+  sortValue: string;
+  direction: "" | "ASC" | "DESC";
+  limit: number;
+  offset: number;
+  side: { col: string; val: string | number } | null;
+};
+
+export function pageParts(def: RouteDef, v: Values, served: ReadonlySet<string> = NONE): PageParts | Answer {
   const table = def.table;
   const w = filters(def, v);
   const side = sideFilter(def, v, served);
   const metric = asStr(v.metric);
   let sortValue = "NULL";
-  let direction = "";
+  let direction: PageParts["direction"] = "";
   if (metric !== undefined) {
     const value = sortValueSql(table, metric);
     if (typeof value !== "string") return value;
@@ -158,9 +189,21 @@ export function listSql(def: RouteDef, v: Values, served: ReadonlySet<string> = 
     w.add(`${sortValue} IS NOT NULL`);
     direction = v.ascending === true ? "ASC" : "DESC";
   }
-  const order = metric === undefined ? "ord" : `sv ${direction}, ord`;
   const limit = v.limit === undefined ? 1000 : (v.limit as number);
   const offset = v.offset === undefined ? 0 : (v.offset as number);
+  return { table, clauses: w.clauses, params: w.params, metric, sortValue, direction, limit, offset, side };
+}
+
+// The SQL of one list page: the page's rows by rid, then their bodies by primary key. With a
+// side filter, the page's rows are read from the side index's entries of that filter.
+export function listSql(def: RouteDef, v: Values, served: ReadonlySet<string> = NONE): { sql: string; params: (string | number)[] } | Answer {
+  const parts = pageParts(def, v, served);
+  if ("status" in parts) return parts;
+  const { table, metric, sortValue, direction, limit, offset, side } = parts;
+  const w = new Where();
+  w.clauses.push(...parts.clauses);
+  w.params.push(...parts.params);
+  const order = metric === undefined ? "ord" : `sv ${direction}, ord`;
   let from = quote(table);
   let where = w.text();
   let params = w.params;
@@ -261,6 +304,16 @@ export function pageRows(req: ReadRequest, meta: Meta): number {
 }
 
 // One read of the row store: a public route's request, or the sort values read.
+// A public route's list request as parsed: its route and values, or null for any other read
+// (the sort values read, a route of another kind, a request the route refuses).
+export function parsedList(req: ReadRequest, meta: Meta): { def: RouteDef; values: Values } | null {
+  const def = ROUTES_BY_NAME[req.route];
+  if (def === undefined || def.kind !== "list" || meta.curr_year === null) return null;
+  const { path, query } = req.params as RouteParams;
+  const parsed = parseRequest(def.path, path, def.query, query, meta.curr_year);
+  return parsed.ok ? { def, values: parsed.values } : null;
+}
+
 export function answerRead(sql: SqlStorage, req: ReadRequest, meta: Meta, nowMs: number, served: ReadonlySet<string> = NONE): Answer {
   if (req.route === SORT_VALUES) {
     const { table, metric, keys } = req.params as SortValuesParams;

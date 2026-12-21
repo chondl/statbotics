@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { storeClock } from "../../src/row_store";
 import { answerUpcoming, type UpcomingParams } from "../../src/site";
-import { BEGIN, get, load } from "../w1/helpers";
+import { BEGIN, get, load, rowHash } from "../w1/helpers";
 import { byteLength, sha256, VECTORS, withVectors } from "./vectors";
 
 const DEFAULTS: UpcomingParams = { minutes: -1, limit: 100, metric: "predicted_time" };
@@ -69,7 +69,7 @@ describe("the filtered Upcoming list", () => {
       breakdown_seasons: VECTORS.meta.breakdown_seasons as number[],
       probe_year: VECTORS.meta.probe_year as number,
     };
-    const asRow = (r: (typeof VECTORS.rows.events)[number]) => ({ k: r.k, ord: r.ord, cols: r.cols, h: "0".repeat(16), body: r.body });
+    const asRow = (r: (typeof VECTORS.rows.events)[number]) => ({ k: r.k, ord: r.ord, cols: r.cols, h: rowHash(r.ord, r.cols, r.body), body: r.body });
     await load({ events: VECTORS.rows.events.map(asRow), matches: VECTORS.rows.matches.map(asRow) }, "main", begin);
     storeClock.now = () => VECTORS.now_ms;
     try {
