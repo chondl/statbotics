@@ -877,27 +877,45 @@ survives it: after the ship of Thu 2026-12-17 06:28 PT both proxies held `COPY_T
 from the copy's headers, any other request's from its own), named by a client id keyed from
 the Worker's row store token, so a line cannot be turned back into an address, and gives
 each client with requests in flight a `ClientQueue` object: at most 4 requests in flight, a
-queue of up to 30 s, and 600 requests a minute at one location. With `LIMITS_ACT=0`
-(ship.env, passed as `--var` by every ship) they only log: one `client-limits` line per
-client and five minutes, with its requests, its most in flight, its most in a minute (the
-queue's own count, every location's), how many would have waited and for how long at most,
-how many would have been refused, and no address. With `LIMITS_ACT=0` a request enters its
-client's queue beside its answer, never before it, so no answer waits on the queue, and the
-queue sets no timer, so nothing keeps its object awake between a client's requests. **What
-phase 2's lines can show:** the limits see the proxies' copies, each sent after its client
-has the server's whole answer, so `max_in_flight` and the waits are the copies' overlap and
-understate a client's own requests in flight (a client of 33 bulk pages at once shows few);
-the figures are the client's own only when the API Worker answers it directly (phase 3). A failure inside the
-limits or the copy comparison leaves the answer as it would be without them: it is one
-Sentry error per cause a day ("The limits failed, the answer unchanged", "The copy
-comparison failed, the answer unchanged") and `observe_failed` on the API Worker's summary
-lines (`make api-latency`). `make limits-table [HOURS=24]` prints the clients by how
-near each came to a limit; then the latency of other clients in the five-minute intervals
-in which a client had more than 4 in flight, against every other interval (each
-`client-limits` line carries its client's latency and its longest wait on the row store);
-then the public requests the summary lines counted against those the `client-limits` lines
-counted, the difference being what ended isolates lost. The limits act (`LIMITS_ACT=1`) only
-once the owner has read that table on real traffic, in phase 3.
+queue of up to 30 s, and 600 requests a minute at one location. They act (`LIMITS_ACT=1` in
+ship.env, passed as `--var` by every ship; the owner's word, Mon 2026-12-21): every public
+request first waits for its client's queue object; a fifth request in flight waits its turn
+and is answered 429 after 30 s; past 600 in a minute at one location it is answered 429
+with `Retry-After`. A fault in the limits (the queue object throws or cannot be reached,
+a request waiting in an object an upload restarts among them) is a 500 and a Sentry issue,
+never an answer without the limits. Each client writes one `client-limits` line per five
+minutes, with its requests, its most in flight, its most in a minute (the queue's own
+count, every location's), how many waited and for how long, how many were refused, its
+`limits_state` (the first that holds: `refused`, a 429; `queued`, a request waited;
+`close`, 4 in flight or 480 or more in a minute; `clear`), its latency (with the bulk pages'
+apart, `lat_bulk_*`, and its answered requests by size) and no address. These are Sentry
+log lines, never issues. With `LIMITS_ACT=0` they only log: a request enters its client's
+queue beside its answer, so no answer waits on the queue, and a failure inside the limits
+is one Sentry error per cause a day ("The limits failed, the answer unchanged"). While the
+routing switch names `statbotics-proxy` the limits see the proxies' copies, each sent after
+its client has the server's whole answer, so `max_in_flight` and the waits understate a
+client's own requests in flight; the figures are the client's own once the API Worker
+answers it directly. A failure inside the copy comparison leaves the answer as it would be
+without it ("The copy comparison failed, the answer unchanged", and `observe_failed` on the
+API Worker's summary lines). `make limits-table [HOURS=24]` prints the clients by how near
+each came to a limit; then the limits' impact by Pacific day (clients and requests in each
+state, the waits, the 429s, the tickets dropped) and each client queued or refused; then
+the latency of other clients in the five-minute intervals in which a client had more than
+4 in flight, against every other interval, and per burst the bursting client's own 99th
+percentile per size against 2 s and 5 s and the waves (its slow lines behind other reads of
+the row store's run, `run_reads_before`, and the rows read ahead of them,
+`run_rows_before`); then the public requests the summary lines counted against those the
+`client-limits` lines counted, the difference being what ended isolates lost, so the
+summary lines are a lower bound. The rig's and the synthetic test's clients are left out
+of every part but the bursting clients. `make slow-requests [HOURS=24]` groups every slow
+line (1 s or more) of a real client, the synthetic test's, the test address's and the rig's
+left out, by cause: queued by the limits (`queue_ms` 500 or more), waited for the publish
+number (`in_force_ms` 500 or more), a sort of a whole table (`walk` `rid`, `ord` or
+`sorted:*`), a deep offset (`passes` over 1), a first answer after a quiet spell (`first`),
+other; with each cause's count, those over their line (2 s, 5 s for a bulk page) and the
+worst, then per Pacific day. `make cutover-report` judges the API Worker's latency after
+the cutover per size from the `client-limits` lines, the complete record; its blocks per
+family from the summary lines are labelled a lower bound.
 
 **A measured burst.** `make burst-measure [BULK=8] [LOOKUPS=21] [CACHED=4] [CACHED_AT=5500]
 [SORTS=0] [LOOKUPS_AT=0]` sends one burst to the test address, at most 33 requests in

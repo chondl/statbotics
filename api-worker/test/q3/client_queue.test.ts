@@ -13,7 +13,9 @@ import {
   clientId,
   identify,
   KeptLimits,
+  lineOf,
   _resetForTests,
+  type Figures,
   type Admission,
   type ClientLimitsLine,
   type Entered,
@@ -33,7 +35,7 @@ const T0 = Date.UTC(2026, 11, 17, 18, 0, 0);
 const IP = "203.0.113.7";
 const UA = "scouting-app/2.1";
 // An answered request's latency, as the Worker gives it when the request leaves its queue.
-const ANSWERED: Latency = { durationMs: 40, storeWaitMs: 10 };
+const ANSWERED: Latency = { durationMs: 40, storeWaitMs: 10, bulk: false };
 
 type World = { clock: FakeClock; lines: ClientLimitsLine[]; cores: Map<string, ClientLimits>; env: LimitsEnv };
 
@@ -176,7 +178,7 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
     expect(held.map((a) => a.queueMs)).toEqual([0, 0, 0, 0, 0]);
     for (const a of held) await a.done(ANSWERED);
     endInterval(w);
-    expect(only(w)).toMatchObject({ requests: 5, max_in_flight: 5, would_wait: 1, would_refuse_queue: 0, acting: 0 });
+    expect(only(w)).toMatchObject({ requests: 5, max_in_flight: 5, would_wait: 1, would_refuse_queue: 0, acting: 0, limits_state: "queued" });
   });
 
   it("a request that would have waited past 30 s is counted `would_refuse_queue`", async () => {
@@ -200,8 +202,29 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
       would_refuse_queue: 1,
       would_wait_ms_max: 30_000,
       would_wait_ms_total: 59_000,
+      limits_state: "refused",
     });
     expect(w.clock.pending()).toBe(0);
+  });
+
+  it("the line says whether the client was at a limit: refused, queued, close (4 in flight, or 480 or more in a minute) or clear", () => {
+    const f: Figures = {
+      client: "c1", start: T0, requests: 10, maxInFlight: 3, maxPerMinute: 479, wouldWait: 0, wouldWaitMsMax: 0,
+      wouldWaitMsTotal: 0, wouldRefuseQueue: 0, wouldRefuseBudget: 0, ticketsDropped: 0, acting: true, userAgent: UA,
+      country: "US", asOrg: "none", answered: 10, latency: new Array<number>(12).fill(0), latencyMaxMs: 0, slow: 0,
+      storeWaitMsMax: 0, storeWaitMsTotal: 0, answeredOrdinary: 10, answeredBulk: 0,
+      latencyBulk: new Array<number>(12).fill(0), latencyBulkMaxMs: 0,
+    };
+    const states = [
+      f,
+      { ...f, maxInFlight: 4 },
+      { ...f, maxPerMinute: 480 },
+      { ...f, maxInFlight: 5, wouldWait: 1 },
+      { ...f, maxInFlight: 5, wouldWait: 1, wouldRefuseQueue: 1 },
+      { ...f, maxPerMinute: 601, wouldRefuseBudget: 1 },
+    ].map((x) => lineOf(x).attributes.limits_state);
+    expect(states).toEqual(["clear", "close", "close", "queued", "refused", "refused"]);
+    expect(lineOf({ ...f, maxInFlight: 4 }).message).toMatch(/; close$/);
   });
 
   it("a request that would wait sets no timer, so nothing keeps the queue object awake between requests", async () => {
@@ -315,6 +338,14 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
       lat_b_60: 0,
       lat_b_300: 0,
       lat_b_inf: 0,
+      // Whether it was at a limit, and its answered requests by size (none bulk).
+      limits_state: "clear",
+      answered_ordinary: 2,
+      answered_bulk: 0,
+      lat_bulk_max_s: 0,
+      ...Object.fromEntries(
+        ["b_0_05", "b_0_1", "b_0_25", "b_0_5", "b_1", "b_2", "b_5", "b_10", "b_30", "b_60", "b_300", "b_inf"].map((b) => [`lat_bulk_${b}`, 0]),
+      ),
     });
     expect(new TextEncoder().encode(String(b?.user_agent)).length).toBe(120);
     for (const line of w.lines) {

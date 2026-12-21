@@ -83,8 +83,11 @@ export type ClientLimitsLine = { message: string; attributes: Record<string, str
 
 export type Identity = { ip: string; userAgent: string; copy: boolean };
 
-/** An answered request's latency at the Worker and its time waiting on the row store. */
-export type Latency = { durationMs: number; storeWaitMs: number };
+/**
+ * An answered request's latency at the Worker, its time waiting on the row store, and
+ * whether it was a bulk page (its line's `size`, interfaces 16.7).
+ */
+export type Latency = { durationMs: number; storeWaitMs: number; bulk: boolean };
 
 export type Admission = {
   client: string;
@@ -264,23 +267,40 @@ export type Figures = {
   slow: number;
   storeWaitMsMax: number;
   storeWaitMsTotal: number;
+  // The answered requests by size, and the bulk pages' latency in the same buckets and its
+  // maximum: the complete record a latency verdict per size is read from.
+  answeredOrdinary: number;
+  answeredBulk: number;
+  latencyBulk: number[];
+  latencyBulkMaxMs: number;
 };
 
 // The latency buckets' names on the line: the API latency lines' (lines.BUCKETS), prefixed
-// `lat_`, over the same bounds (lines.BOUNDS).
+// `lat_` (and `lat_bulk_` for the bulk pages'), over the same bounds (lines.BOUNDS).
 const LAT_BUCKETS = BUCKETS.map((b) => `lat_${b}`);
+const LAT_BULK_BUCKETS = BUCKETS.map((b) => `lat_bulk_${b}`);
 
-function noLatency(): Pick<Figures, "answered" | "latency" | "latencyMaxMs" | "slow" | "storeWaitMsMax" | "storeWaitMsTotal"> {
-  return { answered: 0, latency: new Array<number>(LAT_BUCKETS.length).fill(0), latencyMaxMs: 0, slow: 0, storeWaitMsMax: 0, storeWaitMsTotal: 0 };
+type SizeKeys = "answeredOrdinary" | "answeredBulk" | "latencyBulk" | "latencyBulkMaxMs";
+type LatencyKeys = "answered" | "latency" | "latencyMaxMs" | "slow" | "storeWaitMsMax" | "storeWaitMsTotal";
+
+function noSizes(): Pick<Figures, SizeKeys> {
+  return { answeredOrdinary: 0, answeredBulk: 0, latencyBulk: new Array<number>(LAT_BULK_BUCKETS.length).fill(0), latencyBulkMaxMs: 0 };
+}
+
+function noLatency(): Pick<Figures, LatencyKeys | SizeKeys> {
+  return { answered: 0, latency: new Array<number>(LAT_BUCKETS.length).fill(0), latencyMaxMs: 0, slow: 0, storeWaitMsMax: 0, storeWaitMsTotal: 0, ...noSizes() };
 }
 
 /**
- * Figures kept by the release before latency was counted carry none: their interval goes
- * on with no latency counted for the requests answered before the deploy, which is what
- * that release measured. Any other shape is an error.
+ * Figures kept by a release before latency was counted carry none: their interval goes on
+ * with no latency counted for the requests answered before the deploy, which is what that
+ * release measured. Figures kept before the split by size count those requests in
+ * `answered` and in neither size, so the line's `answered` exceeds `answered_ordinary` +
+ * `answered_bulk` by them, and the readers leave such a line out of a verdict by size.
  */
-export function keptFigures(saved: Figures | Omit<Figures, keyof ReturnType<typeof noLatency>>): Figures {
-  if ("latency" in saved) return saved;
+export function keptFigures(saved: Figures | Omit<Figures, SizeKeys> | Omit<Figures, LatencyKeys | SizeKeys>): Figures {
+  if ("answeredBulk" in saved) return saved;
+  if ("latency" in saved) return { ...saved, ...noSizes() };
   return { ...saved, ...noLatency() };
 }
 
@@ -307,8 +327,26 @@ function iso(ms: number): string {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+// Close to a limit: the cap reached (the next request would wait), or 80% of the budget.
+export const CLOSE_PER_MINUTE = 480;
+
+export type LimitsState = "refused" | "queued" | "close" | "clear";
+
+/**
+ * Whether the client was at a limit in the interval, the first that holds: `refused` (a
+ * 429), `queued` (a request waited), `close` (`max_in_flight` at the cap, or 480 or more in
+ * a minute), else `clear`. Without acting, what would have waited or been refused.
+ */
+export function limitsState(f: Figures): LimitsState {
+  if (f.wouldRefuseQueue + f.wouldRefuseBudget > 0) return "refused";
+  if (f.wouldWait > 0) return "queued";
+  if (f.maxInFlight >= CAP_IN_FLIGHT || f.maxPerMinute >= CLOSE_PER_MINUTE) return "close";
+  return "clear";
+}
+
 /** The `client-limits` line of one client's interval (interfaces 8.4). It holds no address. */
 export function lineOf(f: Figures): ClientLimitsLine {
+  const state = limitsState(f);
   const attributes = {
     event: "client-limits",
     client: f.client,
@@ -326,6 +364,7 @@ export function lineOf(f: Figures): ClientLimitsLine {
     would_refuse_budget: f.wouldRefuseBudget,
     tickets_dropped: f.ticketsDropped,
     acting: f.acting ? 1 : 0,
+    limits_state: state,
     answered: f.answered,
     lat_p50_s: latencyPercentile(f, 0.5),
     lat_p99_s: latencyPercentile(f, 0.99),
@@ -334,6 +373,10 @@ export function lineOf(f: Figures): ClientLimitsLine {
     store_wait_ms_max: Math.round(f.storeWaitMsMax),
     store_wait_ms_total: Math.round(f.storeWaitMsTotal),
     ...Object.fromEntries(LAT_BUCKETS.map((b, i) => [b, f.latency[i]])),
+    answered_ordinary: f.answeredOrdinary,
+    answered_bulk: f.answeredBulk,
+    lat_bulk_max_s: Math.round(f.latencyBulkMaxMs) / 1000,
+    ...Object.fromEntries(LAT_BULK_BUCKETS.map((b, i) => [b, f.latencyBulk[i]])),
   };
   const message =
     `Client limits: ${f.client}, ${f.requests} request${f.requests === 1 ? "" : "s"} in 5 min,` +
@@ -341,7 +384,7 @@ export function lineOf(f: Figures): ClientLimitsLine {
     ` (budget ${BUDGET_PER_MINUTE}); ${f.wouldWait} ${f.acting ? "waited" : "would have waited"}` +
     ` (at most ${Math.round(f.wouldWaitMsMax / 1000)} s),` +
     ` ${f.wouldRefuseQueue + f.wouldRefuseBudget} ${f.acting ? "refused" : "would have been refused"};` +
-    ` p99 ${latencyPercentile(f, 0.99)} s, max ${Math.round(f.latencyMaxMs) / 1000} s`;
+    ` p99 ${latencyPercentile(f, 0.99)} s, max ${Math.round(f.latencyMaxMs) / 1000} s; ${state}`;
   return { message, attributes };
 }
 
@@ -432,6 +475,11 @@ export class ClientLimits {
     if (seconds >= API_SLOW_S) f.slow += 1;
     f.storeWaitMsMax = Math.max(f.storeWaitMsMax, latency.storeWaitMs);
     f.storeWaitMsTotal += latency.storeWaitMs;
+    if (latency.bulk) {
+      f.answeredBulk += 1;
+      f.latencyBulk[bucketOf(BOUNDS, seconds)] += 1;
+      f.latencyBulkMaxMs = Math.max(f.latencyBulkMaxMs, latency.durationMs);
+    } else f.answeredOrdinary += 1;
     this.changed(f);
   }
 

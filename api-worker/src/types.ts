@@ -66,7 +66,10 @@ export type RowsBody = { table: string; upserts: UpsertRow[]; deletes: string[] 
 // object's age and idle time are as its clock reads them when the read starts: reads run
 // one after another without the clock moving read the same age, with `idle_ms` 0. A list
 // read (stepped.ts) gives its `steps`, its `passes`, its `walk` and whether it took the
-// `turn`; any other read 0, 0, null and false.
+// `turn`; any other read 0, 0, null and false. A run is the reads the object handles
+// without its clock moving: `run_reads_before` is the reads of the read's run that ended
+// ahead of it, and `run_rows_before` the rows they read, so a read's wait behind others
+// (the run's work ahead of it) is told apart from its own work (`rows_read`).
 export type StoreTiming = {
   rows_read: number;
   instance_age_ms: number;
@@ -76,6 +79,8 @@ export type StoreTiming = {
   passes: number;
   walk: string | null;
   turn: boolean;
+  run_reads_before: number;
+  run_rows_before: number;
 };
 
 // A read the row store answers: a route's parsed request (W1 fixes its fields).

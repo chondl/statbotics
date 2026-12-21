@@ -95,6 +95,55 @@ def test_a_failing_health_check_records_health_check_failed_with_the_season(fail
     assert "HEALTH FAIL invariant unknown_district year=2027" in capsys.readouterr().out
 
 
+KNOWN_2010HI = ("1548_2010hi", "2477_2010hi", "2896_2010hi", "2932_2010hi", "3008_2010hi", "3306_2010hi")
+
+
+def playoff_check(keys):
+    def check(objs, year):
+        keys_sorted = sorted(keys)
+        return [InvariantResult("playoff_team_without_alliance", len(keys_sorted), keys_sorted[:5], (), tuple(keys_sorted))]
+    return check
+
+
+def test_the_list_holds_2010hi_s_six_teams_missing_from_tba_s_alliances():
+    assert invariants.KNOWN == {
+        ("playoff_team_without_alliance", 2010): (frozenset(KNOWN_2010HI), ("2010hi",)),
+    }
+
+
+def test_a_known_failure_of_a_past_season_is_recorded_as_known_not_raised(failures_seen, capsys):
+    with failures.run("job-tba-sweep", long=True):
+        assert invariants.run_invariants(OBJS, 2010, [playoff_check(KNOWN_2010HI)]) == {}
+    assert ("job-tba-sweep", "note", "health-check-noted", "2010hi") in failures_seen
+    assert [s for s in failures_seen if s[1] == "fail"] == []
+    out = capsys.readouterr().out
+    assert "HEALTH KNOWN invariant playoff_team_without_alliance year=2010 events=2010hi" in out
+    assert "HEALTH FAIL" not in out
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        KNOWN_2010HI + ("254_2010hi",),  # a key added
+        KNOWN_2010HI[:-1],  # a key gone
+        KNOWN_2010HI[:-1] + ("9999_2010hi",),  # a key different
+    ],
+)
+def test_a_known_failure_whose_data_differs_from_the_list_is_raised_again(failures_seen, keys):
+    with failures.run("job-tba-sweep", long=True):
+        assert invariants.run_invariants(OBJS, 2010, [playoff_check(keys)])
+    assert ("job-tba-sweep", "fail", "health-check-failed", "2010") in failures_seen
+
+
+def test_a_case_not_on_the_list_fails_as_before(failures_seen, monkeypatch):
+    # Another season, another check with the same keys, and a live season.
+    other_check = lambda o, y: [InvariantResult("played_team_without_record", 6, list(KNOWN_2010HI[:5]), (), KNOWN_2010HI)]
+    for year, check in ((2011, playoff_check(KNOWN_2010HI)), (2010, other_check)):
+        assert invariants.check(OBJS, year, [check])
+    monkeypatch.setattr("src.data.trailing.is_live_year", lambda year, now=None: True)
+    assert invariants.check(OBJS, 2010, [playoff_check(KNOWN_2010HI)])
+
+
 def test_an_unknown_district_an_event_without_valid_dates_and_an_invalid_time_zone_each_fail():
     objs = create_objs(2027)
     good = event("2027casf", district="ca")
@@ -112,11 +161,16 @@ def test_an_unknown_district_an_event_without_valid_dates_and_an_invalid_time_zo
         "9999": TeamYear(year=2027, team=9999, district="yyy"),
         "1": TeamYear(year=2027, team=1, district=None),
     })
-    assert inv.unknown_district(objs, 2027) == [InvariantResult("unknown_district", 2, ["yyy", "zzz"])]
-    assert inv.event_without_valid_dates(objs, 2027) == [
-        InvariantResult("event_without_valid_dates", 3, ["2027bad", "2027none", "2027rev"])
+    assert inv.unknown_district(objs, 2027) == [
+        InvariantResult("unknown_district", 2, ["yyy", "zzz"], (), ("yyy", "zzz"))
     ]
-    assert inv.invalid_time_zone(objs, 2027) == [InvariantResult("invalid_time_zone", 1, ["2027tz"])]
+    bad_dates = ["2027bad", "2027none", "2027rev"]
+    assert inv.event_without_valid_dates(objs, 2027) == [
+        InvariantResult("event_without_valid_dates", 3, bad_dates, (), tuple(bad_dates))
+    ]
+    assert inv.invalid_time_zone(objs, 2027) == [
+        InvariantResult("invalid_time_zone", 1, ["2027tz"], (), ("2027tz",))
+    ]
 
     clean = create_objs(2027)
     clean[2].update({good.key: good, "2027utc": event("2027utc", timezone=None)})

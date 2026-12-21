@@ -22,10 +22,24 @@ Sentry is told of (``src/failures``). A check may also name events it noted
 
 and the run records the note ``health-check-noted`` per event, never counted. ``scripts/check_health.py`` runs the
 same checks read-only over the live seasons' snapshots.
+
+A past season's failure a person has looked at and accepted is listed in
+``known_health_failures.json`` (owner, Mon 2026-12-21): the check, the season,
+the event, the exact failing keys, the date decided and why. A check of a
+season that is not live whose failing keys are exactly those listed for it
+logs
+
+    HEALTH KNOWN invariant {name} year={year} events={e1},{e2},…
+
+and the run records the note ``health-check-noted`` per listed event in place
+of the failure. A key added, missing or different fails as any check does; so
+does a case not on the list.
 """
 
 import importlib
-from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
+import json
+from pathlib import Path
+from typing import Any, Callable, Dict, FrozenSet, List, NamedTuple, Optional, Tuple
 
 from src import failures
 from src.data.utils import objs_type
@@ -42,6 +56,9 @@ class InvariantResult(NamedTuple):
     count: int
     examples: List[str]
     noted: Tuple[str, ...] = ()
+    # Every failing key, which the known failures are matched against key for
+    # key; a check that does not give them can match none.
+    failing: Tuple[str, ...] = ()
 
 
 Invariant = Callable[[objs_type, int], List[InvariantResult]]
@@ -117,6 +134,42 @@ def note_line(year: int, result: InvariantResult) -> str:
     )
 
 
+KNOWN_PATH = Path(__file__).with_name("known_health_failures.json")
+Known = Dict[Tuple[str, int], Tuple[FrozenSet[str], Tuple[str, ...]]]
+
+
+def read_known(path: Path = KNOWN_PATH) -> Known:
+    """(check, season) -> (the failing keys, the events) of the known failures
+    listed: a season's entries for one check together."""
+    known: Known = {}
+    for entry in json.loads(path.read_text(encoding="utf-8"))["known"]:
+        at = (entry["check"], int(entry["season"]))
+        keys, events = known[at] if at in known else (frozenset(), ())
+        known[at] = (keys | frozenset(entry["keys"]), events + (entry["event"],))
+    return known
+
+
+KNOWN = read_known()
+
+
+def known_case(year: int, result: InvariantResult) -> Optional[Tuple[str, ...]]:
+    """The listed events when ``result`` is a known failure of a season that is
+    not live, its failing keys exactly the listed ones; None when it fails."""
+    from src.data import trailing
+
+    at = (result.name, year)
+    if at not in KNOWN or trailing.is_live_year(year):
+        return None
+    keys, events = KNOWN[at]
+    if len(result.failing) != result.count or frozenset(result.failing) != keys:
+        return None
+    return events
+
+
+def known_line(year: int, result: InvariantResult, events: Tuple[str, ...]) -> str:
+    return f"HEALTH KNOWN invariant {result.name} year={year} events={','.join(events)}"
+
+
 def _judge(
     objs: objs_type, year: int, invariants: Optional[List[Invariant]]
 ) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
@@ -130,6 +183,11 @@ def _judge(
                 print(note_line(year, result))
                 noted += [e for e in result.noted if e not in noted]
             if result.count <= 0:
+                continue
+            known = known_case(year, result)
+            if known is not None:
+                print(known_line(year, result, known))
+                noted += [e for e in known if e not in noted]
                 continue
             failures.count("health_checks_failed")
             print(health_line(year, result))

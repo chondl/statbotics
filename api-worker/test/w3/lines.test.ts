@@ -75,7 +75,7 @@ function request(over: Partial<lines.RequestFacts> = {}): void {
     client: null,
     cached: false,
     colo: "SJC",
-    timing: { rows_read: 3, instance_age_ms: 61_000, idle_ms: 900, first: false, steps: 0, passes: 0, walk: null, turn: false },
+    timing: { rows_read: 3, instance_age_ms: 61_000, idle_ms: 900, first: false, steps: 0, passes: 0, walk: null, turn: false, run_reads_before: 0, run_rows_before: 0 },
     queueMs: null,
     address: "test",
     size: "ordinary",
@@ -165,7 +165,7 @@ describe("the API latency lines", () => {
   });
 
   it("a summary line counts its family's list reads: the most rows read, steps and passes of one, and the reads that took the turn", async () => {
-    const list = { rows_read: 0, instance_age_ms: 1, idle_ms: 0, first: false, steps: 1, passes: 1, walk: "index:year", turn: false };
+    const list = { rows_read: 0, instance_age_ms: 1, idle_ms: 0, first: false, steps: 1, passes: 1, walk: "index:year", turn: false, run_reads_before: 0, run_rows_before: 0 };
     request({ family: "match", path: "/v3/matches?year=2026", timing: { ...list, rows_read: 2_000 } });
     request({ family: "match", path: "/v3/matches?metric=key", timing: { ...list, rows_read: 241_200, steps: 121, walk: "rid", turn: true } });
     request({ family: "match", path: "/v3/matches?metric=key&offset=240000", timing: { ...list, rows_read: 482_300, steps: 242, passes: 2, walk: "rid", turn: true } });

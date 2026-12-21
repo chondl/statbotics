@@ -3,7 +3,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SORT_VALUES } from "../../src/queries";
-import type { RowStore } from "../../src/row_store";
+import { storeClock, type RowStore } from "../../src/row_store";
 import * as lines from "./fake_lines";
 import { FIXTURE } from "./fixture";
 import { get, load, reset } from "./helpers";
@@ -41,6 +41,27 @@ describe("the row store's account of a read", () => {
       expect(line).toMatchObject({ path, cached: false, timing: { first: false } });
       expect(line.storeMs).toBeGreaterThanOrEqual(0);
       expect(line.timing.rows_read).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("a read counts the reads of its run that ended ahead of it and their rows; a new clock reading starts a new run", async () => {
+    // The object's clock, held still as it is while the object runs, then moved.
+    const store = env.ROW_STORE.get(env.ROW_STORE.idFromName(`runs-${Date.now()}`)) as unknown as DurableObjectStub<RowStore>;
+    const read = { route: SORT_VALUES, params: { table: "team_years", metric: "epa", keys: ["254_2026"] } };
+    const held = storeClock.now;
+    try {
+      storeClock.now = () => 1_000;
+      const a = await store.read(read);
+      const b = await store.read(read);
+      const c = await store.read(read);
+      expect([a.timing.run_reads_before, b.timing.run_reads_before, c.timing.run_reads_before]).toEqual([0, 1, 2]);
+      expect(b.timing.run_rows_before).toBe(a.timing.rows_read);
+      expect(c.timing.run_rows_before).toBe(a.timing.rows_read + b.timing.rows_read);
+      storeClock.now = () => 1_001;
+      const d = await store.read(read);
+      expect(d.timing).toMatchObject({ run_reads_before: 0, run_rows_before: 0 });
+    } finally {
+      storeClock.now = held;
     }
   });
 });

@@ -222,7 +222,7 @@ export default {
         : answeredUnderLimits(request, env, ctx, url, path, where, named, latencyKnown),
     );
     const durationMs = performance.now() - started;
-    answeredIn({ durationMs, storeWaitMs: storeWaitMs(got) });
+    answeredIn({ durationMs, storeWaitMs: storeWaitMs(got), bulk: counted.size === "bulk" });
     // A client the limits could not name is their failure, reported by their observer; the
     // line then goes without a client.
     const [client] = named === null ? [null] : await Promise.allSettled([named]);
