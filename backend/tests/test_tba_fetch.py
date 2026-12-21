@@ -267,6 +267,47 @@ def test_a_request_with_no_answer_is_an_outage(monkeypatch):
         tba_main._get_tba("events/2027")
 
 
+@pytest.mark.parametrize(
+    "raised, cause",
+    [
+        (requests.ReadTimeout("read timed out"), "slow-answer"),
+        (requests.ConnectTimeout("connect timed out"), "connection"),
+        (requests.ConnectionError("name or service not known"), "connection"),
+        (requests.exceptions.ChunkedEncodingError("broken"), "ChunkedEncodingError"),
+    ],
+)
+def test_an_outage_s_note_line_gives_its_cause_and_the_time_taken(monkeypatch, sentry_sent, raised, cause):
+    """A read with no answer says whether TBA took it and was slow to answer
+    or no connection was made, and how long it took; a log line, no mail."""
+    ticks = iter([100.0, 130.25])
+    monkeypatch.setattr(tba_main, "_monotonic", lambda: next(ticks))
+
+    class Failing:
+        headers: dict = {}
+
+        def get(self, url, headers=None, timeout=None):
+            raise raised
+
+    monkeypatch.setattr(tba_main, "session", Failing())
+    with failures.run("job-tba-sweep"):
+        with pytest.raises(tba_main.TBAUnavailable) as fault:
+            tba_main._get_tba("event/2027casf/matches")
+        assert (fault.value.cause, fault.value.elapsed_s) == (cause, 30.25)
+        assert str(fault.value).endswith(f"({cause} after 30.25 s)")
+        tba_main.record(fault.value)
+    [line] = [e for e in sentry_sent if e["type"] == "log" and e["attributes"].get("kind") == "tba-unavailable"]
+    assert line["attributes"]["cause"] == cause
+    assert line["attributes"]["elapsed_s"] == 30.25
+    assert line["attributes"]["subject"] == "2027casf"
+    assert not [e for e in sentry_sent if e["type"] != "log"]
+
+
+def test_an_answer_s_fault_gives_no_cause():
+    with pytest.raises(tba_main.TBAUnavailable) as fault:
+        tba_main.read_answer("events/2027", response(503, b"{}"))
+    assert fault.value.log_attrs() == {}
+
+
 def test_a_reader_finds_the_run_open_on_its_thread_and_none_outside_one(failures_seen):
     """The seam between the TBA readers and the failure record: ``open_run``
     asks ``failures.in_run()``; ``failures.current()`` raises outside a run."""

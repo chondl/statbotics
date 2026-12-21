@@ -479,8 +479,22 @@ class RowStore extends DurableObject {
   read(req: ReadRequest): Promise<ReadAnswer>;
 }
 type ReadAnswer = { status: number; body: string; timing: StoreTiming };
-type StoreTiming = { rows_read: number; instance_age_ms: number; idle_ms: number | null; first: boolean };
+type StoreTiming = {
+  rows_read: number; instance_age_ms: number; idle_ms: number | null; first: boolean;
+  steps: number; passes: number; walk: string | null; turn: boolean;
+  run_reads_before: number; run_rows_before: number;
+};
 ```
+
+`run_reads_before` and `run_rows_before` (Mon 2026-12-21): the reads that ended ahead of
+this one and the rows they read. A run is the reads the object handles without its clock
+moving: they count the reads its run ended before it arrived (exact, the clock does not
+move within a run), and every read that ended between its arrival and its end, which for a
+list page that first yields, a stepped read and a read waiting for the turn is the work it
+waited behind. So a read's wait behind others is told apart from its own work
+(`rows_read`); `burst/yield.test.ts` holds it for pages sent together. Both go on the request's slow line beside `rows_read`
+(`w1/store_timing.test.ts`, `burst/lines.test.ts`); `make limits-table` reads them per burst
+(the waves).
 
 `StoreTiming`: `rows_read`, the rows SQLite read for the query (the object's clock does not
 move during a query, so its time cannot be measured inside the object: "Settled after the
@@ -616,8 +630,12 @@ at the interval's end (an alarm): `event: "client-limits"`, `client`, `user_agen
 `max_in_flight`, `max_per_minute` (the queue object's own count, every isolate's),
 `would_wait`, `would_wait_ms_max` and `would_wait_ms_total` (how long they waited, or
 would have), `would_refuse_queue` (waited past 30 s), `would_refuse_budget` (past 600 a
-minute), `tickets_dropped` (a ticket not left within 10 minutes), `acting` (`LIMITS_ACT`).
-No line holds an IP address. Tickets are random ids. `make limits-table [HOURS=72]` prints clients by how near each came to a
+minute), `tickets_dropped` (a ticket not left within 10 minutes), `acting` (`LIMITS_ACT`),
+`limits_state` (Mon 2026-12-21; the first that holds: `refused`, a 429; `queued`, a request
+waited; `close`, `max_in_flight` 4 or `max_per_minute` 480 or more; `clear`), and with the
+latency figures `answered_ordinary`, `answered_bulk`, `lat_bulk_max_s` and the bulk pages'
+buckets `lat_bulk_*` (an interval kept over the deploy that brought them counts its earlier
+requests in `answered` and in neither size). No line holds an IP address. Tickets are random ids. `make limits-table [HOURS=72]` prints clients by how near each came to a
 limit: the largest of `max_in_flight / 4` and `max_per_minute / 600` first.
 
 ### 8.5 Copy lines (phase 2)

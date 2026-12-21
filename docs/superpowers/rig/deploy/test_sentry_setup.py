@@ -1203,14 +1203,18 @@ class LogTests(Base):
         self.assertTrue(all(q["query"] == ["event:summary part:server"] for q in stall_and_gap_queries))
 
     def limits_line(self, client, ua, requests, max_in_flight, max_per_minute, would_wait=0, refuse_queue=0,
-                    refuse_budget=0, start="2026-12-15T19:40:00Z", wait_ms_max=0):
-        """A client-limits line (interfaces 8.4)."""
+                    refuse_budget=0, start="2026-12-15T19:40:00Z", wait_ms_max=0, state=None, wait_ms_total=None,
+                    dropped=0):
+        """A client-limits line (interfaces 8.4); ``state``, its `limits_state` (lines written
+        before the state carry none)."""
+        extra = {} if state is None else {"limits_state": state}
         self.fake.add_log_line(f"Client limits: {client}", severity="info", event="client-limits",
                                client=client, user_agent=ua, country="US", as_org="Example", interval_start=start,
                                requests=requests, max_in_flight=max_in_flight, max_per_minute=max_per_minute,
-                               would_wait=would_wait, would_wait_ms_max=wait_ms_max, would_wait_ms_total=wait_ms_max,
-                               would_refuse_queue=refuse_queue, would_refuse_budget=refuse_budget, acting=0,
-                               part="api-worker")
+                               would_wait=would_wait, would_wait_ms_max=wait_ms_max,
+                               would_wait_ms_total=wait_ms_max if wait_ms_total is None else wait_ms_total,
+                               would_refuse_queue=refuse_queue, would_refuse_budget=refuse_budget,
+                               tickets_dropped=dropped, acting=1, part="api-worker", **extra)
 
     def test_limits_table_orders_clients_by_nearness_to_a_limit(self):
         # a: at most 2 in flight (0.5 of 4) and 50 a minute; b: 540 a minute (0.9 of 600) in its
@@ -1219,15 +1223,20 @@ class LogTests(Base):
         self.limits_line("b" * 16, "python-requests/2.32", 300, 1, 120)
         self.limits_line("b" * 16, "python-requests/2.32", 900, 1, 540, start="2026-12-15T19:45:00Z")
         self.limits_line("c" * 16, "bulk-reader", 33, 6, 33, would_wait=3, refuse_queue=1, wait_ms_max=31_000)
+        # The rig's own clients are left out: the synthetic test and the burst measure.
+        self.limits_line("d" * 16, "statbotics-synthetic-test/1", 500, 33, 500)
+        self.limits_line("e" * 16, "statbotics-burst-measure", 33, 33, 33)
         code, out = self.run_logs("limits-table", "--hours", "72")
         self.assertEqual(code, 0, out)
         lines = out.splitlines()
         self.assertEqual(lines[0], "Clients by nearness to a limit, last 72 h (client-limits lines; nearness is the"
                                    " larger of the most in flight over 4 and the most in a minute over 600):")
-        # What the phase 2 figures can show (the phase 2 review, finding 10).
-        self.assertEqual(lines[1], "While the limits see only the proxies' copies (phase 2), each sent after its"
-                                   " client has its answer, in_flight and the waits understate a client's own;"
-                                   " a_minute counts every copy of the client.")
+        # What the figures can show under each value of the routing switch (the phase 2 review,
+        # finding 10).
+        self.assertEqual(lines[1], "While the routing switch names statbotics-proxy the limits see the proxies'"
+                                   " copies, each sent after its client has its answer, so in_flight and the waits"
+                                   " understate a client's own; once it names statbotics-api-worker they are the"
+                                   " client's own requests. The rig's and the synthetic test's clients are left out.")
         self.assertEqual(lines[2].split(), ["nearness", "in_flight", "a_minute", "requests", "would_wait",
                                             "wait_ms_max", "refuse_queue", "refuse_budget", "client", "user_agent"])
         rows = [line.split() for line in lines[3:6]]
@@ -1240,34 +1249,65 @@ class LogTests(Base):
         self.assertEqual({x["sort"][0] for x in q},
                          {"-max(tags[max_in_flight,number])", "-max(tags[max_per_minute,number])"})
 
-    def latency_line(self, client, start, max_in_flight, requests, buckets, slow=0, max_s=0.0, wait_ms=0):
-        """A client-limits line with its client's latency (the burst findings, fault D)."""
+    def latency_line(self, client, start, max_in_flight, requests, buckets, slow=0, max_s=0.0, wait_ms=0, ua="app",
+                     bulk=None, bulk_max_s=0.0):
+        """A client-limits line with its client's latency (the burst findings, fault D);
+        ``bulk``, the bulk pages' buckets of a line split by size (lines before carry none)."""
         lat = {f"lat_{b}": buckets.get(b, 0) for b in ss.BUCKETS}
+        if bulk is not None:
+            n_bulk = sum(bulk.values())
+            lat |= {f"lat_bulk_{b}": bulk.get(b, 0) for b in ss.BUCKETS} | {
+                "answered_bulk": n_bulk, "answered_ordinary": sum(buckets.values()) - n_bulk,
+                "lat_bulk_max_s": bulk_max_s}
         self.fake.add_log_line(f"Client limits: {client}", severity="info", event="client-limits", client=client,
-                               user_agent="app", interval_start=start, requests=requests, max_in_flight=max_in_flight,
+                               user_agent=ua, interval_start=start, requests=requests, max_in_flight=max_in_flight,
                                max_per_minute=requests, would_wait=0, would_wait_ms_max=0, would_refuse_queue=0,
                                would_refuse_budget=0, answered=sum(buckets.values()), lat_slow=slow, lat_max_s=max_s,
                                store_wait_ms_max=wait_ms, part="api-worker", **lat)
 
+    def run_slow_line(self, ts, reads_before, rows_before):
+        """An API Worker slow line with its place in the row store's run."""
+        self.fake.add_log_line("Slow API answer", severity="info", event="slow", part="api-worker", timestamp=ts,
+                               run_reads_before=reads_before, run_rows_before=rows_before)
+
     def test_limits_table_compares_other_clients_during_a_burst_with_outside_one(self):
         # 19:40: client b sends 30 at once (30 in flight); a's 10 requests meet it, two of
         # them slow. 19:45 and 19:50: a alone, all fast.
-        self.latency_line("b" * 16, "2026-12-15T19:40:00Z", 30, 30, {"b_5": 30}, slow=30, max_s=4.8, wait_ms=4500)
+        # b's 30 are 20 bulk pages and 10 ordinary requests, all 2 to 5 s.
+        self.latency_line("b" * 16, "2026-12-15T19:40:00Z", 30, 30, {"b_5": 30}, slow=30, max_s=4.8, wait_ms=4500,
+                          bulk={"b_5": 20}, bulk_max_s=4.8)
         self.latency_line("a" * 16, "2026-12-15T19:40:00Z", 1, 10, {"b_0_1": 8, "b_2": 2}, slow=2, max_s=1.9, wait_ms=1800)
         self.latency_line("a" * 16, "2026-12-15T19:45:00Z", 1, 10, {"b_0_1": 10}, max_s=0.09, wait_ms=20)
         self.latency_line("a" * 16, "2026-12-15T19:50:00Z", 1, 10, {"b_0_1": 10}, max_s=0.08, wait_ms=20)
+        # The synthetic test in the burst, slow: no other client.
+        self.latency_line("f" * 16, "2026-12-15T19:40:00Z", 2, 5, {"b_10": 5}, slow=5, max_s=9.0,
+                          ua="statbotics-synthetic-test/1")
         # An older line without latency figures.
         self.limits_line("c" * 16, "old-app", 3, 1, 3, start="2026-12-15T19:45:00Z")
-        # The summary lines counted 55 of the 63 public requests (and a publish's call, not limited).
+        # Slow lines in the burst: two behind other reads of their run, one first in its run,
+        # one written before the run was carried.
+        self.run_slow_line("2026-12-15T19:41:07+00:00", 3, 52_000)
+        self.run_slow_line("2026-12-15T19:42:00+00:00", 0, 0)
+        self.run_slow_line("2026-12-15T19:43:00+00:00", 5, 1_000)
+        self.fake.add_log_line("Slow API answer", severity="info", event="slow", part="api-worker",
+                               timestamp="2026-12-15T19:44:00+00:00")
+        # The summary lines counted 55 of the 68 public requests (and a publish's call, not limited).
         for family, count in (("team", 40), ("match", 15), ("row_store", 4)):
             self.fake.add_log_line("API latency", severity="info", event="summary", part="api-worker",
                                    family=family, count=count)
         code, out = self.run_logs("limits-table", "--hours", "24")
         self.assertEqual(code, 0, out)
-        tail = out.splitlines()[out.splitlines().index("3 clients in the last 24 h, all shown") + 1:]
+        lines = out.splitlines()
+        self.assertEqual(lines[lines.index("3 clients in the last 24 h, all shown") + 1:][:3], [
+            "Impact of the limits by Pacific day, last 24 h (client-limits lines; the rig's and the synthetic test's"
+            " clients left out):",
+            "  6 client intervals without a state (written before the lines carried one) left out",
+            "  no client was queued or refused",
+        ])
+        tail = lines[lines.index("  no client was queued or refused") + 1:]
         self.assertEqual(tail, [
             "Other clients during a burst (an interval in which a client had more than 4 in flight), last 24 h"
-            " (client-limits lines):",
+            " (client-limits lines; the rig's and the synthetic test's clients are no other client):",
             "  1 client interval without latency figures (written before the release that counts them) left out",
             "  during 1 burst interval: 10 answered, median 0.08 s, 99% 1.9 s, max 1.9 s, 2 of 1 s or more,"
             " longest wait on the row store 1,800 ms",
@@ -1275,9 +1315,98 @@ class LogTests(Base):
             " longest wait on the row store 20 ms",
             f"  {ss.pacific('2026-12-15T19:40:00Z')}: bursting {'b' * 16}; others 10 answered, max 1.9 s,"
             " 2 of 1 s or more",
-            "Requests counted, last 24 h: 63 by the client-limits lines, 55 by the summary lines; the summaries"
-            " lost 8 (13%)",
+            # The bursting client's own latency, each size against its line.
+            "    the bursting: 30 answered, 99% 4.8 s, max 4.8 s; ordinary 10 at 99% 4.8 s over 2 s,"
+            " bulk 20 at 99% 4.8 s",
+            "    waves: 2 of 3 slow lines behind other reads in the row store's run, median 1,000 rows read ahead"
+            " of each",
+            "Requests counted, last 24 h: 68 by the client-limits lines, 55 by the summary lines; the summaries"
+            " lost 13 (19%), so their figures are a lower bound",
         ])
+
+    def test_limits_table_prints_who_was_queued_or_refused_how_often_and_for_how_long(self):
+        # Tue 12-15 11:40 and 11:45 PT. a queued twice, b refused, c close, d clear; the
+        # synthetic test refused (left out); an older line with no state.
+        self.limits_line("a" * 16, "scouting-app/2.1", 40, 5, 40, would_wait=3, wait_ms_max=2500, wait_ms_total=4000,
+                         state="queued")
+        self.limits_line("a" * 16, "scouting-app/2.1", 20, 5, 20, would_wait=1, wait_ms_max=500, state="queued",
+                         start="2026-12-15T19:45:00Z")
+        self.limits_line("b" * 16, "bulk-reader", 33, 6, 33, would_wait=2, refuse_queue=1, wait_ms_max=30_000,
+                         wait_ms_total=60_000, state="refused", dropped=1)
+        self.limits_line("c" * 16, "near/1", 500, 4, 500, state="close")
+        self.limits_line("d" * 16, "calm/1", 3, 1, 3, state="clear")
+        self.limits_line("e" * 16, "statbotics-synthetic-test/1", 900, 33, 900, refuse_budget=300, state="refused")
+        self.limits_line("f" * 16, "old-app", 3, 1, 3)
+        code, out = self.run_logs("limits-table", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        at = lines.index("Impact of the limits by Pacific day, last 24 h (client-limits lines; the rig's and the"
+                         " synthetic test's clients left out):")
+        self.assertEqual(lines[at + 1:at + 6], [
+            "  1 client interval without a state (written before the lines carried one) left out",
+            "  Tue 12-15: refused 1 clients (33 requests), queued 1 clients (60 requests), close 1 clients"
+            " (500 requests), clear 1 clients (3 requests); 6 waited, in all 64.5 s, the longest 30.0 s;"
+            " 1 refused (429); 1 tickets dropped",
+            "  queued or refused, by client (most waiting first):",
+            f"    {'b' * 16}  1 interval, 2 waited (in all 60.0 s, the longest 30.0 s), 1 refused  bulk-reader",
+            f"    {'a' * 16}  2 intervals, 4 waited (in all 4.5 s, the longest 2.5 s), 0 refused  scouting-app/2.1",
+        ])
+
+    def slow_line(self, ts, client, duration_s, path="/v3/team/254", size="ordinary", address="primary",
+                  synthetic=False, **attrs):
+        """An API Worker slow line (interfaces 8.1): its figures only where they apply."""
+        self.fake.add_log_line(f"Slow API answer: {path}", severity="info", event="slow", part="api-worker",
+                               timestamp=ts, client=client, duration_s=duration_s, path=path, size=size,
+                               address=address, synthetic=synthetic, **attrs)
+
+    def test_slow_requests_groups_real_clients_slow_requests_by_cause(self):
+        self.limits_line("a" * 16, "scouting-app/2.1", 40, 2, 40)
+        self.limits_line("r" * 16, "statbotics-burst-measure", 33, 33, 33)
+        a = "a" * 16
+        self.slow_line("2026-12-15T19:41:00+00:00", a, 4.2, queue_ms=3000)
+        self.slow_line("2026-12-15T19:42:00+00:00", a, 1.5, path="/v3/team/1678", in_force_ms=900, first=True)
+        self.slow_line("2026-12-15T19:43:00+00:00", a, 6.0, path="/v3/matches?metric=epa&offset=240000", size="bulk",
+                       walk="sorted:epa", passes=2)
+        self.slow_line("2026-12-15T19:44:00+00:00", a, 1.2, path="/v3/matches?year=2026", walk="index:year",
+                       passes=1, queue_ms=10)
+        self.slow_line("2026-12-15T07:30:00+00:00", a, 1.1, path="/v3/year/2026")
+        # Left out: the synthetic test's, the test address's and the rig's.
+        self.slow_line("2026-12-15T19:45:00+00:00", "s" * 16, 9.0, synthetic=True)
+        self.slow_line("2026-12-15T19:45:00+00:00", a, 9.0, address="test")
+        self.slow_line("2026-12-15T19:45:00+00:00", "r" * 16, 9.0)
+        code, out = self.run_logs("slow-requests", "--hours", "24")
+        self.assertEqual(code, 0, out)
+
+        def row(label, n, over, worst=""):
+            return f"  {label:<48} {n:>8} {over:>6}" + (f"  {worst}" if worst else "")
+        self.assertEqual(out.splitlines(), [
+            "Slow requests of real clients at the API Worker (1 s or more), last 24 h: 5 (left out: 1 synthetic,"
+            " 1 at the test address, 1 of the rig's clients)",
+            "A request counts under every cause that applies; over: past its line, 2 s (5 s for a bulk page).",
+            f"  {'cause':<48} {'requests':>8} {'over':>6}  worst",
+            row("queued by the limits", 1, 1, "Tue 12-15 11:41 PT  4.2 s  /v3/team/254"),
+            row("waited for the publish number (behind a write)", 1, 0, "Tue 12-15 11:42 PT  1.5 s  /v3/team/1678"),
+            row("a sort of a whole table", 1, 1, "Tue 12-15 11:43 PT  6.0 s  /v3/matches?metric=epa&offset=240000"),
+            row("a deep offset (extra passes)", 1, 1, "Tue 12-15 11:43 PT  6.0 s  /v3/matches?metric=epa&offset=240000"),
+            row("a first answer after a quiet spell", 1, 0, "Tue 12-15 11:42 PT  1.5 s  /v3/team/1678"),
+            row("other", 2, 0, "Tue 12-15 11:44 PT  1.2 s  /v3/matches?year=2026"),
+            "by Pacific day:",
+            "  Mon 12-14: 1 slow, 0 over their line; queued 0, publish_number 0, whole_table 0, deep_offset 0,"
+            " first 0, other 1",
+            "  Tue 12-15: 4 slow, 2 over their line; queued 1, publish_number 1, whole_table 1, deep_offset 1,"
+            " first 1, other 1",
+        ])
+        slow_query = next(q for q in self.fake.stats_queries if q["query"] == ["event:slow part:api-worker"])
+        self.assertIn("tags[synthetic,boolean]", slow_query["field"])
+        self.assertEqual(self.fake.writes(), [])
+
+    def test_slow_requests_says_how_many_come_from_clients_it_cannot_name(self):
+        # A slow line of the last five minutes: its client's client-limits line is not written yet.
+        self.slow_line("2026-12-15T19:58:00+00:00", "n" * 16, 1.4)
+        code, out = self.run_logs("slow-requests", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        self.assertIn("  1 of them from clients with no client-limits line in the period (a line of the last five"
+                      " minutes is not written yet), counted as real", out.splitlines())
 
     def test_limits_table_with_none_says_so(self):
         code, out = self.run_logs("limits-table")
@@ -1488,7 +1617,9 @@ class LogTests(Base):
                                    " copies over the 72 h before, the API Worker at the API addresses over the 12 h"
                                    " after.")
         rows = [line.split() for line in lines]
-        self.assertEqual(rows[2], ["family", "size", "block", "requests", "median", "90%", "99%", "max", "4xx",
+        # The summary lines' blocks are labelled a lower bound.
+        self.assertTrue(lines[2].startswith("The API Worker's blocks are from its summary lines, a lower bound"))
+        self.assertEqual(rows[3], ["family", "size", "block", "requests", "median", "90%", "99%", "max", "4xx",
                                    "5xx", "cache"])
         match = [r for r in rows if r[:1] == ["match"]]
         # The server's block holds every size (its lines carry none); the API Worker's per size.
@@ -1644,6 +1775,35 @@ class LogTests(Base):
         self.assertIn(["3,000", "-", "-", "-", "scouting-app/2.1"], rows)
         self.assertIn("no hours after the cutover yet: the user agents' requests after are not read", lines)
         self.assertIn("Refused request forms after the cutover that no refused line of the bake holds: none", lines)
+
+    def test_cutover_report_judges_latency_after_from_the_complete_client_limits_lines_per_size(self):
+        # After the cutover (the 12 h from Tue 12-15 08:00 UTC): a client's 190 ordinary requests
+        # under 0.1 s and 150 bulk pages of 5 to 10 s; the synthetic test's slow ones left out.
+        self.latency_line("a" * 16, "2026-12-15T19:40:00Z", 2, 340, {"b_0_1": 190, "b_10": 150}, max_s=9.0,
+                          bulk={"b_10": 150}, bulk_max_s=9.0)
+        self.latency_line("s" * 16, "2026-12-15T19:40:00Z", 2, 500, {"b_30": 500}, max_s=29.0,
+                          ua="statbotics-synthetic-test/1", bulk={"b_30": 500}, bulk_max_s=29.0)
+        code, out = self.run_logs("cutover-report", "--at", self.AT, "--before-hours", "72", "--after-hours", "12",
+                                  "--min-requests", "100", "--min-sample", "100")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        at = lines.index("Latency after the cutover, the verdict (client-limits lines, complete; the rig's and the"
+                         " synthetic test's clients left out):")
+        ordinary, bulk = lines[at + 1:at + 3]
+        self.assertTrue(ordinary.startswith("  ordinary: 190 answered,") and ordinary.endswith("; within 2 s"), ordinary)
+        self.assertTrue(bulk.startswith("  bulk: 150 answered,") and "99% 9.0 s" in bulk
+                        and bulk.endswith("; over (the bound 5 s)"), bulk)
+
+    def test_cutover_report_gives_no_latency_verdict_from_lines_without_the_split_by_size(self):
+        self.latency_line("a" * 16, "2026-12-15T19:40:00Z", 2, 340, {"b_0_1": 190, "b_10": 150}, max_s=9.0,
+                          bulk={"b_10": 150}, bulk_max_s=9.0)
+        # A line of the release before the split: its requests cannot be placed by size.
+        self.latency_line("b" * 16, "2026-12-15T19:40:00Z", 2, 50, {"b_0_1": 50}, max_s=0.09)
+        code, out = self.run_logs("cutover-report", "--at", self.AT, "--before-hours", "72", "--after-hours", "12",
+                                  "--min-requests", "100", "--min-sample", "100")
+        self.assertEqual(code, 0, out)
+        self.assertIn("  no verdict: some lines count requests in neither size (written before the split by size);"
+                      " read a period that starts after the release that brought it", out.splitlines())
 
     def test_cutover_report_needs_at_with_a_time_zone(self):
         with self.assertRaises(SystemExit) as e:

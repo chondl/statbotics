@@ -647,6 +647,11 @@ limits-table: ## The limits' lines of the last HOURS (default 24) as a table of 
 copy-differences: ## The copy comparison's differences of the last HOURS (default 24), grouped by route family and pointer
 	$(SENTRY_SETUP) copy-differences --hours $(or $(HOURS),24)
 
+# The API Worker's slow lines (1 s or more) of real clients, grouped by cause.
+.PHONY: slow-requests
+slow-requests: ## Real clients' slow requests at the API Worker of the last HOURS (default 24), grouped by cause
+	$(SENTRY_SETUP) slow-requests --hours $(or $(HOURS),24)
+
 # The row store's token (interfaces 1 and 11): made once in Google's secret store and
 # granted to the compute account, copied into the API Worker's secret when the Worker
 # exists; ROTATE=1 adds a new value, after which `make ship` must follow at once.

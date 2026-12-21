@@ -40,7 +40,9 @@ def _result(name: str, failing: List[str], noted: Iterable[str] = ()) -> Results
     """The contract's Invariant returns a list; each check here gives one."""
     failing = sorted(set(failing))
     return [
-        InvariantResult(name, len(failing), failing[:MAX_EXAMPLES], tuple(sorted(set(noted))))
+        InvariantResult(
+            name, len(failing), failing[:MAX_EXAMPLES], tuple(sorted(set(noted))), tuple(failing)
+        )
     ]
 
 

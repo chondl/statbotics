@@ -759,12 +759,16 @@ class Run:
             self.season_failed = True
         self._report(kind, subject, sys.exc_info()[1])
 
-    def note(self, kind: str, subject: Optional[str] = None) -> None:
+    def note(
+        self, kind: str, subject: Optional[str] = None, attrs: Optional[Dict[str, Any]] = None
+    ) -> None:
+        """A note; ``attrs`` go on its Sentry log line alone (a TBA fault's
+        ``cause`` and ``elapsed_s``), never into the record."""
         _check(kind, KINDS_NOTE, subject)
         _observe(self.source, "note", kind, subject)
         self._add(self.notes, kind, subject)
         message = f"{self.source}: {kind}" + ("" if subject is None else f" {subject}")
-        sentry.log(message, part="pipeline", source=self.source, kind=kind, subject=subject)
+        sentry.log(message, part="pipeline", source=self.source, kind=kind, subject=subject, extra=attrs)
 
     def _trend(self, kind: str) -> None:
         """A leading indicator crossed: a note of its kind, recorded like any

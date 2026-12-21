@@ -457,7 +457,7 @@ class Ship(MakeCase):
         # the service at the ship, which the copy comparison asks again on a difference.
         # Phase 3's step 0: the probes' switches gone, the test address passed.
         self.assertEqual(given, [f"RELEASE_COMMIT:{COMMIT}", f"SENTRY_DSN:{self.services.dsn('1')}",
-                                 "LIMITS_ACT:0", f"SERVER_ORIGIN:{RUN_APP}",
+                                 "LIMITS_ACT:1", f"SERVER_ORIGIN:{RUN_APP}",
                                  "TEST_ADDRESS:api-test-statbotics.popcornpenguins.com",
                                  "WORKER_NAME:statbotics-api-worker"])
         self.assertNotIn(CF_TOKEN, json.dumps(args))
