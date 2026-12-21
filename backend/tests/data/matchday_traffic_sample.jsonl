@@ -1,0 +1,9 @@
+{"time":"2026-12-15T10:00:00.000000Z","method":"GET","path":"/v3/teams","query":"limit=100","status":200,"latency_s":0.12,"client":"0123456789ab"}
+{"time":"2026-12-15T11:00:00.000000Z","method":"GET","path":"/v3/team/254","query":"","status":200,"latency_s":0.05,"client":"0123456789ab"}
+{"time":"2026-12-16T00:00:10.000000Z","method":"GET","path":"/v3/team_years","query":"year=2026&limit=1000&offset=0","status":200,"latency_s":1.9,"client":"aaaaaaaaaaaa"}
+{"time":"2026-12-16T00:00:20.000000Z","method":"GET","path":"/v3/team/2027","query":"","status":200,"latency_s":0.04,"client":"aaaaaaaaaaaa"}
+{"time":"2026-12-16T00:01:00.000000Z","method":"GET","path":"/v3/team_year/254/2027","query":"","status":200,"latency_s":0.06,"client":"bbbbbbbbbbbb"}
+{"time":"2026-12-16T00:01:30.000000Z","method":"GET","path":"/v3/matches","query":"year=2027","status":200,"latency_s":0.3,"client":"bbbbbbbbbbbb"}
+{"time":"2026-12-16T06:00:00.000000Z","method":"GET","path":"/v3/matches","query":"event=2027casj&limit=10","status":200,"latency_s":0.2,"client":"cccccccccccc"}
+{"time":"2026-12-16T12:00:00.000000Z","method":"GET","path":"/v3/event/2026casj","query":"","status":200,"latency_s":0.05,"client":"cccccccccccc"}
+{"time":"2026-12-16T23:59:50.000000Z","method":"HEAD","path":"/v3/","query":"","status":200,"latency_s":0.01,"client":"aaaaaaaaaaaa"}
