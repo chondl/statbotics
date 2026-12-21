@@ -213,6 +213,75 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Loose ends for the owner, Mon 2026-12-21: operations
+
+Three operations the owner asked for on Mon 2026-12-21. No code, `ship.env`, Worker or
+server changed; nothing was shipped.
+
+**1. The legacy API address's rate limiting rule.** The legacy zone's `http_ratelimit`
+entrypoint ruleset (zone kind, named `rate limit api`) held exactly one rule, read through
+Cloudflare's interface with the legacy account's `CLOUDFLARE_API_TOKEN` Mon 2026-12-21
+12:16 PT. Its full definition, the record from which it can be made again (a rule in the
+zone's `http_ratelimit` phase):
+
+- description: `statbotics API: 60 req per 10s per IP`
+- expression: `(http.host eq "api-statbotics.iterativerefinement.com" and starts_with(http.request.uri.path, "/v3"))`
+- characteristics: `cf.colo.id`, `ip.src` (per address and Cloudflare location)
+- period: 10 s; requests per period: 60
+- action: `block` (a 429); mitigation timeout: 10 s
+- enabled: true; last changed Fri 2026-07-10 14:53 PT
+
+The rule was deleted alone at 12:16 PT (`DELETE` of the one rule, answered 200); the
+ruleset itself stays, now empty. Verified: the ruleset read again at 12:16 PT holds 0 rules;
+80 GETs of `/v3/year/2024` at the legacy API address, 8 at a time, sent in 1.9 s at 12:16 PT
+with no token, answered 80 × 200, no 429 (Cloudflare answers that path `DYNAMIC`, so each
+reached the legacy proxy). No other rule or ruleset of the zone was read or changed.
+
+**2. Sentry's issues.** `make sentry-open` at 12:16 PT listed 16. Each resolved below carries
+a comment starting `Claude: ` with its cause:
+
+- STATBOTICS-SERVER-F (the tick's TBA time-out, Thu 12-17): fixed by `d815b832` in release
+  `5ab62b93`.
+- -H (the team refresh's TBA time-out, Thu 12-17): cause outside the mirror, TBA not
+  answering; the next run ended ok; no code change.
+- -M (one copy comparison that lost its connection, Thu 12-17): a one-off; the client's
+  answer was unchanged and copying has met none since.
+- -N, -P, -Q (the row store's debt after the preparatory ship): fixed by PR #130, in release
+  `e001f18d`; no `row-store-owed` stands.
+- -T, -V, -W, -X, -Y, -Z (500s on a path number past the server's integer type): the
+  synthetic test's own asks, the known server defect `path-integer-too-large` (the plan's
+  "Server defects found", item 2), not fixed in the server; they reopen if a client asks
+  such a number before the cutover.
+- -R, -S (the 2010 health check): resolved with the comment that the failure check is
+  being changed to handle unchanged failing data from past seasons. Until that ships they
+  can reopen at the next daily sweep; the failure check still answers `failing:
+  job-tba-sweep failed health-check-failed 2010` (12:20 PT).
+
+Left open:
+
+- -A (the uptime monitor's downtime at the server's own address): commented, but Sentry
+  refuses to resolve an uptime issue by hand (`400 Cannot manually resolve one or more
+  issues`). It is believed to resolve by itself once the monitor reads a 200 from the
+  failure check, which waits on the 2010 failure being handled.
+- -10 (the cron monitor `location-tables`, Mon 12-21 06:47 PT): the weekly workflow has not
+  run this Monday (no run at 14:17 UTC, none by 12:20 PT, though the workflow is active);
+  the only scheduled run so far started Tue 12-15 03:30 PT, not on a Monday (scheduled runs
+  were switched on Mon 12-14, after that day's slot).
+  Cause not known: GitHub's scheduler late or skipping the run. Check whether it runs late
+  before resolving.
+
+`make sentry-open` at 12:20 PT: 2 open, -10 and -A.
+
+**3. The uptime monitor.** A dry run of `make sentry-setup` (every Sentry call but reads
+recorded and not sent, `ship.env` compared and not written) showed it would change nothing:
+every item `found`, both DSNs in `ship.env` unchanged. The monitor already called the public
+address: read back at about 12:18 PT, `https://api-statbotics.popcornpenguins.com/v3/data/failures`,
+every 300 s, 30 s timeout, `GET`, alert after 2, recover after 1, enabled, last updated Thu
+2026-12-17 13:12 PT. So `make sentry-setup` did run at the preparatory ship, and this
+record's earlier statements that it had not (read from -A's title, which keeps the old
+address) were wrong. `make sentry-setup` run at about 12:19 PT: every item `found`, last line
+`sentry-setup: ok`, `ship.env` unchanged.
+
 ## The ship of PRs 133 to 136 on Mon 2026-12-21
 
 **Merged and shipped.** PRs #133 (`docs/soc-progress-5`), #134 (`soc/synthetic-rules`), #135
