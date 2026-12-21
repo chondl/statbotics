@@ -1,0 +1,671 @@
+"""The report of a match-day rehearsal run (the design, "The report"; the pass rules and the
+reported figure are the owner's page, "It passes when all of these hold").
+
+`python -m matchday.report --run RUN --inputs gs://BUCKET --sentry-project PROJECT` reads the
+run's observations (`runs/{run}/` in the inputs bucket, `matchday.observations`), the
+rehearsal pipeline's finish lines from its Sentry project (`matchday.run_lines`) and the row
+store comparison (the output of `python -m src.row_store.fill --check-only`, at
+`runs/{run}/comparison.txt`), and prints each pass rule's verdict, the reported figure and the
+limits line. The judging (`judge`) is a pure function of those inputs.
+
+Three outcomes per rule:
+
+- **pass**: judged, and it holds.
+- **fail**: judged, and it does not hold; or too little evidence to judge it (fewer than 200
+  answers of a size in send windows, a tick without its finish line, a watch ended at 30
+  minutes, a publish never seen committed, a comparison that printed no table). The reason is
+  printed. Nothing is judged from what is missing.
+- **no verdict**: an input the rule needs is missing altogether (a file of the observations,
+  the finish lines, the comparison); the input is named. The run's verdict is then none.
+
+The exit status is 1 unless all four rules pass.
+"""
+import argparse
+import json
+import math
+import os
+import re
+import sys
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from zoneinfo import ZoneInfo
+
+from matchday import observations as obs
+from matchday import run_lines as rl
+from matchday.run_lines import Missing, RunLine
+from src.clock import Plan, parse_plan, rehearsal_time, wall_time
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+
+TICK_ROUTE = "/v3/site/update_curr_year"
+BUSY = "pipeline-busy"
+CYCLE_SOURCE = "cycle-current"
+TICK_SOURCE = "tick"
+# A send window opens 5 s before the first meta read that saw the publish writing (the
+# conductor reads every 5 s).
+WINDOW_LEAD_S = 5.0
+# A tick's finish line belongs to the tick whose sending it started within: the conductor's
+# and the pipeline's clocks are both the machines' own, a second or two apart at most.
+TICK_MATCH_S = 5.0
+ORDINARY_TARGET_S = 2.0
+BULK_TARGET_S = 5.0
+MIN_ANSWERS = 200
+PERCENTILE = 99
+VISIBLE_WITHIN_S = 360.0
+CACHED_S = 60.0
+# The clients whose answers rule 2 judges: every kind but the bursts (reported, not
+# judged) and the ticks (the pipeline's, not a client's).
+RULE_2_KINDS = ("recorded", "written", "watch")
+LIMITED = 429
+COMPARISON = "comparison.txt"
+COMPARISON_LINE = re.compile(
+    r"^row-store-fill (\d{4}) (\w+) upserts=(\d+) deletes=(\d+) count=(\d+) equal=(yes|no)$")
+
+# The owner's two open choices (design, "Open for the owner"), each one value here; the
+# build follows the recommendations until the owner decides.
+# Choice 1, what rule 3 judges: "six-minutes" (every score visible within 360 s of its
+# appearance, as written), or "first-publish" (visible by the commit of the first publish
+# that opened after its appearance, plus the cached minute).
+RULE_3_JUDGES = "six-minutes"
+# Choice 2, whether the disturbance hours count: True, judged with the calm hours (a); False,
+# the verdict rests on the calm hours alone and the disturbed hours are figures (b).
+DISTURBED_HOURS_JUDGED = True
+
+HOUR_KINDS = ("calm", "clump", "slow")
+
+
+# -- inputs -------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Inputs:
+    """Everything the report reads. An input that could not be read is a `Missing`."""
+
+    run: obs.RunInfo
+    ticks: Union[List[obs.Tick], Missing]
+    requests: Union[List[obs.Request], Missing]
+    scores: Union[List[obs.Score], Missing]
+    publishes: Union[List[obs.Publish], Missing]
+    run_lines: Union[List[RunLine], Missing]
+    comparison: Union[str, Missing]
+
+
+def utc(text: str) -> datetime:
+    t = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if t.tzinfo is None:
+        raise ValueError(f"report: a time without its zone: {text!r}")
+    return t.astimezone(timezone.utc)
+
+
+def pacific(t: datetime) -> str:
+    return t.astimezone(PACIFIC).strftime("%a %m-%d %H:%M PT")
+
+
+def minutes(s: float) -> str:
+    whole = int(round(s))
+    return f"{whole // 60} min {whole % 60:02d} s"
+
+
+def percentile(values: Sequence[float], p: float) -> float:
+    """The nearest-rank percentile: the smallest value at or above `p`% of the values."""
+    if not values:
+        raise ValueError("report: a percentile of no values")
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(p / 100 * len(ordered)) - 1)]
+
+
+# -- verdicts -----------------------------------------------------------------------------
+
+@dataclass
+class Verdict:
+    """One rule over one scope. `state` is `pass`, `fail` or `no verdict`; `figures` the
+    printed figures; `failed` why it does not hold; `short` why it could not be judged
+    (too little evidence: also a fail); `missing` the inputs it lacks."""
+
+    figures: str = ""
+    failed: List[str] = field(default_factory=list)
+    short: List[str] = field(default_factory=list)
+    missing: List[str] = field(default_factory=list)
+
+    @property
+    def state(self) -> str:
+        if self.missing:
+            return "no verdict"
+        if self.failed or self.short:
+            return "fail"
+        return "pass"
+
+    def text(self) -> str:
+        if self.missing:
+            return f"no verdict (missing: {', '.join(self.missing)})"
+        out = self.state + (f" {self.figures}" if self.figures else "")
+        if self.failed:
+            out += "; " + "; ".join(self.failed[:5]) + (f"; and {len(self.failed) - 5} more" if len(self.failed) > 5 else "")
+        if self.short:
+            out += "; too little evidence: " + "; ".join(self.short[:5]) + (
+                f"; and {len(self.short) - 5} more" if len(self.short) > 5 else "")
+        return out
+
+
+def _missing(**inputs: Any) -> List[str]:
+    return [f"{name.replace('_', ' ')} ({v.why})" for name, v in inputs.items() if isinstance(v, Missing)]
+
+
+# -- the run's hours ----------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Hours:
+    """The real-pace hours and the disturbance hours, in rehearsal time, and the plan that
+    maps wall times to them."""
+
+    plan: Plan
+    real_pace: Tuple[datetime, datetime]
+    clump: Optional[Tuple[datetime, datetime]]
+    slow: Optional[Tuple[datetime, datetime]]
+
+    @staticmethod
+    def of(run: obs.RunInfo) -> "Hours":
+        plan = parse_plan(json.dumps(run.plan))
+        dist = run.disturbances
+
+        def span(name: str) -> Optional[Tuple[datetime, datetime]]:
+            if name not in dist:
+                return None
+            return utc(dist[name]["from"]), utc(dist[name]["to"])
+
+        return Hours(plan, (utc(run.real_pace_hours[0]), utc(run.real_pace_hours[1])), span("clump"), span("slow"))
+
+    def rehearsal(self, wall: datetime) -> datetime:
+        return rehearsal_time(self.plan, wall)
+
+    def kind(self, t: datetime) -> Optional[str]:
+        """The kind of real-pace hour the rehearsal time `t` falls in; None outside them."""
+        if not self.real_pace[0] <= t < self.real_pace[1]:
+            return None
+        if self.clump and self.clump[0] <= t < self.clump[1]:
+            return "clump"
+        if self.slow and self.slow[0] <= t < self.slow[1]:
+            return "slow"
+        return "calm"
+
+    def kinds_present(self) -> List[str]:
+        """The kinds of hour the real-pace hours hold, in `HOUR_KINDS` order."""
+        lo, hi = self.real_pace
+        out = []
+        for kind, span in (("clump", self.clump), ("slow", self.slow)):
+            if span is not None and span[0] < hi and lo < span[1]:
+                out.append(kind)
+        covered = sum((min(hi, s[1]) - max(lo, s[0]) for s in (self.clump, self.slow)
+                       if s is not None and s[0] < hi and lo < s[1]), timedelta())
+        return (["calm"] if covered < hi - lo else []) + out
+
+    def judged(self, t: datetime, kinds: Tuple[str, ...]) -> bool:
+        return self.kind(t) in kinds
+
+
+def judged_kinds() -> Tuple[str, ...]:
+    return HOUR_KINDS if DISTURBED_HOURS_JUDGED else ("calm",)
+
+
+# -- rule 1 -------------------------------------------------------------------------------
+
+def _tick_lines(ticks: List[obs.Tick], lines: List[RunLine]) -> Dict[int, RunLine]:
+    """Each tick's finish line, by the tick's index: the tick finish line whose run started
+    while the tick was being sent."""
+    out: Dict[int, RunLine] = {}
+    tick_lines = [x for x in lines if x.source == TICK_SOURCE]
+    for i, t in enumerate(ticks):
+        sent = utc(t.wall)
+        lo, hi = sent - timedelta(seconds=TICK_MATCH_S), sent + timedelta(seconds=t.seconds + TICK_MATCH_S)
+        found = [x for x in tick_lines if lo <= x.start <= hi]
+        if len(found) > 1:
+            raise ValueError(f"report: {len(found)} tick finish lines for the tick sent at {t.wall}")
+        if found:
+            out[i] = found[0]
+    return out
+
+
+def rule_1(ticks: List[obs.Tick], lines: List[RunLine], season: int, hours: Hours,
+           kinds: Tuple[str, ...]) -> Verdict:
+    """Every publish ends before the next is due: no tick in scope answered `pipeline-busy`,
+    and every current-season cycle a tick started finished before the next tick."""
+    v = Verdict()
+    gate = sorted((t for t in ticks if t.route == TICK_ROUTE), key=lambda t: utc(t.wall))
+    own = _tick_lines(gate, lines)
+    cycles = [x for x in lines if x.source == CYCLE_SOURCE and x.season == season]
+    scope = [i for i, t in enumerate(gate) if hours.judged(utc(t.rehearsal), kinds)]
+    if not scope:
+        v.short.append("no tick in the hours judged")
+    busy = n_cycles = 0
+    longest = 0.0
+    for i in scope:
+        t = gate[i]
+        sent = utc(t.wall)
+        when = pacific(sent)
+        if t.http is None:
+            v.short.append(f"the tick at {when} was not answered")
+            continue
+        if t.status is None:
+            v.short.append(f"the tick at {when} answered {t.http} without the gate's status")
+            continue
+        if t.reason == BUSY:
+            busy += 1
+            v.failed.append(f"the tick at {when} answered {BUSY}")
+        if i not in own:
+            v.short.append(f"the tick at {when} has no finish line")
+        if i + 1 >= len(gate):
+            v.short.append(f"the tick at {when} has no next tick")
+            continue
+        nxt = utc(gate[i + 1].wall)
+        started = [c for c in cycles if sent <= c.start < nxt]
+        scheduled = own[i].scheduled if i in own else 0.0
+        if scheduled is None:
+            v.short.append(f"the finish line of the tick at {when} carries no scheduled")
+        elif scheduled > 0 and not started:
+            v.short.append(f"a cycle the tick at {when} started has no finish line")
+        for c in started:
+            n_cycles += 1
+            longest = max(longest, c.duration_s)
+            if c.at >= nxt:
+                v.failed.append(f"the cycle started at {pacific(c.start)} ended at {pacific(c.at)}, "
+                                f"after the next tick at {pacific(nxt)}")
+    v.figures = f"ticks={len(scope)} busy={busy} cycles={n_cycles} longest={int(round(longest))} s"
+    return v
+
+
+# -- rule 2 -------------------------------------------------------------------------------
+
+def send_windows(publishes: List[obs.Publish]) -> List[Tuple[datetime, Optional[datetime], int]]:
+    """Each publish's send window `[opened_seen_wall - 5 s, committed_at]` as the row store
+    saw it, cycles' publishes and ticks' payments alike; the end None when it was never seen
+    committed."""
+    return [(utc(p.opened_seen_wall) - timedelta(seconds=WINDOW_LEAD_S),
+             None if p.committed_at is None else utc(p.committed_at), p.publish) for p in publishes]
+
+
+def rule_2(requests: List[obs.Request], publishes: List[obs.Publish], hours: Hours,
+           kinds: Tuple[str, ...]) -> Verdict:
+    """Answers inside the targets while publishes write: over every answer to a client of
+    `RULE_2_KINDS` whose request overlaps a send window, cached or not (429 answers counted
+    apart, in the limits line), the 99th percentile at most 2 s for `ordinary` and 5 s for
+    `bulk`, each over at least 200 answers; the same without cached answers printed beside."""
+    v = Verdict()
+    windows = send_windows(publishes)
+    for start, end, number in windows:
+        if end is None and hours.judged(hours.rehearsal(start + timedelta(seconds=WINDOW_LEAD_S)), kinds):
+            v.short.append(f"publish {number}, seen writing at {pacific(start + timedelta(seconds=WINDOW_LEAD_S))}, "
+                           f"was never seen committed")
+    closed = [(s, e) for s, e, _ in windows if e is not None]
+    chosen: Dict[str, List[obs.Request]] = {"ordinary": [], "bulk": []}
+    for r in requests:
+        if r.kind not in RULE_2_KINDS or r.status == LIMITED:
+            continue
+        sent = utc(r.wall)
+        if not hours.judged(hours.rehearsal(sent), kinds):
+            continue
+        done = sent + timedelta(seconds=r.seconds)
+        if any(s <= done and sent <= e for s, e in closed):
+            chosen[r.size].append(r)
+    parts = []
+    for size, target in (("ordinary", ORDINARY_TARGET_S), ("bulk", BULK_TARGET_S)):
+        rows = chosen[size]
+        if len(rows) < MIN_ANSWERS:
+            v.short.append(f"{len(rows)} {size} answers in send windows, {MIN_ANSWERS} needed")
+            parts.append(f"{size} n={len(rows)}")
+            continue
+        p = percentile([r.seconds for r in rows], PERCENTILE)
+        uncached = [r.seconds for r in rows if not r.cached]
+        beside = f"{percentile(uncached, PERCENTILE):.2f} s" if uncached else "none"
+        parts.append(f"{size} p{PERCENTILE}={p:.2f} s n={len(rows)} (uncached {beside})")
+        if p > target:
+            v.failed.append(f"{size} p{PERCENTILE} {p:.2f} s is over {target:g} s")
+    v.figures = ", ".join(parts)
+    return v
+
+
+# -- rule 3 -------------------------------------------------------------------------------
+
+def _first_publish(appeared: datetime, publishes: List[obs.Publish]) -> Optional[obs.Publish]:
+    after = [p for p in publishes if utc(p.opened_seen_wall) > appeared]
+    return min(after, key=lambda p: utc(p.opened_seen_wall)) if after else None
+
+
+def rule_3(scores: List[obs.Score], publishes: List[obs.Publish], hours: Hours,
+           kinds: Tuple[str, ...]) -> Verdict:
+    """A new score visible within six minutes: for every appearance in scope,
+    `visible_wall - appeared_wall` at most 360 s (`RULE_3_JUDGES` "six-minutes"), or visible
+    by the commit of the first publish that opened after it plus the cached minute
+    ("first-publish"). The distribution is printed, with each score's wait for the first
+    publish after its appearance."""
+    v = Verdict()
+    scope = [s for s in scores if hours.judged(utc(s.appeared_rehearsal), kinds)]
+    if not scope:
+        v.short.append("no score appeared in the hours judged")
+    waits: List[float] = []
+    firsts: List[float] = []
+    late = 0
+    for s in scope:
+        appeared = utc(s.appeared_wall)
+        label = f"{s.match}{' (correction)' if s.correction else ''} at {pacific(appeared)}"
+        first = _first_publish(appeared, publishes)
+        first_commit = None if first is None or first.committed_at is None else utc(first.committed_at)
+        if first_commit is not None:
+            firsts.append((first_commit - appeared).total_seconds())
+        if s.visible_wall is None:
+            v.short.append(f"the watch of {label} ended at 30 minutes")
+            continue
+        wait = (utc(s.visible_wall) - appeared).total_seconds()
+        waits.append(wait)
+        if RULE_3_JUDGES == "six-minutes":
+            if wait > VISIBLE_WITHIN_S:
+                late += 1
+                v.failed.append(f"{label} visible after {minutes(wait)}")
+        else:
+            if first_commit is None:
+                v.short.append(f"no committed publish after {label}")
+            elif utc(s.visible_wall) > first_commit + timedelta(seconds=CACHED_S):
+                late += 1
+                v.failed.append(f"{label} not visible by its first publish and a minute")
+    figures = f"scores={len(scope)} late={late}"
+    if waits:
+        figures += f" p50={minutes(percentile(waits, 50))} p99={minutes(percentile(waits, 99))}"
+        if RULE_3_JUDGES != "six-minutes":
+            figures += f" within 6 min {sum(1 for w in waits if w <= VISIBLE_WITHIN_S)} of {len(waits)}"
+    if firsts:
+        figures += f"; first publish after appearance p99={minutes(percentile(firsts, 99))}"
+    if len(firsts) < len(scope):
+        figures += f" ({len(scope) - len(firsts)} with no committed publish after)"
+    v.figures = figures
+    return v
+
+
+# -- rule 4 -------------------------------------------------------------------------------
+
+def rule_4(comparison: str, season: int) -> Verdict:
+    """The row store equals the pipeline's tables: `equal=yes` for every table of every
+    season the comparison printed, the current season among them."""
+    v = Verdict()
+    tables = []
+    for line in comparison.splitlines():
+        if not line.startswith("row-store-fill "):
+            continue
+        m = COMPARISON_LINE.match(line.strip())
+        if m is None:
+            raise ValueError(f"report: a comparison line of another form: {line!r}")
+        tables.append((int(m.group(1)), m.group(2), m.group(6) == "yes"))
+    if not tables:
+        v.short.append("the comparison printed no table")
+    elif season not in {y for y, _, _ in tables}:
+        v.short.append(f"the comparison printed no table of {season}")
+    for year, table, equal in tables:
+        if not equal:
+            v.failed.append(f"{year} {table} not equal")
+    v.figures = f"tables={len(tables)} equal={sum(1 for *_, e in tables if e)}"
+    return v
+
+
+# -- the reported figure ------------------------------------------------------------------
+
+@dataclass
+class Figure:
+    text: List[str]
+
+
+def _late_scores(scores: List[obs.Score], spans: List[Tuple[datetime, datetime]]) -> Tuple[int, float, int]:
+    """Scores that appeared before one of `spans` started and became visible after it ended:
+    how many, the latest's wait, and how many such watches ended unseen."""
+    late: Dict[Tuple[str, bool], float] = {}
+    unseen = set()
+    for s in scores:
+        appeared = utc(s.appeared_wall)
+        for start, end in spans:
+            if appeared >= start:
+                continue
+            if s.visible_wall is None:
+                unseen.add((s.match, s.correction))
+            elif utc(s.visible_wall) > end:
+                late[(s.match, s.correction)] = (utc(s.visible_wall) - appeared).total_seconds()
+    return len(late), max(late.values(), default=0.0), len(unseen)
+
+
+def owed_rows_figure(lines: List[RunLine], scores: List[obs.Score], season: int, hours: Hours) -> Figure:
+    """The current-season cycles whose finish line has `row_store_owed` above 0 (the budget
+    stopped their send with rows owed), the whole day and the real-pace hours apart, the owed
+    rows of each, and the scores that appeared before such a cycle and became visible after
+    it, with the latest's wait. Tick payments are not cycles and are not counted."""
+    cycles = [x for x in lines if x.source == CYCLE_SOURCE and x.season == season]
+    unknown = [c for c in cycles if c.row_store_owed is None]
+    if unknown:
+        return Figure([f"figure owed rows: no figure ({len(unknown)} cycle finish lines without row_store_owed)"])
+    owing = sorted((c for c in cycles if (c.row_store_owed or 0) > 0), key=lambda c: c.start)
+    real = [c for c in owing if hours.kind(hours.rehearsal(c.start)) is not None]
+    n, latest, unseen = _late_scores(scores, [(c.start, c.at) for c in owing])
+    text = [f"figure owed rows: cycles leaving owed rows {len(owing)} (real-pace {len(real)}), "
+            f"scores late by them {n}, latest {minutes(latest)}"
+            + (f", watches ended unseen {unseen}" if unseen else "")]
+    text += [f"  cycle {pacific(c.start)} owed={int(c.row_store_owed or 0):,}" for c in owing]
+    return Figure(text)
+
+
+def unsent_figure(publishes: List[obs.Publish], ticks: List[obs.Tick], scores: List[obs.Score],
+                  hours: Hours) -> Figure:
+    """With no send budget (phase 4): the publishes whose send window had not closed when the
+    next tick came, the whole day and the real-pace hours apart."""
+    gate = sorted(utc(t.wall) for t in ticks if t.route == TICK_ROUTE)
+    open_at_tick = []
+    no_next = 0
+    for p in publishes:
+        opened = utc(p.opened_seen_wall)
+        nxt = next((t for t in gate if t > opened), None)
+        if nxt is None:
+            no_next += 1
+            continue
+        if p.committed_at is None or utc(p.committed_at) > nxt:
+            open_at_tick.append((p, opened, nxt))
+    real = [x for x in open_at_tick if hours.kind(hours.rehearsal(x[1])) is not None]
+    n, latest, unseen = _late_scores(scores, [(opened, nxt) for _, opened, nxt in open_at_tick])
+    text = [f"figure unsent rows: publishes still sending at the next tick {len(open_at_tick)} (real-pace {len(real)}), "
+            f"scores late by them {n}, latest {minutes(latest)}"
+            + (f", watches ended unseen {unseen}" if unseen else "")
+            + (f", publishes with no next tick {no_next}" if no_next else "")]
+    text += [f"  publish {p.publish} seen writing at {pacific(o)}" for p, o, _ in open_at_tick]
+    return Figure(text)
+
+
+# -- the whole report ---------------------------------------------------------------------
+
+TITLES = {
+    1: "publishes end before the next is due",
+    2: "answers inside targets while publishes write",
+    3: "new score visible within 6 min",
+    4: "row store equals the pipeline's tables",
+}
+
+
+@dataclass
+class Report:
+    lines: List[str]
+    verdicts: Dict[int, Verdict]
+
+    @property
+    def exit_status(self) -> int:
+        return 0 if all(v.state == "pass" for v in self.verdicts.values()) else 1
+
+
+def _per_kind(rule: int, judge_one: Any, present: List[str]) -> List[str]:
+    return [f"  rule {rule} {kind}: {judge_one((kind,)).text()}" for kind in present]
+
+
+def judge(inputs: Inputs, budget: bool, pipeline: str) -> Report:
+    """The report of a run. `budget` is whether the pipeline sends rows within a budget
+    (the pipeline at Google); without one (phase 4) the figure counts the publishes still
+    sending when the next tick came."""
+    run = inputs.run
+    hours = Hours.of(run)
+    season = int(run.day[:4])
+    kinds = judged_kinds()
+    window = (utc(run.window[0]), utc(run.window[1]))
+    rp = hours.real_pace
+    out = [
+        f"matchday {run.day} run={run.run} release={run.release[:12]} pipeline={pipeline}",
+        f"window {pacific(window[0])} to {pacific(window[1])}; daily jobs in it: "
+        + (", ".join(run.daily_jobs_not_sent) + " (not sent)" if run.daily_jobs_not_sent else "none"),
+        f"real-pace hours {pacific(rp[0])[:-3]}-{rp[1].astimezone(PACIFIC).strftime('%H:%M')} PT "
+        f"(wall {pacific(wall_time(hours.plan, rp[0]))[:-3]}-"
+        f"{wall_time(hours.plan, rp[1]).astimezone(PACIFIC).strftime('%H:%M')} PT)",
+    ]
+    if run.stopped is not None:
+        out.append(f"the run stopped before the plan's end: {run.stopped}")
+    if not DISTURBED_HOURS_JUDGED:
+        out.append("rules 1 to 3 judged on the calm hours; the clump and slow hours are figures")
+    present = hours.kinds_present()
+    verdicts: Dict[int, Verdict] = {}
+
+    def add(rule: int, v: Verdict, judge_one: Any) -> None:
+        verdicts[rule] = v
+        out.append(f"rule {rule} {TITLES[rule]}: {v.text()}")
+        if judge_one is not None and not v.missing:
+            out.extend(_per_kind(rule, judge_one, present))
+
+    miss = _missing(ticks=inputs.ticks, run_lines=inputs.run_lines)
+    if miss:
+        add(1, Verdict(missing=miss), None)
+    else:
+        assert not isinstance(inputs.ticks, Missing) and not isinstance(inputs.run_lines, Missing)
+        ticks, lines = inputs.ticks, inputs.run_lines
+        add(1, rule_1(ticks, lines, season, hours, kinds), lambda k: rule_1(ticks, lines, season, hours, k))
+
+    miss = _missing(requests=inputs.requests, publishes=inputs.publishes)
+    if miss:
+        add(2, Verdict(missing=miss), None)
+    else:
+        assert not isinstance(inputs.requests, Missing) and not isinstance(inputs.publishes, Missing)
+        reqs, pubs = inputs.requests, inputs.publishes
+        add(2, rule_2(reqs, pubs, hours, kinds), lambda k: rule_2(reqs, pubs, hours, k))
+
+    miss = _missing(scores=inputs.scores, publishes=inputs.publishes)
+    if miss:
+        add(3, Verdict(missing=miss), None)
+    else:
+        assert not isinstance(inputs.scores, Missing) and not isinstance(inputs.publishes, Missing)
+        scs, pubs3 = inputs.scores, inputs.publishes
+        add(3, rule_3(scs, pubs3, hours, kinds), lambda k: rule_3(scs, pubs3, hours, k))
+
+    if isinstance(inputs.comparison, Missing):
+        add(4, Verdict(missing=_missing(comparison=inputs.comparison)), None)
+    else:
+        add(4, rule_4(inputs.comparison, season), None)
+
+    if budget:
+        miss = _missing(run_lines=inputs.run_lines, scores=inputs.scores)
+        if miss:
+            out.append(f"figure owed rows: no figure (missing: {', '.join(miss)})")
+        else:
+            assert not isinstance(inputs.run_lines, Missing) and not isinstance(inputs.scores, Missing)
+            out.extend(owed_rows_figure(inputs.run_lines, inputs.scores, season, hours).text)
+    else:
+        miss = _missing(publishes=inputs.publishes, ticks=inputs.ticks, scores=inputs.scores)
+        if miss:
+            out.append(f"figure unsent rows: no figure (missing: {', '.join(miss)})")
+        else:
+            assert not isinstance(inputs.publishes, Missing) and not isinstance(inputs.ticks, Missing)
+            assert not isinstance(inputs.scores, Missing)
+            out.extend(unsent_figure(inputs.publishes, inputs.ticks, inputs.scores, hours).text)
+
+    if isinstance(inputs.requests, Missing):
+        out.append(f"limits: no figure (missing: {', '.join(_missing(requests=inputs.requests))})")
+    else:
+        limited = sum(1 for r in inputs.requests if r.status == LIMITED)
+        queued = [r for r in inputs.requests if r.queued]
+        out.append(f"limits: 429 answers {limited}, queued {len(queued)} "
+                   f"(bursts {sum(1 for r in queued if r.kind == 'burst')})")
+
+    no_verdict = [str(r) for r, v in verdicts.items() if v.state == "no verdict"]
+    failed = [str(r) for r, v in verdicts.items() if v.state == "fail"]
+    if no_verdict:
+        out.append(f"matchday: no verdict (rule {', '.join(no_verdict)} missing an input"
+                   + (f"; failed: rule {', '.join(failed)})" if failed else ")"))
+    elif failed:
+        out.append(f"matchday: fail (rule {', '.join(failed)})")
+    else:
+        out.append("matchday: pass")
+    return Report(out, verdicts)
+
+
+# -- reading the inputs -------------------------------------------------------------------
+
+def pipeline_of(host: str) -> Tuple[str, bool]:
+    """The pipeline's place and whether it sends within a budget, from `run.json`'s
+    pipeline host. Only the pipeline at Google (a Cloud Run address) is known today; phase 4
+    adds its own."""
+    if host.endswith(".run.app") or ".run.app/" in host:
+        return "google", True
+    raise SystemExit(f"report: the pipeline host {host!r} is not one this report knows; phase 4 adds the "
+                     f"Cloudflare pipeline's")
+
+
+def read_part_file(bucket: Any, run: str, file: str) -> Union[List[Any], Missing]:
+    """A part-folder file of the observations, or `Missing` when it has no part."""
+    if not list(bucket.list_blobs(prefix=f"{obs.run_prefix(run)}{file}/")):
+        return Missing(f"no part of runs/{run}/{file}/")
+    return obs.read_file(bucket, run, file)
+
+
+def read_comparison(bucket: Any, run: str) -> Union[str, Missing]:
+    name = f"{obs.run_prefix(run)}{COMPARISON}"
+    blob = bucket.get_blob(name)
+    if blob is None:
+        return Missing(f"no {name}: the comparison did not run")
+    return blob.download_as_bytes().decode("utf-8")
+
+
+def read_inputs(bucket: Any, run: str, lines: Any) -> Inputs:
+    """`lines` reads the finish lines of the run's wall period: `(start, end) -> list or
+    Missing`."""
+    if bucket.get_blob(f"{obs.run_prefix(run)}{obs.RUN_FILE}") is None:
+        raise SystemExit(f"matchday: no verdict (missing: runs/{run}/{obs.RUN_FILE})")
+    info = obs.read_run(bucket, run)
+    plan = parse_plan(json.dumps(info.plan))
+    # From the start of the starting data (the plan's start is 20 minutes after the command
+    # began) to three ticks past the plan's end.
+    period = (plan.start_wall - timedelta(hours=1), plan.end_wall + timedelta(minutes=30))
+    return Inputs(
+        run=info,
+        ticks=read_part_file(bucket, run, "ticks"),
+        requests=read_part_file(bucket, run, "requests"),
+        scores=read_part_file(bucket, run, "scores"),
+        publishes=read_part_file(bucket, run, "publishes"),
+        run_lines=lines(period),
+        comparison=read_comparison(bucket, run),
+    )
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m matchday.report")
+    parser.add_argument("--run", required=True)
+    parser.add_argument("--inputs", required=True, help="the inputs bucket, gs://<name>")
+    parser.add_argument("--sentry-project", required=True)
+    args = parser.parse_args(argv)
+    if not args.inputs.startswith("gs://"):
+        raise SystemExit(f"report: --inputs is not gs://<bucket>: {args.inputs!r}")
+    import requests
+    from google.cloud import storage
+
+    bucket = storage.Client().bucket(args.inputs[len("gs://"):].rstrip("/"))
+    settings = rl.read_settings()
+    token = os.environ["SENTRY_AUTH_TOKEN"] if "SENTRY_AUTH_TOKEN" in os.environ else None
+
+    def lines(period: Tuple[datetime, datetime]) -> Union[List[RunLine], Missing]:
+        return rl.read(args.sentry_project, period, token, settings["SENTRY_HOST"], settings["SENTRY_ORG"],
+                       requests.get)
+
+    inputs = read_inputs(bucket, args.run, lines)
+    pipeline, budget = pipeline_of(inputs.run.pipeline_host)
+    report = judge(inputs, budget, pipeline)
+    for line in report.lines:
+        print(line)
+    return report.exit_status
+
+
+if __name__ == "__main__":
+    sys.exit(main())
