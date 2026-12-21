@@ -1543,6 +1543,22 @@
    "status": 200,
    "sha256": "be795774fd9520ab9c3fa46ac5d0afb8eb5d1f829d2734eb7fb8104f5b40caaa"
   },
+  "event/2026txbel/alliances": {
+   "status": 200,
+   "sha256": "ae67b883e74aefe9dd16601e7d135aa3bcedbbebb176cd654dee1cd52f1d1a8c"
+  },
+  "event/2026txbel/matches": {
+   "status": 200,
+   "sha256": "2c102f7dbfe80413a868cfcd55aa9b0623e86663a0c7b735a8d539bedf4f879b"
+  },
+  "event/2026txbel/rankings": {
+   "status": 200,
+   "sha256": "9ee72bac4c402dd99218dc5e8b584a598162508afa1ea78363b52d416f9219e2"
+  },
+  "event/2026txbel/teams/simple": {
+   "status": 200,
+   "sha256": "85e114599485d2e525768e6b1284689cede09688a647fb473e60e5b0763e50c2"
+  },
   "event/2026txmca/alliances": {
    "status": 200,
    "sha256": "b68e95ce2a3ae8fc1289b5b269fbb9cf2a713a7a8fd2f7d17169c4d9191cc8a7"
@@ -1577,7 +1593,7 @@
   },
   "events/2026": {
    "status": 200,
-   "sha256": "5b22b4c47794c4c71e2e4184135ee4ba0f8de52b46d47806e001249b22134ba8"
+   "sha256": "9abddb9ddf82e1f08ac413ce6f35f1db803610bbcd308915f82f312f92244125"
   },
   "teams/0": {
    "status": 200,

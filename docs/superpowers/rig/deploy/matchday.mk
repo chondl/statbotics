@@ -8,6 +8,8 @@ include $(MAIN_DIR)/backend/matchday/matchday.env
 # The rehearsal's backend code (backend/matchday), run with the backend's packages.
 MATCHDAY_PY = uv run --directory $(MAIN_DIR)/backend --no-project --python 3.11 --with-requirements requirements.txt python -m
 MATCHDAY_INPUTS = gs://$(MATCHDAY_INPUTS_BUCKET)
+# matchday-fetch's local folder, which matchday-local reads (matchday.contained.LOCAL_ROOT).
+MATCHDAY_LOCAL ?= $(HOME)/.cache/statbotics-matchday
 
 # Run from backend/, so the shell expands the test files' patterns there.
 TEST_MATCHDAY_BACKEND = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt \
@@ -42,11 +44,12 @@ matchday-record: ## Record TBA's answers for every path a cycle of SEASON asks i
 matchday-fetch: ## Copy the recording and production's past seasons' tables into a local folder, read-only (unit H). Usage: make matchday-fetch DAY=<day>
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
 	$(MATCHDAY_PY) matchday.fetch --day $(DAY) --recordings $(MATCHDAY_INPUTS)/$(MATCHDAY_RECORDINGS_PREFIX)/ \
-	  --production gs://$(BUCKET_NAME)
+	  --production gs://$(BUCKET_NAME) --into $(MATCHDAY_LOCAL)/$(DAY)
 
 matchday-local: ## The whole day contained, from matchday-fetch's folder: the volume figures against their bounds, no timing judged (unit H). Usage: make matchday-local DAY=<day>
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
-	$(MATCHDAY_PY) matchday.contained --day $(DAY)
+	$(MATCHDAY_PY) matchday.contained --day $(DAY) --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ \
+	  --production $(MATCHDAY_LOCAL)/$(DAY)/production/
 
 matchday-report: ## Each pass rule's verdict and the reported figure of a run (unit R). Usage: make matchday-report RUN=<run>
 	@test -n "$(RUN)" || { echo "ERROR: set RUN=<run>, e.g. 2026-03-21-20270105T1600Z" >&2; exit 1; }

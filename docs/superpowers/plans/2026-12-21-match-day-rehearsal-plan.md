@@ -448,6 +448,31 @@ Both run from `docs/superpowers/rig/deploy`.
 | An unanswered read leaves the decision and the next tick catches up | `::test_unanswered_read_is_caught_up` | `make test-matchday` |
 | The day's volume figures within their bounds | Not a test (the whole recording): `make matchday-local DAY=2026-03-21` | `make matchday-local` |
 
+The figures the slice holds, pinned in `test_slice_volume_figures` (built Mon 2026-12-21).
+They are the slice's (four events, two of them in play, 114 teams), not the day's, and
+their timings judge nothing: the run took 20 to 40 s on an aarch64 Linux machine, by load.
+
+| Publish | Matches scored | Rows upserted | Rows deleted | Row store calls | Prepared files written |
+|---|---|---|---|---|---|
+| The morning's full cycle | Every match of the season held then | 565 (year 1, events 4, team years 104, team events 110, matches 232, teams 114) | 0 | 8 | 153 |
+| The day's 45 cycles, in all | 60 (59 matches, one of them corrected) | 3,946 (66 a scored match; at most 227 in one publish) | 0 | 2, 6 or 7 a publish | 2,844 (at most 136 a cycle) |
+
+A day publish with nothing scored sends no row, or a playoff listing's and an alliance
+list's rows (two publishes, 53 and 54 rows). The slice's run also holds: both events' final
+ranks equal TBA's, the row store equals the tables after the day, and a second run's
+morning equals the first's.
+
+Contained rule 3 is held as the first tick a fresh read can see the score at: the first
+tick at least the stand-in's edge age (61 rehearsal seconds) after the appearance. A bound
+of 300 wall seconds from the appearance cannot hold: at rate 3, a score that appeared 15
+wall seconds before a tick whose read was served a 61 s old body reached the row store at
+the next tick, 317 s after its appearance.
+
+The slice gained a week 1 event (2026txbel, the slice's README) because a 2026 cycle makes
+its score averages from week 1. Each cycle of the morning records `row-store-differs` (two
+a morning on the slice): its publish's check meets the rows an earlier run left in the row
+store, which only the fill (step 4) removes.
+
 ### The conductor and the load
 
 | Guarantee | Test | Command |
