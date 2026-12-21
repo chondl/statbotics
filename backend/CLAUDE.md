@@ -1059,7 +1059,9 @@ it, while the server keeps the pipeline and this step.
   reads and the season's digests took it; the row store was not asked, so it is no
   `row-store-failed`); when the budget ends, the rows built and not yet sent go in one last
   batch, so a stopped publish keeps everything it built. The run figures `row_store_owed`
-  and `row_store_owed_age_s` give the ledger's rows and its oldest debt's age, and
+  and `row_store_owed_age_s` give the ledger's rows and the time since the entry that has
+  owed longest last owed nothing (not the age of the oldest row owed: it grows while rows
+  stay owed, however recently each was owed), and
   `row_store_plan_s` the step's fixed cost before its first call (the records' reads and
   the digests). **Two bounds** (`send.overdue`), each its own failure `row-store-owed`:
   rows whose inputs changed, of a live season or of the teams table, owed longer than
@@ -1113,12 +1115,20 @@ it, while the server keeps the pipeline and this step.
   a season's etags when its reprocess recorded only these kinds or `health-check-failed`
   (`sweep.AFTER_THE_PUBLISH`). A check that differs records `row-store-differs`; the fill
   repairs it once its cause is found. Nothing raised holds the token.
-- **The budget.** `ROW_STORE_SEND_BUDGET_S` (15 s) counts from the step's start: the
+- **The budget.** `ROW_STORE_SEND_BUDGET_S` (`settings.send_budget_s`: a required setting
+  with no default in production, set by every roll from the routing switch, 15 s while the
+  server answers API clients and 30 s once the API Worker does; DEPLOY.md §3, "The send
+  budget") counts from the step's start: the
   record's reads, the digests, building the rows, every call, the waits and pauses, and
   the check. Each call's time-out is the smaller of `ROW_STORE_TIMEOUT_S` and what is left,
-  no call starts once it is spent, and no rows are built and no batch is sent unless
-  building them (at the slowest build so far), the batch, the commit and the check's calls
-  (one a table) still fit at the slowest call so far. A send stopped by the budget commits
+  no call starts once it is spent (but the commit's first try, which has its whole time-out
+  so a publish always closes), and no rows are built and no batch is sent unless
+  building them (at the slowest build so far), the batch (at the slowest call so far), the
+  commit and the check's calls (one a table) still fit, the commit and each check priced at
+  the slowest of the newest 20 calls of its kind in the process (`client.observed_s`; before
+  one is seen, the slowest call so far). A tick's payment begins a season's read only while
+  the read and planning, at the slowest of the newest 20 payments (`send._before_send`), and
+  the closing calls still fit. Tests reset both per test (`tests/conftest.py`). A send stopped by the budget commits
   what it sent and records the note `row-store-behind`, as does a complete send that left
   no time for the check; what is left is owed (above). Measured on production's 2026
   tables (40,293 rows) on an aarch64 Linux machine, after the change that made a publish

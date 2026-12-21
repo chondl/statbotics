@@ -294,14 +294,36 @@ class Ship(MakeCase):
         with open(os.path.join(HERE, "ship.env")) as f:
             env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
         for name in settings_list("roll")[3:]:
-            if name != "BACKEND_URL":
+            if name not in ("BACKEND_URL", "ROW_STORE_SEND_BUDGET_S"):
                 self.assertIn(f"{name}={env[name]}", value.split(","))
+        # The send budget is the routing switch's: ship.env's switch names the proxy.
+        self.assertEqual(env["API_ADDRESSES_SERVED_BY"], "statbotics-proxy")
+        self.assertIn(f"ROW_STORE_SEND_BUDGET_S={env['ROW_STORE_SEND_BUDGET_S_PROXY']}", value.split(","))
         # BACKEND_URL is the server's own address, read from the service at the roll (phase
         # 3's step 0, interfaces 16.9), never an API address.
         self.assertIn(f"BACKEND_URL={RUN_APP}", value.split(","))
         for flag in ("--set-env-vars", "--clear-env-vars", "--remove-env-vars", "--set-secrets", "--env-vars-file"):
             self.assertNotIn(flag, args)
         self.assertNotIn("deploy", args)
+
+    def test_the_send_budget_follows_the_routing_switch_and_a_tick_s_two_sends_stay_within_60_s(self):
+        """The budget the roll and the jobs get is the switch's: today's 15 s while the server
+        answers API clients, and once the API Worker does, a budget whose two sends a tick (the
+        cycle's publish and the payment) hold the pipeline for at most 60 s. Any other value of
+        the switch gives none, and the ship refuses it before anything changes."""
+        with open(os.path.join(HERE, "ship.env")) as f:
+            env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+        self.assertEqual(env["ROW_STORE_SEND_BUDGET_S_PROXY"], "15")
+        self.assertEqual(2 * float(env["ROW_STORE_SEND_BUDGET_S_API_WORKER"]), 60.0)
+        self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S"), "15")
+        worker = "API_ADDRESSES_SERVED_BY=statbotics-api-worker"
+        self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S", worker), env["ROW_STORE_SEND_BUDGET_S_API_WORKER"])
+        self.assertIn("ROW_STORE_SEND_BUDGET_S=30", self.printed("JOB_ENV", worker).split("|"))
+        self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S", "API_ADDRESSES_SERVED_BY=elsewhere"), "")
+        rc, out, _ = self.make("ship", "ROW_STORE_SEND_BUDGET_S_PROXY=fifteen")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("must be a number of seconds above 0", out)
+        self.assertFalse([c for c in self.calls("gcloud") if "update" in c["args"]])
 
     def test_the_roll_s_update_secrets_names_equal_list_roll_secrets(self):
         # The row store's token is attached by the roll, so the first ship that needs

@@ -52,6 +52,7 @@ SERVICE = (
     "RELEASE_COMMIT",
     "ROW_STORE_URL",
     "ROW_STORE_TOKEN",
+    "ROW_STORE_SEND_BUDGET_S",
 )
 
 
@@ -88,7 +89,26 @@ def _start(tmp_path, env):
 def _production():
     env = {n: f"value-of-{n}" for n in SERVICE}
     env["PROD"] = "True"
+    env["ROW_STORE_SEND_BUDGET_S"] = "15"
     return env
+
+
+@pytest.mark.parametrize("value", [None, "", "fifteen", "0", "-15", "inf"])
+def test_the_start_command_exits_naming_a_missing_or_malformed_send_budget(tmp_path, value):
+    """The roll sets ROW_STORE_SEND_BUDGET_S from the routing switch; a server without a
+    usable one never starts, and says which setting it lacks."""
+    env = _production()
+    (tmp_path / "whole").mkdir()
+    assert _start(tmp_path / "whole", env)[0].returncode == 0
+    if value is None:
+        del env["ROW_STORE_SEND_BUDGET_S"]
+    else:
+        env["ROW_STORE_SEND_BUDGET_S"] = value
+    done, mark = _start(tmp_path, env)
+    assert done.returncode == 1
+    word = "missing" if not value else "malformed"
+    assert done.stdout.splitlines() == [f"{word} setting: ROW_STORE_SEND_BUDGET_S"]
+    assert not mark.exists()
 
 
 def test_the_start_command_exits_before_gunicorn_starts(tmp_path):

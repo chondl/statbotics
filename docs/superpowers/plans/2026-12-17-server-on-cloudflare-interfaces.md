@@ -213,12 +213,21 @@ row store. Base: `{ROW_STORE_URL}/_row-store/{store}`.
   retry the Python guard does not flag); each call answered only on a later try counts
   `row_store_retries`. 401, 400, 404 and 409 are never retried.
 - **The budget**: one publish step, from its start, takes at most
-  `ROW_STORE_SEND_BUDGET_S` (15 s) inside the server: the last-sent record's reads, the
-  input digests, building the rows, the calls, waits and pauses, and the check. Each
+  `ROW_STORE_SEND_BUDGET_S` inside the server: the last-sent record's reads, the
+  input digests, building the rows, the calls, waits and pauses, and the check. The
+  setting is required, with no default in production, and every roll sets it from the
+  routing switch: 15 s at `statbotics-proxy`, 30 s at `statbotics-api-worker`, so a tick's
+  two sends (its cycle's publish and its payment) hold the pipeline for at most 60 s once the
+  server answers no API client (DEPLOY.md §3, "The send budget"). Each
   call's time-out is the smaller of `ROW_STORE_TIMEOUT_S` and what is left of the budget,
-  no call starts once it is spent, and no rows are built unless building them (at the
-  slowest build so far), their batch, the commit and the check's calls still fit. Why
-  15 s: the largest publish the design foresees (week 1, about 20,000 rows) is about 5 s
+  no call starts once it is spent (but the commit's first try, which has its whole time-out,
+  so a stopped publish always closes), and no rows are built unless building them (at the
+  slowest build so far), their batch (at the slowest call so far), the commit and the check's
+  calls still fit, the commit and each check priced at the slowest of the newest 20 calls of
+  their own kind (before one is seen, at the slowest call so far). A tick's payment begins a
+  season's read of the tables only while the read and planning, at the slowest of the newest
+  20 payments, and the closing calls still fit. Why
+  15 s while the server answers API clients: the largest publish the design foresees (week 1, about 20,000 rows) is about 5 s
   of paced writes, so a healthy send stays well inside it, and a dead or slow row store
   holds the server's process for no longer than a third of a slow partial run (51 s) once
   per publish. Building is inside it because a publish builds only the rows that changed

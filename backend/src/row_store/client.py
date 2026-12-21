@@ -9,7 +9,10 @@ The budget: ``start_budget(seconds)`` bounds everything the client does from the
 its calls, its waits between tries and the pauses the sender asks for
 (``pause``). Each call's time-out is the smaller of ``ROW_STORE_TIMEOUT_S`` and what is
 left, and no call or wait starts once it is spent (``RowStoreRefused`` naming the
-budget). ``None`` is no budget (the fill and the replay).
+budget), but for the commit's first try (``_call``'s ``closing``). ``None`` is no budget
+(the fill and the replay). The stop rule (``nearly_spent``) keeps back one batch at the
+longest call of the budget so far, and the commit and the check's calls at what their own
+kinds' calls took (``observed_s``).
 
 Nothing raised here holds the token: a refusal names the call (method and path, which
 hold no secret), its status or the kind of failure, never the request's headers.
@@ -17,7 +20,8 @@ hold no secret), its status or the kind of failure, never the request's headers.
 
 import json
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from collections import deque
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 import requests
 
@@ -29,6 +33,33 @@ TRIES = 3
 
 _sleep: Callable[[float], None] = time.sleep
 _monotonic: Callable[[], float] = time.monotonic
+
+# How many of each kind's newest calls price it (``observed_s``).
+PRICED_CALLS = 20
+# The kinds of call the stop rule keeps time back for.
+PRICED_KINDS: Tuple[str, ...] = ("rows", "commit", "check")
+
+
+def new_observed() -> Dict[str, Deque[float]]:
+    return {kind: deque(maxlen=PRICED_CALLS) for kind in PRICED_KINDS}
+
+
+# Each try's time of the newest calls of each kind in this process, every budget's and
+# every store's together; tests give each test a fresh one.
+_observed: Dict[str, Deque[float]] = new_observed()
+
+
+def observed_s(kind: str) -> Optional[float]:
+    """The slowest of the newest ``PRICED_CALLS`` calls of this kind, or None before one."""
+    seen = _observed[kind]
+    return max(seen) if seen else None
+
+
+def closing_s(checks: int) -> float:
+    """One rows call, the commit and ``checks`` check calls at their observed prices (a
+    kind not yet seen counts nothing): what a payment keeps back beside its read."""
+    rows, commit, check = (observed_s(k) or 0.0 for k in PRICED_KINDS)
+    return rows + commit + checks * check
 
 
 def new_session() -> requests.Session:
@@ -70,8 +101,7 @@ class RowStoreClient:
         self._token = token
         self._session = new_session()
         self._deadline: Optional[float] = None
-        # The longest call of this budget: the sender sends no batch when less than
-        # two of it is left, so the commit still has time.
+        # The longest call of this budget: what the stop rule keeps back for the next batch.
         self.slowest_s = 0.0
 
     # --- the budget ---------------------------------------------------------
@@ -85,12 +115,24 @@ class RowStoreClient:
             return None
         return max(0.0, self._deadline - _monotonic())
 
-    def nearly_spent(self, calls_after: int = 1, before_s: float = 0.0) -> bool:
+    def priced_s(self, kind: str) -> float:
+        """What the stop rule keeps back for one call of this kind: the slowest of its
+        newest calls in this process (``observed_s``); before one is seen, the longest call
+        of this budget so far."""
+        seen = observed_s(kind)
+        return self.slowest_s if seen is None else seen
+
+    def nearly_spent(self, *, batches: int = 1, commit: bool = True, checks: int = 0, before_s: float = 0.0) -> bool:
         """Less is left than ``before_s`` (the work before the batch: building its rows),
-        one batch and the ``calls_after`` calls that must follow it (the commit, and the
-        check's calls), each as long as the longest call so far (or nothing at all)."""
+        ``batches`` rows calls each as long as the longest call of this budget so far, and
+        the calls that must follow (the commit and ``checks`` check calls), each priced by
+        its own kind's observed times (``priced_s``)."""
         left = self.left()
-        return left is not None and (left <= 0.0 or left <= before_s + (1 + calls_after) * self.slowest_s)
+        if left is None:
+            return False
+        reserve = batches * self.slowest_s + checks * self.priced_s("check")
+        reserve += self.priced_s("commit") if commit else 0.0
+        return left <= 0.0 or left <= before_s + reserve
 
     def pause(self, seconds: float) -> None:
         """A wait inside the budget: cut to what is left."""
@@ -101,16 +143,22 @@ class RowStoreClient:
 
     # --- one call -----------------------------------------------------------
 
-    def _timeout(self, call: str) -> float:
+    def _timeout(self, call: str, closing: bool = False) -> float:
         timeout = float(settings.tunable("ROW_STORE_TIMEOUT_S"))
         left = self.left()
-        if left is None:
+        if left is None or closing:
             return timeout
         if left <= 0.0:
             raise RowStoreRefused(f"{call}: the send's budget is spent")
         return min(timeout, left)
 
-    def _call(self, method: str, path: str, body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def _call(
+        self, method: str, path: str, body: Optional[Dict[str, Any]] = None, kind: str = "", closing: bool = False
+    ) -> Dict[str, Any]:
+        """``kind``: the call's kind in ``_observed`` (none for the others). ``closing``:
+        the commit, whose first try runs with its whole time-out whatever is left, so a
+        publish whose reserve was short still closes (overrunning by the reserve's error);
+        its retries wait inside the budget as any call's."""
         call = f"{method} {path.split('?')[0]}"
         retry_s = float(settings.tunable("ROW_STORE_RETRY_S"))
         headers = {"Authorization": f"Bearer {self._token}"}
@@ -125,7 +173,7 @@ class RowStoreClient:
                 if left is not None and left < retry_s:
                     raise RowStoreRefused(f"{call}: {problem}; the send's budget is spent")
                 _sleep(retry_s)
-            timeout = self._timeout(call)
+            timeout = self._timeout(call, closing and not attempt)
             started = _monotonic()
             try:
                 response = self._session.request(
@@ -133,9 +181,9 @@ class RowStoreClient:
                 )
             except requests.RequestException as e:
                 problem = f"not answered ({type(e).__name__})"
-                self.slowest_s = max(self.slowest_s, _monotonic() - started)
+                self._took(kind, _monotonic() - started)
                 continue
-            self.slowest_s = max(self.slowest_s, _monotonic() - started)
+            self._took(kind, _monotonic() - started)
             if response.status_code >= 500:
                 problem = f"answered {response.status_code}"
                 continue
@@ -152,6 +200,11 @@ class RowStoreClient:
             return answer
         raise RowStoreRefused(f"{call}: {problem} after {TRIES} tries")
 
+    def _took(self, kind: str, seconds: float) -> None:
+        self.slowest_s = max(self.slowest_s, seconds)
+        if kind:
+            _observed[kind].append(seconds)
+
     # --- the protocol ---------------------------------------------------------
 
     # Each answer is read through ``_int`` and ``_str``: an answer of another shape (a
@@ -162,14 +215,14 @@ class RowStoreClient:
         return _int(self._call("POST", "/publish", {"source": source, **meta}), "POST /publish", "publish")
 
     def rows(self, n: int, table: str, upserts: List[Row], deletes: List[str]) -> Dict[str, int]:
-        answer = self._call("POST", f"/publish/{n}/rows", rows_body(table, upserts, deletes))
+        answer = self._call("POST", f"/publish/{n}/rows", rows_body(table, upserts, deletes), kind="rows")
         return {key: _int(answer, "POST /publish/{n}/rows", key) for key in ("upserted", "deleted", "rows_written")}
 
     def commit(self, n: int) -> None:
-        _int(self._call("POST", f"/publish/{n}/commit", {}), "POST /publish/{n}/commit", "publish")
+        _int(self._call("POST", f"/publish/{n}/commit", {}, kind="commit", closing=True),"POST /publish/{n}/commit", "publish")
 
     def check(self, table: str, year: Optional[int]) -> Tuple[int, str]:
-        answer = self._call("GET", "/check" + _query(table, year))
+        answer = self._call("GET", "/check" + _query(table, year), kind="check")
         return _int(answer, "GET /check", "count"), _str(answer, "GET /check", "checksum")
 
     def keys(self, table: str, year: Optional[int]) -> Dict[str, str]:

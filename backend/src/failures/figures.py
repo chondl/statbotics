@@ -90,7 +90,7 @@ FIGURES: Dict[str, Figure] = {
     "row_store_built": Figure(COUNT, "rows built for the row store (those whose inputs or code changed)"),
     "row_store_sampled": Figure(COUNT, "rows not built, built after the check and compared with the record"),
     "row_store_owed": Figure(GAUGE, "rows the ledger of what is owed holds, every season's"),
-    "row_store_owed_age_s": Figure(GAUGE, "seconds since the oldest debt on the ledger of what is owed began"),
+    "row_store_owed_age_s": Figure(GAUGE, "seconds since the ledger entry that has owed longest last owed nothing"),
     "row_store_upserts": Figure(COUNT, "rows sent to the row store as new or changed"),
     "row_store_deletes": Figure(COUNT, "rows deleted from the row store"),
     "row_store_rows_written": Figure(COUNT, "rows the row store reports written (its rowsWritten)"),

@@ -51,9 +51,10 @@ import gc
 import hashlib
 import random
 import time
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
+from typing import Any, Callable, Deque, Dict, Iterator, List, Optional, Set, Tuple
 
 from src import constants, failures, settings
 from src.data import trailing
@@ -94,6 +95,10 @@ CHANGED_PART = "changed"
 _now: Callable[[], float] = time.time
 # How deep the step is inside _collector_frozen (a tick's payment holds a publish).
 _frozen_depth = [0]
+# The newest tick payments' time before their first call (the read of the tables, then the
+# records and the digests, ``_pay_live``), and the last publish's planning (``_publish``).
+_before_send: Deque[float] = deque(maxlen=rc.PRICED_CALLS)
+_plan_s: List[Optional[float]] = [None]
 
 
 @contextmanager
@@ -248,15 +253,16 @@ def send_plan(
     each, the rows are built a batch's worth at a time in key order, and a key that is
     in neither list must have the hash ``previous`` holds: so with no rows to build
     again the batches are those of the whole table built and diffed. When less of the
-    budget is left than building the next rows (at the slowest build so far), a batch,
-    the commit and the check's calls (one a table) would take at the slowest call so
-    far, it builds and sends no more, commits what was sent and returns
+    budget is left than building the next rows (at the slowest build so far), a batch
+    (at the slowest call so far), the commit and the check's calls (one a table, each at
+    its own kind's observed time, ``RowStoreClient.nearly_spent``) would take, it builds
+    and sends no more, commits what was sent and returns
     ``complete=False``. A refusal raises ``RowStoreRefused`` with ``result`` (the
     acknowledged rows) and ``table`` attached."""
     batch_rows = int(settings.tunable("ROW_STORE_BATCH_ROWS"))
     pause_s = float(settings.tunable("ROW_STORE_PAUSE_S"))
     order = _ordered(plan)
-    calls_after = 1 + len(order)
+    checks = len(order)
     result = SendResult()
     client.start_budget(budget_s)
     slowest_build_s = [0.0]
@@ -265,7 +271,7 @@ def send_plan(
 
     def send(n: int, table: str, chunk: List[Tuple[str, Optional[Row]]]) -> bool:
         """One batch; False when the budget stopped it."""
-        if client.nearly_spent(calls_after):
+        if client.nearly_spent(checks=checks):
             return False
         batch_up = [r for _, r in chunk if r is not None]
         batch_del = [k for k, r in chunk if r is None]
@@ -291,7 +297,7 @@ def send_plan(
         tp, before, built = plan[table], befores[table], result.built[table]
         pending: List[Tuple[str, Optional[Row]]] = []
         for start in range(0, len(keys), batch_rows):
-            if client.nearly_spent(calls_after, slowest_build_s[0]):
+            if client.nearly_spent(checks=checks, before_s=slowest_build_s[0]):
                 # No time to build more; the rows built and not yet sent go while one
                 # batch still fits, so what this publish built is not built again.
                 if pending:
@@ -336,7 +342,7 @@ def send_plan(
                 return table
         return None
 
-    if order and client.nearly_spent(calls_after):
+    if order and client.nearly_spent(checks=checks):
         # The budget was spent before the publish could open (reading the records and
         # digesting the season took it): the row store was not asked, so nothing failed
         # there; the publish is behind, and everything it planned is owed.
@@ -417,7 +423,7 @@ def check_sample(
         owed = set(tp.candidates) | set(tp.rebuild)
         pool += [(t, k) for k in tp.keys if k not in result.built[t] and k not in owed]
     pool.sort()
-    if not pool or size <= 0 or client.nearly_spent(0):
+    if not pool or size <= 0 or client.nearly_spent(commit=False):
         return []
     sample = random.Random(result.publish).sample(pool, min(size, len(pool)))
     differs: List[str] = []
@@ -656,12 +662,22 @@ def _pay_live(entries: List[str]) -> None:
     ``row-store-failed`` recorded by ``publish_rows``); what is left stays on the ledger
     for the next tick."""
     started = rc._monotonic()
-    budget_s = float(settings.tunable("ROW_STORE_SEND_BUDGET_S"))
+    budget_s = settings.send_budget_s()
     read_s = 0.0
     try:
         for entry in entries:
-            if budget_s - (rc._monotonic() - started) <= 0:
-                print(f"ROW STORE paying what is owed stopped before {entry}: the budget of {budget_s:g} s is spent")
+            left = budget_s - (rc._monotonic() - started)
+            # What a payment spends before its first call (the read, the records, the
+            # digests) cannot be cut short: it starts only while that, at its slowest of
+            # this process's newest payments, and one batch, the commit and the check's
+            # calls still fit (none kept back before a payment has been seen).
+            before = max(_before_send, default=None)
+            need = 0.0 if before is None else before + rc.closing_s(1 if entry == "teams" else len(SEASONAL))
+            if left <= need:
+                print(
+                    f"ROW STORE paying what is owed stopped before {entry}: {left:.1f} s left of the budget of "
+                    f"{budget_s:g} s, {need:.1f} s needed before and after its sending"
+                )
                 return
             print(f"ROW STORE paying what is owed: {entry}")
             # The read of the entry's tables is on the budget's clock. It cannot be cut
@@ -670,12 +686,14 @@ def _pay_live(entries: List[str]) -> None:
             read_from = rc._monotonic()
             with _collector_frozen():
                 p = _tables_for(entry)
-            read_s += rc._monotonic() - read_from
+            this_read_s = rc._monotonic() - read_from
+            read_s += this_read_s
             left = budget_s - (rc._monotonic() - started)
             if left <= 0:
                 print(f"ROW STORE paying what is owed stopped at {entry}: its read spent the budget of {budget_s:g} s")
                 return
-            if not publish_rows(
+            _plan_s[0] = None
+            paid = publish_rows(
                 p.year,
                 p.objs,
                 p.teams,
@@ -685,7 +703,10 @@ def _pay_live(entries: List[str]) -> None:
                 changed_only=True,
                 tables=p.tables,
                 payment=p,
-            ):
+            )
+            if _plan_s[0] is not None:
+                _before_send.append(this_read_s + _plan_s[0])
+            if not paid:
                 print(f"ROW STORE paying what is owed stopped at {entry}: its payment failed")
                 return
     finally:
@@ -697,7 +718,7 @@ def _answers_within_budget(entry: str, run: "failures.Run") -> bool:
     row store that does not answer is one ``row-store-failed`` (subject the first entry's
     season, or the teams) and no payment this run."""
     client = RowStoreClient(settings.required("ROW_STORE_URL"), settings.required("ROW_STORE_TOKEN"), STORE)
-    client.start_budget(float(settings.tunable("ROW_STORE_SEND_BUDGET_S")))
+    client.start_budget(settings.send_budget_s())
     try:
         client.check("teams", None)
     except PublishStepFailed as e:
@@ -852,7 +873,7 @@ def publish_rows(
     elif budget_left_s is not None:
         budget_s = budget_left_s
     else:
-        budget_s = float(settings.tunable("ROW_STORE_SEND_BUDGET_S"))
+        budget_s = settings.send_budget_s()
     try:
         with _collector_frozen():
             _publish(year, objs, teams, only, run, started, budget_s, changed_only, tables, payment)
@@ -922,7 +943,9 @@ def _publish(
     plan = plan_publish(year, objs, teams, names, held, tables)
     # The step's fixed cost before its first call: the records' reads and the season's
     # digests, which every publish pays whatever it builds.
-    failures.gauge("row_store_plan_s", rc._monotonic() - started)
+    plan_s = rc._monotonic() - started
+    _plan_s[0] = plan_s
+    failures.gauge("row_store_plan_s", plan_s)
     hashes_held = {t: h.rows for t, h in held.items()}
     try:
         result = send_plan(
@@ -952,7 +975,7 @@ def _publish(
         run.note("row-store-behind", subject(result.stopped_at, year))
         return
     order = _ordered(plan)
-    if order and client.nearly_spent(len(order) - 1):
+    if order and client.nearly_spent(batches=0, commit=False, checks=len(order)):
         # Every row is sent and committed, but the check's calls no longer fit in the
         # budget: the next complete publish of the season checks.
         print(f"ROW STORE {year} behind: the budget of {budget_s:g} s left no time for the check; {left} rows owed")

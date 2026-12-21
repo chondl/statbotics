@@ -41,6 +41,9 @@ addresses: `statbotics-proxy` (the server answers every request, as before) or
 `statbotics-api-worker` (the API Worker answers the public API and the two page exceptions
 from the row store, passes `/info` and the failure check through to the server, and
 answers the pipeline's paths 404; the legacy proxy forwards to the primary API address).
+The switch also picks the row store's send budget, `ROW_STORE_SEND_BUDGET_S`, which every
+roll sets: 15 s a send at `statbotics-proxy`, 30 s at `statbotics-api-worker` (60 s for a
+tick's two sends; DEPLOY.md §3, "The send budget").
 The server's own calls, Cloud Scheduler and the rig call the server's own `run.app`
 address. `make ship` deploys the API Worker with everything else, points the primary API
 address's route at the switch (`api-routes`) and checks both API addresses against it
@@ -148,7 +151,8 @@ When asked whether the system is running smoothly, read these, all from
   `api-slow` (in `/info`'s failure record, source `api`);
 - the row store's note `row-store-behind` (rows a publish's budget left owed, its log
   line giving the count; expected for a publish or two after a ship) and the run lines'
-  `row_store_owed` and `row_store_owed_age_s`: a live season's (or the teams table's)
+  `row_store_owed` and `row_store_owed_age_s` (the time since the entry that has owed
+  longest last owed nothing, not the age of the oldest row owed): a live season's (or the teams table's)
   rows whose inputs changed, which every tick pays, are the failure `row-store-owed`
   after 15 minutes (subject `row_store/{year}/changed`); any other debt (a past season's,
   or rows rebuilt only for a release), which the season's publishes and the daily sweep

@@ -164,8 +164,14 @@ def test_no_call_starts_once_the_budget_is_spent(monkeypatch, clock):
     assert adapter.timeouts == [10.0, pytest.approx(4.0)]
     assert clock.t - 1000.0 == pytest.approx(15.0)
     with pytest.raises(rc.RowStoreRefused, match="budget"):
-        c.commit(1)
+        c.check("events", 2026)
     assert len(adapter.timeouts) == 2
+    # The commit alone closes a publish past its budget: one try with its whole time-out,
+    # and no retry, whose wait would start past the budget.
+    with pytest.raises(rc.RowStoreRefused, match="budget"):
+        c.commit(1)
+    assert adapter.timeouts == [10.0, pytest.approx(4.0), 10.0]
+    assert clock.t - 1000.0 == pytest.approx(25.0)
 
 
 def test_a_wait_never_runs_past_the_budget(monkeypatch, clock):

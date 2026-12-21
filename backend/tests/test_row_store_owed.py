@@ -390,6 +390,38 @@ def test_the_tick_s_read_of_the_tables_is_inside_its_budget_and_is_a_run_figure(
     assert str(curr) in record.read_owed("main")
 
 
+def test_a_payment_starts_its_read_only_while_its_read_planning_and_closing_calls_fit(
+    gcs, paid, tick, trailing_open, clock, monkeypatch, capsys
+):
+    """What a payment spends before its first call cannot be cut short, so it is kept back,
+    at the slowest of the newest payments: a read of 5 s and planning of 2.5 s leave the
+    second payment 6 s of 15, too little for 7.5 s and its closing calls; it is not begun,
+    so the tick ends inside its budget. The first payment of a process keeps nothing back."""
+    curr, trail = constants.CURR_YEAR, constants.CURR_YEAR - 1
+    record.write_owed("main", _ledger(**{f"y{curr}": 300, f"y{trail}": 200}))
+    reads = []
+
+    def read(year, base=None):
+        reads.append(year)
+        clock.t += 5.0
+        return {}
+
+    def planned(*a, **k):
+        sd._plan_s[0] = 2.5
+        return publish(*a, **k)
+
+    publish = sd.publish_rows
+    monkeypatch.setattr(sd, "publish_rows", planned)
+    monkeypatch.setattr(rs, "objs_from_tables", read)
+    paid.cost = 4.0
+    with failures.run("tick"):
+        sd.pay_owed(store="main", live_only=True)
+    assert reads == [curr] and [c[0] for c in paid.calls] == [str(curr)]
+    assert list(sd._before_send) == [7.5]
+    assert "stopped before" in capsys.readouterr().out
+    assert clock.t - 1000.0 == 9.0
+
+
 def test_a_tick_that_schedules_a_cycle_pays_after_the_cycle_never_ahead_of_it(gcs, paid, tick, clock, monkeypatch):
     # The review of phase 3, finding 2: the cycle publishing new scores to the pages goes
     # first; the payment follows it, in a run of the tick's own, and reads the tables the
