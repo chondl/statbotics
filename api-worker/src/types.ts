@@ -9,6 +9,10 @@ export interface Env {
   SENTRY_DSN: string;
   // Phase 3 (interfaces 16.3): the test address's host, passed by `make ship` as --var.
   TEST_ADDRESS: string;
+  // The match-day rehearsal: the Worker script's own name, the first part of every cache key
+  // (cache.ts), passed by `make ship` as --var (production's script) or in the rehearsal
+  // Worker's generated configuration (docs/superpowers/rig/deploy/matchday_worker.py).
+  WORKER_NAME: string;
   ROW_STORE_TOKEN?: string;
   // Phase 2 (interfaces 8.4, 10): one queue object per client; the limits' switch, "0"
   // logging without acting and "1" acting; the server's own run.app address, which the copy
