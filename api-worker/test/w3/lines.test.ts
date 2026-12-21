@@ -75,7 +75,7 @@ function request(over: Partial<lines.RequestFacts> = {}): void {
     client: null,
     cached: false,
     colo: "SJC",
-    timing: { rows_read: 3, instance_age_ms: 61_000, idle_ms: 900, first: false },
+    timing: { rows_read: 3, instance_age_ms: 61_000, idle_ms: 900, first: false, steps: 0 },
     queueMs: null,
     address: "test",
     size: "ordinary",

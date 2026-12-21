@@ -46,4 +46,49 @@ describe("burst-measure", () => {
     expect(printed.filter((l) => l.startsWith("burst-measure: cached n=2"))).toHaveLength(1);
     expect(printed.some((l) => l.includes("age_ms=5 idle_ms=0"))).toBe(true);
   });
+
+  it("sends whole-table sorts at once and the lookups later, and counts the lookups answered before the last sort ended", async () => {
+    const p = plan(0, 4, 0, seeded(), 5500, 2, 1500);
+    const sorts = p.filter((x) => x.kind === "sort");
+    expect(sorts).toHaveLength(2);
+    for (const s of sorts) {
+      expect(s.path).toMatch(/^\/v3\/matches\?metric=(key|time|red_score|blue_score|epa_win_prob)&ascending=(true|false)&limit=100&offset=\d+$/);
+      expect(s.delayMs).toBe(0);
+    }
+    expect(p.filter((x) => x.kind === "lookup").every((x) => x.delayMs === 1500)).toBe(true);
+    expect(() => plan(0, 30, 0, seeded(), 5500, 4)).toThrow(`at most ${MAX_IN_FLIGHT}`);
+
+    // The fake row store answers a sort 20 s after it is asked and a lookup 200 ms after;
+    // the lookups are sent 1.5 s into the burst.
+    let t = 0;
+    const waits: { until: number; resolve: () => void }[] = [];
+    const sleep = (ms: number) => new Promise<void>((resolve) => waits.push({ until: t + ms, resolve }));
+    const printed: string[] = [];
+    const io: Io = {
+      now: () => t,
+      sleep,
+      random: seeded(),
+      print: (line) => printed.push(line),
+      fetch: async (url) => {
+        await sleep(url.includes("metric=") ? 20_000 : 200);
+        return new Response("[]", { headers: { "x-row-store-age-ms": "9", "x-row-store-idle-ms": "0", "x-row-store-rows-read": "482398" } });
+      },
+    };
+    let finished = false;
+    const running = run(io, "https://test.invalid", 0, 3, 0, 5500, 1, 1500).then((m) => ((finished = true), m));
+    // The clock moves to each wait's end in turn.
+    while (!finished) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      waits.sort((a, b) => a.until - b.until);
+      const next = waits.shift();
+      if (next === undefined) continue;
+      t = next.until;
+      next.resolve();
+    }
+    const measured = await running;
+    expect(measured.filter((m) => m.kind === "lookup").map((m) => m.startMs + m.ms)).toEqual([1700, 1700, 1700]);
+    expect(printed).toContain("burst-measure: lookups answered before the last sort ended: 3 of 3");
+    expect(printed.some((l) => l.includes(" sort ") && l.includes("rows_read=482398"))).toBe(true);
+    expect(printed.some((l) => l.startsWith("burst-measure: sort n=1 median 20000 ms"))).toBe(true);
+  });
 });

@@ -261,6 +261,8 @@ function timingAttrs(t: StoreTiming | null): Record<string, number | boolean> {
   if (t === null) return {};
   const out: Record<string, number | boolean> = { rows_read: t.rows_read, instance_age_ms: t.instance_age_ms, first: t.first };
   if (t.idle_ms !== null) out.idle_ms = t.idle_ms;
+  // A whole-table sort's steps (stepped.ts); no other read has any.
+  if (t.steps > 0) out.steps = t.steps;
   return out;
 }
 

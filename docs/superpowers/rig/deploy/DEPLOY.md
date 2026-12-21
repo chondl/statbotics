@@ -899,13 +899,22 @@ then the public requests the summary lines counted against those the `client-lim
 counted, the difference being what ended isolates lost. The limits act (`LIMITS_ACT=1`) only
 once the owner has read that table on real traffic, in phase 3.
 
-**A measured burst.** `make burst-measure [BULK=8] [LOOKUPS=21] [CACHED=4] [CACHED_AT=5500]`
-sends one burst to the test address, at most 33 requests in flight: pages of 1,000 matches
-and small lookups from one client, chosen at random so the cache holds none, and requests
-whose answers the cache holds from another client, sent `CACHED_AT` ms into the burst. It
-prints each answer's time with the row store's headers, each kind's median, 90% and max, and
-the burst's start and end; `make limits-table HOURS=1` afterwards shows both clients' lines
-([the burst findings](../../plans/2026-12-17-server-on-cloudflare-burst-findings.md)).
+**A measured burst.** `make burst-measure [BULK=8] [LOOKUPS=21] [CACHED=4] [CACHED_AT=5500]
+[SORTS=0] [LOOKUPS_AT=0]` sends one burst to the test address, at most 33 requests in
+flight: pages of 1,000 matches and small lookups from one client, chosen at random so the
+cache holds none, and requests whose answers the cache holds from another client, sent
+`CACHED_AT` ms into the burst. `SORTS` adds whole-table sorts of the matches (a random leaf
+column, direction and offset, limit 100), which the row store reads in steps, and
+`LOOKUPS_AT` sends the lookups that many ms into the burst, while the sorts are read. It
+prints each answer's time with the row store's headers (rows read among them), each kind's
+median, 90% and max, with sorts how many lookups were answered before the last sort ended,
+and the burst's start and end; `make limits-table HOURS=1` afterwards shows both clients'
+lines ([the burst findings](../../plans/2026-12-17-server-on-cloudflare-burst-findings.md);
+[the whole-table sorts findings](../../plans/2026-12-17-server-on-cloudflare-whole-table-sorts.md)).
+Whether the steps of a whole-table sort let other calls run at Cloudflare:
+`make burst-measure SORTS=1 BULK=0 CACHED=0 LOOKUPS=8 LOOKUPS_AT=3000`. The steps work if
+the lookups are answered before the sort, each in well under a second; they do not if every
+lookup ends with the sort.
 
 ### The cutover
 

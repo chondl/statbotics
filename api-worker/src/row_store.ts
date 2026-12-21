@@ -7,6 +7,7 @@ import { DurableObject } from "cloudflare:workers";
 import { answerRead, pageRows } from "./queries";
 import { ddl, indexedColumns, reconcile, SCHEMA, SIDE_TABLES, storedColumns } from "./schema";
 import { entriesOf, fillState, fillStep, keepEntries, servedTables, sideColumns } from "./side_index";
+import { readStepped, steppedPlan } from "./stepped";
 import * as lines from "./lines";
 import type { BeginBody, Env, Meta, ReadAnswer, ReadRequest, RowsBody, StoreName } from "./types";
 
@@ -140,6 +141,12 @@ async function sha256Hex(text: string): Promise<string> {
 export class RowStore extends DurableObject<Env> {
   private readonly startedAt: number;
   private lastRequestAt: number | null = null;
+  // Stepped reads under way, write calls held for them, and the turn every waiter awaits:
+  // a write waits until no stepped read is under way, and a stepped read waits to start
+  // while a write is held (`writeTurn`, `steppedTurn`).
+  private steppedReads = 0;
+  private writesHeld = 0;
+  private turn: { done: Promise<void>; open: () => void } | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -156,14 +163,57 @@ export class RowStore extends DurableObject<Env> {
   // A step that raises is a Sentry error before it is raised again (Cloudflare then tries
   // the alarm again by its rule); how far the fill has come is the meta value `side_index`.
   async alarm(): Promise<void> {
-    let step: { finished: boolean };
-    try {
-      step = fillStep(this.ctx.storage.sql, this.ctx.storage);
-    } catch (err) {
-      lines.error(err, { path: "row store: side index fill", family: "row_store" });
-      throw err;
-    }
+    const step = await this.written(() => {
+      try {
+        return fillStep(this.ctx.storage.sql, this.ctx.storage);
+      } catch (err) {
+        lines.error(err, { path: "row store: side index fill", family: "row_store" });
+        throw err;
+      }
+    });
     if (!step.finished) await this.ctx.storage.setAlarm(Date.now());
+  }
+
+  // Waits until the state of stepped reads and held writes changes.
+  private changed(): Promise<void> {
+    if (this.turn === null) {
+      let open = () => {};
+      const done = new Promise<void>((resolve) => (open = resolve));
+      this.turn = { done, open };
+    }
+    return this.turn.done;
+  }
+
+  private wake(): void {
+    const turn = this.turn;
+    this.turn = null;
+    if (turn !== null) turn.open();
+  }
+
+  // A write call's wait while stepped reads are under way: it runs when none is, so no write
+  // lands between the steps of a read. The write itself then runs whole, as every write
+  // does (`written`).
+  private async writeTurn(): Promise<void> {
+    this.writesHeld += 1;
+    while (this.steppedReads > 0) await this.changed();
+    this.writesHeld -= 1;
+  }
+
+  // A write call: after the stepped reads under way, then the stepped reads that waited for
+  // it may start (`steppedTurn`).
+  private async written<T>(write: () => T): Promise<T> {
+    if (this.steppedReads > 0) await this.writeTurn();
+    try {
+      return write();
+    } finally {
+      this.wake();
+    }
+  }
+
+  // A stepped read's wait while a write is held, so a stream of stepped reads cannot hold a
+  // write back for longer than the reads under way when it came.
+  private async steppedTurn(): Promise<void> {
+    while (this.writesHeld > 0) await this.changed();
   }
 
   // When this request came, for the next one's idle time; null for the first since start.
@@ -194,7 +244,7 @@ export class RowStore extends DurableObject<Env> {
 
   async publishBegin(body: BeginBody): Promise<{ publish: number; in_force: number } | Refusal> {
     this.touch();
-    return refusable(() => this.begin(body));
+    return this.written(() => refusable(() => this.begin(body)));
   }
 
   private begin(body: BeginBody): { publish: number; in_force: number } {
@@ -222,7 +272,7 @@ export class RowStore extends DurableObject<Env> {
     body: RowsBody,
   ): Promise<{ upserted: number; deleted: number; rows_written: number } | Refusal> {
     this.touch();
-    return refusable(() => this.rows(n, body));
+    return this.written(() => refusable(() => this.rows(n, body)));
   }
 
   // A batch's upserts and deletes. An upsert of a row the table holds rewrites the row's
@@ -280,7 +330,7 @@ export class RowStore extends DurableObject<Env> {
 
   async publishCommit(n: number): Promise<{ publish: number } | Refusal> {
     this.touch();
-    return refusable(() => this.commit(n));
+    return this.written(() => refusable(() => this.commit(n)));
   }
 
   private commit(n: number): { publish: number } {
@@ -336,14 +386,15 @@ export class RowStore extends DurableObject<Env> {
     return this.inForceNow();
   }
 
-  // A read of a list page of more than LOOKUP_ROWS rows first lets every call already queued
-  // behind it run (the burst findings, fault C): the object runs one call at a time, and a
-  // page of 1,000 rows takes far longer than a one-row lookup. The read itself still runs
-  // whole, so its answer is one moment's rows.
+  // A sorted list that reads its whole table is read in steps, between which the calls
+  // queued behind it run (stepped.ts). Any other read of a list page of more than
+  // LOOKUP_ROWS rows first lets every call already queued behind it run (the burst findings,
+  // fault C): the object runs one call at a time, and a page of 1,000 rows takes far longer
+  // than a one-row lookup. That read itself still runs whole, so its answer is one moment's
+  // rows; a stepped read's is too, as no write lands between its steps (`writeTurn`).
   async read(req: ReadRequest): Promise<ReadAnswer> {
     const idle = this.touch();
     const age = Date.now() - this.startedAt;
-    if (pageRows(req, this.metaNow()) > LOOKUP_ROWS) await new Promise((resolve) => setTimeout(resolve, 0));
     const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
     const sql = this.ctx.storage.sql;
     const counted = {
@@ -353,13 +404,32 @@ export class RowStore extends DurableObject<Env> {
         return cursor;
       },
     } as unknown as SqlStorage;
+    const timing = (steps: number) => ({
+      rows_read: cursors.reduce((n, c) => n + c.rowsRead, 0),
+      instance_age_ms: age,
+      idle_ms: idle,
+      first: idle === null,
+      steps,
+    });
+    let plan = steppedPlan(sql, req, this.metaNow(), servedTables(sql));
+    if (plan !== null && this.writesHeld > 0) {
+      // Planned again after the held writes: they may change what the request reads.
+      await this.steppedTurn();
+      plan = steppedPlan(sql, req, this.metaNow(), servedTables(sql));
+    }
+    if (plan !== null) {
+      this.steppedReads += 1;
+      try {
+        const stepped = await readStepped(counted, plan, () => new Promise((resolve) => setTimeout(resolve, 0)));
+        return { status: 200, body: stepped.body, timing: timing(stepped.steps) };
+      } finally {
+        this.steppedReads -= 1;
+        this.wake();
+      }
+    }
+    if (pageRows(req, this.metaNow()) > LOOKUP_ROWS) await new Promise((resolve) => setTimeout(resolve, 0));
     const answer = answerRead(counted, req, this.metaNow(), storeClock.now(), servedTables(sql));
-    const rows_read = cursors.reduce((n, c) => n + c.rowsRead, 0);
-    return {
-      status: answer.status,
-      body: answer.body,
-      timing: { rows_read, instance_age_ms: age, idle_ms: idle, first: idle === null },
-    };
+    return { status: answer.status, body: answer.body, timing: timing(0) };
   }
 }
 

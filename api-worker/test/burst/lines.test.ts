@@ -38,7 +38,7 @@ const FACTS: lines.RequestFacts = {
   client: "0123456789abcdef",
   cached: false,
   colo: "EWR",
-  timing: { rows_read: 18_000, instance_age_ms: 71, idle_ms: 0, first: false },
+  timing: { rows_read: 18_000, instance_age_ms: 71, idle_ms: 0, first: false, steps: 0 },
   queueMs: null,
   address: "primary",
   size: "ordinary",
@@ -64,6 +64,16 @@ describe("the slow line", () => {
     // observer's, reported through lines.observeFailed).
     expect(hit).toMatchObject({ in_force_ms: 0, store_wait_ms: 0, cached: true });
     expect(hit).not.toHaveProperty("client");
+    // A read in one go names no steps.
+    expect(miss).not.toHaveProperty("steps");
+  });
+
+  it("a whole-table sort read in steps carries its steps beside its rows read and waits", async () => {
+    lines.request({ ...FACTS, path: "/v3/matches?metric=key&limit=100", durationMs: 21_000, timing: { ...FACTS.timing!, rows_read: 482_276, steps: 121 } });
+    const ctx = createExecutionContext();
+    lines.flush(ctx);
+    await waitOnExecutionContext(ctx);
+    expect(slowLines()[0]).toMatchObject({ rows_read: 482_276, steps: 121, in_force_ms: 900, store_wait_ms: 2400 });
   });
 });
 

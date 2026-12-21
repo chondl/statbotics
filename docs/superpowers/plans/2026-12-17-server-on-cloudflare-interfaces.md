@@ -1876,3 +1876,39 @@ and read-only requests to both API addresses and the test address afterwards (ke
   cache has held the server's answer at a cache-eligible path, which no answer the API
   Worker makes carries. Its legacy slice is paced as side A is, under the legacy zone's
   rate limiting rule (the synthetic test document, "Pacing").
+
+### Settled for whole-table sorts read in steps
+
+Mon 2026-12-21: option (e1) of
+[the whole-table sorts findings](2026-12-17-server-on-cloudflare-whole-table-sorts.md),
+built in the API Worker alone (`stepped.ts`); no schema change, no index, no migration.
+
+- **A whole-table sort** is a list read with `metric`, found through no side filter, whose
+  page query SQLite plans as `SCAN <table>` (`EXPLAIN QUERY PLAN`). The row store reads it
+  in steps of `STEPS.rids` (2,000) rids, each step the range's best `offset + limit` rows in
+  SQLite's order, merged by SQLite's order of values (`compareValues`, ties by `ord`), and
+  awaits a `setTimeout(0)` before each step, so the calls queued behind it run between
+  steps. The page's bodies are then read one by rid. The answer is the single query's
+  bytes. A sort by a JSON column keeping more than `JSON_KEPT_MAX` (10,000) rows keeps the
+  single query (its kept values would outgrow the object's memory). Every other read takes
+  the present path unchanged, the `LOOKUP_ROWS` yield included. Sorts an index answers (by
+  `year`, `event`, `team`, or by a column a filter fixes) are not whole-table sorts.
+- **Writes against a stepped read**: every write call (`publishBegin`, `publishRows`,
+  `publishCommit`, the side index fill's alarm) waits while a stepped read is under way, and
+  a stepped read waits to start while a write waits. So no write lands between two steps,
+  and a stepped answer is the table at one moment between write calls, as the single
+  query's is. Other reads run between steps whether or not a write waits. A write waits at
+  most for the stepped reads under way when it came, as long as it waited behind one
+  whole read before.
+- **`StoreTiming.steps`** (7.2): the steps a read took, 0 for any other read. The `slow`
+  line carries `steps` beside `rows_read` and the waits when it is more than 0. No header.
+- **Rows read**: a stepped read reads the single query's rows plus `steps + 1` (the ends of
+  the rids, and one more a step). A whole-table sort of the 241,088 matches is 121 steps:
+  482,276 rows read becomes 482,398.
+- **Measured locally, believed at Cloudflare**: the local runtime runs a call queued during
+  a stepped read between two of its steps (`e1/stepped.test.ts`). Cloudflare documents
+  that an await of anything but storage opens the object's input gate ("Rules of Durable
+  Objects"); a timer is not named. Whether answers then leave between steps, rather than
+  when the run ends as the burst findings observed, is measured after a ship with
+  `make burst-measure SORTS=1 BULK=0 CACHED=0 LOOKUPS=8 LOOKUPS_AT=3000` (DEPLOY.md §3, "A
+  measured burst"). Tests: `e1/stepped.test.ts`, `burst/measure.test.ts`, `burst/lines.test.ts`.

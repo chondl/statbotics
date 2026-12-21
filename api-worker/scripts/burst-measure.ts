@@ -2,6 +2,7 @@
 // docs/superpowers/plans/2026-12-17-server-on-cloudflare-burst-findings.md).
 //
 //   node api-worker/scripts/burst-measure.ts --base <origin> [--bulk 8] [--lookups 21] [--cached 4] [--cached-at 5500]
+//     [--sorts 0] [--lookups-at 0]
 //
 // A burst is sent at once from one client (the user agent `statbotics-burst-measure`):
 // `--bulk` pages of 1,000 matches and `--lookups` small lookups (a team's matches in a
@@ -14,7 +15,14 @@
 // store's headers where the address sends them (the test address), then each kind's
 // median, 90% and max, and the burst's start and end, the window to read the API Worker's
 // lines for (`make limits-table`, `make sentry-recent-logs`).
-export type Kind = "bulk" | "lookup" | "cached";
+//
+// `--sorts` adds whole-table sorts of the matches (a random metric of the leaf page, offset
+// and direction, so the cache holds none), which the row store reads in steps (the
+// whole-table sorts findings, option (e1)); `--lookups-at` sends the lookups that many ms
+// after the burst's start, so they arrive while the sorts are read. It then prints how many
+// lookups were answered before the last sort ended: the steps let queued calls run at
+// Cloudflare if nearly all were, each within about one step of its start.
+export type Kind = "bulk" | "lookup" | "cached" | "sort";
 export type Planned = { kind: Kind; path: string; delayMs: number; userAgent: string };
 export type Measured = Planned & {
   startMs: number;
@@ -23,6 +31,7 @@ export type Measured = Planned & {
   bytes: number;
   ageMs: string | null;
   idleMs: string | null;
+  rowsRead: string | null;
 };
 
 export type Io = {
@@ -49,11 +58,24 @@ function pick<T>(xs: readonly T[], random: () => number): T {
   return xs[Math.floor(random() * xs.length)];
 }
 
-/** The burst's requests: bulk pages and lookups at once, then the other client's cached ones. */
-export function plan(bulk: number, lookups: number, cached: number, random: () => number, cachedAtMs = CACHED_AT_MS): Planned[] {
-  if (bulk + lookups + cached > MAX_IN_FLIGHT) throw new Error(`at most ${MAX_IN_FLIGHT} requests in flight`);
+// Columns of the matches near the start of a row: a sort by one reads the table's leaf pages
+// (the whole-table sorts findings, "The cause").
+const SORT_METRICS = ["key", "time", "red_score", "blue_score", "epa_win_prob"];
+
+/**
+ * The burst's requests: whole-table sorts, bulk pages and lookups at once (the lookups
+ * `lookupsAtMs` later), then the other client's cached ones.
+ */
+export function plan(bulk: number, lookups: number, cached: number, random: () => number, cachedAtMs = CACHED_AT_MS, sorts = 0, lookupsAtMs = 0): Planned[] {
+  if (sorts + bulk + lookups + cached > MAX_IN_FLIGHT) throw new Error(`at most ${MAX_IN_FLIGHT} requests in flight`);
   if (cached > CACHED_PATHS.length) throw new Error(`at most ${CACHED_PATHS.length} cached requests`);
   const out: Planned[] = [];
+  for (let i = 0; i < sorts; i++) {
+    const metric = pick(SORT_METRICS, random);
+    const offset = Math.floor(random() * 100_000);
+    const order = random() < 0.5 ? "true" : "false";
+    out.push({ kind: "sort", path: `/v3/matches?metric=${metric}&ascending=${order}&limit=100&offset=${offset}`, delayMs: 0, userAgent: BURST_AGENT });
+  }
   for (let i = 0; i < bulk; i++) {
     const year = pick(SEASONS, random);
     const offset = 1000 * Math.floor(random() * 10);
@@ -64,7 +86,7 @@ export function plan(bulk: number, lookups: number, cached: number, random: () =
     const team = 1 + Math.floor(random() * 9999);
     const year = pick(SEASONS, random);
     const path = i % 2 === 0 ? `/v3/matches?team=${team}&year=${year}` : `/v3/team_year/${team}/${year}`;
-    out.push({ kind: "lookup", path, delayMs: 0, userAgent: BURST_AGENT });
+    out.push({ kind: "lookup", path, delayMs: lookupsAtMs, userAgent: BURST_AGENT });
   }
   for (let i = 0; i < cached; i++) out.push({ kind: "cached", path: CACHED_PATHS[i], delayMs: cachedAtMs, userAgent: OTHER_AGENT });
   return out;
@@ -77,10 +99,17 @@ function quantile(sorted: number[], q: number): number {
 /** Each kind's count, median, 90% and max, in milliseconds. */
 export function summary(measured: Measured[]): string[] {
   const out: string[] = [];
-  for (const kind of ["bulk", "lookup", "cached"] as Kind[]) {
+  for (const kind of ["sort", "bulk", "lookup", "cached"] as Kind[]) {
     const ms = measured.filter((m) => m.kind === kind).map((m) => m.ms).sort((a, b) => a - b);
     if (ms.length === 0) continue;
     out.push(`burst-measure: ${kind} n=${ms.length} median ${quantile(ms, 0.5)} ms, 90% ${quantile(ms, 0.9)} ms, max ${ms[ms.length - 1]} ms`);
+  }
+  const sorts = measured.filter((m) => m.kind === "sort");
+  const lookups = measured.filter((m) => m.kind === "lookup");
+  if (sorts.length > 0 && lookups.length > 0) {
+    const sortsEnd = Math.max(...sorts.map((m) => m.startMs + m.ms));
+    const before = lookups.filter((m) => m.startMs + m.ms < sortsEnd).length;
+    out.push(`burst-measure: lookups answered before the last sort ended: ${before} of ${lookups.length}`);
   }
   return out;
 }
@@ -98,11 +127,12 @@ async function one(io: Io, base: string, p: Planned, t0: number): Promise<Measur
     bytes: body.byteLength,
     ageMs: r.headers.get("x-row-store-age-ms"),
     idleMs: r.headers.get("x-row-store-idle-ms"),
+    rowsRead: r.headers.get("x-row-store-rows-read"),
   };
 }
 
-export async function run(io: Io, base: string, bulk: number, lookups: number, cached: number, cachedAtMs = CACHED_AT_MS): Promise<Measured[]> {
-  const planned = plan(bulk, lookups, cached, io.random, cachedAtMs);
+export async function run(io: Io, base: string, bulk: number, lookups: number, cached: number, cachedAtMs = CACHED_AT_MS, sorts = 0, lookupsAtMs = 0): Promise<Measured[]> {
+  const planned = plan(bulk, lookups, cached, io.random, cachedAtMs, sorts, lookupsAtMs);
   // The other client's answers are put in the cache first, then left until the publish
   // number every isolate holds is older than its hold.
   for (const p of planned.filter((x) => x.kind === "cached")) {
@@ -115,7 +145,7 @@ export async function run(io: Io, base: string, bulk: number, lookups: number, c
   const measured = await Promise.all(planned.map((p) => one(io, base, p, t0)));
   const done = [...measured].sort((a, b) => a.startMs + a.ms - (b.startMs + b.ms));
   for (const m of done) {
-    const store = m.ageMs === null ? "" : ` age_ms=${m.ageMs} idle_ms=${m.idleMs}`;
+    const store = m.ageMs === null ? "" : ` age_ms=${m.ageMs} idle_ms=${m.idleMs} rows_read=${m.rowsRead}`;
     io.print(`${String(m.startMs).padStart(5)} +${String(m.ms).padStart(5)} ms ${m.status} ${m.kind.padEnd(6)} ${String(m.bytes).padStart(8)} B${store} ${m.path}`);
   }
   for (const line of summary(measured)) io.print(line);
@@ -141,7 +171,16 @@ async function main(argv: string[]): Promise<void> {
     random: Math.random,
     print: (line) => console.log(line),
   };
-  await run(io, base, Number(argOf(argv, "--bulk", 8)), Number(argOf(argv, "--lookups", 21)), Number(argOf(argv, "--cached", 4)), Number(argOf(argv, "--cached-at", CACHED_AT_MS)));
+  await run(
+    io,
+    base,
+    Number(argOf(argv, "--bulk", 8)),
+    Number(argOf(argv, "--lookups", 21)),
+    Number(argOf(argv, "--cached", 4)),
+    Number(argOf(argv, "--cached-at", CACHED_AT_MS)),
+    Number(argOf(argv, "--sorts", 0)),
+    Number(argOf(argv, "--lookups-at", 0)),
+  );
 }
 
 // Run as a script, not when imported by the tests (as compare-live.ts).
