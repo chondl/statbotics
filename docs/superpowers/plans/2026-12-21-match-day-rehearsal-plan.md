@@ -59,39 +59,68 @@ Every unit's brief carries the brief line:
 
 ## Step 0 (the coordinator, before the units)
 
-On the branch `soc/matchday-join`, from `cph-staging`:
+On the branch `soc/rehearsal` (the join branch), from `cph-staging`. Done Mon 2026-12-21.
 
 1. **The export of the recorded traffic, first**, because the server's request log drops a
-   day every day. Create the inputs bucket `statbotics-matchday-inputs` (private, uniform
-   access) with the coordinator's own Google credentials, which already read the server's
-   request log (as `make outside-callers` does), and run the export (design, "The recorded
-   traffic") over the whole 30 days into `traffic/`. The export script and its test
-   (`backend/matchday/traffic.py`, `backend/tests/test_matchday_traffic.py`: only public API
-   requests, no address, user agent or referrer, the key never written) are written here.
-2. **The interfaces**, one commit, so the units build in parallel:
-   - `backend/src/clock.py` with the design's functions and their docstrings, bodies
-     raising `NotImplementedError`, except `parse_plan(text) -> Plan`,
-     `rehearsal_time(plan, wall) -> datetime` and `wall_time(plan, rehearsal) -> datetime`,
-     pure and written in full with their tests (`backend/tests/test_clock.py`, the plan part).
-   - `backend/matchday/__init__.py`; `backend/matchday/observations.py` in full (one frozen
-     dataclass per observation file, the part-folder writer and joining reader, a
-     round-trip test `backend/tests/test_matchday_observations.py`).
+   day every day. The inputs bucket `statbotics-matchday-inputs` (us-central1, private:
+   uniform access, public access prevented, only the project's own roles) is created with
+   the coordinator's own Google credentials, which already read the server's request log
+   (as `make outside-callers` does), and the export (design, "The recorded traffic") runs
+   over the whole 30 days into `traffic/` (`make matchday-traffic FIRST=… LAST=…`). The
+   export script and its test (`backend/matchday/traffic.py`,
+   `backend/tests/test_matchday_traffic.py`) are written here. A line holds `time`,
+   `method`, `path`, `query`, `status`, `latency_s` and `client`. Public API requests are
+   the paths of the API's routes and the two page exceptions (`traffic.PUBLIC_TEMPLATES`,
+   held equal to `backend/tests/data/api_routes.json`), each path value letters, digits,
+   `_` and `-` only; the query keeps only the parameters its route names. Left out and
+   counted: every other path (the pipeline's, the failure check, `/info`, the documentation
+   pages, no route), and the server's own calls, the rig's and the synthetic test's (by
+   their user agents, as `quiet-hours` leaves them out). No address, user agent or
+   referrer; the key of the client id is made in memory and never written.
+   The export written Mon 2026-12-21: `traffic/2026-11-21-2026-12-20.jsonl.gz`, 680,748
+   lines from 2026-11-21T21:20Z (the log's oldest entry that day) to 2026-12-20T23:59Z,
+   3,798 client ids; left out 5,688 requests of no public route and 6,739 own calls; 208
+   query parameters dropped. Its busiest day, 2026-12-16, holds 49,096 requests, about
+   eight times the design's figure (31,000 at five times, so about 6,200), and its
+   heaviest client 50,837 over the 30 days: unit L takes the load from the file, and its
+   figures (requests a minute at five times, the job's limits) are read from it before the
+   first run on the real infrastructure.
+2. **The interfaces**, so the units build in parallel:
+   - `backend/src/clock.py`: `Plan` (`start_wall`, `segments`, `start`, `end`, `end_wall`)
+     and `Segment` (`start`, `end`, `rate`; JSON `from`, `to`, `rate`); `parse_plan(text)
+     -> Plan`, `rehearsal_time(plan, wall)`, `wall_time(plan, rehearsal)` and `wall_now()`
+     written in full with their tests (`backend/tests/test_clock.py`, the plan part); the
+     test hook `_wall_s` (the wall clock in seconds, which tests set); `plan_in_force()`,
+     `now()`, `now_ms()`, `naive()` with their docstrings, bodies raising
+     `NotImplementedError` for unit C. `BadSetting` is added to `src/settings.py` beside
+     `MissingSetting`, since `parse_plan` raises it.
+   - `backend/matchday/__init__.py`; `backend/matchday/observations.py` in full (`Tick`,
+     `Request`, `Score`, `Publish`, `RunInfo`; `PartWriter`, `read_file`, `write_run`,
+     `read_run`, on google-cloud-storage's `Bucket` surface; the round-trip test
+     `backend/tests/test_matchday_observations.py`).
    - Signatures only: `backend/matchday/recording.py` (`Recording.open(location)`,
-     `.answer(path) -> Optional[Tuple[int, bytes]]`, `.manifest`);
-     `backend/matchday/stand_in/timeline.py` (`answer(rec, path, at, dist) -> Answer` with
-     `status`, `body`, `etag`, `wait_ms`, `no_answer`; `appearances(rec, day, dist) ->
-     List[Appearance]` with `match`, `event`, `at`, `correction`, `red_score`, `blue_score`;
-     `day_window(rec, day)`); `backend/matchday/plan.py` (`make_plan(rec, day, start_wall)
-     -> Tuple[Plan, Disturbances]`); `backend/matchday/setup.py` (`empty(buckets)`,
+     `.answer(path) -> Optional[Tuple[int, bytes]]`, `.paths()`, `.manifest`: `Manifest`,
+     `PathEntry`); `backend/matchday/stand_in/timeline.py` (`Disturbances` with `Clump`,
+     `Slow`, `Corrections`, and `parse_disturbances(text)`; `answer(rec, path, at, dist) ->
+     Optional[Answer]` with `status`, `body`, `etag`, `wait_ms`, `no_answer`, None for a path
+     not recorded; `appearances(rec, day, dist) -> List[Appearance]` with `match`, `event`,
+     `at`, `correction`, `red_score`, `blue_score`; `day_window(rec, day)`);
+     `backend/matchday/plan.py` (`make_plan(rec, day, start_wall) -> Tuple[Plan,
+     Disturbances]`, `real_pace_hours(plan)`); `backend/matchday/setup.py` (`Buckets`,
+     `copy_list(production, first_season, current_season)`, `empty(buckets, keep)`,
      `copy(production, rehearsal)`).
-   - The Python fallback guard's scope gains `backend/matchday/**/*.py`.
-   - `docs/superpowers/rig/deploy/matchday.env` (every name of the design and its value),
-     `matchday.mk` (every target below, each calling its unit's script), included by the
-     Makefile, and `make test-matchday`: the backend tests `tests/test_matchday_*.py
-     tests/test_clock*.py tests/test_settings.py`, the API Worker's `vitest run
-     test/matchday`, the rig's `test_matchday_*.py`, each timed like the other suites.
+   - The Python fallback guard's scope gains `backend/matchday/**/*.py` (and the root
+     `CLAUDE.md`'s list of it).
+   - `docs/superpowers/rig/deploy/matchday.env` (every name of the design and its value but
+     `MATCHDAY_ADDRESS` and `MATCHDAY_WORKER`, which unit W writes in `ship.env`, the one
+     place each is written), `matchday.mk` (every target below, each calling its unit's
+     script), included at the Makefile's end, and `make test-matchday`: the backend tests
+     `tests/test_matchday_*.py tests/test_clock*.py tests/test_settings.py`, the API
+     Worker's `vitest run test/matchday`, the rig's `test_matchday_*.py`, each timed like
+     the other suites. It fails until units W and I add the API Worker's and the rig's first
+     test files: a suite with no test is not a pass.
 
-Units branch from `soc/matchday-join`. A change to a step 0 interface is made by the
+Units branch from `soc/rehearsal`. A change to a step 0 interface is made by the
 coordinator and announced to every unit.
 
 ## The units
@@ -154,7 +183,8 @@ matchday-local` wait on nothing from the owner.
    clock (the settled check in `src/data/tba.py` and `router._utc_now` among them), a
    duration goes on the list with its reason. `site_store`'s clock splits, with a test in
    `test_live_copies.py` that a plan moving the calendar moves the live set and not the
-   bound. A test that patched a module's own clock now sets the clock's test hook.
+   bound. A test that patched a module's own clock now sets the clock's test hook,
+   `clock._wall_s`.
 3. `clock.now()` with `CLOCK_PLAN` unset returns the wall clock; with a plan,
    `rehearsal_time(plan, wall)`; `naive()` equals `datetime.now()` in UTC.
 4. Settings, test first: tunables `CLOCK_PLAN` (empty: the wall clock; malformed:
@@ -170,7 +200,8 @@ matchday-local` wait on nothing from the owner.
 (`docs/superpowers/rig/deploy/matchday_worker.py`), `ship.env` (`MATCHDAY_ADDRESS`,
 `MATCHDAY_WORKER`), the Makefile's `deploy-api-worker` (passes `WORKER_NAME`; deploys the
 rehearsal Worker with the generated configuration), `row_store_token.py` (the secret's and
-the script's names as arguments), `docs/superpowers/rig/deploy/test_matchday_worker.py`.
+the script's names as arguments, and `--account`, the one account granted the secret, as
+`make matchday-token` already passes them), `docs/superpowers/rig/deploy/test_matchday_worker.py`.
 **Depends on**: step 0.
 
 1. Tests first in `test/matchday/cache.test.ts`: two `WORKER_NAME`s at the same publish
@@ -203,10 +234,11 @@ the script's names as arguments), `docs/superpowers/rig/deploy/test_matchday_wor
 
 ### Unit H: the contained rehearsal
 
-**Owns**: `backend/matchday/contained.py`, `backend/tests/test_matchday_contained.py`,
-the scripts behind `make matchday-local` and `make matchday-fetch` (a read-only copy of the
-recording and of production's past seasons' tables into a local folder, with the
-coordinator's credentials).
+**Owns**: `backend/matchday/contained.py` (also `python -m matchday.contained`, behind
+`make matchday-local`), `backend/matchday/fetch.py` (`python -m matchday.fetch`, behind
+`make matchday-fetch`: a read-only copy of the recording and of production's past seasons'
+tables into a local folder, with the coordinator's credentials),
+`backend/tests/test_matchday_contained.py`.
 **Depends on**: S, C, E.
 
 1. The harness (design, "The contained rehearsal"). First test: one tick at the held
@@ -230,6 +262,8 @@ coordinator's credentials).
 **Owns**: `deploy.sh` steps `matchday-buckets`, `matchday-accounts`, `matchday-secrets`,
 `matchday-services`, `matchday-jobs`; `matchday_isolation.py` (forbidden-write asks, the
 settings read-back, the custom domain check); `matchday_command.py` (the command's steps);
+`backend/matchday/calibrate.py` (`python -m matchday.calibrate`, behind `make
+matchday-calibrate`);
 `sentry_setup.py` (the project `statbotics-matchday`);
 `docs/superpowers/rig/deploy/test_matchday_rig.py`; DEPLOY.md, a new section "The match-day
 rehearsal" (the one deployment outside `make ship`, and why it changes nothing production
@@ -311,7 +345,7 @@ and W ship apart so that each production change is checked alone.
 |---|---|---|
 | 1 | Unit C (with step 0's `src/clock.py`) | Nothing visible: the new settings are unset, so the clock is the wall clock, the season the code's, TBA's address as before. Checked: the ship's checks, a tick and a cycle's finish lines with the figures of the day before, `make failure-check` |
 | 2 | Unit W | Nothing visible: the API Worker's cache keys change once, as at every publish; a second script answers its own address from its own empty row store. Checked: `api-worker-check`, `make compare-live`, the rehearsal address answers a public route 404 and its meta read refuses production's token |
-| 3 | The join branch: step 0 and units S, E, H, L, R, I | Nothing visible: `backend/matchday` is in the image and never run by the server; the rig gains targets |
+| 3 | The join branch `soc/rehearsal`: step 0 and units S, E, H, L, R, I | Nothing visible: `backend/matchday` is in the image and never run by the server; the rig gains targets |
 
 The runs on the real infrastructure need all three live. They are not ships: they change
 nothing production serves.

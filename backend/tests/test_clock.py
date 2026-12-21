@@ -1,0 +1,85 @@
+"""The calendar clock (the match-day rehearsal's design, "The clock plan"): the plan's part.
+The calendar readings' part (`now`, `now_ms`, `naive`) is added with their bodies."""
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from src import clock
+from src.settings import BadSetting
+
+PLAN = {
+    "start_wall": "2027-01-05T16:00:00Z",
+    "segments": [
+        {"from": "2026-03-21T13:30:00Z", "to": "2026-03-21T16:00:00Z", "rate": 3},
+        {"from": "2026-03-21T16:00:00Z", "to": "2026-03-21T20:00:00Z", "rate": 1},
+        {"from": "2026-03-21T20:00:00Z", "to": "2026-03-22T04:15:00Z", "rate": 3},
+    ],
+}
+
+
+def t(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def plan(**changes):
+    return clock.parse_plan(json.dumps({**PLAN, **changes}))
+
+
+def test_plan_maps_wall_to_rehearsal():
+    p = plan()
+    assert clock.rehearsal_time(p, t("2027-01-05T15:00:00Z")) == t("2026-03-21T13:30:00Z")
+    assert clock.rehearsal_time(p, t("2027-01-05T16:00:00Z")) == t("2026-03-21T13:30:00Z")
+    # 2.5 rehearsal hours at rate 3 take 50 wall minutes.
+    assert clock.rehearsal_time(p, t("2027-01-05T16:10:00Z")) == t("2026-03-21T14:00:00Z")
+    assert clock.rehearsal_time(p, t("2027-01-05T16:50:00Z")) == t("2026-03-21T16:00:00Z")
+    assert clock.rehearsal_time(p, t("2027-01-05T17:50:00Z")) == t("2026-03-21T17:00:00Z")
+    assert clock.rehearsal_time(p, t("2027-01-05T20:50:00Z")) == t("2026-03-21T20:00:00Z")
+    assert clock.rehearsal_time(p, t("2027-01-05T20:51:00Z")) == t("2026-03-21T20:03:00Z")
+    # 8.25 rehearsal hours at rate 3 take 2 h 45 min: the plan ends at 23:35 wall.
+    assert p.end_wall == t("2027-01-05T23:35:00Z")
+    assert clock.rehearsal_time(p, t("2027-01-05T23:35:00Z")) == t("2026-03-22T04:15:00Z")
+    assert clock.rehearsal_time(p, t("2027-01-06T09:00:00Z")) == t("2026-03-22T04:15:00Z")
+
+
+def test_wall_time_inverts_rehearsal_time():
+    p = plan()
+    wall = p.start_wall
+    while wall <= p.end_wall:
+        assert clock.wall_time(p, clock.rehearsal_time(p, wall)) == wall
+        wall += timedelta(seconds=37)
+    assert clock.wall_time(p, p.start) == p.start_wall
+    assert clock.wall_time(p, p.end) == p.end_wall
+    with pytest.raises(ValueError):
+        clock.wall_time(p, p.start - timedelta(seconds=1))
+    with pytest.raises(ValueError):
+        clock.wall_time(p, p.end + timedelta(seconds=1))
+
+
+@pytest.mark.parametrize("text", [
+    "not json",
+    json.dumps([]),
+    json.dumps({**PLAN, "extra": 1}),
+    json.dumps({"segments": PLAN["segments"]}),
+    json.dumps({**PLAN, "start_wall": "2027-01-05T16:00:00"}),
+    json.dumps({**PLAN, "start_wall": "2027-01-05T16:00:00+01:00"}),
+    json.dumps({**PLAN, "segments": []}),
+    json.dumps({**PLAN, "segments": [{"from": "2026-03-21T13:30:00Z", "to": "2026-03-21T13:30:00Z", "rate": 1}]}),
+    json.dumps({**PLAN, "segments": [{"from": "2026-03-21T13:30:00Z", "to": "2026-03-21T16:00:00Z", "rate": 7}]}),
+    json.dumps({**PLAN, "segments": [{"from": "2026-03-21T13:30:00Z", "to": "2026-03-21T16:00:00Z", "rate": 0}]}),
+    json.dumps({**PLAN, "segments": [{"from": "2026-03-21T13:30:00Z", "to": "2026-03-21T16:00:00Z", "rate": 1.5}]}),
+    json.dumps({**PLAN, "segments": [{"from": "2026-03-21T13:30:00Z", "to": "2026-03-21T16:00:00Z", "rate": True}]}),
+    json.dumps({**PLAN, "segments": [{"from": "2026-03-21T13:30:00Z", "to": "2026-03-21T16:00:00Z"}]}),
+    json.dumps({**PLAN, "segments": [PLAN["segments"][0], PLAN["segments"][2]]}),
+    json.dumps({**PLAN, "segments": [PLAN["segments"][1], PLAN["segments"][0]]}),
+])
+def test_malformed_plan_is_bad_setting(text):
+    with pytest.raises(BadSetting):
+        clock.parse_plan(text)
+
+
+def test_plan_fields():
+    p = plan()
+    assert p.start_wall == t("2027-01-05T16:00:00Z") and p.start_wall.tzinfo == timezone.utc
+    assert [s.rate for s in p.segments] == [3, 1, 3]
+    assert (p.start, p.end) == (t("2026-03-21T13:30:00Z"), t("2026-03-22T04:15:00Z"))

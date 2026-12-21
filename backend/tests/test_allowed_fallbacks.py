@@ -36,6 +36,7 @@ LIST_PATH = REPO / "backend" / "tests" / "data" / "allowed_fallbacks.json"
 SCOPE = (
     "backend/src/**/*.py",
     "backend/main.py",
+    "backend/matchday/**/*.py",
     "docs/superpowers/rig/deploy/*.py",
     "docs/superpowers/rig/smoke/**/*.py",
     "docs/superpowers/rig/verify/**/*.py",

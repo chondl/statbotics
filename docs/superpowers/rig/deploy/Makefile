@@ -1098,3 +1098,6 @@ require-EVENT:
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
+
+# The match-day rehearsal's targets and names (matchday.mk, matchday.env).
+include $(RIG_DIR)/matchday.mk

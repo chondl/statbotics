@@ -25,6 +25,11 @@ class MissingSetting(Exception):
     """A required setting is unset; ``str(e)`` names it."""
 
 
+class BadSetting(Exception):
+    """A setting holds a value it cannot have (a malformed ``CLOCK_PLAN``, a
+    ``CURRENT_SEASON`` out of range); ``str(e)`` names the setting and what is wrong."""
+
+
 REQUIRED_SERVICE: Tuple[str, ...] = (
     "PROD",
     "GCS_BUCKET",
