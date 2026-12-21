@@ -114,8 +114,12 @@ LOCAL_ROOT = Path.home() / ".cache" / "statbotics-matchday"
 # `ROW_STORE_PAUSE_S` and `ROW_STORE_SEND_BUDGET_S` are durations: a contained run judges
 # no timing, so a table read is tried again at once, batches are not paced, and no publish
 # is stopped by its budget on a slow machine (each would be a result of the machine, not
-# of the rehearsal).
+# of the rehearsal). `DUCKDB_SYNC_TTL` is how long the API's tables are read from the table
+# directory last synced, in real seconds: production's 30 s is well inside a five-minute
+# tick, but here ticks come a fraction of a real second apart, so a cycle would read the
+# tables of a cycle before it by how fast the machine ran. At 0 every read checks the index.
 SETTINGS = {
+    "DUCKDB_SYNC_TTL": "0",
     "PROD": "False",
     "BACKEND_URL": PIPELINE_URL,
     "TBA_URL": STAND_IN_URL,
