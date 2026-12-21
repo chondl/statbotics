@@ -100,6 +100,19 @@
 #   Run once by hand before the first `make route-flip-check`, never in `all`:
 #     ./deploy.sh route-test-address # the route-test address's placeholder record and its route
 #                                    #   naming statbotics-proxy, each created only when absent
+#   The match-day rehearsal's own resources (DEPLOY.md, "The match-day rehearsal"; names in
+#   matchday.env), never in `all`. Every name they create or change starts with
+#   `statbotics-matchday` or `matchday-`, and each step refuses any other:
+#     ./deploy.sh matchday-buckets  # the rehearsal bucket (private) and the two rehearsal R2 buckets,
+#                                   #   each created only when absent (POPCORNPENGUINS_CLOUDFLARE_*)
+#     ./deploy.sh matchday-accounts # the accounts statbotics-matchday and statbotics-matchday-setup and
+#                                   #   their bucket roles; the operator may mint the former's tokens
+#     ./deploy.sh matchday-secrets  # the stand-in's key (random, made once), then the R2 pair from
+#                                   #   MATCHDAY_R2_ACCESS_KEY_ID and MATCHDAY_R2_SECRET_ACCESS_KEY
+#   Run by `make matchday` (matchday_command.py), which writes MATCHDAY_SPEC:
+#     ./deploy.sh matchday-services # the stand-in and the rehearsal pipeline as new revisions
+#     ./deploy.sh matchday-jobs     # the conductor's, the setup and the row store fill jobs
+#     ./deploy.sh matchday-scale-down # the stand-in's minimum set to zero instances
 #
 set -euo pipefail
 # A failed call inside $(…) stops the step too (cf_call is used that way).
@@ -822,6 +835,264 @@ step_proxy_legacy() {
   put_legacy_proxy_script "$token" "$account" "$(api_host)"
 }
 
+# ------------------------------ THE MATCH-DAY REHEARSAL ------------------------------
+# docs/superpowers/specs/2026-12-21-match-day-rehearsal-design.md. Its names are matchday.env's;
+# none is production's (test_matchday_rig.py holds it). Nothing here changes a production
+# resource but one read-only role: the setup account may read production's bucket.
+MATCHDAY_ENV_FILE="${MATCHDAY_ENV_FILE:-$REPO_DIR/docs/superpowers/rig/deploy/matchday.env}"
+R2_API="${R2_API:-$REPO_DIR/docs/superpowers/rig/deploy/r2_api.py}"
+
+# matchday_name NAME — NAME, refused unless it is the rehearsal's own (statbotics-matchday… or
+# matchday-…), so no slip in a setting can make these steps touch a production resource.
+matchday_name() {
+  case "$1" in
+    statbotics-matchday|statbotics-matchday-*|matchday-*) printf '%s' "$1" ;;
+    *) echo "ERROR: '$1' is not a name of the match-day rehearsal; refused" >&2; return 1 ;;
+  esac
+}
+
+# load_matchday — matchday.env's names, every resource name checked before any step acts.
+load_matchday() {
+  local name
+  # shellcheck disable=SC1090
+  . "$MATCHDAY_ENV_FILE"
+  for name in "$MATCHDAY_GCS_BUCKET" "$MATCHDAY_R2_BUCKET" "$MATCHDAY_R2_PRIVATE_BUCKET" "$MATCHDAY_INPUTS_BUCKET" \
+      "$MATCHDAY_STAND_IN_SERVICE" "$MATCHDAY_PIPELINE_SERVICE" "$MATCHDAY_CONDUCTOR_JOB" "$MATCHDAY_SETUP_JOB" \
+      "$MATCHDAY_FILL_JOB" "$MATCHDAY_ACCOUNT" "$MATCHDAY_SETUP_ACCOUNT" "$MATCHDAY_TBA_KEY_SECRET" \
+      "$MATCHDAY_ROW_STORE_TOKEN_SECRET" "$MATCHDAY_R2_KEY_ID_SECRET" "$MATCHDAY_R2_SECRET_SECRET"; do
+    matchday_name "$name" >/dev/null
+  done
+}
+
+matchday_email() {
+  printf '%s@%s.iam.gserviceaccount.com' "$1" "$PROJECT_ID"
+}
+
+step_matchday_buckets() {
+  load_matchday
+  local b
+  b="$(matchday_name "$MATCHDAY_GCS_BUCKET")"
+  if gc storage buckets describe "gs://$b" --format='value(name)' >/dev/null 2>&1; then
+    echo "matchday-buckets: gs://$b exists"
+  else
+    gc storage buckets create "gs://$b" --location="$REGION" --uniform-bucket-level-access --public-access-prevention
+    echo "matchday-buckets: gs://$b created (private)"
+  fi
+  for b in "$MATCHDAY_R2_BUCKET" "$MATCHDAY_R2_PRIVATE_BUCKET"; do
+    python3 "$R2_API" --ensure-bucket "$(matchday_name "$b")"
+  done
+  echo "matchday-buckets: done; the owner's R2 key is limited to $MATCHDAY_R2_BUCKET and $MATCHDAY_R2_PRIVATE_BUCKET"
+}
+
+# ensure_matchday_account NAME — the service account NAME, created only when absent.
+ensure_matchday_account() {
+  local name email
+  name="$(matchday_name "$1")"
+  email="$(matchday_email "$name")"
+  if gc iam service-accounts describe "$email" --format='value(email)' >/dev/null 2>&1; then
+    echo "matchday-accounts: $name exists"
+  else
+    gc iam service-accounts create "$name" --display-name="$name (match-day rehearsal)" >/dev/null
+    echo "matchday-accounts: $name created"
+  fi
+}
+
+# bucket_role BUCKET EMAIL ROLE [CONDITION] — one bucket role for a rehearsal account.
+bucket_role() {
+  local bucket="$1" email="$2" role="$3" condition="${4:-None}"
+  gc storage buckets add-iam-policy-binding "gs://$bucket" --member="serviceAccount:$email" --role="$role" \
+    --condition="$condition" >/dev/null
+  echo "matchday-accounts: $email $role on gs://$bucket${4:+ (objects under runs/)}"
+}
+
+# The running parts' account reads and writes the rehearsal bucket, reads the inputs bucket and
+# writes only its runs/; the setup account reads production's bucket and writes the rehearsal
+# bucket. Their secrets are granted by matchday-secrets (and the row store token by `make
+# matchday-token`). The operator may mint tokens for the running parts' account, so the
+# isolation check asks Google as that account.
+step_matchday_accounts() {
+  load_matchday
+  local run setup inputs rehearsal operator member
+  ensure_matchday_account "$MATCHDAY_ACCOUNT"
+  ensure_matchday_account "$MATCHDAY_SETUP_ACCOUNT"
+  run="$(matchday_email "$MATCHDAY_ACCOUNT")"
+  setup="$(matchday_email "$MATCHDAY_SETUP_ACCOUNT")"
+  rehearsal="$(matchday_name "$MATCHDAY_GCS_BUCKET")"
+  inputs="$(matchday_name "$MATCHDAY_INPUTS_BUCKET")"
+  bucket_role "$rehearsal" "$run" roles/storage.objectAdmin
+  bucket_role "$inputs" "$run" roles/storage.objectViewer
+  bucket_role "$inputs" "$run" roles/storage.objectUser \
+    "expression=resource.name.startsWith('projects/_/buckets/$inputs/objects/$MATCHDAY_RUNS_PREFIX/'),title=matchday-runs"
+  bucket_role "$BUCKET_NAME" "$setup" roles/storage.objectViewer
+  bucket_role "$rehearsal" "$setup" roles/storage.objectAdmin
+  operator="$(gc config get-value account 2>/dev/null)"
+  if [ -z "$operator" ]; then
+    echo "ERROR: no gcloud account is active; the operator could not be granted the token role" >&2
+    return 1
+  fi
+  case "$operator" in
+    *.gserviceaccount.com) member="serviceAccount:$operator" ;;
+    *) member="user:$operator" ;;
+  esac
+  gc iam service-accounts add-iam-policy-binding "$run" --member="$member" \
+    --role=roles/iam.serviceAccountTokenCreator >/dev/null
+  echo "matchday-accounts: the operator may mint $MATCHDAY_ACCOUNT's tokens (the isolation check)"
+}
+
+# grant_matchday_secret SECRET EMAIL…
+grant_matchday_secret() {
+  local secret email
+  secret="$(matchday_name "$1")"
+  shift
+  for email in "$@"; do
+    gc secrets add-iam-policy-binding "$secret" --member="serviceAccount:$email" \
+      --role=roles/secretmanager.secretAccessor >/dev/null
+  done
+}
+
+# The stand-in's key: a random value made once (the stand-in checks it, the pipeline sends
+# it), granted to the running parts' account. Then the R2 pair, which the owner makes in
+# Cloudflare's dashboard limited to the two rehearsal R2 buckets: read from the environment
+# (both variables, before either is stored), piped into Google's secret store, and granted to
+# both accounts. A missing variable stops the step naming it.
+step_matchday_secrets() {
+  load_matchday
+  local run setup state missing=() v
+  run="$(matchday_email "$MATCHDAY_ACCOUNT")"
+  setup="$(matchday_email "$MATCHDAY_SETUP_ACCOUNT")"
+  state="$(ensure_token_secret "$(matchday_name "$MATCHDAY_TBA_KEY_SECRET")")"
+  grant_matchday_secret "$MATCHDAY_TBA_KEY_SECRET" "$run"
+  echo "matchday-secrets: $MATCHDAY_TBA_KEY_SECRET $state, granted to $MATCHDAY_ACCOUNT"
+  for v in MATCHDAY_R2_ACCESS_KEY_ID MATCHDAY_R2_SECRET_ACCESS_KEY; do
+    [ -n "${!v:-}" ] || missing+=("\$$v")
+  done
+  if [ "${#missing[@]}" -gt 0 ]; then
+    echo "ERROR: ${missing[*]} not set. The rehearsal's R2 key is made by the owner in Cloudflare's dashboard" \
+      "(R2, Manage API tokens, Object Read & Write, only the buckets $MATCHDAY_R2_BUCKET and" \
+      "$MATCHDAY_R2_PRIVATE_BUCKET) and arrives in the environment as these variables; then re-run." >&2
+    return 1
+  fi
+  put_secret "$(matchday_name "$MATCHDAY_R2_KEY_ID_SECRET")" "$MATCHDAY_R2_ACCESS_KEY_ID" >/dev/null
+  put_secret "$(matchday_name "$MATCHDAY_R2_SECRET_SECRET")" "$MATCHDAY_R2_SECRET_ACCESS_KEY" >/dev/null
+  grant_matchday_secret "$MATCHDAY_R2_KEY_ID_SECRET" "$run" "$setup"
+  grant_matchday_secret "$MATCHDAY_R2_SECRET_SECRET" "$run" "$setup"
+  echo "matchday-secrets: $MATCHDAY_R2_KEY_ID_SECRET and $MATCHDAY_R2_SECRET_SECRET stored, granted to" \
+    "$MATCHDAY_ACCOUNT and $MATCHDAY_SETUP_ACCOUNT"
+}
+
+# matchday_part KIND NAME ENV_FILE — from $MATCHDAY_SPEC (written by matchday_command.py), the
+# part NAME of KIND (services or jobs): its settings written to ENV_FILE as JSON (which
+# gcloud's --env-vars-file reads as YAML), then printed: its secrets as NAME=SECRET:VERSION,…
+# on the first line and one flag a line after. A part the spec does not hold fails.
+matchday_part() {
+  python3 -c 'import json, sys
+spec = json.load(open(sys.argv[1]))
+hits = [p for p in spec[sys.argv[2]] if p["name"] == sys.argv[3]]
+if len(hits) != 1:
+    sys.exit("ERROR: the spec holds %d %s named %s, expected one" % (len(hits), sys.argv[2], sys.argv[3]))
+part = hits[0]
+json.dump(part["env"], open(sys.argv[4], "w"))
+print(",".join("%s=%s" % kv for kv in sorted(part["secrets"].items())))
+for flag in part["flags"]:
+    print(flag)' "$MATCHDAY_SPEC" "$1" "$2" "$3"
+}
+
+matchday_spec_names() {
+  python3 -c 'import json, sys
+print(" ".join(sorted(p["name"] for p in json.load(open(sys.argv[1]))[sys.argv[2]])))' "$MATCHDAY_SPEC" "$1"
+}
+
+matchday_spec_image() {
+  python3 -c 'import json, sys
+image = json.load(open(sys.argv[1]))["image"]
+if "@sha256:" not in image:
+    sys.exit("ERROR: the spec names no image digest: " + image)
+print(image)' "$MATCHDAY_SPEC"
+}
+
+require_matchday_spec() {
+  if [ -z "${MATCHDAY_SPEC:-}" ] || [ ! -f "$MATCHDAY_SPEC" ]; then
+    echo "ERROR: \$MATCHDAY_SPEC names no file; make matchday writes it" >&2
+    return 1
+  fi
+}
+
+# matchday_deploy KIND NAME IMAGE — `gcloud run deploy` (a service) or `gcloud run jobs deploy`
+# (a job) of the part NAME from IMAGE, with every setting and secret replaced by the spec's.
+matchday_deploy() {
+  local kind="$1" name="$2" image="$3" env out secrets flags
+  env="$(mktemp)"
+  out="$(matchday_part "$kind" "$(matchday_name "$name")" "$env")"
+  secrets="$(head -n 1 <<< "$out")"
+  mapfile -t flags < <(tail -n +2 <<< "$out")
+  local secret_flag=(--clear-secrets)
+  [ -z "$secrets" ] || secret_flag=(--set-secrets="$secrets")
+  if [ "$kind" = services ]; then
+    gc run deploy "$name" --image="$image" --region="$REGION" --platform=managed --env-vars-file="$env" \
+      "${secret_flag[@]}" "${flags[@]}"
+  else
+    gc run jobs deploy "$name" --image="$image" --region="$REGION" --env-vars-file="$env" \
+      "${secret_flag[@]}" "${flags[@]}"
+  fi
+  rm -f "$env"
+  echo "matchday: $kind $name deployed from ${image##*@}"
+}
+
+matchday_url() {
+  local url
+  url="$(gc run services describe "$1" --region="$REGION" --format='value(status.url)')"
+  if [ -z "$url" ]; then
+    echo "ERROR: no run.app address read for $1" >&2
+    return 1
+  fi
+  printf '%s' "$url"
+}
+
+# The stand-in first, then the rehearsal pipeline, each a new revision of production's live
+# image digest; then the pipeline's TBA_URL (the stand-in's address) and BACKEND_URL (its own)
+# once both addresses are known. The spec must hold exactly these two services.
+step_matchday_services() {
+  load_matchday
+  require_matchday_spec
+  local image names want stand_in pipeline
+  image="$(matchday_spec_image)"
+  names="$(matchday_spec_names services)"
+  want="$(printf '%s\n' "$MATCHDAY_STAND_IN_SERVICE" "$MATCHDAY_PIPELINE_SERVICE" | sort | tr '\n' ' ')"
+  if [ "$names " != "$want" ]; then
+    echo "ERROR: the spec's services are '$names', expected '${want% }'" >&2
+    return 1
+  fi
+  matchday_deploy services "$MATCHDAY_STAND_IN_SERVICE" "$image"
+  stand_in="$(matchday_url "$MATCHDAY_STAND_IN_SERVICE")"
+  matchday_deploy services "$MATCHDAY_PIPELINE_SERVICE" "$image"
+  pipeline="$(matchday_url "$MATCHDAY_PIPELINE_SERVICE")"
+  gc run services update "$MATCHDAY_PIPELINE_SERVICE" --region="$REGION" \
+    --update-env-vars="^|^TBA_URL=$stand_in/api/v3/|BACKEND_URL=$pipeline"
+  echo "matchday-services: $MATCHDAY_PIPELINE_SERVICE reads TBA at $stand_in/api/v3/, calls itself at $pipeline"
+}
+
+step_matchday_jobs() {
+  load_matchday
+  require_matchday_spec
+  local image names want name
+  image="$(matchday_spec_image)"
+  names="$(matchday_spec_names jobs)"
+  want="$(printf '%s\n' "$MATCHDAY_CONDUCTOR_JOB" "$MATCHDAY_SETUP_JOB" "$MATCHDAY_FILL_JOB" | sort | tr '\n' ' ')"
+  if [ "$names " != "$want" ]; then
+    echo "ERROR: the spec's jobs are '$names', expected '${want% }'" >&2
+    return 1
+  fi
+  for name in $names; do
+    matchday_deploy jobs "$name" "$image"
+  done
+}
+
+step_matchday_scale_down() {
+  load_matchday
+  gc run services update "$(matchday_name "$MATCHDAY_STAND_IN_SERVICE")" --region="$REGION" --min-instances=0
+  echo "matchday-scale-down: $MATCHDAY_STAND_IN_SERVICE may scale to zero"
+}
+
 case "${1:-all}" in
   apis) step_apis ;;
   bucket) step_bucket ;;
@@ -841,6 +1112,12 @@ case "${1:-all}" in
   upload-proxies) step_upload_proxies ;;
   api-routes) step_api_routes ;;
   route-test-address) step_route_test_address ;;
+  matchday-buckets) step_matchday_buckets ;;
+  matchday-accounts) step_matchday_accounts ;;
+  matchday-secrets) step_matchday_secrets ;;
+  matchday-services) step_matchday_services ;;
+  matchday-jobs) step_matchday_jobs ;;
+  matchday-scale-down) step_matchday_scale_down ;;
   all)
     step_apis; step_bucket; step_secrets; step_images
     step_backend; step_seed; step_scheduler; step_dns_pp; step_dns_legacy ;;
