@@ -532,14 +532,19 @@ export const PUBLISH_LOOKUPS = 20;
 export const PUBLISH_PAGES = 5;
 
 // One publish's lines: 20 lookups and 5 bulk pages while it is open, then one request asked
-// before the publish asked again after its commit (the last line, of both sides).
+// before the publish asked again after its commit (the last line, of both sides). Each line
+// states the status its answer must have: the catalogue's lettered teams are teams whose
+// `/v3/team/{t}` the server answers 404 (make-catalogue.ts), every other line 200.
 function publish(out: Lines, c: Catalogue): void {
   const teams = teamList(c);
-  for (let i = 0; i < PUBLISH_LOOKUPS; i++) out.add("publish", `/v3/team/${teams[i % teams.length]}`, "", { sides: "worker" });
-  for (let i = 0; i < PUBLISH_PAGES; i++) {
-    out.add("publish", "/v3/matches", q([["year", enc(c.seasons.previous)], ["limit", "1000"], ["offset", String(i * 1000)]]), { sides: "worker" });
+  for (let i = 0; i < PUBLISH_LOOKUPS; i++) {
+    const t = teams[i % teams.length];
+    out.add("publish", `/v3/team/${t}`, "", { sides: "worker", status: c.teams.lettered.includes(t) ? 404 : 200 });
   }
-  out.add("publish", "/v3/team_years", q([["year", enc(c.seasons.current)], ["metric", "epa"], ["limit", "100"]]));
+  for (let i = 0; i < PUBLISH_PAGES; i++) {
+    out.add("publish", "/v3/matches", q([["year", enc(c.seasons.previous)], ["limit", "1000"], ["offset", String(i * 1000)]]), { sides: "worker", status: 200 });
+  }
+  out.add("publish", "/v3/team_years", q([["year", enc(c.seasons.current)], ["metric", "epa"], ["limit", "100"]]), { status: 200 });
 }
 
 export function generate(profile: Profile, catalogue: Catalogue, schema: Schema): RequestLine[] {

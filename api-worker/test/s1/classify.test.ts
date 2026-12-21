@@ -3,6 +3,7 @@
 // each server defect's signature and each kind of unstable evidence.
 import { describe, expect, it } from "vitest";
 import { classify, judgeAgain, judgeWalk, type Observed, type RequestLine } from "../../src/synthetic";
+import legacyRedirectsJson from "./night-2026-12-20/legacy-redirects.json";
 
 const encoder = new TextEncoder();
 const JSON_TYPE: [string, string] = ["content-type", "application/json"];
@@ -16,6 +17,22 @@ function line(path: string, query = "", part: RequestLine["part"] = "parameters"
   const l: RequestLine = { part, id: `${part}/0`, method: "GET", path, query, headers: [], sides: "both" };
   if (walk !== undefined) l.walk = walk;
   return l;
+}
+
+// A side of a line as the run file keeps it (status, headers, the body's SHA-256), and the
+// addresses the run of Sun 2026-12-20 asked: the legacy slice's side A is the legacy API
+// address, its side B the test address.
+type KeptSide = { status: number; headers: [string, string][]; sha256: string };
+const legacyRedirects = legacyRedirectsJson as unknown as { id: string; path: string; query: string; a: KeptSide; b: KeptSide }[];
+const LEGACY_HOST = "api-statbotics.iterativerefinement.com";
+const TEST_HOST = "api-test-statbotics.popcornpenguins.com";
+const EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+// A kept side replayed as an answer. The run file keeps no body; the redirects' bodies were
+// empty (their hash is the empty body's), and a test that gives another body says so.
+function kept(side: KeptSide, host: string, body?: string): Observed {
+  if (body === undefined && side.sha256 !== EMPTY_SHA256) throw new Error("a kept side with a body needs that body given");
+  return obs(side.status, body ?? "", side.headers, host);
 }
 
 const team = (n: number, epa: number) => ({ team: n, epa });
@@ -54,6 +71,49 @@ describe("the synthetic test's classes", () => {
     const across = [obs(200, [team(1, 0), team(2, 1), team(3, 1), team(3, 1)]), obs(200, [team(6, 3)])];
     const worker = [obs(200, [team(1, 0), team(2, 1), team(3, 1), team(4, 1)]), obs(200, [team(6, 3)])];
     expect(judgeWalk(lines, across, worker).kind).toBe("order_undefined");
+  });
+
+  describe("order undefined at the server: a walk with no metric whose pages do not overlap", () => {
+    // walks/2278 to /2284 of the run of Sun 2026-12-20, scaled down: `/v3/team_events?
+    // district=norcal` with no metric, whose server query has no ORDER BY (the season files
+    // read in parallel and joined to the half's events), both sides holding the same rows,
+    // the server's pages putting 2027's rows first and the API Worker's 2026's, the server's
+    // pages not overlapping, and the server's own whole list in yet another sequence.
+    const te = (t: number, year: number) => ({ team: t, event: `${year}cafr`, year });
+    const [r1, r2, r3, r4, r5] = [te(1, 2026), te(2, 2026), te(3, 2027), te(4, 2027), te(5, 2027)];
+    const walk = (page: number) => ({ key: "team_events:district", page, limit: 2 });
+    const pages = (query: string) => [0, 1, 2].map((p) => line("/v3/team_events", `${query}&limit=2&offset=${p * 2}`, "walks", walk(p)));
+    const worker = [obs(200, [r1, r2]), obs(200, [r3, r4]), obs(200, [r5])];
+    const server = [obs(200, [r3, r4]), obs(200, [r5, r1]), obs(200, [r2])];
+    const whole = { a: [r4, r3, r5, r2, r1], b: [r1, r2, r3, r4, r5] };
+
+    it("is order undefined when the server's pages disagree with the server's own whole list", () => {
+      expect(judgeWalk(pages("district=norcal"), server, worker, undefined, whole)).toMatchObject({ kind: "order_undefined" });
+    });
+
+    it("stays a Worker defect without that evidence", () => {
+      const lines = pages("district=norcal");
+      // No whole lists read.
+      expect(judgeWalk(lines, server, worker).kind).toBe("worker_defect");
+      // The server's whole list in the sequence of its pages: its order held, the API Worker's differs.
+      expect(judgeWalk(lines, server, worker, undefined, { a: [r3, r4, r5, r1, r2], b: whole.b }).kind).toBe("worker_defect");
+      // The API Worker's pages not in the sequence of its own whole list.
+      expect(judgeWalk(lines, server, worker, undefined, { a: whole.a, b: [r2, r1, r3, r4, r5] }).kind).toBe("worker_defect");
+      // The server's whole list holding another row, or one fewer.
+      expect(judgeWalk(lines, server, worker, undefined, { a: [r4, r3, r5, r2, te(6, 2027)], b: whole.b }).kind).toBe("worker_defect");
+      expect(judgeWalk(lines, server, worker, undefined, { a: [r4, r3, r5, r2], b: whole.b }).kind).toBe("worker_defect");
+      // A row of one side's walk that the other's does not hold.
+      const other = [obs(200, [r3, r4]), obs(200, [r5, te(6, 2027)]), obs(200, [r2])];
+      expect(judgeWalk(lines, other, worker, undefined, whole).kind).toBe("worker_defect");
+    });
+
+    it("stays a Worker defect for a request whose order the server defines", () => {
+      // A district the team_events table holds in its own column: no join to the events, so
+      // the server's order is its scan's, which the API Worker keeps.
+      expect(judgeWalk(pages("district=fim"), server, worker, undefined, whole).kind).toBe("worker_defect");
+      // A metric: the server sorts by it.
+      expect(judgeWalk(pages("district=norcal&metric=team"), server, worker, undefined, whole).kind).toBe("worker_defect");
+    });
   });
 
   it("a walk whose every page is equal or equal under ties is that", () => {
@@ -110,6 +170,37 @@ describe("the synthetic test's classes", () => {
       // its side asked; another one is the Worker's defect, not the server's.
       const elsewhere = obs(307, "", [["location", "https://api-other.example/v3/years?limit=1"], ["content-length", "0"]]);
       expect(classify(l, a, elsewhere).kind).toBe("worker_defect");
+    });
+
+    it("the legacy slice: each side's location names the address its side asked, the legacy API address and the test address", () => {
+      // The 14 slash redirects of the run of Sun 2026-12-20 (http-legacy/134 to /160, the
+      // even lines), cut from its run file: equal, not a server defect (both sides are the
+      // API Worker) and not a Worker defect.
+      expect(legacyRedirects.length).toBe(14);
+      for (const r of legacyRedirects) {
+        const l = line(r.path, r.query, "http-legacy");
+        expect(classify(l, kept(r.a, LEGACY_HOST), kept(r.b, TEST_HOST)), r.id).toEqual({ kind: "equal" });
+      }
+      const r = legacyRedirects[0];
+      const l = line(r.path, r.query, "http-legacy");
+      const at = (side: KeptSide, host: string, location: string) =>
+        kept({ ...side, headers: side.headers.map(([k, v]) => [k, k === "location" ? location : v] as [string, string]) }, host);
+      // Exact about which origin is expected at which address: the legacy side naming the
+      // test address, the test address naming the legacy one, http://, another path, or a
+      // third address are each a Worker defect; the first two though both sides' headers are
+      // then equal.
+      expect(classify(l, at(r.a, LEGACY_HOST, `https://${TEST_HOST}/v3/year/2026`), kept(r.b, TEST_HOST)).kind).toBe("worker_defect");
+      expect(classify(l, kept(r.a, LEGACY_HOST), at(r.b, TEST_HOST, `https://${LEGACY_HOST}/v3/year/2026`)).kind).toBe("worker_defect");
+      expect(classify(l, at(r.a, LEGACY_HOST, `http://${LEGACY_HOST}/v3/year/2026`), kept(r.b, TEST_HOST)).kind).toBe("worker_defect");
+      expect(classify(l, at(r.a, LEGACY_HOST, `https://${LEGACY_HOST}/v3/year/2025`), kept(r.b, TEST_HOST)).kind).toBe("worker_defect");
+      expect(classify(l, at(r.a, LEGACY_HOST, "https://api-other.example/v3/year/2026"), kept(r.b, TEST_HOST)).kind).toBe("worker_defect");
+      // Any other differing header, or a body, still differs.
+      const more = kept({ ...r.a, headers: [...r.a.headers, ["vary", "origin"]] }, LEGACY_HOST);
+      expect(classify(l, more, kept(r.b, TEST_HOST)).kind).toBe("worker_defect");
+      expect(classify(l, kept(r.a, LEGACY_HOST, "x"), kept(r.b, TEST_HOST)).kind).toBe("worker_defect");
+      // The allowance is the legacy slice's: in the HTTP part side A is the primary API
+      // address, and the same pair is a Worker defect.
+      expect(classify(line(r.path, r.query, "http"), kept(r.a, LEGACY_HOST), kept(r.b, TEST_HOST)).kind).toBe("worker_defect");
     });
 
     it("tied-pages: a metric walk whose server pages move rows of tied values", () => {

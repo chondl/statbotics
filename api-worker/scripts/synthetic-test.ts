@@ -416,8 +416,10 @@ class Runner {
       if (now - w.committedAt < AFTER_COMMIT_MS) return;
       const n = w.open as number;
       const line = { ...w.reaskLine, id: `${w.reaskLine.id}@${n}` };
+      const publishBefore = await this.publishNumber();
       const { a, b } = await this.askBoth(line);
-      await this.record(line, a, b, classify(line, a, b), { publish: n });
+      const { c, again } = await this.judged(line, a, b, publishBefore);
+      await this.record(line, a, b, c, again > 0 ? { publish: n, again } : { publish: n });
       w.seen.push(n);
       w.open = null;
       w.committedAt = null;
@@ -516,6 +518,13 @@ class Runner {
   async withWholeLists(line: RequestLine, a: Observed, b: Observed, c: Classification, sortValueOf?: (k: string) => unknown): Promise<Classification> {
     const url = lineUrl(line);
     if (c.kind !== "worker_defect" || a.status !== 200 || b.status !== 200 || url.searchParams.has("metric") || !orderUndefined(url)) return c;
+    return classify(line, a, b, sortValueOf, await this.wholeLists(line));
+  }
+
+  // Both sides' whole lists of a line's request: without its limit and offset, WHOLE_PAGE
+  // rows a page, the server's pages through its pacing.
+  async wholeLists(line: RequestLine): Promise<WholeLists> {
+    const url = lineUrl(line);
     const whole: WholeLists = { a: [], b: [] };
     const query = new URLSearchParams(url.search);
     query.delete("limit");
@@ -534,7 +543,25 @@ class Runner {
         if (rows.length < WHOLE_PAGE) break;
       }
     }
-    return classify(line, a, b, sortValueOf, whole);
+    return whole;
+  }
+
+  // One line's answers of both sides judged: classified, with the row store's sort values
+  // and both sides' whole lists where they decide, and asked again when it still differs.
+  // Every line asked of both sides goes through here, the publish part's included.
+  async judged(line: RequestLine, a: Observed, b: Observed, publishBefore: number): Promise<{ c: Classification; again: number }> {
+    const first = await this.withSortValues(line, a, b, classify(line, a, b));
+    let c = await this.withWholeLists(line, a, b, first.c, first.sortValueOf);
+    if (c.kind !== "worker_defect" && c.signature !== "transient-5xx") return { c, again: 0 };
+    const asks: Again[] = [];
+    for (let i = 0; i < AGAIN_TIMES; i++) {
+      await this.pause(AGAIN_GAP_MS);
+      const before = await this.publishNumber();
+      const x = await this.askBoth(line);
+      asks.push({ publishBefore: before, a: x.a, b: x.b });
+    }
+    c = judgeAgain(line, { publishBefore, a, b }, asks, first.sortValueOf);
+    return { c, again: AGAIN_TIMES };
   }
 
   // A line asked of both sides: classified, and asked again when it differs.
@@ -543,20 +570,7 @@ class Runner {
     const publishBefore = await this.publishNumber();
     const from = this.aTimes.get(line.part)?.failed.length ?? 0;
     const { a, b } = await this.askBoth(line);
-    const first = await this.withSortValues(line, a, b, classify(line, a, b));
-    let c = await this.withWholeLists(line, a, b, first.c, first.sortValueOf);
-    let again = 0;
-    if (c.kind === "worker_defect" || c.signature === "transient-5xx") {
-      const asks: Again[] = [];
-      for (let i = 0; i < AGAIN_TIMES; i++) {
-        await this.pause(AGAIN_GAP_MS);
-        const before = await this.publishNumber();
-        const x = await this.askBoth(line);
-        asks.push({ publishBefore: before, a: x.a, b: x.b });
-      }
-      again = AGAIN_TIMES;
-      c = judgeAgain(line, { publishBefore, a, b }, asks, first.sortValueOf);
-    }
+    const { c, again } = await this.judged(line, a, b, publishBefore);
     await this.record(line, a, b, c, again > 0 ? { again } : {});
     // The stop rule guards the server's health: a 5xx a listed server defect explains by the
     // request alone (the line's every ask) is not counted. `transient-5xx` is a stall, the
@@ -607,7 +621,14 @@ class Runner {
     if (metric !== undefined && lists && perPage.some((c) => c.kind === "worker_defect")) {
       sortValueOf = await this.sortValues(pages[0], [...as, ...bs].map(bodyText));
     }
-    const whole = judgeWalk(pages, as, bs, sortValueOf);
+    // A walk with no metric of a list whose order the server leaves to its plan, with a page
+    // that differs: both sides' whole lists, by which judgeWalk tells an order the server
+    // keeps from one it does not.
+    let bothWhole: WholeLists | undefined;
+    if (metric === undefined && lists && orderUndefined(lineUrl(pages[0])) && perPage.some((c) => c.kind === "worker_defect")) {
+      bothWhole = await this.wholeLists(pages[0]);
+    }
+    const whole = judgeWalk(pages, as, bs, sortValueOf, bothWhole);
     for (let i = 0; i < pages.length; i++) {
       const own = sortValueOf === undefined ? perPage[i] : classify(pages[i], as[i], bs[i], sortValueOf);
       const c = own.kind === "equal" || (own.kind === "ties" && (whole.kind === "equal" || whole.kind === "ties")) ? own : whole;
@@ -718,8 +739,15 @@ export function summarise(
   if (parts.includes("publish")) {
     if (publishes.size === 0) failures.push("no publish seen");
     const during = [...byId.values()].filter((r) => r.part === "publish");
-    if (!during.every((r) => (r.class === "asked" || r.class === "equal" || r.class === "ties") && r.b.status === 200 && within(r))) {
-      failures.push("a publish's answer not a 200 within its line, or its later read not a fresh one");
+    // Each answer is held to the status its generated line states (404 for a lettered team).
+    const stated = new Map(lines.filter((l) => l.part === "publish").map((l) => [l.id, l.status]));
+    const expected = (r: RunLine): number => {
+      const status = stated.get(r.id.split("@")[0]);
+      if (status === undefined) throw new Error(`synthetic-test: ${r.id} is no line of the publish part that states its status`);
+      return status;
+    };
+    if (!during.every((r) => (r.class === "asked" || r.class === "equal" || r.class === "ties") && r.b.status === expected(r) && within(r))) {
+      failures.push("a publish's answer not its expected status within its line, or its later read not a fresh one");
     }
   }
   const unfinished = lines.filter((l) => parts.includes(l.part) && l.part !== "publish" && !byId.has(l.id));

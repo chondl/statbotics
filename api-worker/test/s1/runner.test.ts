@@ -3,9 +3,14 @@
 // moves: the pacing, the window, the stop rule, --resume, which side each part asks, the
 // legacy slice's headers, and the summary line, the run file and the exit status.
 import { describe, expect, it } from "vitest";
-import { MIN_PAUSE_MS, run, slowness, slownessKey, type RunnerIo } from "../../scripts/synthetic-test";
+import schemaJson from "../../../backend/src/row_store/schema.json";
+import { MIN_PAUSE_MS, run, slowness, slownessKey, summarise, type RunLine, type RunnerIo } from "../../scripts/synthetic-test";
+import productionCatalogue from "../../scripts/synthetic/catalogue.json";
+import { generate, type Catalogue, type Schema } from "../../src/synthetic";
 import { isPipelinePath } from "../../src/synthetic/routes";
 import sampleCatalogue from "./sample-catalogue.json";
+
+const nightPublish = import.meta.glob(["./night-2026-12-20/publish.jsonl"], { query: "?raw", import: "default" }) as Record<string, () => Promise<string>>;
 
 const ORIGINS = {
   server: "https://server.invalid",
@@ -338,10 +343,15 @@ describe("the synthetic test's runner", () => {
     expect(idle.now() - start).toBeGreaterThanOrEqual(20 * 60_000);
   });
 
+  // Meta reads: two with no publish, three with publish 4 open, then 4 in force.
+  const onePublish = (n: number): Meta => (n <= 2 ? { in_force: 3, writing: null } : n <= 5 ? { in_force: 3, writing: 4 } : { in_force: 4, writing: null });
+  // The catalogue's lettered teams are teams whose `/v3/team/{t}` the server answers 404
+  // (make-catalogue.ts): the stand-ins answer them so.
+  const lettered = sampleCatalogue.teams.lettered.map((t) => `/v3/team/${t}`);
+  const notFound: Handler = (side, path) => (lettered.includes(path) ? { status: 404, body: '{"detail":"not found"}' } : undefined);
+
   it("the publish part: while a publish is open 20 lookups and 5 bulk pages, and 6 s after its commit a request asked again of both sides", async () => {
-    // Meta reads: two with no publish, three with publish 4 open, then 4 in force.
-    const metas: Meta[] = [{ in_force: 3, writing: null }, { in_force: 3, writing: null }, { in_force: 3, writing: 4 }, { in_force: 3, writing: 4 }, { in_force: 3, writing: 4 }];
-    const s = standIns({ meta: (n) => (n <= metas.length ? metas[n - 1] : { in_force: 4, writing: null }) });
+    const s = standIns({ meta: onePublish, handler: notFound });
     expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(0);
     const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined);
     expect(records.length).toBe(26);
@@ -354,6 +364,126 @@ describe("the synthetic test's runner", () => {
     expect(s.calls.filter((c) => c.side === "server").length).toBe(1);
     expect(s.out.at(-1)).toContain("publishes 1 seen");
     expect(s.out.at(-1)).toContain("verdict pass");
+  });
+
+
+  it("the publish part's request asked again after the commit is judged as every other part's: the row store's sort values, then asking again", async () => {
+    // publish/25@53, @54 and @56 of the run of Sun 2026-12-20: rows 47 and 48 of
+    // `/v3/team_years?year=2027&metric=epa&limit=100` swapped, both of `epa` 15.53 in the row
+    // store (scaled down to four rows here). A team year's `epa` is an object, so the sort
+    // value is the row store's, read from the test address.
+    const ty = (t: number, epa: number) => ({ team: t, year: 2027, epa: { total_points: { mean: epa } } });
+    const server = [ty(1, 20), ty(4481, 15.53), ty(341, 15.53), ty(2, 3)];
+    const worker = [ty(1, 20), ty(341, 15.53), ty(4481, 15.53), ty(2, 3)];
+    const values: Record<string, number> = { "1_2027": 20, "4481_2027": 15.53, "341_2027": 15.53, "2_2027": 3 };
+    const handler: Handler = (side, path, query) => {
+      if (path === "/_compare/sort-values") {
+        const keys = new URLSearchParams(query).getAll("key");
+        return { body: JSON.stringify({ values: Object.fromEntries(keys.map((k) => [k, values[k]])) }) };
+      }
+      if (path === "/v3/team_years") return { body: JSON.stringify(side === "server" ? server : worker) };
+      return notFound(side, path, query, 1);
+    };
+    const s = standIns({ meta: onePublish, handler });
+    expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(0);
+    const last = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined).at(-1);
+    expect(last).toMatchObject({ id: "publish/25@4", class: "ties", publish: 4 });
+    expect(s.calls.some((c) => c.path === "/_compare/sort-values")).toBe(true);
+    expect(s.out.at(-1)).toContain("verdict pass");
+
+    // A difference that does not go away is asked again three times, as in every other part.
+    const t = standIns({ meta: onePublish, handler: (side, path, query, n) => (path === "/v3/team_years" && side === "worker" ? { body: '{"x":1}' } : notFound(side, path, query, n)) });
+    expect(await run([...ARGS, "--part", "publish"], t.io)).toBe(1);
+    const again = recordsOf(t.files[runFileOf(t.files)]).filter((r) => r.class !== undefined).at(-1);
+    expect(again).toMatchObject({ id: "publish/25@4", class: "worker_defect", again: 3, publish: 4 });
+    expect(t.calls.filter((c) => c.side === "server" && c.path === "/v3/team_years").length).toBe(4);
+  });
+
+  it("the publish part's lookups of the catalogue's lettered teams answer 404, as the catalogue was made; any other status fails the verdict", async () => {
+    // /v3/team/70990 and /69473 in the run of Sun 2026-12-20, each 404 at both sides in the
+    // lookups part (lookups/47 and /48).
+    const s = standIns({ meta: onePublish, handler: notFound });
+    expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(0);
+    const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined);
+    expect(records.filter((r) => r.b.status === 404).length).toBeGreaterThan(0);
+    expect(s.out.at(-1)).toContain("verdict pass");
+    // A lettered team answering 200, or another team answering 404, fails it.
+    const found = standIns({ meta: onePublish });
+    expect(await run([...ARGS, "--part", "publish"], found.io)).toBe(1);
+    expect(found.out.join("\n")).toContain("a publish's answer not its expected status within its line");
+    const famous = standIns({ meta: onePublish, handler: (side, path) => (path === "/v3/team/254" || lettered.includes(path) ? { status: 404 } : undefined) });
+    expect(await run([...ARGS, "--part", "publish"], famous.io)).toBe(1);
+  });
+
+  it("the verdict over the publish part of the run of Sun 2026-12-20: its lookups of lettered teams' 404s are their expected status", async () => {
+    // The run's 78 publish lines (publishes 53, 54 and 56), cut from its run file, against
+    // the lines generated from the checked-in catalogue that run used.
+    const text = await nightPublish["./night-2026-12-20/publish.jsonl"]();
+    const records = text.split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as RunLine);
+    const lines = generate("production", productionCatalogue as unknown as Catalogue, schemaJson as unknown as Schema);
+    expect(records.filter((r) => r.b.status === 404).map((r) => r.path).sort()).toEqual([...Array(6).fill("/v3/team/69473"), ...Array(6).fill("/v3/team/70990")]);
+    const failures = (rs: RunLine[]) => summarise(rs, lines, ["publish"]).failures;
+    // As recorded, the three later reads are Worker defects: the verdict names them alone.
+    expect(failures(records)).toEqual(["3 Worker defects", "a publish's answer not its expected status within its line, or its later read not a fresh one"]);
+    // Judged as the runner now judges them (equal under ties by the row store's sort values,
+    // 15.53 for both teams 4481 and 341), the publish part passes, its 404s included.
+    const judged = records.map((r) => (r.class === "worker_defect" ? { ...r, class: "ties" as const } : r));
+    expect(failures(judged)).toEqual([]);
+  });
+
+  it("a walk with no metric of a list the server's plan orders is order undefined when the server's pages disagree with its own whole list", async () => {
+    // walks/2278 to /2284 of the run of Sun 2026-12-20, `/v3/team_events?district=norcal`:
+    // both sides the same rows; the server's pages 2027's rows first, not overlapping; its
+    // own whole list (1,000 a page) in another sequence; the API Worker's pages its whole list.
+    const rows = Array.from({ length: 250 }, (_, i) => ({ team: 1000 + i, event: i < 120 ? "2026cafr" : "2027cafr", year: i < 120 ? 2026 : 2027 }));
+    const serverPages = [...rows.slice(120), ...rows.slice(0, 120)];
+    const serverWhole = [...rows.slice(120).reverse(), ...rows.slice(0, 120)];
+    const norcal = (serverWholeList: typeof rows): Handler => (side, path, query) => {
+      if (path !== "/v3/team_events" || !/^district=norcal&/.test(query) || query.includes("metric=")) return undefined;
+      const p = new URLSearchParams(query);
+      const offset = Number(p.get("offset"));
+      const limit = Number(p.get("limit"));
+      const list = side === "worker" ? rows : limit === 1000 ? serverWholeList : serverPages;
+      return { body: JSON.stringify(list.slice(offset, offset + limit)) };
+    };
+    const classes = async (serverWholeList: typeof rows) => {
+      const s = standIns({ handler: norcal(serverWholeList) });
+      await run([...ARGS, "--part", "walks"], s.io);
+      const walk = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.path === "/v3/team_events" && /^district=norcal&limit=100&offset=\d+$/.test(r.query));
+      return { s, walk };
+    };
+    const { s, walk } = await classes(serverWhole);
+    // Four pages planned (the catalogue's 330 rows); the last, past the 250 rows, empty on
+    // both sides and equal.
+    expect(walk.map((r) => r.class)).toEqual(["order_undefined", "order_undefined", "order_undefined", "equal"]);
+    // The server's whole list asked through its pacing, one request at a time.
+    expect(s.calls.filter((c) => c.side === "server" && c.query === "district=norcal&limit=1000&offset=0").length).toBe(1);
+    expect(s.maxInFlight()).toBe(1);
+    // The server's whole list in the sequence of its own pages: the API Worker's other order
+    // is its defect.
+    const held = await classes(serverPages);
+    expect(held.walk.filter((r) => r.class === "worker_defect").length).toBeGreaterThan(0);
+    expect(held.walk.some((r) => r.class === "order_undefined")).toBe(false);
+  });
+
+  it("the legacy slice's slash redirects: the legacy side's location names the legacy address, the test address's its own", async () => {
+    const redirect: Handler = (side, path) => {
+      if (!path.endsWith("/") || path === "/") return undefined;
+      const host = side === "legacy" ? "legacy.invalid" : "worker.invalid";
+      return { status: 307, body: "", headers: { location: `https://${host}${path.slice(0, -1)}`, "content-type": "text/html" } };
+    };
+    const s = standIns({ handler: redirect });
+    expect(await run([...ARGS, "--part", "http-legacy"], s.io)).toBe(0);
+    const redirects = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.b?.status === 307);
+    expect(redirects.length).toBeGreaterThan(0);
+    expect(redirects.every((r) => r.class === "equal")).toBe(true);
+    expect(s.out.at(-1)).toContain("legacy 264/264 equal");
+    // The legacy side naming the test address is a Worker defect.
+    const wrong = standIns({ handler: (side, path, q, n) => {
+      const a = redirect(side, path, q, n);
+      return a === undefined ? a : { ...a, headers: { ...a.headers, location: `https://worker.invalid${path.slice(0, -1)}` } };
+    } });
+    expect(await run([...ARGS, "--part", "http-legacy"], wrong.io)).toBe(1);
   });
 
   it("the legacy slice goes through the legacy stand-in with the forward-test headers, paced", async () => {

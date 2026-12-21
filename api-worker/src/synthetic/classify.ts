@@ -1,7 +1,9 @@
 // How the synthetic test's results are classified (the synthetic test document, "How
 // results are classified" and "Server defects"). Each line asked of two sides gets one
-// class, in this order: equal; equal under ties (interfaces 9.4, rules (a) and (b)); order
-// undefined at the server (rule (c), for a walk); server defect (a signature of the list,
+// class, in this order: equal (in the legacy slice a redirect naming each side's own address
+// included); equal under ties (interfaces 9.4, rules (a) and (b)); order undefined at the
+// server (rule (c); for a walk, the server's pages overlapping or dropping rows, or disagreeing
+// with its own whole list); server defect (a signature of the list,
 // covering the whole difference); unstable (a difference that does not repeat, with its
 // evidence; judgeAgain); Worker defect (everything else, any 5xx of the API Worker, a walk
 // of the API Worker whose pages overlap, drop a row or disagree in length, and a header
@@ -96,6 +98,26 @@ function redirectOrigin(a: Observed, b: Observed, headersDiffer: string[]): bool
   const mb = /^https:\/\/([^/]+)(\/.*)$/.exec(lb);
   // The API Worker's side names the address it asked (the phase 3 review's finding 10).
   return ma !== null && mb !== null && mb[1] === b.host && ma[1] === mb[2] && sameBytes(a.body, b.body);
+}
+
+// The legacy slice's redirect: side A is the legacy API address (its forward to the test
+// address), side B the test address asked directly; both are the API Worker, whose
+// `location` names `https://` and the address its client asked. So each side's must name its
+// own address (A the legacy API address, B the test address), both the same path and query,
+// and nothing else may differ: then the line is equal.
+function legacyRedirect(line: RequestLine, a: Observed, b: Observed, headersDiffer: string[]): boolean {
+  if (line.part !== "http-legacy" || a.status !== 307 || b.status !== 307) return false;
+  if (headersDiffer.some((n) => n !== "location")) return false;
+  const pa = pathAtOwnAddress(header(a, "location"), a.host);
+  const pb = pathAtOwnAddress(header(b, "location"), b.host);
+  return pa !== undefined && pa === pb && sameBytes(a.body, b.body);
+}
+
+// The path and query of a `location` that names `https://` and the given address.
+function pathAtOwnAddress(location: string | undefined, host: string): string | undefined {
+  const origin = `https://${host}`;
+  if (location === undefined || !location.startsWith(`${origin}/`)) return undefined;
+  return location.slice(origin.length);
 }
 
 // `path-integer-too-large`: the server answers 500 for a path number its query cannot hold
@@ -197,6 +219,13 @@ export function classify(
     return headersDiffer.length === 0 ? { kind: "equal" } : headerDefect(a, b, headersDiffer);
   }
 
+  // In the legacy slice an answer with a `location` is judged by that rule alone: the same
+  // `location` at both sides names the wrong address at one of them.
+  if (line.part === "http-legacy" && (header(a, "location") !== undefined || header(b, "location") !== undefined)) {
+    return legacyRedirect(line, a, b, headersDiffer)
+      ? { kind: "equal" }
+      : defect(`the legacy slice's redirect: status ${a.status} against ${b.status}, location ${cut(header(a, "location"))} against ${cut(header(b, "location"))}${headersDiffer.some((n) => n !== "location") ? `; headers differ: ${headersDiffer.filter((n) => n !== "location").join(", ")}` : ""}`);
+  }
   if (redirectOrigin(a, b, headersDiffer) && ra.contentType === rb.contentType) {
     return headersDiffer.length === 0 && header(a, "location") === header(b, "location")
       ? { kind: "equal" }
@@ -293,14 +322,17 @@ function canonical(v: unknown): string {
  * pages overlap or drop rows the walk is `order_undefined` when the metric's values come in
  * the same sequence on both sides, else the server defect `tied-pages` (a metric walk whose
  * overlapping or dropped rows are of tied values) or `plan-pages` (a walk with no metric of
- * a list whose order the server's plan decides). A walk whose every page is equal or equal
- * under ties is that.
+ * a list whose order the server's plan decides). A walk with no metric of such a list whose
+ * server pages do not overlap is `order_undefined` only given both sides' whole lists
+ * (`whole`) that show the server keeps no order (serverOrderUnheld). A walk whose every page
+ * is equal or equal under ties is that.
  */
 export function judgeWalk(
   lines: RequestLine[],
   a: Observed[],
   b: Observed[],
   sortValueOf?: (key: string) => unknown,
+  whole?: WholeLists,
 ): Classification {
   if (lines.length === 0 || lines.length !== a.length || lines.length !== b.length) {
     throw new Error("judgeWalk: one answer of each side for every page");
@@ -374,8 +406,32 @@ export function judgeWalk(
   if (orderUndefined(url) && serverOverlaps) {
     return { kind: "server_defect", signature: "plan-pages", detail: "the server's pages of a list its plan orders overlap or drop rows" };
   }
+  if (orderUndefined(url) && whole !== undefined && serverOrderUnheld(aKeys, bKeys, whole, keyOf)) {
+    return { kind: "order_undefined", detail: "the server's pages hold the API Worker's rows in a sequence its own whole list does not keep" };
+  }
   const plain = pages.find((c) => !AGREE.has(c.kind)) as Classification;
   return plain;
+}
+
+/**
+ * Whether a walk with no metric of a list whose order the server leaves to its plan shows,
+ * by the server's own answers, that the server keeps no order: its query has no ORDER BY,
+ * and for these lists the join to the events decides the sequence afresh at every request
+ * (the live differences, cause B). Called once the walk's pages are known not to overlap at
+ * either side and to hold the same rows. It holds when the server's whole list (the request
+ * without its limit and offset, read 1,000 a page) holds the walk's rows and no other, and
+ * gives them in another sequence than the server's own pages did, while the API Worker's
+ * whole list is its pages in their sequence. A server whose pages follow its whole list
+ * keeps an order, and the API Worker's other order is the Worker's defect.
+ */
+function serverOrderUnheld(aKeys: string[], bKeys: string[], whole: WholeLists, keyOf: (row: Row) => string): boolean {
+  const wa = whole.a.map(keyOf);
+  const wb = whole.b.map(keyOf);
+  const walkRows = new Set(bKeys);
+  const sameSequence = (x: string[], y: string[]) => x.length === y.length && x.every((k, i) => k === y[i]);
+  if (!sameSequence(wb, bKeys)) return false;
+  if (wa.length !== bKeys.length || new Set(wa).size !== wa.length || !wa.every((k) => walkRows.has(k))) return false;
+  return !sameSequence(wa, aKeys);
 }
 
 function summary(pages: Classification[]): Classification {

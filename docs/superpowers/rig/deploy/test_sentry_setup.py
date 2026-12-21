@@ -147,6 +147,11 @@ class FakeSentry:
         " those projects' issues, events and lines; with project=-1, and dataset=errors with no"
         " project, every project's (4 unresolved issues of penguinslicer listed with -1, none with"
         " the mirror's two ids)",
+        # The cutover report's read of the API Worker's lines, Sun 12-20 night (the progress
+        # file's night of Sun 2026-12-20, on the synthetic test's run of that night).
+        "a boolean attribute of a log line (the API Worker's `synthetic`) is named"
+        " tags[name,boolean] in field, and answers a JSON boolean (true on the synthetic test's"
+        " lines); asked by its bare name (field=synthetic) it answers empty on every line",
     ]
     BELIEVED = [
         # From Sentry's documentation and its own tooling; not yet called for real.
@@ -187,7 +192,7 @@ class FakeSentry:
         " [start, end)",
         "query=family:[a,b,c] (Sentry's search syntax for a list) keeps the lines whose"
         " attribute is any of the values",
-        "a boolean attribute (synthetic) is a field like a text one, grouped by its value",
+        "a boolean attribute named tags[name,boolean] in field groups the rows by its value",
     ]
 
     def __init__(self):
@@ -535,10 +540,17 @@ class FakeSentry:
 
     @staticmethod
     def _value(row: dict, field: str):
-        """A field of a line: an attribute by name, a numeric one as `tags[name,number]`;
-        null when the line lacks it (SEEN)."""
-        m = re.fullmatch(r"tags\[(\w+),number\]", field)
-        return row.get(m.group(1)) if m else row.get(field)
+        """A field of a line: an attribute by name, a numeric one as `tags[name,number]`, a
+        boolean one as `tags[name,boolean]`; null when the line lacks it (SEEN). A boolean
+        attribute asked by its bare name answers empty (SEEN)."""
+        m = re.fullmatch(r"tags\[(\w+),(number|boolean)\]", field)
+        if m:
+            value = row.get(m.group(1))
+            if m.group(2) == "boolean" and value is not None:
+                assert isinstance(value, bool), (field, value)
+            return value
+        value = row.get(field)
+        return "" if isinstance(value, bool) else value
 
     def _aggregate(self, rows: list, fields: list) -> list:
         """Rows grouped by the fields that are not functions; `sum(...)`, `max(...)` and
@@ -1495,6 +1507,22 @@ class LogTests(Base):
                           ("2026-12-13T08:00:00Z", "2026-12-13T10:00:00Z"),
                           ("2026-12-13T12:00:00Z", "2026-12-13T20:00:00Z"),
                           ("2026-12-14T08:00:00Z", "2026-12-14T20:00:00Z")})
+
+    def test_cutover_report_reads_synthetic_as_a_boolean_attribute(self):
+        # The night of Sun 2026-12-20: Sentry answers the bare field `synthetic` empty on every
+        # line and `tags[synthetic,boolean]` true on the synthetic test's (SEEN). Read by the
+        # bare name, the report left none of the synthetic test's hours out.
+        self.assertEqual(FakeSentry._value({"synthetic": True}, "synthetic"), "")
+        self.assertIs(FakeSentry._value({"synthetic": True}, "tags[synthetic,boolean]"), True)
+        self.cutover_world()
+        code, out = self.run_logs("cutover-report", "--at", self.AT, "--before-hours", "72", "--after-hours", "12",
+                                  "--min-requests", "100", "--min-sample", "100")
+        self.assertEqual(code, 0, out)
+        self.assertIn("synthetic test runs left out of the bake's blocks: Sun 12-13 02:00 to 04:00 PT (400 requests)",
+                      out.splitlines())
+        fields = [f for q in self.fake.stats_queries for f in q.get("field", [])]
+        self.assertIn("tags[synthetic,boolean]", fields)
+        self.assertNotIn("synthetic", fields)
 
     def test_a_share_is_above_the_server_s_only_past_one_request_in_the_minimum_sample(self):
         # The phase 3 review's finding 5: one 5xx in 100 against a server's none is no verdict.

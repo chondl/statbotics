@@ -741,6 +741,12 @@ def _num(name: str) -> str:
     return f"tags[{name},number]"
 
 
+def _bool(name: str) -> str:
+    """A boolean attribute of a log line, as Sentry's interface names it: by its bare name it
+    answers empty on every line (seen, Sun 2026-12-20, on the API Worker's `synthetic`)."""
+    return f"tags[{name},boolean]"
+
+
 def _percentile(counts: list, p: float, max_s: float) -> float:
     """As api_lines.percentile: the bucket where the rank falls, interpolated inside it."""
     total = sum(counts)
@@ -957,7 +963,7 @@ def api_latency(api: Sentry, mirror: Mirror, report: Report, hours: int, now: da
     status, body = _log_rows(api, mirror, minutes, query="event:slow", per_page=SLOWEST,
                              sort=f"-{_num('duration_s')}",
                              fields=["timestamp", "part", _num("duration_s"), _num("status"), "path", "pipeline_open",
-                                     _num("in_flight"), "first_request", _num("waited_s")])
+                                     _num("in_flight"), _bool("first_request"), _num("waited_s")])
     if status != 200:
         report.say(f"sentry-api-latency: Sentry answered {detail(status, body)}")
         return 1
@@ -967,7 +973,7 @@ def api_latency(api: Sentry, mirror: Mirror, report: Report, hours: int, now: da
         report.say(f"slowest requests (at most {SLOWEST}):")
         for r in body["data"]:
             # The API Worker's slow lines carry no run, no count in flight and no stall.
-            first = "  first request" if str(r["first_request"]).lower() == "true" else ""
+            first = "  first request" if _is_true(r[_bool("first_request")]) else ""
             run = f"  while {r['pipeline_open']}" if r["pipeline_open"] else ""
             in_flight = f"  {int(r[_num('in_flight')])} in flight" if r[_num("in_flight")] is not None else ""
             waited = float(r[_num("waited_s")]) if r[_num("waited_s")] is not None else 0.0
@@ -1238,7 +1244,9 @@ def summaries_lost(api: Sentry, mirror: Mirror, report: Report, hours: int, limi
 
 
 # -- the cutover report and the quiet hours (phase 3; interfaces 16.7) ----------------------------
-# The API Worker's lines carry a size, an address and `synthetic` (api-worker/src/lines).
+# The API Worker's lines carry a size, an address and `synthetic` (api-worker/src/lines), a
+# boolean attribute read as `tags[synthetic,boolean]`.
+SYNTHETIC = _bool("synthetic")
 SIZES = ("ordinary", "bulk")
 ADDRESSES = ("primary", "legacy", "test")
 API_ADDRESSES = ("primary", "legacy")
@@ -1249,7 +1257,7 @@ SERVER_PATH = "server_path"
 PASSED = (SERVER_PATH, "info", "failure_check")
 # Pages of grouped rows a read of the cutover report takes at most.
 CUTOVER_PAGES = 30
-SUMMARY_FIELDS = (["family", "part", "size", "address", "synthetic"]
+SUMMARY_FIELDS = (["family", "part", "size", "address", SYNTHETIC]
                   + [f"sum({_num(c)})" for c in ("count", "count_4xx", "count_5xx", "cache_hits")]
                   + [f"max({_num('max_s')})"] + [f"sum({_num(b)})" for b in BUCKETS])
 
@@ -1270,7 +1278,8 @@ def _paged(api: Sentry, mirror: Mirror, period, query: str, fields: list, sort: 
 
 
 def _is_true(value) -> bool:
-    """A boolean attribute as Sentry gives it back (a boolean or its text, believed)."""
+    """A boolean attribute read as `tags[name,boolean]` (_bool), as Sentry gives it back: a
+    JSON boolean (seen), or null on a line without it."""
     return str(value).lower() == "true"
 
 
@@ -1407,7 +1416,7 @@ def cutover_report(api: Sentry, mirror: Mirror, report: Report, at: datetime, be
     # The synthetic test's hours inside the bake: the server's lines cannot tell its requests
     # apart, the API Worker's can, so those hours are left out of every block of the bake.
     refused, rows, complete = _paged(api, mirror, before, "event:summary part:api-worker",
-                                     ["interval_start", "synthetic", f"sum({_num('count')})"], "interval_start",
+                                     ["interval_start", SYNTHETIC, f"sum({_num('count')})"], "interval_start",
                                      before_hours * 24 // PAGE + 2)
     if refused is not None:
         report.say(f"cutover-report: Sentry answered {refused}")
@@ -1417,7 +1426,7 @@ def cutover_report(api: Sentry, mirror: Mirror, report: Report, at: datetime, be
         return 1
     synthetic: dict[int, int] = {}
     for row in rows:
-        if _is_true(row["synthetic"]):
+        if _is_true(row[SYNTHETIC]):
             start = datetime.fromisoformat(row["interval_start"].replace("Z", "+00:00"))
             hour = int(start.timestamp()) // 3600 * 3600
             synthetic[hour] = synthetic.get(hour, 0) + int(float(row[f"sum({_num('count')})"]))
@@ -1447,7 +1456,7 @@ def cutover_report(api: Sentry, mirror: Mirror, report: Report, at: datetime, be
                 if kind != "after":
                     _block_add((server if kind == "bake" else like).setdefault(row["family"], _block()), row)
                 continue
-            if row["part"] != "api-worker" or _is_true(row["synthetic"]):
+            if row["part"] != "api-worker" or _is_true(row[SYNTHETIC]):
                 continue
             if row["address"] is None:
                 left_out += int(float(row[f"sum({_num('count')})"]))
@@ -1566,16 +1575,16 @@ def _new_refused(api: Sentry, mirror: Mirror, report: Report, before, after) -> 
     # The synthetic test's refused lines are left out on both sides: in the bake they would
     # hide a client's form, after the cutover they are no client's.
     refused, rows, complete = _paged(api, mirror, before, "event:refused",
-                                     ["family", status_field, "keys", "synthetic", "count()"], "family", CUTOVER_PAGES)
+                                     ["family", status_field, "keys", SYNTHETIC, "count()"], "family", CUTOVER_PAGES)
     if refused is None and not complete:
         refused = f"more than {CUTOVER_PAGES * PAGE:,} refused forms in the bake"
     if refused is not None:
         report.say(f"cutover-report: the refused lines: {refused}")
         return 1
     # An empty set of keys may come back from Sentry as no value (believed, as a root pointer).
-    seen = {(r["family"], int(float(r[status_field])), r["keys"] or "") for r in rows if not _is_true(r["synthetic"])}
+    seen = {(r["family"], int(float(r[status_field])), r["keys"] or "") for r in rows if not _is_true(r[SYNTHETIC])}
     refused, rows, complete = _paged(api, mirror, after, "event:refused",
-                                     ["timestamp", "family", status_field, "keys", "path", "address", "synthetic"],
+                                     ["timestamp", "family", status_field, "keys", "path", "address", SYNTHETIC],
                                      "-timestamp", CUTOVER_PAGES)
     if refused is not None:
         report.say(f"cutover-report: the refused lines: {refused}")
@@ -1583,7 +1592,7 @@ def _new_refused(api: Sentry, mirror: Mirror, report: Report, before, after) -> 
     groups: dict[tuple[str, int, str], list] = {}
     for r in rows:
         form = (r["family"], int(float(r[status_field])), r["keys"] or "")
-        if form not in seen and not _is_true(r["synthetic"]):
+        if form not in seen and not _is_true(r[SYNTHETIC]):
             groups.setdefault(form, []).append(r)
     if not groups:
         report.say(f"{title}: none")
