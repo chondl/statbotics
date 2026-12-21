@@ -121,13 +121,19 @@ async function inForce(env: Env, ctx: ExecutionContext, path: string, family: st
 // minus five minutes (the server keeps its own for two).
 export const TIMED_KEEP_MS = 60_000;
 
-// What makes an answer's key besides the publish number: the path, the query as the route
-// reads it (params.canonicalQuery), and for an answer that depends on the time, its minute.
+// What makes an answer's key besides the script's name and the publish number: the path, the
+// query as the route reads it (params.canonicalQuery), and for an answer that depends on the
+// time, its minute.
 export type KeyParts = { query: string; timed: boolean };
 
-export function cacheKey(inForceNumber: number, path: string, parts: KeyParts, nowMs: number): string {
+// The key begins with the Worker script's own name (WORKER_NAME, which `make ship` passes):
+// the API Worker and the match-day rehearsal's Worker, built from this source and answering
+// on one zone, are taken to share one cache, and an answer one cached under a publish number
+// the other also reaches must never be the other's (the match-day rehearsal's design, "The
+// changes in production code").
+export function cacheKey(workerName: string, inForceNumber: number, path: string, parts: KeyParts, nowMs: number): string {
   const minute = parts.timed ? `/m${Math.floor(nowMs / TIMED_KEEP_MS)}` : "";
-  return `${CACHE_ORIGIN}/${inForceNumber}${minute}${path}?${parts.query}`;
+  return `${CACHE_ORIGIN}/${workerName}/${inForceNumber}${minute}${path}?${parts.query}`;
 }
 
 // An answer made for a request: its status, its body, its headers, and the row store's
@@ -158,9 +164,11 @@ export async function answerCached(
   family: string,
   parts: KeyParts,
 ): Promise<CachedAnswer> {
+  const name = env.WORKER_NAME;
+  if (name === undefined || name === "") throw new Error("the setting WORKER_NAME is not set");
   const url = new URL(request.url);
   const n = await inForce(env, ctx, `${url.pathname}${url.search}`, family);
-  const key = cacheKey(n.number, url.pathname, parts, clock.now());
+  const key = cacheKey(name, n.number, url.pathname, parts, clock.now());
   const hit = await caches.default.match(key);
   if (hit !== undefined) {
     const headers = new Headers(hit.headers);

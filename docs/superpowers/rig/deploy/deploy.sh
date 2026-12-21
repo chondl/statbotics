@@ -85,6 +85,9 @@
 #                                   #   compute account; ROTATE=1 adds a new value
 #     ./deploy.sh copy-secret       # the copy token made once at Google, granted to no one (only
 #                                   #   the rig reads it, into the Workers); ROTATE=1 adds a new value
+#   Run by `make matchday-token` (row_store_token.py --account), never in `all`:
+#     ./deploy.sh matchday-token-secret # the match-day rehearsal Worker's token made once at Google
+#                                   #   and granted to MATCHDAY_TOKEN_ACCOUNT only; ROTATE=1 adds a value
 #   Run by `make ship` (its steps upload-proxies and api-routes), never in `all`:
 #     ./deploy.sh upload-proxies    # both accounts' proxy Workers uploaded, the legacy account's
 #                                   #   first, then the primary's and its log export; needs
@@ -414,6 +417,30 @@ step_copy_secret() {
   local state
   state="$(ensure_token_secret "$COPY_TOKEN_SECRET")"
   echo "copy-secret: $state"
+}
+
+# The match-day rehearsal Worker's row store token at Google, run by `make matchday-token`
+# through row_store_token.py --account: made or rotated as the row store's token is, its value
+# never in a variable, an argument, a file or the output; granted to the one account
+# MATCHDAY_TOKEN_ACCOUNT (never the compute account production runs as), and the secret's
+# policy read back must name no other member. Needs MATCHDAY_TOKEN_SECRET and
+# MATCHDAY_TOKEN_ACCOUNT. Prints `matchday-token-secret: <created|exists|rotated>, granted to
+# <account> only`.
+step_matchday_token_secret() {
+  local name="${MATCHDAY_TOKEN_SECRET:?MATCHDAY_TOKEN_SECRET is not set}"
+  local account="${MATCHDAY_TOKEN_ACCOUNT:?MATCHDAY_TOKEN_ACCOUNT is not set}"
+  local member="serviceAccount:${account}@${PROJECT_ID}.iam.gserviceaccount.com" state policy
+  state="$(ensure_token_secret "$name")"
+  gc secrets add-iam-policy-binding "$name" --member="$member" \
+    --role=roles/secretmanager.secretAccessor >/dev/null
+  policy="$(gc secrets get-iam-policy "$name" --format=json)"
+  python3 -c 'import json, sys
+member, policy = sys.argv[1], json.loads(sys.argv[2])
+others = sorted({m for b in policy["bindings"] for m in b["members"] if m != member})
+if others:
+    sys.exit("ERROR: the secret is also granted to " + ", ".join(others) + "; it must be granted to " + member + " only")' \
+    "$member" "$policy"
+  echo "matchday-token-secret: $state, granted to $account only"
 }
 
 step_images() {
@@ -810,6 +837,7 @@ case "${1:-all}" in
   blobs-retire) step_blobs_retire ;;
   row-store-secret) step_row_store_secret ;;
   copy-secret) step_copy_secret ;;
+  matchday-token-secret) step_matchday_token_secret ;;
   upload-proxies) step_upload_proxies ;;
   api-routes) step_api_routes ;;
   route-test-address) step_route_test_address ;;

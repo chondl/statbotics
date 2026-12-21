@@ -250,7 +250,27 @@ DEPLOY_API_WORKER_CMD = origin=$$($(GC) run services describe $(API_SERVICE) --r
   exit 1; }; } && $(PRIMARY_CF) $(API_WORKER_WRANGLER) deploy --compatibility-date $(WORKER_COMPATIBILITY_DATE) \
   --var RELEASE_COMMIT:$(RELEASE) \
   --var SENTRY_DSN:$(SENTRY_DSN_SERVER) --var LIMITS_ACT:$(LIMITS_ACT) --var SERVER_ORIGIN:$$origin \
-  --var TEST_ADDRESS:$(TEST_ADDRESS)
+  --var TEST_ADDRESS:$(TEST_ADDRESS) --var WORKER_NAME:$(API_WORKER)
+# The match-day rehearsal's Worker (MATCHDAY_WORKER at MATCHDAY_ADDRESS, ship.env), from the
+# same source at the same commit, with the configuration matchday_worker.py writes from
+# api-worker/wrangler.toml (its own Durable Object namespaces, so its own row store; its own
+# Sentry project; no copy token). Its SERVER_ORIGIN is the rehearsal pipeline's run.app
+# address in Cloud Run's form from the service's name, the project's number and the region,
+# which needs no service deployed yet. MATCHDAY_CHECK_CMD runs before anything is built.
+MATCHDAY_WORKER_CONFIG = $(API_WORKER_DIR)/.wrangler/matchday/wrangler.json
+MATCHDAY_CHECK_CMD = python3 $(RIG_DIR)/matchday_worker.py check --address "$(MATCHDAY_ADDRESS)" \
+  --worker "$(MATCHDAY_WORKER)" --sentry-dsn "$(SENTRY_DSN_MATCHDAY)" --production-address "$(API_DOMAIN)" \
+  --production-address "$(LEGACY_API_DOMAIN)" --production-address "$(TEST_ADDRESS)" \
+  --production-address "$(ROUTE_TEST_DOMAIN)" --production-worker "$(API_WORKER)" \
+  --production-dsn "$(SENTRY_DSN_SERVER)" --production-dsn "$(SENTRY_DSN_PAGES)"
+DEPLOY_MATCHDAY_WORKER_CMD = num=$$($(GC) projects describe $(PROJECT_ID) --format="value(projectNumber)") \
+  && { test -n "$$num" || { echo "ERROR: no project number read for $(PROJECT_ID)" >&2; exit 1; }; } \
+  && python3 $(RIG_DIR)/matchday_worker.py config --wrangler-toml $(API_WORKER_DIR)/wrangler.toml \
+  --out $(MATCHDAY_WORKER_CONFIG) --name $(MATCHDAY_WORKER) --address $(MATCHDAY_ADDRESS) --release $(RELEASE) \
+  --limits-act $(LIMITS_ACT) --server-origin https://$(MATCHDAY_PIPELINE_SERVICE)-$$num.$(REGION).run.app \
+  --sentry-dsn $(SENTRY_DSN_MATCHDAY) \
+  && $(PRIMARY_CF) $(API_WORKER_WRANGLER) deploy --config $(MATCHDAY_WORKER_CONFIG) \
+  --compatibility-date $(WORKER_COMPATIBILITY_DATE)
 # Before anything of production changes: each account's token may write the proxies' log
 # destination (Workers Observability write), the one permission upload-proxies needs that a
 # script upload does not prove. Written with the values it holds, so no Worker changes.
@@ -307,7 +327,7 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # archive's builds.json reads; an archive without its list stops the ship
 # before anything is built or written), build-api, export-site,
 # upload-tool (fetches wrangler), api-worker-deps and deploy-api-worker (the API
-# Worker), upload-proxies (both accounts' proxy Workers with COPY_REQUESTS and the
+# Worker), deploy-matchday-worker (the match-day rehearsal's Worker), upload-proxies (both accounts' proxy Workers with COPY_REQUESTS and the
 # routing switch, then the primary's log export), legacy-forward-check (the legacy API
 # address's forward), roll, api-routes (the primary API address's route names
 # API_ADDRESSES_SERVED_BY), then the two-step upload: upload-files
@@ -339,6 +359,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	case "$(COPY_REQUESTS)" in 0|1) ;; *) echo "ERROR: COPY_REQUESTS must be 0 or 1 in ship.env, not '$(COPY_REQUESTS)'"; exit 1;; esac; \
 	case "$(LIMITS_ACT)" in 0|1) ;; *) echo "ERROR: LIMITS_ACT must be 0 or 1 in ship.env, not '$(LIMITS_ACT)'"; exit 1;; esac; \
 	case "$(API_ADDRESSES_SERVED_BY)" in statbotics-proxy|statbotics-api-worker) ;; *) echo "ERROR: API_ADDRESSES_SERVED_BY must be statbotics-proxy or statbotics-api-worker in ship.env, not '$(API_ADDRESSES_SERVED_BY)'"; exit 1;; esac; \
+	$(MATCHDAY_CHECK_CMD) || exit 1; \
 	set -- $$(python3 -c 'import time; t = int(time.time()); g = time.gmtime(t); print(t, time.strftime("%Y-%m-%dT%H:%M:%SZ", g), time.strftime("%Y%m%dT%H%M%SZ", g))'); \
 	start=$$1; start_iso=$$2; mkdir -p $(SHIP_LOG_DIR) || exit 1; \
 	log=$(SHIP_LOG_DIR)/$$3-$(RELEASE12).log; \
@@ -356,6 +377,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  first upload-tool $(WRANGLER) --version; \
 	  first api-worker-deps $(API_WORKER_DEPS_CMD); \
 	  first deploy-api-worker bash -c '$(DEPLOY_API_WORKER_CMD)'; \
+	  first deploy-matchday-worker bash -c '$(DEPLOY_MATCHDAY_WORKER_CMD)'; \
 	  first upload-proxies $(UPLOAD_PROXIES_CMD); \
 	  first legacy-forward-check $(LEGACY_FORWARD_CHECK_CMD); \
 	  first roll bash -c '$(ROLL_CMD)'; \

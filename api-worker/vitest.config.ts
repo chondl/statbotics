@@ -24,6 +24,7 @@ export default defineConfig({
           RELEASE_COMMIT: "0".repeat(40),
           SENTRY_DSN: "",
           TEST_ADDRESS: "api-test-statbotics.popcornpenguins.com",
+          WORKER_NAME: "statbotics-api-worker",
           ROW_STORE_TOKEN: TEST_TOKEN,
           LIMITS_ACT: "0",
           SERVER_ORIGIN: "https://server.statbotics.invalid",
