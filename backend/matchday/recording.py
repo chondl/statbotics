@@ -8,10 +8,17 @@ local folder such as `backend/tests/data/matchday/2026-03-21/`):
   "paths": {path: {"status", "sha256"}}}`;
 - one object per path, `{path}.json`, holding the answer's bytes.
 
-Signatures only (step 0); unit S writes the bodies.
+The whole recording is read into memory when it is opened (the season's answers are tens
+of megabytes), and each body is checked against its SHA-256 then.
 """
+import hashlib
+import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+
+MANIFEST = "manifest.json"
 
 
 @dataclass(frozen=True)
@@ -33,6 +40,92 @@ class Manifest:
     answer_ms: Tuple[int, ...]
     paths: Dict[str, PathEntry]
 
+    def to_json(self) -> bytes:
+        data = {
+            "season": self.season,
+            "fetched_at": self.fetched_at,
+            "recorder": self.recorder,
+            "answer_ms": list(self.answer_ms),
+            "paths": {p: {"status": e.status, "sha256": e.sha256} for p, e in sorted(self.paths.items())},
+        }
+        return (json.dumps(data, indent=1) + "\n").encode("utf-8")
+
+    @classmethod
+    def from_json(cls, raw: bytes) -> "Manifest":
+        data = json.loads(raw)
+        return cls(
+            season=int(data["season"]),
+            fetched_at=data["fetched_at"],
+            recorder=data["recorder"],
+            answer_ms=tuple(int(ms) for ms in data["answer_ms"]),
+            paths={p: PathEntry(int(e["status"]), e["sha256"]) for p, e in data["paths"].items()},
+        )
+
+
+def sha256(body: bytes) -> str:
+    return hashlib.sha256(body).hexdigest()
+
+
+def object_name(path: str) -> str:
+    """The object holding `path`'s body, relative to the recording's location."""
+    return f"{path}.json"
+
+
+class _Folder:
+    """A local folder as a store of named objects."""
+
+    def __init__(self, root: str) -> None:
+        self.root = Path(root)
+
+    def read(self, name: str) -> bytes:
+        return (self.root / name).read_bytes()
+
+    def write(self, name: str, data: bytes) -> None:
+        file = self.root / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(data)
+
+
+class _Prefix:
+    """A prefix of a bucket with google-cloud-storage's `Bucket` surface."""
+
+    def __init__(self, bucket: Any, prefix: str) -> None:
+        self.bucket = bucket
+        self.prefix = prefix if prefix == "" or prefix.endswith("/") else prefix + "/"
+
+    def read(self, name: str) -> bytes:
+        return self.bucket.blob(self.prefix + name).download_as_bytes()
+
+    def write(self, name: str, data: bytes) -> None:
+        blob = self.bucket.blob(self.prefix + name)
+        blob.upload_from_string(data, content_type="application/json")
+
+
+def _store(location: str, bucket: Any = None) -> Any:
+    if not location.startswith("gs://"):
+        return _Folder(location)
+    name, _, prefix = location[len("gs://"):].partition("/")
+    if bucket is None:
+        from google.cloud import storage
+
+        bucket = storage.Client().bucket(name)
+    return _Prefix(bucket, prefix)
+
+
+def write(location: str, manifest: Manifest, bodies: Mapping[str, bytes], bucket: Any = None) -> None:
+    """Writes a recording: every body, then the manifest (so a manifest names only bodies
+    already written). `bucket` stands in for the `gs://` location's bucket in tests."""
+    if set(bodies) != set(manifest.paths):
+        raise ValueError("the manifest and the bodies name different paths")
+    for path, body in bodies.items():
+        if sha256(body) != manifest.paths[path].sha256:
+            raise ValueError(f"{path}: the body does not match the manifest's SHA-256")
+    store = _store(location, bucket)
+    items = sorted(bodies.items())
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        list(pool.map(lambda item: store.write(object_name(item[0]), item[1]), items))
+    store.write(MANIFEST, manifest.to_json())
+
 
 class Recording:
     """A recording opened for reading. A path is TBA's API path without its prefix, e.g.
@@ -40,18 +133,61 @@ class Recording:
 
     manifest: Manifest
 
+    def __init__(self, manifest: Manifest, bodies: Dict[str, bytes]) -> None:
+        for path, entry in manifest.paths.items():
+            if path not in bodies:
+                raise ValueError(f"the recording names {path} but holds no object for it")
+            if sha256(bodies[path]) != entry.sha256:
+                raise ValueError(f"{path}: the object does not match the manifest's SHA-256")
+        self.manifest = manifest
+        self._bodies = {p: bodies[p] for p in manifest.paths}
+        self._parsed: Dict[str, Any] = {}
+        # What readers derive from the recording once (the stand-in's timeline per event).
+        self.memo: Dict[Any, Any] = {}
+
     @classmethod
-    def open(cls, location: str) -> "Recording":
+    def open(cls, location: str, bucket: Any = None) -> "Recording":
         """Opens the recording at `location`: a `gs://bucket/prefix/` address or a local
         folder. Raises when its manifest is missing or names a path whose object is absent
-        or whose bytes do not match their SHA-256."""
-        raise NotImplementedError("unit S")
+        or whose bytes do not match their SHA-256. `bucket` stands in for the `gs://`
+        location's bucket in tests."""
+        store = _store(location, bucket)
+        manifest = Manifest.from_json(store.read(MANIFEST))
+        paths = sorted(manifest.paths)
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            bodies = dict(zip(paths, pool.map(lambda p: store.read(object_name(p)), paths)))
+        return cls(manifest, bodies)
 
     def answer(self, path: str) -> Optional[Tuple[int, bytes]]:
         """TBA's recorded status and body for `path`; None when the recording does not hold
         it (the stand-in's 422). A recorded 404 is `(404, body)`."""
-        raise NotImplementedError("unit S")
+        entry = self.manifest.paths.get(path)
+        if entry is None:
+            return None
+        return entry.status, self._bodies[path]
 
     def paths(self) -> List[str]:
         """Every recorded path, sorted."""
-        raise NotImplementedError("unit S")
+        return sorted(self.manifest.paths)
+
+    def json(self, path: str) -> Any:
+        """The recorded 200 body of `path`, parsed once. Raises KeyError for a path not
+        recorded and ValueError for one recorded with another status."""
+        if path not in self._parsed:
+            status, body = self.answer(path) or (None, b"")
+            if status is None:
+                raise KeyError(f"the recording does not hold {path}")
+            if status != 200:
+                raise ValueError(f"{path} is recorded with status {status}")
+            self._parsed[path] = json.loads(body)
+        return self._parsed[path]
+
+
+def manifest_of(season: int, fetched_at: str, recorder: str, answer_ms: Tuple[int, ...],
+                answers: Mapping[str, Tuple[int, bytes]]) -> Manifest:
+    """The manifest of `answers` (path to status and body)."""
+    return Manifest(season, fetched_at, recorder, tuple(answer_ms),
+                    {p: PathEntry(s, sha256(b)) for p, (s, b) in answers.items()})
+
+
+Fetch = Callable[[str], Tuple[int, bytes, int]]
