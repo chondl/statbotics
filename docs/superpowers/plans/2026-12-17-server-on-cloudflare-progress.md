@@ -213,6 +213,115 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Phase 1's steps 7, 12 and 13 and the route flip, Mon 2026-12-21
+
+Run Mon 2026-12-21 00:17 to 00:59 PT on release `e001f18d`, one step at a time. Nothing
+shipped, `ship.env` unchanged (`API_ADDRESSES_SERVED_BY=statbotics-proxy`), no code changed.
+
+**Step 12, every real publish of the phase checked** (read-only, 00:17 PT).
+`make failure-check`: `failing: job-tba-sweep failed health-check-failed 2010 since
+2026-12-18T05:31:37Z`, `failure-check: 1 failing`: no `row-store-differs`, no
+`row-store-failed`. `make runs HOURS=89` (Thu 2026-12-17 about 07:17 PT on): tick 1,063 runs
+(1,001 ok, 62 failed), cycle-current 8 ok, cycle-trailing 1 failed, job-tba-sweep 4 (3 ok),
+job-team-refresh 6 ok, job-row-store-fill 1 ok, job-replay 1 ok; its step lines
+`cycle-current 1 planned … send_s max 2.6 … row-store-owed 15 min 0, 26 h 0` and
+`job-tba-sweep 1 planned … send_s max 13.4 digested max 49,660 row-store-behind 1
+row-store-owed 15 min 0, 26 h 0`. `make runs` prints neither `row_store_checked` nor
+`row_store_retries`, so both were read from the same finish lines in Sentry with the rig's own
+reader (`sentry_setup._paged`, read-only):
+
+| Run (Pacific) | Outcome | Checked | Retries | Differs | Upserts | Deletes | Built | `send_s` |
+|---|---|---|---|---|---|---|---|---|
+| job-team-refresh Thu 12-17 07:46 | ok | 1 | 0 | 0 | 1 | 0 | 8,528 | 8.25 |
+| cycle-current Thu 12-17 13:14 | ok | 6 | 0 | 0 | 0 | 0 | 19,280 | 7.37 |
+| cycle-trailing Thu 12-17 16:14 | failed, `row-store-failed` | 0 | 0 | 0 | 0 | 0 | 0 | 17.91 |
+| job-tba-sweep Thu 12-17 21:36 | failed, `health-check-failed`, `row-store-owed` | 17 | not carried | not carried | 10,093 | 8 | 56,517 | 60.57 |
+| cycle-current Thu 22:10, Fri 12:53 (two), Fri 21:40, Sat 01:01 | ok | 6 each | 0 | 0 | 0 | 0 | 0 | 2.0 to 2.45 |
+| job-tba-sweep Fri 12-18 21:36 | ok, `row-store-behind` | 12 | not carried | not carried | 10,067 | 3 | 16,492 | 6.28 |
+| cycle-current Sat 12-19 21:37 | ok | 6 | 0 | 0 | 4,744 | 0 | 4,744 | 5.58 |
+| job-tba-sweep Sat 12-19 21:33 | ok, `row-store-behind` | 12 | not carried | not carried | 4,475 | 0 | 14,713 | 4.81 |
+| job-team-refresh Sat 12-19 22:30 | ok | 1 | 0 | 0 | 2 | 0 | 2 | 0.92 |
+| job-tba-sweep Sun 12-20 21:37 | ok, `row-store-behind` | 12 | not carried | not carried | 8,661 | 9 | 34,829 | 13.43 |
+| cycle-current Sun 12-20 21:55 | ok | 6 | 0 | 0 | 0 | 0 | 0 | 2.63 |
+
+The team refreshes of Thu 22:30, Fri 22:30, Sun 03:46 and Sun 22:30 published nothing
+(`send_s` 0, checked 0). The ticks that paid debts are the 62 of Thu 16:15 to 21:25 PT, each
+`row-store-failed` or `row-store-behind` with `row-store-owed` from 16:30 PT, as recorded in
+"Production and the bake on Sat 2026-12-19"; no tick since carries a payment's figures.
+
+What it shows: since Fri 2026-12-18 every publishing run carries `row_store_checked` and
+none recorded `row-store-differs` or `row-store-failed`; no run of the phase recorded
+`row-store-differs`. Three gaps against the step's words: (1) the cycle-trailing run and the
+62 ticks of Thu 2026-12-17 16:14 to 21:25 PT recorded `row-store-failed` (the release's
+whole-season rebuild against the tick's budget, the three defects recorded in "Production
+and the bake on Sat 2026-12-19"); (2) the sweep's finish line carries no `row_store_retries`
+or `row_store_differs` attribute (they are not in its `SOURCE_FIGURES`, so a zero is not
+written); (3) the run lines give each publish's total upserts and deletes, not the rows per
+table, so the per-table figures the step asks for cannot be read from them. No publish of a
+scored match happened in the period, so nothing stands beside the design's figure of about
+1,174 upserts a match.
+
+**Step 7's missing part**: `make compare-live HEADERS=1`, Mon 2026-12-21 00:19 to 00:37 PT.
+Closing line: `compare-live: 2451 requests, 2354 equal, 97 equal under ties, 0 differ`, exit
+0. The header lines (88, for the first request of each of 10 route families) name only
+`alt-svc`, `cf-ray`, `connection`, `nel`, `report-to`, `server` (`Google Frontend` against
+`cloudflare`), `x-cloud-trace-context`, and on five families `content-encoding` (`br` at the
+test address), `content-length` and `transfer-encoding`; one `date` a second apart; and
+`cf-cache-status: HIT` at the test address on `/v3/site/noteworthy_matches/2019` and
+`/v3/team/0`. Side a is the server's own `run.app` address, reached without Cloudflare, so
+each of these is the transport in front of one side and not the other; no `content-type`,
+`cache-control` or other header of the answer differs. With `make compare-live` of Sun
+2026-12-20 03:50 PT (`0 differ`), step 7 holds: `D` is 0 with and without headers.
+
+**Step 13's check**: `make row-store-fill CHECK_ONLY=1`, Mon 2026-12-21 00:38:11 to 00:50:14
+PT. Before it, no run was open: the tick of 00:35 PT `finished in 0 s: idle, nothing probed`
+and the daily jobs had all finished on Sun night. The rig wrote `pause window written: until
+2026-12-21T09:38:11Z (row-store-fill)` and paused the five jobs; the job
+`statbotics-row-store-fill-ks4vn` ran `finished in 632 s`; its log holds 126
+`row-store-fill … equal=yes` lines, every one `upserts=0 deletes=0`, and no `equal=no`. Its
+trap then printed `Job has been resumed.` five times and `pause window deleted`, exit 0. Read
+afterwards: `gcloud scheduler jobs list` (read-only) names `statbotics-update`,
+`statbotics-gc`, `statbotics-refresh-teams`, `statbotics-tba-sweep` and
+`statbotics-update-icons`, each `ENABLED`; the scheduler started the tick of 00:55 PT
+(`tick finished in 10 s: 2 probes, nothing changed`). Between the window's deletion and that
+tick the failure check named `tick late - - since 2026-12-21T08:50:03Z` (the last tick before
+the pause finished at 00:35 PT); after the 00:55 tick it names only the sweep's 2010 failure
+again, and `make sentry-open` still holds 15 issues, none new.
+
+**Condition 10, the route flip.** Read first in the code: `deploy.sh route-test-address`
+(`step_route_test_address`) creates, each only when absent, a proxied `AAAA 100::` record and
+the Worker route `api-route-test-statbotics.popcornpenguins.com/*` naming `statbotics-proxy`
+(`cf_ensure_record`, `cf_ensure_route`: a GET, then a POST); it writes nothing else, and the
+script's top level only sets variables. `route_flip_check.py` writes (PUT) only the route whose
+pattern is `--host/*`, the Makefile's `ROUTE_TEST_DOMAIN`, and refuses to write when that route
+does not name the proxy. Neither reads or writes `ship.env` or `API_ADDRESSES_SERVED_BY`, and
+neither names `api-statbotics.popcornpenguins.com` or the legacy API address; no environment
+variable overrode `ROUTE_TEST_DOMAIN`, `CF_ZONE_NAME` or `WORKER_NAME`.
+
+- Routes before (read-only, 00:19 PT): primary zone `api-statbotics.popcornpenguins.com/* ->
+  statbotics-proxy`, `blobs-statbotics.popcornpenguins.com/* -> statbotics-blob-proxy`,
+  `statbotics.popcornpenguins.com/* -> statbotics-site`, no record for the route-test host;
+  legacy zone `api-statbotics.iterativerefinement.com/* -> statbotics-proxy`,
+  `blobs-statbotics.iterativerefinement.com/* -> statbotics-blob-proxy`,
+  `statbotics.iterativerefinement.com/* -> statbotics-proxy`.
+- `deploy.sh route-test-address`, 00:57:57 PT: `route-test-address:
+  api-route-test-statbotics.popcornpenguins.com/* routed to statbotics-proxy`, `OK:
+  route-test-address`. The token was not refused. The host then answered `/v3/` 404.
+- `make route-flip-check`, 00:58:28 to 00:59:37 PT: `… written to statbotics-api-worker at 5.5
+  s`, `… written to statbotics-proxy at 37.3 s`, `route-flip-check: 650 requests, 348 answered
+  by statbotics-proxy, 302 by statbotics-api-worker, 0 not a Worker's`, `route-flip-check: ok`.
+- Routes after (read-only, 00:59:40 PT): the same six routes as before, unchanged, and
+  `api-route-test-statbotics.popcornpenguins.com/* -> statbotics-proxy` with its record
+  `AAAA 100::`, proxied. `ship.env` still says `API_ADDRESSES_SERVED_BY=statbotics-proxy`.
+
+**What it settles.** Condition 10 is met. Condition 1 stays not met: step 13's check prints
+every line `equal=yes` and step 7 holds, but step 13 also asks steps 10 and 12 to hold. Step 10
+cannot run as written (its probe was removed at phase 3's step 0), and step 12 holds since Fri
+2026-12-18 but carries the three gaps above (Thu's `row-store-failed` runs, the sweep's
+missing `row_store_retries`, no per-table rows in the run lines). Whether Thu's failures and
+the missing figures stand against step 12, and what evidence stands in for step 10, are the
+owner's to decide.
+
 ## The night of Sun 2026-12-20: measurements on release `e001f18d`
 
 Read Sun 2026-12-20 21:07 PT to Mon 2026-12-21 00:02 PT; nothing shipped, `ship.env`
