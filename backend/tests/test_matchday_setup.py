@@ -1,0 +1,296 @@
+"""The starting data and the empty state (the match-day rehearsal's design, "The starting data
+and the empty state"): `empty` deletes only in the three rehearsal buckets and refuses any
+other, production's above all; `copy` takes past seasons alone; buckets left by an earlier
+run equal a first setup's after `empty` and `copy`. On the suite's fake buckets only."""
+import json
+from pathlib import Path
+
+import pytest
+
+from matchday import setup
+from src.google import site_store
+from src.google.publish import Manifest
+from tests.fake_gcs import FakeBucket
+
+MATCHDAY_ENV = Path(__file__).resolve().parents[2] / "docs" / "superpowers" / "rig" / "deploy" / "matchday.env"
+NO_STORE = {"cache_control": "no-store"}
+
+# Production's names (the rig's Makefile and ship.env) and the inputs bucket, which the
+# rehearsal never empties.
+PRODUCTION = ("statbotics-staging-site", "statbotics-site", "statbotics-private")
+INPUTS = "statbotics-matchday-inputs"
+REHEARSAL, SITE, PRIVATE = "statbotics-matchday", "statbotics-matchday-site", "statbotics-matchday-private"
+
+PAST_TABLES = {
+    "parquet/2024/team_years.parquet": "v2/parquet/2024/team_years.parquet.aaaaaaaaaaaa",
+    "parquet/2024/matches.parquet": "v2/parquet/2024/matches.parquet.bbbbbbbbbbbb",
+    "parquet/2025/team_years.parquet": "v2/parquet/2025/team_years.parquet.cccccccccccc",
+    "parquet/2025/matches.parquet": "v2/parquet/2025/matches.parquet.dddddddddddd",
+}
+LATER_TABLES = {
+    "parquet/2026/matches.parquet": "v2/parquet/2026/matches.parquet.eeeeeeeeeeee",
+    "parquet/2027/teams.parquet": "v2/parquet/2027/teams.parquet.ffffffffffff",
+}
+EXPECTED_COPY = sorted(
+    list(PAST_TABLES.values()) + ["state/records/2024", "state/records/2025", "state/records_all_time_started"]
+)
+
+
+def gcs(name):
+    bucket = FakeBucket()
+    bucket.name = name
+    return bucket
+
+
+def r2(name):
+    mirror = site_store.FakeMirror()
+    mirror.bucket = name
+    return mirror
+
+
+def production_bucket(name=PRODUCTION[0]):
+    """Production's bucket as a 2026 cycle finds it in season 2027: past seasons' tables,
+    the trailing and current seasons' tables, prepared files, snapshots, the TBA cache,
+    the row store's records, the records' summaries and marker."""
+    bucket = gcs(name)
+    manifest = Manifest(
+        hist_epoch=2,
+        cycle="2027-01-05T16:00:00Z",
+        trailing_year=2026,
+        hist_epochs={"2024": 3},
+        chain_pending=True,
+        blobs={**PAST_TABLES, **LATER_TABLES, "events/2027": "v2/events/2027.111111111111"},
+    )
+    bucket.put("manifest.json", manifest.to_json().encode(), **NO_STORE)
+    for logical, key in {**PAST_TABLES, **LATER_TABLES}.items():
+        bucket.put(key, f"table {logical}".encode())
+    for name, data in {
+        "v2/events/2027.111111111111": b"events",
+        "hist/2/team/254/2024": b"hist",
+        "snapshots/2026.pkl.zst": b"snapshot 2026",
+        "snapshots/2027.pkl.zst": b"snapshot 2027",
+    }.items():
+        bucket.put(name, data)
+    for name in (
+        "state/records/2023",  # before the first season copied
+        "state/records/2024",
+        "state/records/2025",
+        "state/records/2026",
+        "state/records/2027",
+        "state/records_all_time_started",
+        "state/row_store/main/2025/matches.json",
+        "state/row_store/main/owed.json",
+        "state/blob_collection",
+        "tba-cache/2026.tar.gz",
+    ):
+        bucket.put(name, f"production {name}".encode(), **NO_STORE)
+    return bucket
+
+
+def first_setup_buckets():
+    return setup.Buckets(rehearsal=gcs(REHEARSAL), site=r2(SITE), private=r2(PRIVATE))
+
+
+def left_by_an_earlier_run():
+    """The rehearsal buckets as a run leaves them: its snapshot, its 2026 tables, the row
+    store's last-sent records and ledger, a TBA cache archive, its manifest, a past season's
+    table it rewrote, prepared files and the live copy record in the site bucket, failure
+    records and evidence in the private bucket."""
+    buckets = first_setup_buckets()
+    run = buckets.rehearsal
+    for name, data in {
+        "snapshots/2026.pkl.zst": b"run snapshot",
+        "v2/parquet/2026/matches.parquet.999999999999": b"run 2026 table",
+        "v2/events/2026.888888888888": b"run events",
+        # A past season's table that differs from production's: copied again.
+        "v2/parquet/2025/matches.parquet.dddddddddddd": b"rewritten",
+        # A past season's table copied at the first run and unchanged since: kept.
+        "v2/parquet/2024/matches.parquet.bbbbbbbbbbbb": b"table parquet/2024/matches.parquet",
+    }.items():
+        run.put(name, data)
+    for name in (
+        "manifest.json",
+        "state/row_store/main/2026/matches.json",
+        "state/row_store/main/owed.json",
+        "state/blob_collection",
+        "state/records/2026",
+        "tba-cache/2026.tar.gz",
+    ):
+        run.put(name, f"run {name}".encode(), **NO_STORE)
+    buckets.site.put("v2/events/2026.888888888888.bin", b"events", "public")
+    buckets.site.put("live/_record.bin", b"record", "no-store")
+    buckets.site.put("manifest.bin", b"index", "public")
+    buckets.private.put("failures/tick.json", b"{}", "no-store")
+    buckets.private.put("evidence/tba/2026-03-21/event.abc.json", b"{}", "no-store")
+    return buckets
+
+
+def setup_once(production, buckets):
+    keep = setup.copy_list(production, 2024, 2026)
+    setup.empty(buckets, keep)
+    return setup.copy(production, buckets.rehearsal)
+
+
+@pytest.fixture(autouse=True)
+def _season(monkeypatch):
+    # The rehearsal's season: CURRENT_SEASON=2026 makes constants.CURR_YEAR 2026.
+    from src import constants
+
+    monkeypatch.setattr(constants, "CURR_YEAR", 2026)
+    monkeypatch.setattr(setup, "FIRST_SEASON", 2024)
+
+
+def test_names_are_matchday_envs():
+    env = dict(
+        line.split("=", 1) for line in MATCHDAY_ENV.read_text().splitlines() if line and not line.startswith("#")
+    )
+    assert setup.NAMES == {
+        "rehearsal": env["MATCHDAY_GCS_BUCKET"],
+        "site": env["MATCHDAY_R2_BUCKET"],
+        "private": env["MATCHDAY_R2_PRIVATE_BUCKET"],
+    }
+    assert not set(setup.NAMES.values()) & set(PRODUCTION + (INPUTS,))
+
+
+def test_copy_list_is_past_seasons_tables_summaries_and_marker():
+    assert setup.copy_list(production_bucket(), 2024, 2026) == EXPECTED_COPY
+
+
+def test_empty_deletes_all_but_the_copy_list():
+    buckets = left_by_an_earlier_run()
+    keep = setup.copy_list(production_bucket(), 2024, 2026)
+    setup.empty(buckets, keep)
+    assert sorted(buckets.rehearsal.objects) == [
+        "v2/parquet/2024/matches.parquet.bbbbbbbbbbbb",
+        "v2/parquet/2025/matches.parquet.dddddddddddd",
+    ]
+    assert buckets.site.objects == {} and buckets.private.objects == {}
+
+
+def wrong_names():
+    """Each place given each name but its own: production's buckets, the inputs bucket,
+    another place's rehearsal bucket, no name."""
+    for place in ("rehearsal", "site", "private"):
+        for name in PRODUCTION + (INPUTS,) + tuple(setup.NAMES.values()) + ("",):
+            if name != setup.NAMES[place]:
+                yield place, name
+
+
+@pytest.mark.parametrize("place,name", list(wrong_names()))
+def test_empty_refuses_other_buckets(place, name):
+    buckets = left_by_an_earlier_run()
+    getattr(buckets, place).name = name  # a google bucket's name
+    getattr(buckets, place).bucket = name  # an R2 mirror's name
+    before = {p: dict(getattr(buckets, p).objects) for p in ("rehearsal", "site", "private")}
+    with pytest.raises(setup.Refused) as refused:
+        setup.empty(buckets, [])
+    message = str(refused.value)
+    assert repr(name) in message and repr(setup.NAMES[place]) in message and "matchday.env" in message
+    # Refused before anything was deleted, in any of the three.
+    assert {p: dict(getattr(buckets, p).objects) for p in ("rehearsal", "site", "private")} == before
+
+
+def test_empty_never_empties_production():
+    """Production's three buckets passed as the rehearsal's: refused, each kept whole."""
+    buckets = setup.Buckets(rehearsal=production_bucket(), site=r2(PRODUCTION[1]), private=r2(PRODUCTION[2]))
+    buckets.site.put("manifest.bin", b"index", "public")
+    buckets.private.put("failures/tick.json", b"{}", "no-store")
+    held = (dict(buckets.rehearsal.objects), dict(buckets.site.objects), dict(buckets.private.objects))
+    with pytest.raises(setup.Refused):
+        setup.empty(buckets, [])
+    assert (dict(buckets.rehearsal.objects), dict(buckets.site.objects), dict(buckets.private.objects)) == held
+
+
+def test_copy_refuses_a_bucket_not_the_rehearsals():
+    production = production_bucket()
+    for into in (gcs(PRODUCTION[0]), gcs(INPUTS), gcs(SITE)):
+        with pytest.raises(setup.Refused):
+            setup.copy(production, into)
+        assert into.objects == {}
+    # Production's place named as a rehearsal bucket: refused, nothing written.
+    rehearsal = gcs(REHEARSAL)
+    with pytest.raises(setup.Refused):
+        setup.copy(gcs(REHEARSAL), rehearsal)
+    assert rehearsal.objects == {}
+
+
+def test_copy_takes_past_seasons_only():
+    production = production_bucket()
+    buckets = first_setup_buckets()
+    copied = setup_once(production, buckets)
+    assert copied == EXPECTED_COPY
+    assert sorted(buckets.rehearsal.objects) == sorted(EXPECTED_COPY + ["manifest.json"])
+    for name in EXPECTED_COPY:
+        assert buckets.rehearsal.objects[name] == production.objects[name]
+    written = json.loads(buckets.rehearsal.objects["manifest.json"])
+    assert written["blobs"] == PAST_TABLES
+    assert written["trailing_year"] is None
+    assert written["hist_epoch"] == 2
+    assert written["hist_epochs"] == {} and written["chain_pending"] is False
+    assert written["render_failed"] == [] and written["trailing_windows"] == {}
+    # Nothing of 2026 or 2027, no snapshot, TBA cache, prepared file or row store record.
+    assert not [n for n in buckets.rehearsal.objects if "2026" in n or "2027" in n]
+    assert not [n for n in buckets.rehearsal.objects
+                if n.startswith(("snapshots/", "tba-cache/", "hist/", "state/row_store/", "state/blob_collection"))]
+    assert not [n for n in buckets.rehearsal.objects if n.startswith("v2/") and "/parquet/" not in n]
+    assert buckets.site.objects == {} and buckets.private.objects == {}
+    # A second copy copies nothing.
+    assert setup.copy(production, buckets.rehearsal) == []
+
+
+def test_copy_stops_on_a_table_production_lacks():
+    production = production_bucket()
+    del production.objects["v2/parquet/2025/matches.parquet.dddddddddddd"]
+    rehearsal = gcs(REHEARSAL)
+    with pytest.raises(setup.Missing, match="v2/parquet/2025/matches.parquet.dddddddddddd"):
+        setup.copy(production, rehearsal)
+    assert "manifest.json" not in rehearsal.objects
+
+
+def test_second_setup_equals_the_first():
+    production = production_bucket()
+    first = first_setup_buckets()
+    setup_once(production, first)
+    again = left_by_an_earlier_run()
+    copied = setup_once(production, again)
+    # Only what differed was copied: the rewritten table and what the earlier run lacked.
+    assert "v2/parquet/2024/matches.parquet.bbbbbbbbbbbb" not in copied
+    assert "v2/parquet/2025/matches.parquet.dddddddddddd" in copied
+    assert again.rehearsal.objects == first.rehearsal.objects
+    assert again.site.objects == first.site.objects == {}
+    assert again.private.objects == first.private.objects == {}
+
+
+def test_job_refuses_a_name_on_its_command_line(monkeypatch):
+    """The job's entry checks the names it is given before opening anything that deletes."""
+    opened = []
+
+    def open_buckets(production, rehearsal, site, private):
+        opened.append((production, rehearsal, site, private))
+        return production_bucket(production), setup.Buckets(rehearsal=gcs(rehearsal), site=r2(site), private=r2(private))
+
+    monkeypatch.setattr(setup, "_open", open_buckets)
+    args = ["--production", PRODUCTION[0], "--rehearsal", REHEARSAL, "--site", PRODUCTION[1], "--private", PRIVATE]
+    with pytest.raises(setup.Refused, match="statbotics-site"):
+        setup.main(args)
+    assert opened == []
+    args = ["--production", REHEARSAL, "--rehearsal", REHEARSAL, "--site", SITE, "--private", PRIVATE]
+    with pytest.raises(setup.Refused):
+        setup.main(args)
+    assert opened == []
+
+
+def test_job_empties_and_copies(monkeypatch, capsys):
+    made = {}
+
+    def open_buckets(production, rehearsal, site, private):
+        made["production"] = production_bucket(production)
+        made["buckets"] = left_by_an_earlier_run()
+        return made["production"], made["buckets"]
+
+    monkeypatch.setattr(setup, "_open", open_buckets)
+    setup.main(["--production", PRODUCTION[0], "--rehearsal", REHEARSAL, "--site", SITE, "--private", PRIVATE])
+    assert sorted(made["buckets"].rehearsal.objects) == sorted(EXPECTED_COPY + ["manifest.json"])
+    out = capsys.readouterr().out
+    assert "matchday-setup emptied statbotics-matchday=" in out
+    assert "matchday-setup seasons=2024-2025 copied=" in out
