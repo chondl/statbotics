@@ -1876,3 +1876,107 @@ and read-only requests to both API addresses and the test address afterwards (ke
   cache has held the server's answer at a cache-eligible path, which no answer the API
   Worker makes carries. Its legacy slice is paced as side A is, under the legacy zone's
   rate limiting rule (the synthetic test document, "Pacing").
+
+### Settled for list reads in steps
+
+Mon 2026-12-21: option (e1) of
+[the whole-table sorts findings](2026-12-17-server-on-cloudflare-whole-table-sorts.md),
+built in the API Worker alone (`stepped.ts`); no schema change, no index, no migration.
+
+- **Every list read is read along a walk**, chosen from its filters: an `event` or `team`
+  filter of a table indexed by it, a side index filter the side index serves, a district
+  reached through events (each of the district's events in turn), a `year` filter, a sort
+  by a column an index leads with, the server's order (`ord`'s index) with no `metric` or
+  with a `metric` a filter fixes, and otherwise the table by rid. Each step is one query of
+  at most `STEPS.rows` (2,000) visited rows by keyset; the step evaluates the request's
+  whole filter on the rows it visits, and the rows that pass are merged by SQLite's order of
+  values (`compareValues`, ties by `ord`, then `rid`). The first step runs at once; a read that needs
+  more is a **stepped read**, and before each later step it awaits a `setTimeout(0)`, so
+  the calls queued behind it run. The page's bodies are read one by rid. The answer is the
+  single query's bytes. Reads that are not lists (one row, the site routes, the sort values
+  read) take the single query, the `LOOKUP_ROWS` yield included for list pages.
+- **No read visits more than one step's rows between two turns of the queue**: at most
+  2,000 visited rows (an index entry and the row each), plus, in its last step, its page's
+  bodies (at most 1,000), and for a district reached through events, the events table
+  once (about 3,500 rows) in its first step. `e1/stepped.test.ts` enumerates every list
+  route's filter subsets, with and without a metric and with the side index served or
+  not, and holds each to that bound.
+- **The turn: one at a time for reads that walk a whole table or keep a deep window**
+  (`takesTurn`): a stepped read whose walk is the table by rid, the server's order with no
+  filter that an index serves, or a sort by an index-led column (`rid`, `ord`,
+  `sorted:<column>`), or whose `offset + limit` is past `STEPS.otherWindow` (2,000 rows).
+  Every other stepped read (one event, team, season, side index value or district's
+  events, a window of at most 2,000 rows) steps beside the turn's holder, as a lookup does;
+  `e1/stepped.test.ts` holds a season's list with a filter, a season sorted by a metric and
+  a season's 1,000-row page answered between a whole-table sort's steps, and asserts over
+  every list route's shapes that exactly the whole-table walks take the turn.
+- **The gate** (`row_store.ts`, `release`): waiters are kept in arrival order. A write
+  waits while any stepped read is under way, and goes only from the head of the queue; a
+  read waiting for the turn goes once the turn is free and no released write is still to
+  run; any other stepped read waits only for writes ahead of it (it may pass a read waiting
+  for the turn). The one releasing a waiter counts it as under way in the same synchronous
+  run, so no two take the turn: with one sort under way, two more waiting, a write, and a
+  third, they end in that order with the turn held by at most one (`turns.most`). A read
+  that waited reads again from its first step (its first step is read twice).
+- **What a read keeps is bounded whatever its offset**: at most `offset + limit` rows,
+  each its rid, `ord` and sort value, and at most `STEPS.keptBytes` (16 MiB) of them for
+  the turn's holder, `STEPS.otherKeptBytes` (4 MiB) for any other stepped read
+  (`entryBytes`). One step's visited rows (at most 2,000, about 9 MB for the largest JSON
+  column) exist only while that step runs, one step at a time. A deeper page is found in
+  passes, each a walk keeping the next window of the order; a list in the server's order
+  keeps its page alone. Cloudflare gives an isolate 128 MB (Workers "Limits": "Each
+  isolate can consume up to 128 MB of memory"), and an isolate may host more than one
+  Durable Object (Durable Objects, "In-memory state"): the turn's holder and a step hold
+  about 25 MB, so about 25 other stepped reads (each at most 4 MiB between its steps) fit
+  beside them in a row store. Nothing caps how many other stepped reads are under way at
+  once beyond the requests in flight. An offset past the end answers `[]`, as the server
+  does. Nothing caps a page's depth either: each pass of a deep page is a whole walk
+  (below, and the plan's "Choices made for the owner to confirm").
+- **Writes against a stepped read**: every write call (`publishBegin`, `publishRows`,
+  `publishCommit`, the side index fill's alarm) waits while a stepped read is under way.
+  So no write lands between two steps, and a stepped answer is the table at one moment
+  between write calls, as the single query's is. **A waiting write waits for the stepped
+  reads under way plus every read call that arrives while they run** (each runs between
+  their steps, ahead of the write; a new stepped read waits behind the write). Against a
+  cold whole-table sort of the matches (about 20 s) the pipeline's client times out at 10 s (`ROW_STORE_TIMEOUT_S`), sends the batch again,
+  and ends its 15 s budget (`ROW_STORE_SEND_BUDGET_S`) with the rows owed
+  (`row-store-behind`, paid by later ticks); each copy still runs when the read ends.
+- **A batch sent again writes nothing**: an upsert whose `h` is the held row's skips its
+  write (the row read first already holds `h`, so the check reads no more rows), and a
+  delete of a row gone finds none. A batch applied twice leaves the tables exact and writes
+  its rows once (`e1/stepped.test.ts`; the same identical upsert, 0 rows written, in
+  `burst/filters.test.ts`).
+- **`StoreTiming.steps`, `passes`, `walk`, `turn`** (7.2): a list read's steps, passes,
+  walk and whether it took the turn; 0, 0, null and false for any other read. The `slow`
+  line carries the four beside `rows_read` and the waits for a list read; each summary
+  line carries, for its family's list reads, `list_reads`, `rows_read_max`, `steps_max`,
+  `passes_max` and `turn_reads` (`burst/lines.test.ts`, `w3/lines.test.ts`).
+- **Passes at depth** (measured by the second review on 16,000 matches with the kept bytes
+  at 200,000): `matches?metric=red_score&limit=1&offset=15000` took 9 passes, 81 steps and
+  144,010 rows read against the single query's 32,001; `metric=key&offset=15990` 11
+  passes and 176,012 rows. At 16 MiB both took one pass. A kept row with a numeric sort
+  value counts about 125 bytes, so one pass keeps about 134,000 rows: the 241,088 matches
+  at offset 240,000 take 2 passes; with a JSON sort value of a few hundred characters an
+  estimated 8 passes, about 1.9 million rows read and 970 steps (estimated from
+  `entryBytes`). Each pass holds the turn.
+- **Rows read**: a whole-table sort reads each row once and its page's bodies (the single
+  query reads each row twice, once for its sort): for the 241,088 matches about 241,200
+  against 482,276, in 121 steps. A walk that can end early (the server's order, or an
+  indexed sort) asks first for the page's rows, then as many again as it has read: at most
+  about twice the single query's rows. A walk through a district's events reads all of
+  their rows where the single query may walk the server's order and stop at the page (on
+  the suite's made table, `team_events?district=norcal&limit=5&offset=3` read 525 rows
+  against 167).
+- **Open**: integers past 2^53 come out of the object's SQL interface as JavaScript
+  numbers, so two such values closer than their spacing compare equal in the merge though
+  SQLite orders them; no column the pipeline writes holds one (every value goes through
+  JSON), and the years' JSON holds none.
+- **Measured locally, believed at Cloudflare**: the local runtime runs a call queued during
+  a stepped read between two of its steps (`e1/stepped.test.ts`). Cloudflare documents
+  that an await of anything but storage opens the object's input gate ("Rules of Durable
+  Objects"); a timer is not named. Whether answers then leave between steps, rather than
+  when the run ends as the burst findings observed, is measured after a ship with
+  `make burst-measure SORTS=1 BULK=0 CACHED=0 LOOKUPS=8 LOOKUPS_AT=3000`, and with
+  `SORTS=3` for the turn's queue (DEPLOY.md §3, "A measured burst"). Tests:
+  `e1/stepped.test.ts`, `burst/measure.test.ts`, `burst/lines.test.ts`,
+  `w3/lines.test.ts`, `burst/filters.test.ts`.

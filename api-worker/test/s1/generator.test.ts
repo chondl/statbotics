@@ -171,7 +171,8 @@ describe("the synthetic test's generator", () => {
       bursts: new Set(["user-agent"]),
     };
     for (const l of production()) {
-      const keys = Object.keys(l).filter((k) => k !== "walk");
+      // A walk's page names its walk; a line of the publish part the status it must answer.
+      const keys = Object.keys(l).filter((k) => k !== "walk" && !(k === "status" && l.part === "publish"));
       expect(keys.sort()).toEqual(["headers", "id", "method", "part", "path", "query", "sides"]);
       for (const [name] of l.headers) {
         expect(allowed[l.part]?.has(name), `${l.id} ${name}`).toBe(true);
@@ -193,6 +194,15 @@ describe("the synthetic test's generator", () => {
     expect(publish.slice(0, 25).every((l) => l.sides === "worker")).toBe(true);
     expect(publish[25].sides).toBe("both");
     expect(lines.filter((l) => l.sides === "both").every((l) => !isPipelinePath(l.path))).toBe(true);
+  });
+
+  it("each line of the publish part states the status its answer must have: 404 for a lettered team, which the catalogue holds for that reason, 200 otherwise", () => {
+    const publish = production().filter((l) => l.part === "publish");
+    const lettered = new Set(sample.teams.lettered.map((t) => `/v3/team/${t}`));
+    expect(publish.filter((l) => lettered.has(l.path)).length).toBeGreaterThan(0);
+    for (const l of publish) expect(l.status, l.id).toBe(lettered.has(l.path) ? 404 : 200);
+    // No line of another part states one.
+    expect(production().filter((l) => l.part !== "publish").every((l) => l.status === undefined)).toBe(true);
   });
 
   it("isPipelinePath sees a pipeline path however it is written", () => {

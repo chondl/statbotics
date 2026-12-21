@@ -7,12 +7,17 @@ import { DurableObject } from "cloudflare:workers";
 import { answerRead, pageRows } from "./queries";
 import { ddl, indexedColumns, reconcile, SCHEMA, SIDE_TABLES, storedColumns } from "./schema";
 import { entriesOf, fillState, fillStep, keepEntries, servedTables, sideColumns } from "./side_index";
+import { listPlan, readList, takesTurn } from "./stepped";
 import * as lines from "./lines";
 import type { BeginBody, Env, Meta, ReadAnswer, ReadRequest, RowsBody, StoreName } from "./types";
 
 // The row store's clock for the answers that depend on the time (the Upcoming list); the
 // suite sets it to the clock its recorded answers were made at.
 export const storeClock = { now: (): number => Date.now() };
+
+// The reads holding the turn in this isolate (stepped.ts `takesTurn`), and the most at once
+// since the isolate started: the suite holds the most to one a row store.
+export const turns = { held: 0, most: 0 };
 
 // The longest list page that runs as soon as its turn comes; a longer one first lets the
 // calls queued behind it go (`read`).
@@ -140,6 +145,13 @@ async function sha256Hex(text: string): Promise<string> {
 export class RowStore extends DurableObject<Env> {
   private readonly startedAt: number;
   private lastRequestAt: number | null = null;
+  // The gate between list reads in steps and writes (`release`): whether the turn is held
+  // (at most one read that takes it, stepped.ts `takesTurn`), the other stepped reads under
+  // way, the writes released and not yet run, and the waiters in arrival order.
+  private turnHeld = false;
+  private otherReads = 0;
+  private writesRunning = 0;
+  private readonly waiting: { kind: "write" | "turn" | "other"; go: () => void }[] = [];
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -156,14 +168,90 @@ export class RowStore extends DurableObject<Env> {
   // A step that raises is a Sentry error before it is raised again (Cloudflare then tries
   // the alarm again by its rule); how far the fill has come is the meta value `side_index`.
   async alarm(): Promise<void> {
-    let step: { finished: boolean };
-    try {
-      step = fillStep(this.ctx.storage.sql, this.ctx.storage);
-    } catch (err) {
-      lines.error(err, { path: "row store: side index fill", family: "row_store" });
-      throw err;
-    }
+    const step = await this.written(() => {
+      try {
+        return fillStep(this.ctx.storage.sql, this.ctx.storage);
+      } catch (err) {
+        lines.error(err, { path: "row store: side index fill", family: "row_store" });
+        throw err;
+      }
+    });
     if (!step.finished) await this.ctx.storage.setAlarm(Date.now());
+  }
+
+  // Lets waiters go, in arrival order, each counted as under way by this call before it
+  // resumes, so no two take what one may hold: a write once no stepped read is under way
+  // (and only from the head, so it keeps its place); a read that takes the turn once the
+  // turn is free and no released write is still to run; any other stepped read once no
+  // write is ahead of it (it may pass a read waiting for the turn).
+  private release(): void {
+    let i = 0;
+    while (i < this.waiting.length) {
+      const w = this.waiting[i];
+      if (w.kind === "write") {
+        if (i > 0 || this.turnHeld || this.otherReads > 0) return;
+        this.waiting.shift();
+        this.writesRunning += 1;
+        w.go();
+        continue;
+      }
+      if (this.writesRunning > 0) return;
+      if (w.kind === "turn") {
+        if (this.turnHeld) {
+          i += 1;
+          continue;
+        }
+        this.holdTurn();
+      } else this.otherReads += 1;
+      this.waiting.splice(i, 1);
+      w.go();
+    }
+  }
+
+  private holdTurn(): void {
+    this.turnHeld = true;
+    turns.held += 1;
+    turns.most = Math.max(turns.most, turns.held);
+  }
+
+  private wait(kind: "write" | "turn" | "other"): Promise<void> {
+    return new Promise<void>((go) => this.waiting.push({ kind, go }));
+  }
+
+  // A write call: it waits while a stepped read is under way (or a waiter is ahead of it),
+  // so no write lands between the steps of a read, then runs whole.
+  private async written<T>(write: () => T): Promise<T> {
+    if (!(this.turnHeld || this.otherReads > 0 || this.waiting.length > 0)) return write();
+    await this.wait("write");
+    try {
+      return write();
+    } finally {
+      this.writesRunning -= 1;
+      this.release();
+    }
+  }
+
+  // A stepped read's start, after its first step found more: at once, or after waiting
+  // (false), when the reads must start again from their first step.
+  private async startStepped(turn: boolean): Promise<boolean> {
+    const blocked = turn
+      ? this.turnHeld || this.writesRunning > 0 || this.waiting.length > 0
+      : this.writesRunning > 0 || this.waiting.some((w) => w.kind === "write");
+    if (blocked) {
+      await this.wait(turn ? "turn" : "other");
+      return false;
+    }
+    if (turn) this.holdTurn();
+    else this.otherReads += 1;
+    return true;
+  }
+
+  private endStepped(turn: boolean): void {
+    if (turn) {
+      this.turnHeld = false;
+      turns.held -= 1;
+    } else this.otherReads -= 1;
+    this.release();
   }
 
   // When this request came, for the next one's idle time; null for the first since start.
@@ -194,7 +282,7 @@ export class RowStore extends DurableObject<Env> {
 
   async publishBegin(body: BeginBody): Promise<{ publish: number; in_force: number } | Refusal> {
     this.touch();
-    return refusable(() => this.begin(body));
+    return this.written(() => refusable(() => this.begin(body)));
   }
 
   private begin(body: BeginBody): { publish: number; in_force: number } {
@@ -222,13 +310,17 @@ export class RowStore extends DurableObject<Env> {
     body: RowsBody,
   ): Promise<{ upserted: number; deleted: number; rows_written: number } | Refusal> {
     this.touch();
-    return refusable(() => this.rows(n, body));
+    return this.written(() => refusable(() => this.rows(n, body)));
   }
 
   // A batch's upserts and deletes. An upsert of a row the table holds rewrites the row's
   // indexes only when a column one of them holds changes: SQLite rewrites an index whose
   // column an UPDATE sets, whether or not its value changes, and each index entry is a row
   // written. The side index's entries of a row are kept in the same way (side_index.ts).
+  // An upsert whose hash is the held row's writes nothing: `h` is the pipeline's digest of
+  // the row's `ord`, columns and body (interfaces 3), so the row is already as sent. A batch
+  // sent again (its first copy timed out at the client and still ran) so writes no row,
+  // and its deletes find no row.
   private rows(n: number, body: RowsBody): { upserted: number; deleted: number; rows_written: number } {
     const batch = checkRows(body);
     if (this.getMeta("writing") !== n) throw new Refused(409, `publish ${n} is not open`);
@@ -237,8 +329,9 @@ export class RowStore extends DurableObject<Env> {
     const cols = storedColumns(t).map(([c]) => c);
     const indexed = indexedColumns(t);
     const side = sideColumns(t);
-    // The columns read of a row the table holds: its rid, its indexed columns and the side index's.
-    const held = [...new Set(["ord", ...cols.filter((c) => indexed.has(c)), ...side])];
+    // The columns read of a row the table holds: its rid, its hash, its indexed columns and
+    // the side index's.
+    const held = [...new Set(["ord", "h", ...cols.filter((c) => indexed.has(c)), ...side])];
     const all = ["ord", ...cols, "h", "body"];
     const unindexed = all.filter((c) => c !== "ord" && !indexed.has(c));
     const insert = `INSERT INTO ${table} (${["k", ...all].map(quote).join(", ")}) VALUES (${["k", ...all].map(() => "?").join(", ")}) RETURNING rid`;
@@ -259,6 +352,7 @@ export class RowStore extends DurableObject<Env> {
           continue;
         }
         const old = before[0];
+        if (old.h === row.h) continue;
         const rid = old.rid as number;
         const same = held.every((c) => c === "ord" ? old.ord === row.ord : !indexed.has(c) || old[c] === row.cols[c]);
         written += same
@@ -280,7 +374,7 @@ export class RowStore extends DurableObject<Env> {
 
   async publishCommit(n: number): Promise<{ publish: number } | Refusal> {
     this.touch();
-    return refusable(() => this.commit(n));
+    return this.written(() => refusable(() => this.commit(n)));
   }
 
   private commit(n: number): { publish: number } {
@@ -336,14 +430,16 @@ export class RowStore extends DurableObject<Env> {
     return this.inForceNow();
   }
 
-  // A read of a list page of more than LOOKUP_ROWS rows first lets every call already queued
-  // behind it run (the burst findings, fault C): the object runs one call at a time, and a
-  // page of 1,000 rows takes far longer than a one-row lookup. The read itself still runs
-  // whole, so its answer is one moment's rows.
+  // A list read is read in steps of at most STEPS.rows visited rows (stepped.ts). Its first
+  // step runs at once; a read that needs more is a stepped read, and before each later step
+  // the calls queued behind it run. A stepped read that walks a whole table or keeps a deep
+  // window takes the turn: one at a time. No write lands between a stepped read's steps
+  // (`written`), so its answer is one moment's rows. A read that has to wait starts again
+  // from its first step in its turn. A list page of more than LOOKUP_ROWS rows first lets
+  // every call already queued behind it run (the burst findings, fault C).
   async read(req: ReadRequest): Promise<ReadAnswer> {
     const idle = this.touch();
     const age = Date.now() - this.startedAt;
-    if (pageRows(req, this.metaNow()) > LOOKUP_ROWS) await new Promise((resolve) => setTimeout(resolve, 0));
     const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
     const sql = this.ctx.storage.sql;
     const counted = {
@@ -353,13 +449,60 @@ export class RowStore extends DurableObject<Env> {
         return cursor;
       },
     } as unknown as SqlStorage;
-    const answer = answerRead(counted, req, this.metaNow(), storeClock.now(), servedTables(sql));
-    const rows_read = cursors.reduce((n, c) => n + c.rowsRead, 0);
-    return {
-      status: answer.status,
-      body: answer.body,
-      timing: { rows_read, instance_age_ms: age, idle_ms: idle, first: idle === null },
-    };
+    const timing = (a: { steps: number; passes: number; walk: string | null }, turn: boolean) => ({
+      rows_read: cursors.reduce((n, c) => n + c.rowsRead, 0),
+      instance_age_ms: age,
+      idle_ms: idle,
+      first: idle === null,
+      steps: a.steps,
+      passes: a.passes,
+      walk: a.walk,
+      turn,
+    });
+    const none = { steps: 0, passes: 0, walk: null };
+    const yieldToQueue = () => new Promise((resolve) => setTimeout(resolve, 0));
+    if (pageRows(req, this.metaNow()) > LOOKUP_ROWS) await yieldToQueue();
+    // The meta values and the tables the side index serves, read once for the read.
+    const meta = this.metaNow();
+    const served = servedTables(sql);
+    const plan = listPlan(req, meta, served);
+    if (plan === null) {
+      const answer = answerRead(counted, req, meta, storeClock.now(), served);
+      return { status: answer.status, body: answer.body, timing: timing(none, false) };
+    }
+    let reading = readList(counted, plan);
+    let next = reading.next();
+    if (next.done) return { status: 200, body: next.value.body, timing: timing(next.value, false) };
+    let turn = takesTurn(plan);
+    while (!(await this.startStepped(turn))) {
+      // It waited, and is counted as under way now; writes may have landed meanwhile, so it
+      // reads again from its first step.
+      const metaNow = this.metaNow();
+      const servedNow = servedTables(sql);
+      const again = listPlan(req, metaNow, servedNow);
+      if (again === null) {
+        // A write in the wait made the request one the route refuses: its answer as the
+        // single query gives it.
+        this.endStepped(turn);
+        const answer = answerRead(counted, req, metaNow, storeClock.now(), servedNow);
+        return { status: answer.status, body: answer.body, timing: timing(none, false) };
+      }
+      reading = readList(counted, again);
+      next = reading.next();
+      if (next.done || takesTurn(again) === turn) break;
+      // Its kind changed with the rows: it waits again as the other kind.
+      this.endStepped(turn);
+      turn = !turn;
+    }
+    try {
+      while (!next.done) {
+        await yieldToQueue();
+        next = reading.next();
+      }
+    } finally {
+      this.endStepped(turn);
+    }
+    return { status: 200, body: next.value.body, timing: timing(next.value, turn) };
   }
 }
 
