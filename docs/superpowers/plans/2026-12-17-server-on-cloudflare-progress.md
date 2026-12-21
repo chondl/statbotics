@@ -213,6 +213,84 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## The ship of PR 139 on Mon 2026-12-21
+
+**Merged and shipped.** PR #139 (`soc/loose-ends`: the limits act, `make slow-requests`,
+the waves, TBA time-out causes, lower bounds, the known health failures list) was already
+level with `origin/cph-staging` at `ecd2c474` (no merge needed). It merged at `27276372`
+Mon 2026-12-21 14:41 PT. `ship.env` changes only what the PR holds: `LIMITS_ACT=1`;
+`API_ADDRESSES_SERVED_BY=statbotics-proxy` and `COPY_REQUESTS=1` unchanged.
+
+**Pre-deploy checklist** (DEPLOY.md §2):
+
+- On the deploy branch: the primary checkout on `cph-staging` at `27276372` after the pull.
+- Suites: `make test` on the PR's branch, 14:22 to 14:40 PT, 1,081 s in all, with the
+  machine's load at 7 to 8 on 8 CPUs from other sessions' work: `test-backend` 1735 passed
+  (379 s); `test-frontend` passed (49 s); `test-deploy` 502 + 6 + 3 OK (145 s), the rig test
+  `test_test_runs_test_api_worker_and_prints_its_time` among them; `test-api-worker` 45
+  files, 372 tests passed (148 s); `test-pages` 100 tests, 99 pass, 1 fail (360 s):
+  `requests.test.mjs` team-254-2024, an extra `manifest` request before content drawn.
+  The PR changes no file under `frontend/`. `requests.test.mjs` run alone at 14:39 PT
+  (load 7.8) failed team-254-2024 again, at another step; run alone at 15:07 PT (load 1.2)
+  it passed, 38 of 38 in 54 s. This is the load-dependent failure recorded on Thu 2026-12-17
+  ("Findings and decisions recorded during the build"), now confirmed on a quiet machine:
+  the page suite depends on the machine's speed, a defect still to fix.
+- Frontend exports: done inside the ship (`export-site`).
+- Reviewed: the review's three Medium and four of six Low findings fixed (the PR's comment).
+- Sentry use: `make sentry-usage` 14:41 PT: the mirror 82 of 5,000, the organisation 96.
+- Shipped: `make ship` 14:41:57 to 14:57 PT, log
+  `ship-logs/20261221T224157Z-27276372541a.log`: `proxy-secrets` all three Workers;
+  `legacy-forward-check: ok`; `api-routes: … names statbotics-proxy (unchanged)`;
+  `files-check: ok` after 14 s; `ship: live in 712 s` with `ship: finding: over 5 minutes to
+  live` (most of it `legacy-forward-check`'s wait for its line in Sentry);
+  `api-worker-check: ok` (the test address serves `27276372541a` after 0 s; both API
+  addresses answered by the server); `commit: 27276372541a on the server after 3 s and the
+  pages after 0 s`; `SHIP CHECK PASSED`; `check-prepared: ok (10515 files)`;
+  `failure-check: ok` with one standing line, `job-tba-sweep failed health-check-failed 2010
+  since 2026-12-18T05:31:37Z`; last line `ship: ok`.
+
+**In production**, Mon 2026-12-21:
+
+- `make smoke` 14:59 PT: `OK: 10/10 checks passed`. `make verify-web`: the site, both API
+  addresses 200, the legacy site 301 to the primary. `/info` names `27276372541a216d…`.
+- The limits act (`make burst-measure SORTS=9 BULK=20 LOOKUPS=0 CACHED=4`, test address
+  only, 14:59:42 to 15:00:18 PT): the burst client had 29 requests in flight; 17 bulk pages
+  waited their turn and were answered 429 after 30.4 to 31.6 s; the 9 sorts and 3 bulk pages
+  were answered 200 in 22 to 36 s. The other client's 4 cached requests, sent 5.5 s into
+  the burst, were answered 200 in 178 to 195 ms. No request of a well-behaved client was
+  refused.
+- `make limits-table HOURS=1` 15:06 PT: impact `Mon 12-21: refused 1 clients (0 requests),
+  queued 0 clients, close 1 clients (4 requests), clear 8 clients (373 requests); … the
+  longest 30.0 s; 17 refused (429); 0 tickets dropped`; the burst client listed queued or
+  refused; other clients during the burst intervals 187 answered, 99% 1.1 s, max 1.9 s;
+  outside them 877, 99% 0.25 s. **A defect in the burst's line:** the burst client's
+  `client-limits` line (15:05 PT) reads `0 requests in 5 min … 0 in a minute …; 0 would have
+  waited (at most 30 s), 17 would have been refused`, with no user agent, although the
+  limits act, 12 of its requests were answered in that interval and 17 refused. Believed
+  cause, not yet tested: `ClientQueue` sets `requests`, the waits, the per-minute figure, the
+  `acting` flag and the user agent in an interval's figures when a request enters
+  (`api-worker/src/limits/index.ts`), so the requests that entered at 14:59:42 and were
+  answered or refused after 15:00 counted their refusals and latency into new figures that
+  lack those fields. If so, a client whose waits cross an interval's end reads low in
+  `requests`, `waited` and `a_minute`, and the table's "0 requests" and "0 waited" come from
+  that line.
+- `make slow-requests HOURS=1`: 2 slow requests of real clients, both `other`, the worst
+  `/info` 1.9 s; 17 at the test address left out.
+- `make copy-differences HOURS=1`: 383 copies (legacy) and 115 (primary) compared, all
+  equal; no `copy-difference` line.
+- `make api-latency HOURS=1`: the server's public API 956 requests, 5xx 0.0%, 429 0.0%
+  (max 27.9 s, 48 requests read after a stall, around the roll); the API Worker's public
+  API 511, 5xx 0.0%. `failure_check` 96% 5xx: its 503 for the standing 2010 failure.
+- Real clients: the routing switch names `statbotics-proxy`, so the server answers every
+  real client; its public API answered no 429 and no 5xx, and every copy compared equal, so
+  no real client's answer changed.
+- `make failure-check` 15:01 PT: `failing: job-tba-sweep failed health-check-failed 2010
+  since 2026-12-18T05:31:37Z`. The known health failures list of this release turns it into
+  `health-check-noted` at the next daily sweep, about 21:30 PT Mon 2026-12-21, not before.
+- `make sentry-open` 15:01 PT: 1 open, STATBOTICS-SERVER-A (the uptime monitor's downtime,
+  last Thu 12-17 06:44 PT), which Sentry does not let a person resolve; nothing this ship
+  fixed was open, so nothing was resolved.
+
 ## Loose ends for the owner, Mon 2026-12-21: operations
 
 Three operations the owner asked for on Mon 2026-12-21. No code, `ship.env`, Worker or
