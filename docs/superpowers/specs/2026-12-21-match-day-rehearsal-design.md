@@ -581,7 +581,12 @@ it judges no timing.
 - The rehearsal clock moved by the test: the plan's `start_wall` is set against a test wall
   clock that the harness advances five minutes a tick, and a stand-in wait advances it too.
 - A score is visible when the fake row store's committed match row holds it; the contained
-  rule 3 allows one publish period, 300 s, the cache's minute being the Worker's.
+  rule 3 requires it by the first tick at least the stand-in's edge age (61 rehearsal
+  seconds) after the appearance, the first tick whose fresh read can see it (the cache's
+  minute being the Worker's). A flat 300 s from the appearance cannot hold: at rate 3 a read
+  served a 61 s old body just before a tick leaves the score to the next tick.
+- The morning's cycles record `row-store-differs` while the row store still holds an
+  earlier run's rows, which only the fill (step 4) removes.
 
 The suite test runs the slice once (a module fixture): the starting data from a fake
 production bucket left as an earlier run would leave it, the morning, a stretch at rate 1, a
