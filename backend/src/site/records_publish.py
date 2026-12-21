@@ -31,13 +31,12 @@ tells the two apart, so a pair file absent after the fill is written again
 """
 
 import zlib
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import orjson
 
 import src.constants as constants
-from src import failures
+from src import clock, failures
 from src.data import trailing
 from src.data.utils import objs_type
 from src.db.models import Team
@@ -148,7 +147,7 @@ def all_time_started() -> bool:
 
 
 def _start_all_time() -> None:
-    body = orjson.dumps({"started": datetime.now(timezone.utc).isoformat()})
+    body = orjson.dumps({"started": clock.now().isoformat()})
     try:
         state_objects.upload(_storage()._bucket(), ALL_TIME_STARTED, body, "application/json")
     except Exception:

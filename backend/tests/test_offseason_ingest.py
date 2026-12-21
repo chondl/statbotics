@@ -5,7 +5,7 @@ import pytest
 import src.data.tba as data_tba
 import src.tba.cache as tba_cache
 import src.tba.read_tba as rt
-from src import failures
+from src import clock, failures
 from src.data.utils import create_objs
 from src.db.models import Event
 from src.types.enums import EventStatus, EventType
@@ -418,13 +418,18 @@ def test_the_failure_clears_with_a_readable_answer_or_48_hours_after_the_event(
     objs[2]["2026late"] = stored
 
     def at(when):
-        monkeypatch.setattr(failures, "now", lambda: when.replace(tzinfo=timezone.utc))
+        # The settled check is a calendar reading.
+        monkeypatch.setattr(clock, "_wall_s", lambda: when.replace(tzinfo=timezone.utc).timestamp())
         failures_seen.clear()
         _partial_cycle(objs)
         return ("cycle-current", "clear", "tba-unreadable", "2026late") in failures_seen
 
     assert at(end + timedelta(hours=24 + 12 + 47)) is False  # still unsettled
-    assert at(end + timedelta(hours=24 + 12 + 49)) is True
+    # Settled at end + 84 h, but still in the active tier through its end date + 3 days
+    # (in_event_window, the same calendar clock): the first partial cycle after that
+    # passes over it and clears it.
+    assert at(end + timedelta(hours=24 + 12 + 49)) is False
+    assert at(end + timedelta(days=4, hours=1)) is True
 
 
 def test_an_event_correction_table_entry_replaces_tba_s_time_zone(fake, monkeypatch):

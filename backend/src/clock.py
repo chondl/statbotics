@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional, Tuple
 
+from src import settings
 from src.settings import BadSetting
 
 MIN_RATE = 1
@@ -146,27 +147,37 @@ def wall_time(plan: Plan, rehearsal: datetime) -> datetime:
     raise AssertionError("unreachable: the plan's end was checked")
 
 
+# The last value of `CLOCK_PLAN` parsed and its plan, so a value is parsed once.
+_parsed: Tuple[str, Optional[Plan]] = ("", None)
+
+
 def plan_in_force() -> Optional[Plan]:
     """The plan of the setting `CLOCK_PLAN`, parsed once per value; None when it is unset or
     empty (production). A malformed plan raises `BadSetting`."""
-    raise NotImplementedError("unit C")
+    global _parsed
+    text = settings.tunable("CLOCK_PLAN")
+    if text != _parsed[0]:
+        _parsed = (text, parse_plan(text) if text else None)
+    return _parsed[1]
 
 
 def now() -> datetime:
     """The calendar clock: the moment of the season, UTC, aware. The wall clock (`_wall_s`)
     when no plan is in force, else `rehearsal_time(plan, wall)`."""
-    raise NotImplementedError("unit C")
+    wall = wall_now()
+    plan = plan_in_force()
+    return wall if plan is None else rehearsal_time(plan, wall)
 
 
 def now_ms() -> int:
     """`now()` in whole milliseconds since the epoch."""
-    raise NotImplementedError("unit C")
+    return int(now().timestamp() * 1000)
 
 
 def naive() -> datetime:
     """`now()` in UTC without its zone, for the sites that read `datetime.now()` on a
     machine whose zone is UTC; with no plan in force it equals `datetime.now()` there."""
-    raise NotImplementedError("unit C")
+    return now().replace(tzinfo=None)
 
 
 def wall_now() -> datetime:

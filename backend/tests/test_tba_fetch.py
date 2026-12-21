@@ -10,7 +10,7 @@ does to a cycle and to the viability probe.
 import importlib
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,7 +20,7 @@ import requests
 import src.data.tba as data_tba
 import src.tba.main as tba_main
 import src.tba.read_tba as read_tba
-from src import failures
+from src import clock, failures
 from src.data.utils import create_objs
 from src.db.models import ETag
 from src.tba.utils import dump_cache
@@ -169,6 +169,43 @@ def test_cache_dir_env_var_honored(tmp_path, monkeypatch):
         importlib.reload(tba_main)
 
 
+def test_tba_url_names_every_read(monkeypatch):
+    """The setting TBA_URL is the address every TBA read starts with: unset, TBA's own;
+    set (the match-day rehearsal's stand-in), every read goes there. `_get_tba` is the one
+    place that asks TBA, and no other source file names TBA's API address."""
+    stand_in = "https://stand-in.example/api/v3/"
+    try:
+        monkeypatch.delenv("TBA_URL", raising=False)
+        importlib.reload(tba_main)
+        assert tba_main.read_prefix == "https://www.thebluealliance.com/api/v3/"
+        monkeypatch.setenv("TBA_URL", stand_in)
+        importlib.reload(tba_main)
+        fake = FakeSession([FakeResponse(200, json_data=[]), FakeResponse(304)])
+        monkeypatch.setattr(tba_main, "session", fake)
+        tba_main._get_tba("events/2026")
+        tba_main._get_tba("event/2026txhou/matches", etag='W/"a"')
+        assert [url for url, _ in fake.calls] == [
+            stand_in + "events/2026",
+            stand_in + "event/2026txhou/matches",
+        ]
+    finally:
+        monkeypatch.delenv("TBA_URL", raising=False)
+        importlib.reload(tba_main)
+    src = Path(__file__).resolve().parents[1] / "src"
+    naming = [
+        str(p.relative_to(src))
+        for p in src.rglob("*.py")
+        if "thebluealliance.com/api" in p.read_text(encoding="utf-8")
+    ]
+    assert naming == ["settings.py"]
+    readers = [
+        str(p.relative_to(src))
+        for p in src.rglob("*.py")
+        if re.search(r"\bsession\.get\(|\bread_prefix\b", p.read_text(encoding="utf-8"))
+    ]
+    assert readers == ["tba/main.py"]
+
+
 """
 4. dump_cache logs OSError
 """
@@ -262,13 +299,8 @@ RANKINGS = "event/2026isios/rankings"
 
 
 def _freeze(monkeypatch, when):
-    class Frozen(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return when
-
-    monkeypatch.setattr(read_tba, "datetime", Frozen)
-    monkeypatch.setattr(data_tba, "datetime", Frozen)
+    """The calendar clock held at ``when`` (naive, UTC)."""
+    monkeypatch.setattr(clock, "_wall_s", lambda: when.replace(tzinfo=timezone.utc).timestamp())
 
 
 @pytest.fixture

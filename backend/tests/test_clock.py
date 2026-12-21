@@ -1,5 +1,6 @@
-"""The calendar clock (the match-day rehearsal's design, "The clock plan"): the plan's part.
-The calendar readings' part (`now`, `now_ms`, `naive`) is added with their bodies."""
+"""The calendar clock (the match-day rehearsal's design, "The clock plan"): the plan's part,
+then the calendar readings (`now`, `now_ms`, `naive`) with the setting `CLOCK_PLAN` unset
+(production) and set."""
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -76,6 +77,64 @@ def test_wall_time_inverts_rehearsal_time():
 def test_malformed_plan_is_bad_setting(text):
     with pytest.raises(BadSetting):
         clock.parse_plan(text)
+
+
+WALL = t("2027-01-05T17:50:00.250Z")
+
+
+@pytest.fixture
+def wall(monkeypatch):
+    """The wall clock held at WALL, and no plan unless a test sets one."""
+    monkeypatch.delenv("CLOCK_PLAN", raising=False)
+    monkeypatch.setattr(clock, "_wall_s", lambda: WALL.timestamp())
+
+
+def test_unset_plan_reads_the_wall_clock(wall, monkeypatch):
+    assert clock.plan_in_force() is None
+    assert clock.now() == WALL and clock.now().tzinfo == timezone.utc
+    assert clock.now_ms() == int(WALL.timestamp() * 1000)
+    assert clock.naive() == WALL.replace(tzinfo=None)
+    # An empty setting is the wall clock too.
+    monkeypatch.setenv("CLOCK_PLAN", "")
+    assert clock.plan_in_force() is None
+    assert clock.now() == WALL
+
+
+def test_unset_plan_gives_the_values_of_the_calls_it_replaced(monkeypatch):
+    """The real wall clock: now() is datetime.now(timezone.utc), now_ms() its whole ms, and
+    naive() datetime.now() on a machine whose zone is UTC (as the suite's and Cloud Run's)."""
+    monkeypatch.delenv("CLOCK_PLAN", raising=False)
+    before = datetime.now(timezone.utc)
+    got, got_ms, got_naive = clock.now(), clock.now_ms(), clock.naive()
+    after = datetime.now(timezone.utc)
+    assert before <= got <= after
+    assert int(before.timestamp() * 1000) <= got_ms <= int(after.timestamp() * 1000)
+    assert got_naive.tzinfo is None
+    assert before.replace(tzinfo=None) <= got_naive <= after.replace(tzinfo=None)
+
+
+def test_a_plan_moves_the_calendar_and_not_the_wall(wall, monkeypatch):
+    monkeypatch.setenv("CLOCK_PLAN", json.dumps(PLAN))
+    assert clock.now() == t("2026-03-21T17:00:00.250Z")
+    assert clock.now_ms() == int(t("2026-03-21T17:00:00.250Z").timestamp() * 1000)
+    assert clock.naive() == datetime(2026, 3, 21, 17, 0, 0, 250000)
+    assert clock.wall_now() == WALL
+
+
+def test_the_plan_is_parsed_once_per_value(wall, monkeypatch):
+    monkeypatch.setenv("CLOCK_PLAN", json.dumps(PLAN))
+    first = clock.plan_in_force()
+    assert clock.plan_in_force() is first
+    monkeypatch.setenv("CLOCK_PLAN", json.dumps({**PLAN, "start_wall": "2027-01-05T17:00:00Z"}))
+    assert clock.plan_in_force() is not first
+    assert clock.now() == t("2026-03-21T16:00:00.250Z")
+
+
+def test_a_malformed_plan_stops_every_calendar_reading(wall, monkeypatch):
+    monkeypatch.setenv("CLOCK_PLAN", json.dumps({**PLAN, "segments": []}))
+    for read in (clock.plan_in_force, clock.now, clock.now_ms, clock.naive):
+        with pytest.raises(BadSetting, match="^CLOCK_PLAN: "):
+            read()
 
 
 def test_plan_fields():

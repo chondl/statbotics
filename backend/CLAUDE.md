@@ -87,8 +87,9 @@ Never add a `/v3/site` route for a page to read.
   record entry, and the record holds `behind_since`: after a publish it stops
   the cycle (`LiveCopiesBehind`); at a tick it is repaired at the next tick,
   and once the copies have differed for 15 minutes (`LIVE_BEHIND_MS`) it is
-  `live-copy-behind` in the run (see "Failures and Sentry" below). The clock
-  is `site_store._now_ms` (tests set it).
+  `live-copy-behind` in the run (see "Failures and Sentry" below). The live
+  set reads the calendar clock (`site_store._now_ms`), the 15-minute bound
+  the wall clock (`site_store._wall_ms`); tests set `clock._wall_s`.
 - **Every team in `teams/all` has its `team/{n}`**, inactive teams included
   (`_team_render_set` in `src/google/storage.py`): any cycle renders a listed team
   with no published `team/{n}`, and a full current-year cycle renders every listed
@@ -1175,6 +1176,44 @@ it, while the server keeps the pipeline and this step.
   `row_store` mounts a fresh one for every test, since the step always sends, and a test
   that mounts its own replaces it) and move the client's clock
   (`client._monotonic`, `client._sleep`).
+
+## The calendar clock and the rehearsal's settings (`src/clock.py`)
+
+The pipeline reads the wall clock for two purposes
+([the match-day rehearsal's design](../docs/superpowers/specs/2026-12-21-match-day-rehearsal-design.md),
+"Which readings follow it"). A **calendar reading** asks what moment of the season it is
+(events in play, started, ended or settled, upcoming matches, the trailing window, a
+location table's date, stamps written into files, the daily jobs' minutes) and goes
+through `clock.now()` (UTC, aware), `clock.now_ms()` or `clock.naive()` (UTC without its
+zone, for the sites that read `datetime.now()`). A **duration** asks how long something
+took or has waited (budgets, bounds, time-outs, graces, the failure record's clock
+`failures.now`, Sentry's caps, the TBA cache's tier ages) and stays on the wall clock.
+`tests/test_clock_guard.py` finds every wall-clock read in `backend/src` by syntax tree,
+and every call of a wall-time function (`failures.now`, `site_store._wall_ms`,
+`clock.wall_now`): each must go through `src/clock.py` or be on its list of durations with
+the reason. A new reading of the time is classified there; a reading through a wall-time
+function is classified at its use (the settled check in `src/data/tba.py` is a calendar
+reading). Tests move time by setting `clock._wall_s` (the wall clock in seconds), never by
+replacing a module's `datetime`.
+
+Three settings serve the match-day rehearsal, each unset in production, where each is
+the value it replaces (`tests/test_settings.py` "no rehearsal setting is production as
+before"):
+
+- `CLOCK_PLAN` (tunable, empty by default): the plan mapping the wall clock to the
+  rehearsal clock (`clock.parse_plan`); empty, the calendar clock is the wall clock.
+- `CURRENT_SEASON`: `constants.CURR_YEAR` is `settings.current_season(<code's season>)`,
+  four digits from 2002 to the code's season. Season prep still edits the line
+  `CURR_YEAR = <season>` in `src/constants.py`, which the rig and the location script
+  read as text; the line below it applies the setting.
+- `TBA_URL` (tunable, TBA's address by default): `tba/main.read_prefix`, which every TBA
+  read starts with; an http or https address ending `/api/v3/`.
+
+A value that is set and malformed raises `BadSetting` naming the setting where it is read
+(the import of `src.constants` or `src.tba.main`, the first calendar reading), and
+`python3 -m src.settings --check server|job` refuses it before the server starts, one
+line naming each. Nothing in `backend/src` imports the rehearsal's own code
+(`backend/matchday`).
 
 ## GCS / Deployment
 

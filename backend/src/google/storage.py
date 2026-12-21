@@ -1,5 +1,4 @@
 import gzip
-import time
 import traceback
 import zlib
 from collections import defaultdict
@@ -12,7 +11,7 @@ import orjson
 import src.constants as constants
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.cloud import storage
-from src import failures, settings
+from src import clock, failures, settings
 from src.constants import HIST_EPOCH
 from src.failures import figures
 from src.data import trailing
@@ -239,7 +238,7 @@ def update_manifest(
         manifest, generation = pinned
         prev_epoch = manifest.hist_epoch
         mutate(manifest)
-        manifest.cycle = datetime.now(timezone.utc).isoformat()
+        manifest.cycle = clock.now().isoformat()
         manifest.hist_epoch = max(prev_epoch, HIST_EPOCH)
         manifest.hist_epochs = {
             y: e for y, e in manifest.hist_epochs.items() if e > manifest.hist_epoch
@@ -529,7 +528,7 @@ def upcoming_files(
     matches with those of ``other_year``, the other live season (leftover
     5.2). The other season's files are read here, before building, so a
     failed read stops the publish rather than keeping the files' last copy."""
-    now_s = time.time()
+    now_s = clock.now().timestamp()
     others = other_season_upcoming(prev, other_year, now_s)
     return list(UPCOMING_PATHS.values()), lambda: {
         UPCOMING_PATHS[m]: rows for m, rows in render_upcoming(objs, now_s, others).items()
@@ -540,7 +539,7 @@ def current_season_upcoming(prev: Optional[Manifest]) -> Dict[str, bytes]:
     """The four Upcoming files with the current season's matches alone, read
     from its published files: window close writes them, so no match of the
     retired season stays in them until the current season's next publish."""
-    now_s = time.time()
+    now_s = clock.now().timestamp()
     others = other_season_upcoming(prev, constants.CURR_YEAR, now_s)
     no_own = (None, {}, {}, {}, {}, {})
     return {
@@ -690,7 +689,7 @@ def write_objs(
     others = [y for y in upcoming_seasons() if y != year]
     out.many(*upcoming_files(objs, prev, others[0] if others else None))
 
-    cycle = datetime.now(timezone.utc).isoformat()
+    cycle = clock.now().isoformat()
     plan = plan_uploads(out.files, prev, cycle)
     if parquet:
         # Fold parquet into the same manifest so the cycle writes it exactly once,
@@ -736,7 +735,7 @@ def publish_team_artifacts(
     # A ManifestReadError stops refresh_teams (recorded) rather than
     # planning from an empty manifest.
     prev = _read_prev_manifest()
-    cycle = datetime.now(timezone.utc).isoformat()
+    cycle = clock.now().isoformat()
     plan = plan_uploads(rendered, prev, cycle)
 
     team_rows: List[Any] = list(teams)

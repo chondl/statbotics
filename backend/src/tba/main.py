@@ -39,7 +39,9 @@ from src.tba import cache as tba_cache
 from src.tba import evidence
 from src.tba.utils import dump_cache, load_cache
 
-read_prefix = "https://www.thebluealliance.com/api/v3/"
+# The address every TBA read starts with: the setting TBA_URL, TBA's own address when
+# unset (production); a malformed value stops the import naming the setting.
+read_prefix = settings.tba_url()
 
 # Local pickle-cache root. Resolved once at import; override via TBA_CACHE_DIR.
 TBA_CACHE_DIR = settings.tunable("TBA_CACHE_DIR")

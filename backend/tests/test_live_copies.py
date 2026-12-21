@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 import src.constants as constants
 import src.data.router as dr
 import src.google.storage as storage
-from src import failures
+from src import clock, failures
 from src.data.pipeline_lock import PIPELINE_LOCK
 from src.google import site_store
 from src.google.publish import content_hash, versioned_key
@@ -60,7 +60,9 @@ def rig(monkeypatch):
     bucket = FakeBucket()
     monkeypatch.setattr(storage, "_bucket", lambda: bucket)
     monkeypatch.setattr(constants, "CURR_YEAR", CURR)
-    monkeypatch.setattr(site_store, "_now_ms", lambda: Clock.now)
+    # The wall clock; with no plan the calendar clock reads it too.
+    monkeypatch.delenv("CLOCK_PLAN", raising=False)
+    monkeypatch.setattr(clock, "_wall_s", lambda: Clock.now / 1000)
     Clock.now = IN_AAA
     return bucket
 
@@ -318,6 +320,53 @@ def test_a_copy_record_that_cannot_be_written_is_a_failure_at_once(
         with failures.run("cycle-current", long=True):
             publish(rig, {"event/2027aaa": {"v": 2}})
     assert ("cycle-current", "fail", "live-copy-behind", "live") in failures_seen
+
+
+def test_live_set_follows_the_calendar_and_bound_the_wall(
+    rig, mirror, trailing_open, monkeypatch, failures_seen
+):
+    """Under a clock plan (the match-day rehearsal) the live set is chosen by the calendar
+    clock, while behind_since and the 15-minute bound count wall time: a plan running six
+    times faster than the wall neither makes a failure sooner nor delays one."""
+    wall0 = ms(2027, 1, 5, 16)
+    plan = {"start_wall": "2027-01-05T16:00:00Z",
+            "segments": [{"from": "2027-03-06T12:00:00Z", "to": "2027-03-11T00:00:00Z", "rate": 6}]}
+    monkeypatch.setenv("CLOCK_PLAN", json.dumps(plan))
+    Clock.now = wall0  # the calendar reads IN_AAA
+    publish(rig, season_files())
+    assert {"event/2027aaa", "event/2026ccc"} <= set(record(mirror))
+
+    def fail(key):
+        if key == "live/event/2027aaa.bin":
+            raise RuntimeError("R2 unavailable")
+
+    mirror.before_put.append(fail)
+    with pytest.raises(site_store.LiveCopiesBehind):
+        with failures.run("cycle-current", long=True):
+            publish(rig, {"event/2027aaa": {"v": 2}})
+    assert full_record(mirror)["behind_since"] == wall0
+
+    behind = site_store.LiveCopiesBehind("live copies failed", wall0)
+
+    def recorded():
+        return [e for e in failures_seen if e[1] == "fail" and e[2] == "live-copy-behind"]
+
+    # 14 wall minutes on (84 minutes of the calendar): not yet a failure.
+    Clock.now = wall0 + 14 * 60 * 1000
+    with failures.run("cycle-current", long=True):
+        site_store.live_copies_failed(behind)
+    assert recorded() == []
+    # 15 wall minutes on: a failure.
+    Clock.now = wall0 + 15 * 60 * 1000
+    with failures.run("cycle-current", long=True):
+        site_store.live_copies_failed(behind)
+    assert recorded() == [("cycle-current", "fail", "live-copy-behind", "live")]
+
+    # 16 wall hours on the calendar reads AFTER_AAA: both events left the live set.
+    mirror.before_put.remove(fail)
+    Clock.now = wall0 + 16 * 3600 * 1000
+    assert site_store.sync_live_copies(storage.read_manifest(rig)) == {"copied": 0, "deleted": 2}
+    assert set(record(mirror)) == {TOP, *PARTS}
 
 
 def test_nothing_changed_three_reads_no_write(rig, mirror, trailing_open):

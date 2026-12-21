@@ -17,7 +17,7 @@ from copy import deepcopy
 import pytest
 
 import src.constants as constants
-from src import failures
+from src import clock, failures
 from src.data import trailing
 from src.db.models import Event, Match, Team, Year
 from src.google import storage
@@ -86,7 +86,7 @@ def bucket(monkeypatch):
     b.put(MANIFEST_OBJECT, gzip.compress(Manifest().to_json().encode("utf-8")),
           cache_control=storage.MANIFEST_CACHE, content_encoding="gzip")
     monkeypatch.setattr(constants, "CURR_YEAR", CURR)
-    monkeypatch.setattr(storage.time, "time", lambda: NOW)
+    monkeypatch.setattr(clock, "_wall_s", lambda: NOW)
     monkeypatch.setattr(storage, "get_events_db", lambda: [])
     monkeypatch.setattr(storage, "get_team_years_db", lambda: [])
     return b
@@ -269,7 +269,7 @@ def test_the_index_hint_follows_the_publish_once_the_event_settles(
 ):
     tp.trailing_publish(PREV, prev_objs(), deepcopy(TEAMS))
     later = NOW + 10 * DAY
-    monkeypatch.setattr(storage.time, "time", lambda: later)
+    monkeypatch.setattr(clock, "_wall_s", lambda: later)
     tp.trailing_publish(PREV, prev_objs(), deepcopy(TEAMS))
     assert manifest(bucket).trailing_windows == {}
 

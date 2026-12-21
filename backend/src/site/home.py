@@ -23,11 +23,12 @@ which events are being played and listed (contract 5.3).
 
 import zlib
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import orjson
 
+from src import clock
 from src.data.locations import event_place, load_locations
 from src.data.utils import objs_type
 from src.db.models import Event, Match, Team, TeamEvent
@@ -52,7 +53,7 @@ UPCOMING = 3
 
 
 def _now(now: Optional[datetime]) -> datetime:
-    return now if now is not None else datetime.now(timezone.utc)
+    return now if now is not None else clock.now()
 
 
 def _iso(d: date) -> str:

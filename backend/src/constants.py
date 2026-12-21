@@ -24,7 +24,13 @@ def backend_url() -> str:
 # reads it as `constants.CURR_YEAR` at call time, so the rollover rehearsal
 # tests (tests/test_rollover_rehearsal.py) can set it; do not copy it into a
 # module-level name there.
+# The first line is the code's season, which season prep edits and which the
+# rig, the location script and `settings._code_season` read as the text
+# `CURR_YEAR = <season>`. The second is the season in force: the setting
+# CURRENT_SEASON when it is set (the match-day rehearsal), else the code's;
+# a malformed value stops the import naming the setting.
 CURR_YEAR = 2027
+CURR_YEAR: int = settings.current_season(CURR_YEAR)
 DISABLE_GCS = False
 # The GLOBAL hist epoch, stamped into the manifest's hist_epoch. A past year
 # resolves under its year epoch, max(manifest hist_epochs[year] ?? 0,
