@@ -63,13 +63,30 @@ function ownDistrict(w: Where, district: string | undefined): void {
   else w.eq("district", district);
 }
 
-// `district` through the row's event, for a table without the column it needs.
-function districtThroughEvents(w: Where, district: string, year: number | undefined): void {
+// The events of a district (and season): the filter of a table that reaches `district`
+// through the row's event.
+function districtEvents(district: string, year: number | undefined): Where {
   const inner = new Where();
   if (CA_HALVES.has(district)) inner.add(`"district" = ? AND "ca_half" = ?`, "ca", district);
   else inner.eq("district", district);
   inner.eq("year", year);
+  return inner;
+}
+
+// `district` through the row's event, for a table without the column it needs.
+function districtThroughEvents(w: Where, district: string, year: number | undefined): void {
+  const inner = districtEvents(district, year);
   w.add(`"event" IN (SELECT k FROM "events"${inner.text()})`, ...inner.params);
+}
+
+// The query of the events a list's `district` reaches its rows through, in key order, or
+// null when the list's table holds the district itself (as `filters` decides).
+export function eventsOfDistrict(def: RouteDef, v: Values): { sql: string; params: (string | number)[] } | null {
+  const district = asStr(v.district);
+  if (district === undefined) return null;
+  if (def.name !== "matches" && !(def.name === "team_events" && CA_HALVES.has(district))) return null;
+  const inner = districtEvents(district, asNum(v.year));
+  return { sql: `SELECT k FROM "events"${inner.text()} ORDER BY k`, params: inner.params };
 }
 
 function filters(def: RouteDef, v: Values): Where {

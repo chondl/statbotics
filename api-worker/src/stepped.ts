@@ -1,74 +1,141 @@
-// Whole-table sorts read in steps (option (e1) of the whole-table sorts findings,
+// List reads in steps (option (e1) of the whole-table sorts findings,
 // docs/superpowers/plans/2026-12-17-server-on-cloudflare-whole-table-sorts.md).
 //
-// A list sorted by `metric` that no filter narrows makes SQLite read every row of its table
-// (its plan is `SCAN <table>`), about 20 s cold for the matches. The row store runs one call
-// at a time, so every call behind such a read used to wait for all of it. A stepped read
-// reads the table by ranges of `rid` instead, STEPS.rids at a time; each step keeps the best
-// `offset + limit` rows so far, and before each step the read lets the calls queued behind it
-// run (an await of a timer, which opens the object's input gate). The answer is the same
-// bytes as the single query's: each step's rows come in SQLite's own order, the kept rows are
-// merged by SQLite's order of values (`compareValues`), ties by `ord`, which is unique.
+// The row store runs one call at a time, so a call queued behind a read that visits a whole
+// table (about 20 s cold for the matches) used to wait for all of it. Every list read is
+// now read along a walk: the rows its narrowest filter reaches, in an order an index of
+// the schema (or the table, or the side index) holds, STEPS.rows visited at a time, each
+// step one query. Before each step after the first the row store lets the calls queued
+// behind the read run (row_store.ts). So no read visits more than one step's rows, plus its
+// page's bodies, between two turns of the queue, whatever its filters, sort and offset.
 //
-// Writes do not land between steps: the row store holds every write call while a stepped
-// read is under way, and a stepped read waits to start while a write is held
-// (row_store.ts, `writeTurn`). So a stepped answer is the table at one moment, between two
-// write calls, as the single query's is.
-import { pageParts, parsedList } from "./queries";
+// The answer is the single query's bytes (queries.ts `listSql`). Each step evaluates the
+// request's whole filter on the rows it visits (`ok`); the rows that pass are merged by
+// SQLite's order of values (`compareValues`), ties by `ord`, which is unique. What a read
+// holds between steps is bounded: at most `offset + limit` rows (rid, `ord`, sort value)
+// and at most STEPS.keptBytes of them. A deeper page is found in passes, each keeping the
+// next window of the order after the last one's end. A list with no `metric` walked in
+// `ord`'s order holds nothing but its page: its rows come in the answer's order, so it
+// counts the offset's rows and keeps the page's.
+//
+// Integers come out of the object's SQL interface as JavaScript numbers, so two integers
+// past 2^53 that differ by less than their spacing compare equal here though SQLite orders
+// them: no column the pipeline writes holds such a value (every value goes through JSON),
+// and the years' JSON holds none.
+import { eventsOfDistrict, pageParts, parsedList } from "./queries";
 import { SCHEMA } from "./schema";
 import type { Meta, ReadRequest } from "./types";
 
-// The rids one step reads (about 1,700 leaf pages of the matches, cold about 0.2 s at
-// Cloudflare by the findings' per-page cost), and an observer the suite sets to see the steps.
-export const STEPS: { rids: number; observe: ((step: number) => void) | null } = { rids: 2000, observe: null };
-
-// A sort by a JSON column keeps its values (up to about 4 KB each) in the object's memory
-// while it reads; past this many kept rows the single query answers it instead, as before.
-export const JSON_KEPT_MAX = 10_000;
-
-const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
-
-export type SteppedPlan = {
-  table: string;
-  clauses: string[];
-  params: (string | number)[];
-  sortValue: string;
-  direction: "ASC" | "DESC";
-  limit: number;
-  offset: number;
-  // The rows each step keeps: `offset + limit`.
-  keep: number;
+// The rows one step visits (about 1,700 leaf pages of the matches, cold about 0.2 s at
+// Cloudflare by the findings' per-page cost); the most bytes a read keeps between steps
+// (rid, `ord` and sort value of each kept row, as counted by `entryBytes`); and an observer
+// the suite sets to see the steps.
+export const STEPS: { rows: number; keptBytes: number; observe: ((step: number) => void) | null } = {
+  rows: 2000,
+  keptBytes: 16 * 1024 * 1024,
+  observe: null,
 };
 
-// The stepped plan of a read, or null when the read takes the present path: anything but a
-// list sorted by `metric` and found through no side filter, a page whose query SQLite
-// answers by anything but reading its whole table, and a sort by a JSON column keeping more
-// than JSON_KEPT_MAX rows.
-export function steppedPlan(sql: SqlStorage, req: ReadRequest, meta: Meta, served: ReadonlySet<string>): SteppedPlan | null {
+const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+type SqlVal = string | number;
+
+// A walk: the rows of `from` that `where` selects, in the order of `keys` (ascending, or
+// all descending), read by keyset: each step the next STEPS.rows rows after the last
+// step's keys. `monotone` says what the order follows: "ord" for the server's order, "sv"
+// for the sort value, null for neither.
+export type Walk = {
+  name: string;
+  from: string;
+  where: string[];
+  params: SqlVal[];
+  keys: string[];
+  desc: boolean;
+  monotone: "ord" | "sv" | null;
+};
+
+export type ListPlan = {
+  table: string;
+  metric: string | undefined;
+  sortValue: string;
+  direction: "" | "ASC" | "DESC";
+  limit: number;
+  offset: number;
+  // The request's filter as one expression, with its values; a district reached through
+  // the row's event is left out of it and checked against `districtEvents`, read once.
+  ok: string;
+  okParams: SqlVal[];
+  districtEvents: { sql: string; params: SqlVal[] } | null;
+  // The walk, or (`events`) the walks through each of the district's events in turn.
+  walk: Walk | { name: string; events: true; each: (event: string) => Walk };
+};
+
+// A sort by a column a filter fixes (`year=2020&metric=year`): every row it keeps has the
+// same value, so its order is `ord`'s alone, as a list with no metric.
+function fixed(parts: { metric: string | undefined; clauses: string[] }): boolean {
+  return parts.metric !== undefined && parts.clauses.includes(`${quote(parts.metric)} = ?`);
+}
+
+// The plan of a list read, or null for any other read and for a request the route refuses
+// (both answered by `answerRead`).
+export function listPlan(req: ReadRequest, meta: Meta, served: ReadonlySet<string>): ListPlan | null {
   const list = parsedList(req, meta);
   if (list === null) return null;
-  const parts = pageParts(list.def, list.values, served);
-  if ("status" in parts || parts.metric === undefined || parts.side !== null || parts.direction === "") return null;
-  const keep = parts.offset + parts.limit;
-  const kind = SCHEMA.tables[parts.table].columns.find(([c]) => c === parts.metric);
-  if (kind !== undefined && kind[1] === "json" && keep > JSON_KEPT_MAX) return null;
-  const where = parts.clauses.length === 0 ? "" : ` WHERE ${parts.clauses.join(" AND ")}`;
-  const page = `SELECT rid, ${parts.sortValue} AS sv, ord FROM ${quote(parts.table)}${where} ORDER BY sv ${parts.direction}, ord LIMIT ? OFFSET ?`;
-  const plan = sql.exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${page}`, ...parts.params, parts.limit, parts.offset).toArray();
-  if (!plan.some((r) => r.detail === `SCAN ${parts.table}`)) return null;
+  const { def, values: v } = list;
+  const parts = pageParts(def, v, served);
+  if ("status" in parts) return null;
+  const table = def.table;
+  const t = `${quote(table)} AS t`;
+  const leading = new Set(SCHEMA.tables[table].indexes.map((i) => i[0]));
+  const byOrd = (name: string, where: string[], params: SqlVal[]): Walk => ({ name, from: t, where, params, keys: ["t.ord", "t.rid"], desc: false, monotone: "ord" });
+  let okParts = parts;
+  let walk: ListPlan["walk"];
+  const events = eventsOfDistrict(def, v);
+  if (events !== null) {
+    // The district is checked against its events, read once, not by the filter of each
+    // step (whose subquery would read the events again at every step).
+    const rest = { ...v };
+    delete rest.district;
+    const without = pageParts(def, rest, served);
+    if ("status" in without) return null;
+    okParts = without;
+  }
+  if (v.event !== undefined && leading.has("event")) walk = byOrd("index:event", [`t."event" = ?`], [v.event as string]);
+  else if (v.team !== undefined && leading.has("team")) walk = byOrd("index:team", [`t."team" = ?`], [v.team as number]);
+  else if (parts.side !== null) {
+    const where = ["s.tbl = ?", "s.col = ?", "s.val = ?"];
+    const params: SqlVal[] = [table, parts.side.col, parts.side.val];
+    // The keys are what follows the fixed part of the side index's key, so each step is
+    // one range of it.
+    let keys = ["s.yr", "s.rid"];
+    if (SCHEMA.tables[table].seasonal && v.year !== undefined) {
+      where.push("s.yr = ?");
+      params.push(v.year as number);
+      keys = ["s.rid"];
+    }
+    walk = { name: `side:${parts.side.col}`, from: `side_index AS s CROSS JOIN ${t} ON t.rid = s.rid`, where, params, keys, desc: false, monotone: null };
+  } else if (events !== null) walk = { name: "events", events: true, each: (event) => byOrd("index:event", [`t."event" = ?`], [event]) };
+  else if (v.year !== undefined && leading.has("year")) walk = byOrd("index:year", [`t."year" = ?`], [v.year as number]);
+  else if (parts.metric === undefined || fixed(parts)) walk = byOrd("ord", [], []);
+  else if (leading.has(parts.metric)) {
+    const m = `t.${quote(parts.metric)}`;
+    walk = { name: `sorted:${parts.metric}`, from: t, where: [`${m} IS NOT NULL`], params: [], keys: [m, "t.ord", "t.rid"], desc: parts.direction === "DESC", monotone: "sv" };
+  } else walk = { name: "rid", from: t, where: [], params: [], keys: ["t.rid"], desc: false, monotone: null };
   return {
-    table: parts.table,
-    clauses: parts.clauses,
-    params: parts.params,
+    table,
+    metric: fixed(parts) ? undefined : parts.metric,
     sortValue: parts.sortValue,
     direction: parts.direction,
     limit: parts.limit,
     offset: parts.offset,
-    keep,
+    ok: okParts.clauses.length === 0 ? "1" : okParts.clauses.join(" AND "),
+    okParams: okParts.params,
+    districtEvents: events,
+    walk,
   };
 }
 
-type Kept = { rid: number; sv: SqlStorageValue; ord: string };
+type Visited = { rid: number; ord: string; sv: SqlStorageValue; ok: number; keys: SqlVal[] };
+type Kept = { rid: number; ord: string; sv: SqlStorageValue };
 
 // SQLite's class order of values: NULL, then numbers, then text, then blobs.
 function classOf(v: SqlStorageValue): number {
@@ -111,52 +178,180 @@ export function compareValues(a: SqlStorageValue, b: SqlStorageValue): number {
   return compareBytes(a as ArrayBuffer, b as ArrayBuffer);
 }
 
-// The kept rows and a step's rows, each already in the page's order, merged; the first
-// `keep` of them.
-function merge(kept: Kept[], step: Kept[], keep: number, sign: number): Kept[] {
-  const out: Kept[] = [];
-  let i = 0;
-  let j = 0;
-  while (out.length < keep && (i < kept.length || j < step.length)) {
-    if (j === step.length) out.push(kept[i++]);
-    else if (i === kept.length) out.push(step[j++]);
-    else {
-      const c = sign * compareValues(kept[i].sv, step[j].sv) || compareText(kept[i].ord, step[j].ord);
-      out.push(c <= 0 ? kept[i++] : step[j++]);
-    }
-  }
-  return out;
+// What a kept row counts against STEPS.keptBytes: its text at two bytes a unit, and a
+// fixed share for the object and its number.
+export function entryBytes(e: Kept): number {
+  return 64 + 2 * e.ord.length + (typeof e.sv === "string" ? 2 * e.sv.length : e.sv instanceof ArrayBuffer ? e.sv.byteLength : 16);
 }
 
-// A stepped read's answer and how many steps it took. `pause` runs before each step: the
-// row store's lets queued calls run; the suite's may do nothing.
-export async function readStepped(sql: SqlStorage, plan: SteppedPlan, pause: () => Promise<void>): Promise<{ body: string; steps: number }> {
-  const table = quote(plan.table);
-  // Each end alone, which SQLite reads from the table's first or last row (min and max in
-  // one select would read every row).
-  const span = sql
-    .exec<{ lo: number | null; hi: number | null }>(`SELECT (SELECT min(rid) FROM ${table}) AS lo, (SELECT max(rid) FROM ${table}) AS hi`)
-    .toArray()[0];
-  const where = plan.clauses.map((c) => `${c} AND `).join("");
-  const stepSql =
-    `SELECT rid, ${plan.sortValue} AS sv, ord FROM ${table} WHERE ${where}rid >= ? AND rid < ? ` +
-    `ORDER BY sv ${plan.direction}, ord LIMIT ?`;
-  const sign = plan.direction === "ASC" ? 1 : -1;
-  let kept: Kept[] = [];
+// The steps of a walk (or of the walks through a district's events), each at most `rows`
+// visited rows.
+class Walker {
+  private walks: Walk[] | null = null;
+  private events: Set<string> | null = null;
+  private at = 0;
+  private after: SqlVal[] | null = null;
+  done = false;
+
+  constructor(
+    private readonly sql: SqlStorage,
+    private readonly plan: ListPlan,
+  ) {}
+
+  private sqlOf(w: Walk, first: boolean): string {
+    const dir = w.desc ? " DESC" : "";
+    const where = [...w.where];
+    if (!first) where.push(`(${w.keys.join(", ")}) ${w.desc ? "<" : ">"} (${w.keys.map(() => "?").join(", ")})`);
+    const keys = w.keys.map((k, i) => `${k} AS k${i}`).join(", ");
+    const event = this.events === null ? "" : `t."event" AS event, `;
+    return (
+      `SELECT t.rid AS rid, t.ord AS ord, ${this.plan.sortValue} AS sv, ${event}CASE WHEN ${this.plan.ok} THEN 1 ELSE 0 END AS ok, ${keys} ` +
+      `FROM ${w.from}${where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`} ORDER BY ${w.keys.map((k) => k + dir).join(", ")} LIMIT ?`
+    );
+  }
+
+  step(rows: number): Visited[] {
+    if (this.walks === null) {
+      const p = this.plan.walk;
+      const d = this.plan.districtEvents;
+      if (d !== null) this.events = new Set(this.sql.exec<{ k: string }>(d.sql, ...d.params).toArray().map((r) => r.k));
+      if ("events" in p) {
+        if (this.events === null) throw new Error("a walk through events with no district");
+        this.walks = [...this.events].map((k) => p.each(k));
+      } else this.walks = [p];
+    }
+    const out: Visited[] = [];
+    while (out.length < rows && this.at < this.walks.length) {
+      const w = this.walks[this.at];
+      const first = this.after === null;
+      const want = rows - out.length;
+      const bindings: SqlVal[] = [...this.plan.okParams, ...w.params];
+      if (this.after !== null) bindings.push(...this.after);
+      bindings.push(want);
+      const got = this.sql.exec<Record<string, SqlStorageValue>>(this.sqlOf(w, first), ...bindings).toArray();
+      for (const r of got) {
+        const ok = r.ok === 1 && (this.events === null || this.events.has(r.event as string)) ? 1 : 0;
+        out.push({ rid: r.rid as number, ord: r.ord as string, sv: r.sv, ok, keys: w.keys.map((_k, i) => r[`k${i}`] as SqlVal) });
+      }
+      if (got.length < want) {
+        // The walk ended inside this step: the next one, from its start.
+        this.at += 1;
+        this.after = null;
+      } else this.after = out[out.length - 1].keys;
+    }
+    if (this.at >= this.walks.length) this.done = true;
+    return out;
+  }
+}
+
+export type ListAnswer = { body: string; steps: number; passes: number; maxKept: number; maxKeptBytes: number; walk: string };
+
+// A list read's answer, a step at a time: each `yield` is a point between two steps where
+// the row store may let queued calls run; the first step runs before the first yield.
+export function* readList(sql: SqlStorage, plan: ListPlan): Generator<number, ListAnswer, void> {
+  const sign = plan.direction === "ASC" || plan.direction === "" ? 1 : -1;
+  const order = (a: Kept, b: Kept) => sign * compareValues(a.sv, b.sv) || compareText(a.ord, b.ord);
   let steps = 0;
-  if (span.lo !== null && span.hi !== null) {
-    for (let start = span.lo; start <= span.hi; start += STEPS.rids) {
-      await pause();
-      const rows = sql.exec<Kept>(stepSql, ...plan.params, start, start + STEPS.rids, plan.keep).toArray();
-      kept = merge(kept, rows, plan.keep, sign);
+  let passes = 0;
+  let maxKept = 0;
+  let maxKeptBytes = 0;
+  const page: Kept[] = [];
+  const monotone = "events" in plan.walk ? null : plan.walk.monotone;
+  const counting = plan.metric === undefined && monotone === "ord";
+  const pageEnd = plan.offset + plan.limit;
+  // A walk that can end early asks first only as many rows as the page could need, then as
+  // many again as it has read, up to STEPS.rows: it reads at most about twice the rows the
+  // single query would. Any other walk reads every row it reaches, STEPS.rows a step.
+  let visitedSoFar = 0;
+  const stepRows = (early: boolean) => (early ? Math.min(STEPS.rows, Math.max(pageEnd, visitedSoFar)) : STEPS.rows);
+
+  if (counting) {
+    // Rows come in the answer's order: count the offset's, keep the page's.
+    const walker = new Walker(sql, plan);
+    let rank = 0;
+    passes = 1;
+    while (!walker.done && page.length < plan.limit) {
+      if (steps > 0) yield steps;
+      const visited = walker.step(stepRows(true));
+      visitedSoFar += visited.length;
       steps += 1;
+      for (const r of visited) {
+        if (r.ok !== 1) continue;
+        if (rank >= plan.offset && page.length < plan.limit) page.push(r);
+        rank += 1;
+      }
+      maxKept = Math.max(maxKept, page.length);
       if (STEPS.observe !== null) STEPS.observe(steps);
     }
+  } else {
+    // Passes: each keeps the best rows after the last pass's window, as many as the page
+    // still needs and STEPS.keptBytes allow.
+    let skipped = 0;
+    let after: Kept | null = null;
+    for (;;) {
+      passes += 1;
+      const walker = new Walker(sql, plan);
+      let kept: Kept[] = [];
+      let cap = pageEnd - skipped;
+      let matched = 0;
+      let complete = true;
+      while (!walker.done) {
+        if (steps > 0) yield steps;
+        const visited = walker.step(stepRows(monotone === "sv"));
+        visitedSoFar += visited.length;
+        steps += 1;
+        const fresh = visited.filter((r) => r.ok === 1 && (after === null || order(r, after) > 0)).sort(order);
+        matched += fresh.length;
+        // The kept rows and the step's, merged; the first `cap` that fit the bytes.
+        const merged: Kept[] = [];
+        let bytes = 0;
+        let i = 0;
+        let j = 0;
+        while (merged.length < cap && (i < kept.length || j < fresh.length)) {
+          const takeKept = j === fresh.length || (i < kept.length && order(kept[i], fresh[j]) <= 0);
+          const next = takeKept ? kept[i] : fresh[j];
+          const b = entryBytes(next);
+          if (merged.length > 0 && bytes + b > STEPS.keptBytes) {
+            // The bytes are spent: this pass's window ends here. The rows kept are still
+            // the best so many of every row seen, and no later row may enter past them.
+            cap = merged.length;
+            break;
+          }
+          if (takeKept) i += 1;
+          else j += 1;
+          merged.push({ rid: next.rid, ord: next.ord, sv: next.sv });
+          bytes += b;
+        }
+        kept = merged;
+        maxKept = Math.max(maxKept, kept.length);
+        maxKeptBytes = Math.max(maxKeptBytes, bytes);
+        if (STEPS.observe !== null) STEPS.observe(steps);
+        // A walk in the sort value's order ends once its rows can no longer enter: walked
+        // ascending its order is the answer's (value, then `ord`), so once past the last
+        // kept row; walked descending, `ord` runs backwards within a value, so once past
+        // the last kept row's value.
+        const last = visited.at(-1);
+        if (monotone === "sv" && last !== undefined && kept.length >= cap && !walker.done) {
+          const tail = kept[kept.length - 1];
+          const past = sign > 0 ? order(last, tail) >= 0 : sign * compareValues(last.sv, tail.sv) > 0;
+          if (past) {
+            complete = false;
+            break;
+          }
+        }
+      }
+      // The window holds the ranks skipped .. skipped + kept.length.
+      for (let r = Math.max(plan.offset, skipped); r < Math.min(pageEnd, skipped + kept.length); r++) page.push(kept[r - skipped]);
+      if (skipped + kept.length >= pageEnd) break;
+      if (complete && kept.length === matched) break;
+      if (kept.length === 0) break;
+      skipped += kept.length;
+      after = kept[kept.length - 1];
+    }
   }
-  const page = kept.slice(plan.offset, plan.offset + plan.limit);
-  if (page.length === 0) return { body: "[]", steps };
-  // The page's bodies, each by its rid: one row read each, as the single query's join reads
-  // (a list of rids or a table-valued function reads each twice).
+  const table = quote(plan.table);
+  // The page's bodies, each by its rid: one row read each.
   const bodies = page.map((r) => sql.exec<{ body: string }>(`SELECT body FROM ${table} WHERE rid = ?`, r.rid).one().body);
-  return { body: `[${bodies.join(",")}]`, steps };
+  const name = plan.walk.name;
+  return { body: `[${bodies.join(",")}]`, steps, passes, maxKept, maxKeptBytes, walk: name };
 }

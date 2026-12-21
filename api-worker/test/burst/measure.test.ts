@@ -1,7 +1,7 @@
 // The measured burst's script (scripts/burst-measure.ts) with a stand-in for the network:
 // what it sends, at most 33 in flight, and what it prints.
 import { describe, expect, it } from "vitest";
-import { BURST_AGENT, MAX_IN_FLIGHT, OTHER_AGENT, plan, run, type Io } from "../../scripts/burst-measure";
+import { BURST_AGENT, MAX_IN_FLIGHT, OTHER_AGENT, plan, run, summary, type Io } from "../../scripts/burst-measure";
 
 function seeded(): () => number {
   let s = 7;
@@ -87,8 +87,18 @@ describe("burst-measure", () => {
     }
     const measured = await running;
     expect(measured.filter((m) => m.kind === "lookup").map((m) => m.startMs + m.ms)).toEqual([1700, 1700, 1700]);
-    expect(printed).toContain("burst-measure: lookups answered before the last sort ended: 3 of 3");
+    expect(printed).toContain("burst-measure: lookups sent while a sort ran: 3 of 3; answered before the last sort ended: 3 of 3; their longest 200 ms");
     expect(printed.some((l) => l.includes(" sort ") && l.includes("rows_read=482398"))).toBe(true);
     expect(printed.some((l) => l.startsWith("burst-measure: sort n=1 median 20000 ms"))).toBe(true);
+  });
+
+  it("says nothing was measured when every lookup was sent after the sorts ended (a warm sort)", () => {
+    const m = (kind: "sort" | "lookup", startMs: number, ms: number) => ({ kind, path: "/", delayMs: 0, userAgent: BURST_AGENT, startMs, ms, status: 200, bytes: 2, ageMs: null, idleMs: null, rowsRead: null });
+    const lines = summary([m("sort", 0, 1200), m("lookup", 3000, 150), m("lookup", 3000, 160)]);
+    expect(lines.at(-1)).toBe("burst-measure: every lookup was sent after the last sort ended (at 1200 ms): nothing measured; send them earlier (LOOKUPS_AT)");
+    // A lookup sent while the sort ran, answered after it, is counted against it.
+    expect(summary([m("sort", 0, 20_000), m("lookup", 3000, 17_500), m("lookup", 25_000, 100)]).at(-1)).toBe(
+      "burst-measure: lookups sent while a sort ran: 1 of 2; answered before the last sort ended: 0 of 1; their longest 17500 ms",
+    );
   });
 });

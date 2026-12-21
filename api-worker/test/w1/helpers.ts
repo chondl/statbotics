@@ -79,13 +79,27 @@ export const BEGIN = {
   probe_year: 2026,
 };
 
+// A row's hash as the pipeline makes one, over its `ord`, columns and body (its own digest
+// here, not the pipeline's SHA-256: only "same row, same hash" matters to the row store).
+export function rowHash(ord: string, cols: Record<string, string | number | null>, body: string): string {
+  const text = `${ord}\u001f${JSON.stringify(cols)}\u001f${body}`;
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x5bd1e995) >>> 0;
+  }
+  return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
+}
+
 // A row of `table` with every stored column null except those given.
 export function row(table: string, k: string, ord: string, cols: Record<string, string | number | null>, body: string): UpsertRow {
   const full: Record<string, string | number | null> = {};
   const stored = storedColumns(table).map(([c]) => c);
   for (const c of Object.keys(cols)) if (!stored.includes(c)) throw new Error(`no column ${table}.${c}`);
   for (const c of stored) full[c] = c in cols ? cols[c] : null;
-  return { k, ord, cols: full, h: "0".repeat(16), body };
+  return { k, ord, cols: full, h: rowHash(ord, full, body), body };
 }
 
 // Rows written through the protocol in one publish, then committed.

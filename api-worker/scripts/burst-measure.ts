@@ -107,9 +107,19 @@ export function summary(measured: Measured[]): string[] {
   const sorts = measured.filter((m) => m.kind === "sort");
   const lookups = measured.filter((m) => m.kind === "lookup");
   if (sorts.length > 0 && lookups.length > 0) {
+    // Only a lookup sent while a sort still ran says anything: each is judged by its own
+    // time against the time the sorts still had to run when it was sent.
     const sortsEnd = Math.max(...sorts.map((m) => m.startMs + m.ms));
-    const before = lookups.filter((m) => m.startMs + m.ms < sortsEnd).length;
-    out.push(`burst-measure: lookups answered before the last sort ended: ${before} of ${lookups.length}`);
+    const during = lookups.filter((m) => m.startMs < sortsEnd);
+    if (during.length === 0) {
+      out.push(`burst-measure: every lookup was sent after the last sort ended (at ${sortsEnd} ms): nothing measured; send them earlier (LOOKUPS_AT)`);
+    } else {
+      const before = during.filter((m) => m.ms < sortsEnd - m.startMs).length;
+      const longest = Math.max(...during.map((m) => m.ms));
+      out.push(
+        `burst-measure: lookups sent while a sort ran: ${during.length} of ${lookups.length}; answered before the last sort ended: ${before} of ${during.length}; their longest ${longest} ms`,
+      );
+    }
   }
   return out;
 }
