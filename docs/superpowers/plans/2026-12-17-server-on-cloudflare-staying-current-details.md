@@ -164,13 +164,13 @@ ticks after play to the daily sweep (21:30 PT), arrival with the corrections abo
 | Scenario | Build, slow call, planning, read | Capacity while owing | Owed rows, peak | Owed at 21:30 PT | Scored match rows: delay to the row store |
 |---|---|---|---|---|---|
 | Central | 2 ms, 0.9 s, 2.5 s, 5 s | 2,957 a tick | 13,475 (14:45 PT) | 0 (paid by 19:15 PT) | median 77 ticks (6.4 h), 90% 128, longest 148 (12.3 h) |
-| Optimistic | 1.3 ms, 0.5 s, 1.5 s, 3 s | at least 7,676 (never owing) | 0 | 0 | none |
-| Pessimistic | 3 ms, 1.4 s, 3 s, 8 s | 1,063 a tick | 16,534 | 5,917 | none sent before the daily sweep |
+| Fastest | 1.3 ms, 0.5 s, 1.5 s, 3 s | at least 7,676 (never owing) | 0 | 0 | none |
+| Slowest | 3 ms, 1.4 s, 3 s, 8 s | 1,063 a tick | 16,534 | 5,917 | none sent before the daily sweep |
 | Central, a publish every other tick (a cycle over 5 minutes) | as central | 3,110 a publish, half as many publishes | 17,306 | 0 | longer than central |
 | Central, the stop rule keeping back one slowest call and 0.1 s a later call | as central | | 2,093 | 0 | median 0, 90% 3 ticks, longest 9 (45 min) |
 | Central, team seasons sent every third tick | as central | | 5,875 | 0 | median 1, 90% 3, longest 9 |
 | Central, both | as central | | 3,665 | 0 | median 0, longest 1 tick |
-| Pessimistic, both | as pessimistic | | 6,542 | 0 | median 1, 90% 9, longest 30 (2.5 h) |
+| Slowest, both | as slowest | | 6,542 | 0 | median 1, 90% 9, longest 30 (2.5 h) |
 
 Owed rows in the central run, Sat 2026-03-21: 8,211 at 07:45 PT, 11,355 at 09:45, 10,778 at
 11:50, 13,100 at 13:50, 12,415 at 15:50, 5,721 at 17:50, none from 19:15.
@@ -181,7 +181,7 @@ one batch of 500 rows.
 
 Without the budget (the same rates, every tick's rows sent): sending takes a median of
 13.1 s a tick, 17.3 s in the busiest tenth and 22.8 s at most (central); 17.8, 23.6 and
-31.0 s (pessimistic); with the replay's rule's larger counts, 20.8, 31.7 and 42.3 s. No row
+31.0 s (slowest); with the replay's rule's larger counts, 20.8, 31.7 and 42.3 s. No row
 is ever owed. For week 1, 18,000 rows a tick at 2.7 to 3.7 ms a row (building and calls)
 is 49 to 67 s, before planning; at the replay's 40,000, 108 to 148 s.
 
@@ -259,10 +259,15 @@ rows grow while capacity is spare.
 and the interfaces: the send runs after the snapshot so that a slow or failing row store
 never delays a publish of prepared files (the owner's ruling of Thu 2026-12-17: "live pages
 served fast outrank the API's freshness"); it "holds the server's process for at most 15 s a
-publish" (DEPLOY.md §3), the process that also answers the API's clients on 2 shared vCPUs;
-and 15 s was "three times the largest publish the design foresees (week 1, about 5 s of paced
-writes)". After the cutover the server answers no public API request (the API Worker does;
-`/info` and the failure check pass through), so the sharing ends. The send stays after the
+publish" (DEPLOY.md §3); and 15 s was "three times the largest publish the design foresees
+(week 1, about 5 s of paced writes) and a third of a slow partial run" (decision 6), a slow
+partial run then being 51 s. A third of today's busy cycle (200 to 250 s, estimated) is 70 to
+80 s. Not written in the plan, and so an inference: the send runs in the one server process
+(one interpreter lock, interfaces "Where the step's time went") that also answers the API's
+clients, so a longer send would slow them. After the cutover the server answers no public
+API request (the API Worker does; `/info` and the failure check pass through), so that
+inferred reason ends then; it returns if the routing switch is turned back. The cutover has
+not been made, so this rests on the routing switch's design, not on observation. The send stays after the
 snapshot, so a longer send delays only the next cycle, never the current publish's files. A
 row store that does not answer still ends the step after one call's tries (`TRIES` 3,
 `ROW_STORE_TIMEOUT_S` 10 s); the budget bounds a row store that answers slowly.
@@ -274,29 +279,37 @@ shipped with it. It is read by `send.publish_rows`, the tick's `_pay_live` and t
 first read (`_answers_within_budget`); tests that name it: `test_settings.py`,
 `test_row_store_publish.py`, `test_row_store_owed.py`, `test_row_store_changed_rows.py`,
 `test_row_store_fill.py`; guides: DEPLOY.md, DATA-REFRESH.md, `backend/CLAUDE.md`.
+A tick makes two budgeted sends, each with the whole setting: the cycle's `publish_rows`,
+then the tick's payment (`data/router.py` `_pay_live_debts` → `send.pay_owed(live_only=True)`,
+one budget "counted from here"). Both hold the pipeline lock, so at 60 s each a slow row
+store can hold the next cycle 120 s; with the payment kept at 15 s, 75 s; with one 60 s
+limit shared by the tick's two sends, 60 s. At 60 s the model's publishes send everything,
+so the payment has nothing left to send on a played tick.
 
 **Option B's change.** `client.nearly_spent` prices every call it keeps back at the slowest
 call so far. Modelled with one slowest call kept back for the batch and 0.1 s for each call
-after it.
+after it. Not modelled: a slow commit or check call near the end then finds the budget spent
+(`client._timeout` refuses a call with none left: `row-store-failed`), or a complete send
+finds no time for the check (`row-store-behind`).
 
 **The model, by option** (Sat 2026-03-21, the corrections above, 13 ticks after play):
 
 | Option | Rates | Owed rows, peak | Scored match rows: delay |
 |---|---|---|---|
 | Today (15 s) | central | 13,475 | median 77 ticks, longest 148 |
-| Today (15 s) | pessimistic | 16,534 | none sent before the daily sweep |
+| Today (15 s) | slowest | 16,534 | none sent before the daily sweep |
 | A, 30 s | central | 0 | none |
-| A, 30 s | pessimistic | 2,831 | median 0, 90% 6 ticks, longest 14 |
-| A, 60 s | central and pessimistic | 0 | none; sending 13 to 31 s a tick |
+| A, 30 s | slowest | 2,831 | median 0, 90% 6 ticks, longest 14 |
+| A, 60 s | central and slowest | 0 | none; sending 13 to 31 s a tick |
 | B | central | 2,093 | median 0, 90% 3 ticks, longest 9 (45 min) |
-| B | pessimistic | 14,277 | median 86 ticks (7 h), longest 161 |
+| B | slowest | 14,277 | median 86 ticks (7 h), longest 161 |
 | C | central | 5,875 | median 1, 90% 3, longest 9 |
 | B and C | central | 3,665 | longest 1 tick |
-| B and C | pessimistic | 6,542 | median 1, 90% 9, longest 30 |
-| A, 60 s, and B | pessimistic | 0 | none |
+| B and C | slowest | 6,542 | median 1, 90% 9, longest 30 |
+| A, 60 s, and B | slowest | 0 | none |
 
 Week 1 under A: 18,000 rows a tick take 49 to 67 s of sending plus planning, so 60 s is
-enough at the central rates and not at the pessimistic ones; every row changes again at the
+enough at the central rates and not at the slowest ones; every row changes again at the
 next tick, so what is left stays owed until week 1's play ends.
 
 **The third pass rule's bound.** After A and B: the next tick (0 to 300 s, 150 typical), the
