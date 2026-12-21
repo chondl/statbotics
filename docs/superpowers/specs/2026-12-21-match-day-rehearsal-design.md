@@ -10,28 +10,37 @@ built. The build is cut into units in
 [the server-on-Cloudflare design](2026-12-16-server-on-cloudflare-design.md) (the row
 store, the API Worker, a publish, owed rows, the test address) keep their meaning.
 
+In this document "the rehearsal" always means the match-day rehearsal. The rollover
+rehearsal (`backend/tests/test_rollover_rehearsal.py`) is another thing; to keep them apart,
+every file, target and resource of the match-day rehearsal is named `matchday`.
+
 ## In short
 
-- The match-day rehearsal runs production's own image, under settings only, against a
-  stand-in for The Blue Alliance that serves a recording of the 2026 season, as it stood at
-  each moment of Sat 2026-03-21. It writes to a rehearsal row store reached at its own
-  address, and to rehearsal buckets. Requests are sent through Cloudflare to that address,
-  and one command prints a verdict for each pass rule.
+- The rehearsal runs production's own image, under settings only, against a stand-in for
+  The Blue Alliance that serves a recording of the 2026 season as it stood at each moment
+  of Sat 2026-03-21. It writes to its own buckets and to its own row store, answered by a
+  second Worker script built from the same commit as the API Worker, on its own address.
+  Requests are sent through Cloudflare to that address, and one command prints a verdict
+  for each pass rule.
 - What the record holds decides what the stand-in can show. TBA still answers every 2026
   match with the time it was played and the time its result was posted, so every score can
   appear at its recorded time. Rankings as they changed are rebuilt from the scored matches
   and checked against TBA's final rankings. Alliances and the playoff schedule appear by a
-  stated rule. The pipeline's stores kept none of TBA's 2026 answers (its TBA cache for
-  2026 holds only the season's event list), so the recording is fetched from TBA anew.
-- Production code changes in five small places, each inert at production's settings:
-  one calendar clock, the current season, TBA's address, the row store's name, and the
-  API Worker's choice of row store and cache key by address. Nothing else in the pipeline
-  knows a rehearsal exists.
-- The whole rehearsal also runs contained, in the backend suite: the stand-in, the real
-  pipeline code, the fake buckets and fake row store, and a clock the test moves. It holds
-  the volume figures (rows a publish, calls a tick) before any run on the real service.
+  stated rule. The pipeline's stores kept none of TBA's 2026 answers, so the recording is
+  fetched from TBA anew.
+- Production code changes in four small places, each inert at production's settings: one
+  calendar clock, the current season, TBA's address, and the API Worker's cache key, which
+  gains the Worker script's name. Nothing in production names the rehearsal.
+- Every run starts from the same state: its buckets are emptied but for the copied past
+  seasons, and its row store is brought to the tables, before the morning is built.
+- The whole rehearsal also runs contained, in the backend suite and as a local command:
+  the stand-in, the real pipeline code, fake buckets, a fake row store, and a clock the test
+  moves. That shows the rehearsal runs correctly and holds its volume figures (rows a
+  publish, calls a tick). Every timing the pass rules are judged on comes from the run on
+  the real infrastructure, never from a local run.
 - A run is estimated at $5 to $13, almost all of it rows written to the rehearsal row
-  store. Nothing here is left for the owner to decide (section "Open for the owner").
+  store. Two choices about how rule 3 and the disturbances count are left for the owner
+  (section "Open for the owner"); one step needs the owner's hands, the storage key.
 
 ## The parts
 
@@ -45,42 +54,57 @@ flowchart TB
     cond["The conductor"] -->|"a tick every<br/>five minutes"| pipe
     pipe --> gcs[("The rehearsal bucket")]
     pipe --> r2[("The rehearsal site<br/>and private buckets")]
-    pipe -->|"publish"| addr["The rehearsal address<br/>the API Worker"]
-    addr --> store[("The rehearsal<br/>row store")]
+    pipe -->|"publish"| wk["The rehearsal Worker<br/>at the rehearsal address"]
+    wk --> store[("The rehearsal<br/>row store")]
     cond -->|"the client load"| cache["Cloudflare's cache"]
-    cache --> addr
+    cache --> wk
     cond --> obs[("Observations")]
     obs --> report["The report"]
 ```
 
 | Part | What it is | Where it runs |
 |---|---|---|
-| **The recording** | TBA's answers for every path the pipeline asks for the 2026 season, fetched once, with the date they were fetched and TBA's measured answer times | Files in the rehearsal bucket; a trimmed slice in `backend/tests/data/rehearsal/` |
-| **The stand-in** | An HTTP service answering TBA's read API from the recording as the 2026 season stood at the rehearsal clock's time, with the disturbances | Cloud Run service `statbotics-rehearsal-tba`, from production's image |
-| **The clock plan** | The setting `CLOCK_PLAN`: how the wall clock maps to the rehearsal clock, real pace in the busiest hours and faster in the rest | A setting of the stand-in, the rehearsal pipeline and the conductor |
-| **The rehearsal pipeline** | Production's image with rehearsal settings: production's code, size and start | Cloud Run service `statbotics-rehearsal` (in phase 4, a Cloudflare Container) |
-| **The rehearsal buckets** | The rehearsal bucket (Google, the pipeline's own store) and the rehearsal site and private buckets (R2: prepared files, failure records) | Google `statbotics-rehearsal`; R2 `statbotics-rehearsal-site`, `statbotics-rehearsal-private` |
-| **The rehearsal address** | `api-rehearsal-statbotics.popcornpenguins.com`, a second custom domain of the API Worker, which reads and publishes only the rehearsal row store | The API Worker |
-| **The rehearsal row store** | The Durable Object `rehearsal` of the row store's class | Cloudflare |
-| **The conductor** | Starts the ticks, sends the client load, watches each new score until the API shows it, and writes the observations | Cloud Run job `statbotics-rehearsal-run`, from production's image |
-| **The report** | Reads the observations, the rehearsal pipeline's run lines and the row store comparison, and prints each pass rule's verdict and the reported figure | The rig, `make rehearsal-report` |
-| **The contained rehearsal** | The same parts in one process with fakes for every outside system and a moved clock | The backend suite, and `make rehearsal-local` for the whole day |
-| **The command** | `make rehearsal DAY=2026-03-21`: checks, deploys, makes the starting data, runs the day, prints the report | The rig |
+| **The recording** | TBA's answers for every path the pipeline asks for the 2026 season, fetched once, with the date they were fetched and TBA's measured answer times | The inputs bucket; a trimmed slice in `backend/tests/data/matchday/2026-03-21/` |
+| **The recorded traffic** | The server's public API requests over 30 days, each with its time and an anonymous client id | The inputs bucket |
+| **The stand-in** | An HTTP service answering TBA's read API from the recording as the 2026 season stood at the rehearsal clock's time, with the disturbances | Cloud Run service `statbotics-matchday-tba`, from production's image |
+| **The clock plan** | The setting `CLOCK_PLAN`: how the wall clock maps to the rehearsal clock | A setting of the stand-in, the rehearsal pipeline and the conductor |
+| **The rehearsal pipeline** | Production's image with rehearsal settings: production's code, size and start | Cloud Run service `statbotics-matchday` (in phase 4, a Cloudflare Container) |
+| **The rehearsal buckets** | The rehearsal bucket (Google, the pipeline's own store) and the rehearsal site and private buckets (R2: prepared files, failure records), emptied at every run | Google `statbotics-matchday`; R2 `statbotics-matchday-site`, `statbotics-matchday-private` |
+| **The inputs bucket** | The recording, the recorded traffic and every run's observations, never emptied and never written by the rehearsal pipeline | Google `statbotics-matchday-inputs` |
+| **The rehearsal Worker** | The Worker script `statbotics-api-worker-matchday`, built by `make ship` from the API Worker's source at the same commit, with its own Durable Object namespaces, its own token and its own Sentry project | Cloudflare, at the rehearsal address `api-matchday-statbotics.popcornpenguins.com` |
+| **The rehearsal row store** | The object `main` of the rehearsal Worker's own row store namespace | Cloudflare |
+| **The conductor** | Starts the ticks, sends the client load, watches each new score until the API shows it, and writes the observations | Cloud Run job `statbotics-matchday-run`, from production's image |
+| **The report** | Reads the observations, the rehearsal pipeline's run lines and the row store comparison, and prints each pass rule's verdict and the reported figure | The rig, `make matchday-report` |
+| **The contained rehearsal** | The same parts in one process with fakes for every outside system and a moved clock | The backend suite, and `make matchday-local` for the whole day |
+| **The command** | `make matchday DAY=2026-03-21`: checks, empties, deploys, makes the starting data, runs the day, prints the report | The rig |
+
+## New names
+
+| Name | What it names | Form |
+|---|---|---|
+| A run | One rehearsal from empty state to report | `{day}-{wall start}`, e.g. `2026-03-21-20270105T1600Z` |
+| A client id | One recorded client, in the recorded traffic | 12 hex of HMAC-SHA-256 over address and user agent, with a key made for one export and discarded |
+| The rehearsal's user agent | Every request the conductor sends | `statbotics-matchday/1 kind=<kind> c=<client>`, `kind` one of `recorded`, `written`, `burst`, `watch`, `tick` (the tick also sends Cloud Scheduler's user agent, below) |
+| `WORKER_NAME` | The API Worker's variable naming its own script, part of every cache key | `statbotics-api-worker`, `statbotics-api-worker-matchday` |
+| `MATCHDAY_ADDRESS` | The rehearsal address, in `ship.env`, the one place it is written | `api-matchday-statbotics.popcornpenguins.com` |
+| The Sentry project `statbotics-matchday` | Errors and lines of the rehearsal pipeline and the rehearsal Worker | Made by `make sentry-setup` |
+| The accounts `statbotics-matchday`, `statbotics-matchday-setup` | The running parts; the starting data's copy and emptying | Google service accounts |
+| The secrets `matchday-*` | The stand-in's key, the rehearsal Worker's row store token, the R2 pair | Google's secret store |
 
 ## The recording
 
 ### What record of the day exists
 
 - **The pipeline kept none of TBA's 2026 answers.** Its TBA cache in Google's storage
-  holds one archive per season. The 2026 archive (`tba-cache/2026.tar.gz`, 42,772 bytes on
+  holds one archive per season; the 2026 archive (`tba-cache/2026.tar.gz`, 42,772 bytes on
   Mon 2026-12-21) holds `events/2026` alone, because full cycles read matches, rankings and
-  alliances without the pickle cache. The pipeline's tables hold the final values, and
+  alliances without the pickle cache. The pipeline's tables hold the final values and
   `Match.time`, the scheduled time.
 - **TBA still has the day.** Its answer for an event's matches carries, for every match,
   `time` (scheduled), `actual_time` (played) and `post_result_time` (result posted), with the
   final scores and breakdowns. Read Mon 2026-12-21 for `event/2026txhou/matches`: 75 matches,
-  none without `actual_time` or `post_result_time`, 30 of them played on Sat 2026-03-21; a
-  result was posted 180 to 450 s after the match was played (median 197 s). At
+  none without `actual_time` or `post_result_time`, 30 played on Sat 2026-03-21; a result was
+  posted 180 to 450 s after the match was played (median 197 s). At
   `event/2026cancmp/matches` (recorded Thu 2026-12-10): 136 matches, 178 to 561 s, median
   189 s.
 - **TBA's final rankings carry enough to check rebuilt ones.** `event/2026txhou/rankings`
@@ -90,16 +114,15 @@ flowchart TB
 - **TBA's answers are cached at its edge.** Read Mon 2026-12-21: `cache-control: public,
   max-age=61, s-maxage=61`, `cf-cache-status: HIT`, a weak `etag`.
 
-So the recording is fetched anew, once, by the recorder (`python -m rehearsal.record
---season 2026`): every path a full cycle and a partial cycle of 2026 ask
-(`events/2026`, `districts/2026`, `district/{key}/teams` of each district,
-`event/{key}/matches`, `…/rankings`, `…/alliances`, `…/teams/simple` of every 2026 event,
-`teams/{page}` until an empty page), each answer stored byte for byte with its status
-(a 404 recorded as a 404), and the time each answer took. About 1,500 requests.
+The recorder (`python -m matchday.record --season 2026`) fetches every path a full cycle
+and a partial cycle of 2026 ask (`events/2026`, `districts/2026`, `district/{key}/teams`
+of each district, `event/{key}/matches`, `…/rankings`, `…/alliances`, `…/teams/simple` of
+every 2026 event, `teams/{page}` until an empty page), each answer stored byte for byte with
+its status (a 404 recorded as a 404), and the time each answer took: about 1,500 requests.
 
 ### Its form
 
-The rehearsal bucket holds `recordings/{season}/manifest.json` and one object per path,
+The inputs bucket holds `recordings/{season}/manifest.json` and one object per path,
 `recordings/{season}/{path}.json`:
 
 ```json
@@ -109,21 +132,43 @@ The rehearsal bucket holds `recordings/{season}/manifest.json` and one object pe
 ```
 
 The full recording stays out of the repository (it is large, and it is TBA's data). The
-suite reads a trimmed slice in `backend/tests/data/rehearsal/2026-03-21/`, in the same form,
-made from the recording by `python -m rehearsal.record --trim` and listed in that folder's
-README with the fetch date, as `tests/data/tba/` is.
+suite reads a trimmed slice in `backend/tests/data/matchday/2026-03-21/`, in the same form,
+made by `python -m matchday.record --trim` and listed in that folder's README with the fetch
+date, as `tests/data/tba/` is.
+
+### The day
+
+A match is of the day when its scheduled time falls on 2026-03-21 in its event's time zone
+(UTC for an event with none), the rule by which the replay counts the day's 1,572 matches.
+The day's window runs from 30 minutes before its first appearance to 15 minutes after its
+last, in UTC, read from the recording and printed by every run; `make matchday-local`
+prints the day's match count beside the pipeline tables' 1,572.
+
+## The recorded traffic
+
+The server's request log in Cloud Logging is kept 30 days (on Mon 2026-12-21 its oldest
+entry was from Sat 2026-11-21) and is the only record of what clients ask. A request line
+holds the time, method, address and query, status, latency, size, the client's address, its
+user agent and the referrer. The export (`python -m matchday.traffic export`) keeps the
+time, method, path and query, status and latency of each public API request (pipeline paths
+and the server's own calls left out) and replaces address and user agent by the client id.
+No address, user agent or referrer is kept; the key of the client id is made in memory for
+the export and discarded, so no id can be turned back. The export is written to
+`traffic/{first day}-{last day}.jsonl.gz` in the inputs bucket, never to the repository.
 
 ## The stand-in
 
-A Starlette application, `backend/rehearsal/stand_in/app.py`, run by `python -m
-rehearsal.stand_in`. What it answers is decided by one pure function,
+A Starlette application, `backend/matchday/stand_in/app.py`, run by `python -m
+matchday.stand_in`. What it answers is decided by one pure function,
 `timeline.answer(recording, path, at, disturbances) -> Answer`, so the HTTP service, the
-contained rehearsal and the conductor's score watches all read the same decisions.
+contained rehearsal and the conductor's score watches read the same decisions.
 
 ### What it serves at a moment
 
-The moment is the rehearsal clock's time `t`. A match's **appearance** is the moment the
-stand-in first serves its score: its `post_result_time`, moved by the disturbances below.
+The moment is the rehearsal clock's time `t`. A match's **appearance** is its
+`post_result_time` moved by the disturbances below: the earliest moment any reader asking
+afresh could see the score. The edge age (below) can delay what a given read sees by up to
+61 s more; rule 3 counts from the appearance, so that delay is inside what it measures.
 
 | Path | At `t` |
 |---|---|
@@ -142,24 +187,23 @@ stand-in first serves its score: its `post_result_time`, moved by the disturbanc
 - **Rebuilt rankings** (`stand_in/ranks.py`) rank by the 2026 sort orders in TBA's order:
   ranking score (ranking points per match played), then average match points, average auto
   fuel points, average tower points, each from the appeared matches' breakdowns; records and
-  `matches_played` count the same matches. A test compares the ranks rebuilt from all of an
-  event's qualification matches with TBA's recorded final rankings, for every event of the
-  slice; `make rehearsal-local` prints the same comparison for every event of the day.
+  `matches_played` count the same matches.
 
 ### How it answers
 
-- `GET /api/v3/{path}` with `X-TBA-Auth-Key` equal to its setting `STAND_IN_KEY`, else
-  401 with TBA's body. A path the recording does not hold is answered 422
-  `{"stand_in": "not recorded", "path": …}` and kept in the list `GET /_stand-in/unrecorded`:
-  TBA's "no such thing" is only a recorded 404. The pipeline reads a 422 as unreadable (the
-  failure `tba-unreadable`, its evidence kept), and the conductor reads the list after every
-  tick and stops the run naming the path, instead of carrying on without it.
+- `GET /api/v3/{path}` with `X-TBA-Auth-Key` equal to its setting `STAND_IN_KEY`, else 401
+  with TBA's body. A path the recording does not hold is answered 422 `{"stand_in": "not
+  recorded", "path": …}` and kept in the list `GET /_stand-in/unrecorded`: TBA's "no such
+  thing" is only a recorded 404. The pipeline reads a 422 as unreadable (the failure
+  `tba-unreadable`, its evidence kept), and the conductor reads the list after every tick
+  and stops the run naming the path.
 - `ETag: W/"<first 40 hex of SHA-256 of the body>"`; `If-None-Match` equal to it is 304
   with no body. For `event/{key}/teams/simple` the ETag is the first one the stand-in served
   for the path, whatever the body.
 - `Cache-Control: public, max-age=61, s-maxage=61`. The body served at `t` is the one of
   `t − age`, the age drawn per path and per minute between 0 and 61 s from the seed.
 - Each answer waits a time drawn from the recording's `answer_ms`, then any slow-hour wait.
+- `GET /_stand-in/health` answers 200 once the recording is open.
 
 ### The disturbances
 
@@ -174,17 +218,20 @@ its `seed`, so a run repeats exactly:
  "corrections": {"share": 0.01, "after_s": 600}}
 ```
 
-- **The clump hour**: a score whose recorded appearance falls in it appears at the next
-  multiple of `release_every_s` from the hour's start, together with every score held so
-  far.
+- **The clump hour**: a score whose appearance falls in it appears at the next multiple of
+  `release_every_s` from the hour's start, together with every score held so far.
 - **The slow hour**: each answer waits an extra time drawn from a log-normal with that
   median and 95th percentile; a share of answers is never sent, so the pipeline's 30 s
-  time-out ends the read.
+  time-out ends the read. Before the first run on the real infrastructure, the build reads
+  production's run lines of the last 30 days (`tba_fault`, `tba_429`, the time-out lines)
+  and writes the share of TBA reads that failed beside these values in the run's
+  configuration.
 - **Corrections**: a share of scores, drawn across the whole day, first appear with the red
-  alliance's score one point higher than recorded, and are served as recorded `after_s`
-  later. That later moment is the correction's appearance.
-- The `from` and `to` times are rehearsal-clock times. `make rehearsal` places the clump
-  hour and the slow hour as the second and third of the real-pace hours.
+  score one point higher than recorded, and are served as recorded `after_s` later. That
+  later moment is the correction's appearance.
+- The `from` and `to` times are rehearsal-clock times; `make matchday` places the clump hour
+  and the slow hour as the second and third of the real-pace hours (see "Open for the
+  owner", choice 2).
 
 ### How it is kept true
 
@@ -195,70 +242,70 @@ suspects when production disagrees.
 | Behaviour | Seen or believed | Evidence |
 |---|---|---|
 | Final answers byte for byte, each with its status | Seen | The recording, its fetch date in the manifest |
-| A score appears at its `post_result_time` | Seen that every 2026 match carries it; believed that TBA served the score from that moment | Read Mon 2026-12-21; DATA-REFRESH notes nothing contrary |
+| A score appears at its `post_result_time` | Seen that every 2026 match carries it; believed that TBA served the score from that moment | Read Mon 2026-12-21 |
 | Answer times | Seen in December, not on a match day | The recorder's `answer_ms` |
 | Edge cache age up to 61 s | Seen header, Mon 2026-12-21; the age per path is believed | `cache-control`, `cf-cache-status` |
-| Weak ETag that follows the body; 304 on a match | Believed | None |
+| 304 to a matching `If-None-Match` | Seen | Production's run lines count `tba_304` every day |
+| A weak ETag that follows the body on matches, rankings and alliances | Believed | None |
 | `teams/simple` ETag that stays when the body changes | Seen, 2026wvrox, 2026txdri1, 2026vagle2 | [backend/CLAUDE.md](../../../backend/CLAUDE.md), "TBA ETags are NOT content fingerprints" |
 | `null` alliances during qualifications, HTTP 200; the whole list at once | Seen at an offseason event, Tue 2026-12-08 | `tests/data/tba/recordings/2026isios/` |
 | Alliance time halfway; playoff listing one match ahead | Believed | None |
 | Rebuilt rankings | Believed, checked against final ranks | The rank comparison test |
 | Unscored match shape (`-1`, null breakdown, null times) | Seen | `matches-simple-20261208T011101.json` (the last match unscored) |
 | Rosters, event list and team list fixed through the day | Believed | None; the recording holds today's rosters, and 2027 rookies in `teams/{page}` |
-| Clumps, slowness, corrections | Believed: put in on purpose | The owner's page |
+| Clumps, slowness, corrections | Believed: put in on purpose | The owner's page; the slow hour beside production's TBA failure share |
 
-**A calibration run** (`make rehearsal-calibrate`) is done when the stand-in is extended or
-evidence disagrees with it: it fetches a sample of 50 recorded paths from TBA again and
-compares each with what the stand-in serves at the day's end (byte for byte), and records
-TBA's answer times. The first live events of 2027 give the chance to see what is believed
-today (ETag and edge cache behaviour while scores arrive, alliance and playoff timing): the
-calibration then records one event's four paths every minute through a day, and the lists
-are updated from it.
+**A calibration run** (`make matchday-calibrate`) is done when the stand-in is extended or
+evidence disagrees with it: it fetches a sample of 50 recorded paths from TBA again,
+compares each with what the stand-in serves after the day (byte for byte), and records TBA's
+answer times.
 
 ## The rehearsal clock
 
 ### The clock plan
 
-The setting `CLOCK_PLAN`, read by `src/clock.py`, also read by the stand-in and the
-conductor through the same module:
+The setting `CLOCK_PLAN`, read by `src/clock.py`, which the stand-in and the conductor also
+read:
 
 ```json
 {"start_wall": "2027-01-05T16:00:00Z",
  "segments": [
-   {"from": "2026-03-21T12:30:00Z", "to": "2026-03-21T16:00:00Z", "rate": 3},
+   {"from": "2026-03-21T13:30:00Z", "to": "2026-03-21T16:00:00Z", "rate": 3},
    {"from": "2026-03-21T16:00:00Z", "to": "2026-03-21T20:00:00Z", "rate": 1},
-   {"from": "2026-03-21T20:00:00Z", "to": "2026-03-22T06:00:00Z", "rate": 3}]}
+   {"from": "2026-03-21T20:00:00Z", "to": "2026-03-22T04:15:00Z", "rate": 3}]}
 ```
 
 - Before `start_wall` the rehearsal clock holds at the first segment's `from`; from then it
-  runs through the segments in turn, each at its `rate` (rehearsal seconds per wall
-  second, an integer from 1 to 6); after the last segment it holds at its `to`.
-  Segments are contiguous and in order; anything else is `BadSetting`, refused by
-  `--check server`.
-- **Real-pace hours**: the four consecutive whole hours of the day holding the most
-  appearances, at rate 1. **Fast hours**: the rest of the day, at rate 3. The day runs from
-  30 minutes before its first appearance to 15 minutes after its last. `make rehearsal`
-  computes the plan from the recording; the 2026-03-21 day (1,572 matches over 571 minutes
-  of scheduled times) then takes about six and a half hours of wall time.
+  runs through the segments in turn, each at its `rate` (rehearsal seconds per wall second,
+  an integer from 1 to 6); after the last segment it holds at its `to`. Segments are
+  contiguous and in order; anything else is `BadSetting`, refused by `--check server`.
+- The segments cover the day's window. **Real-pace hours**: the four consecutive whole hours
+  of the window holding the most appearances, at rate 1. **Fast hours**: the rest of the
+  window, at rate 3. `make matchday` computes the plan from the recording.
 - With `CLOCK_PLAN` unset (production) there is no rehearsal clock, and the calendar clock
   (below) is the wall clock.
 
 ### Which readings follow it
 
-**The calendar clock** (`src/clock.py`) is what gives the pipeline the date it believes it
-is: the rehearsal clock when `CLOCK_PLAN` is set, the wall clock when it is not. The
-pipeline reads time for two purposes, and only one goes through the calendar clock:
+**The calendar clock** (`src/clock.py`) gives the pipeline the date it believes it is: the
+rehearsal clock when `CLOCK_PLAN` is set, the wall clock when it is not. The pipeline reads
+time for two purposes, and only one goes through the calendar clock:
 
 - **Calendar readings** ask what moment of the season it is: which events are in play,
   whether an event has started, ended or settled, which matches are upcoming, the trailing
-  window, the date of a location table, the stamps written into files. They read
-  `clock.now()` (UTC, aware), `clock.now_ms()` or `clock.naive()` (UTC without zone, for the
-  sites that read `datetime.now()` today on a machine whose zone is UTC).
+  window, the date of a location table, the stamps written into files, and the daily jobs'
+  minutes (the scheduler's clock, which in the rehearsal is the conductor's rehearsal
+  clock). They read `clock.now()` (UTC, aware), `clock.now_ms()` or `clock.naive()` (UTC
+  without zone, for sites that read `datetime.now()` on a machine whose zone is UTC).
 - **Durations** ask how long something took or has waited: the send budget, the owed-rows
   bounds, the live copies' 15-minute bound, time-outs, retry waits, blob and sheet graces,
-  failure record retention, Sentry's daily caps, the TBA cache's tier ages, the daily jobs'
-  minutes (Cloud Scheduler's wall clock). They stay on the wall clock, because ticks come
+  failure record retention and its clock (`failures.now`), Sentry's daily caps, the TBA
+  cache's tier ages, the evidence's day key. They stay on the wall clock, because ticks come
   every five wall minutes and every bound is written in wall seconds.
+
+A reading made through a function that returns the wall time (`failures.now`, the wall half
+of `site_store`'s clock) is classified at its call, not at the function: the settled check in
+`src/data/tba.py`, today through `failures.now`, is a calendar reading.
 
 A process clock faked for the whole process cannot stand in for this: Google's and R2's
 signed requests, Sentry's timestamps and every duration would move with it.
@@ -269,266 +316,314 @@ signed requests, Sentry's timestamps and every duration would move with it.
 
 The rehearsal pipeline is production's live image (the digest of the live revision of
 `statbotics-api` when the run starts), with production's start command and production's
-service flags (2 vCPU, 8 GiB, minimum 0 and maximum 2 instances, 3,600 s time-out). Only
-settings differ:
+service flags (2 vCPU, 8 GiB, minimum 0 and maximum 2 instances, 3,600 s time-out). Its
+settings are the live revision's, every one, except these:
 
 | Setting | Production | Rehearsal |
 |---|---|---|
-| `PROD` | `True` | `True` |
-| `RELEASE_COMMIT` | the release | the same release |
-| `GCS_BUCKET` | `statbotics-staging-site` | `statbotics-rehearsal` |
-| `R2_BUCKET`, `R2_PRIVATE_BUCKET` | `statbotics-site`, `statbotics-private` | `statbotics-rehearsal-site`, `statbotics-rehearsal-private` |
+| `GCS_BUCKET` | `statbotics-staging-site` | `statbotics-matchday` |
+| `R2_BUCKET`, `R2_PRIVATE_BUCKET` | `statbotics-site`, `statbotics-private` | `statbotics-matchday-site`, `statbotics-matchday-private` |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | production's key | a key limited to the two rehearsal R2 buckets |
-| `TBA_AUTH_KEY` | TBA's key | the stand-in's key, `STAND_IN_KEY` |
+| `TBA_AUTH_KEY` | TBA's key | the stand-in's key |
 | `TBA_URL` (new tunable) | unset: `https://www.thebluealliance.com/api/v3/` | the stand-in's `https://…run.app/api/v3/` |
 | `ROW_STORE_URL` | the test address | the rehearsal address |
-| `ROW_STORE_NAME` (new tunable) | unset: `main` | `rehearsal` |
-| `ROW_STORE_TOKEN` | the row store's token | the rehearsal row store's token |
+| `ROW_STORE_TOKEN` | the API Worker's token | the rehearsal Worker's token |
 | `BACKEND_URL` | its own `run.app` address | its own `run.app` address |
-| `SENTRY_DSN` | the server project | the project `statbotics-rehearsal` |
+| `SENTRY_DSN` | the server project | the project `statbotics-matchday` |
 | `CURRENT_SEASON` (new) | unset: the code's `CURR_YEAR` | `2026` |
 | `CLOCK_PLAN` (new tunable) | unset: the wall clock | the run's plan |
-| Service account | the default compute account | `statbotics-rehearsal`, which holds only the rehearsal bucket and the rehearsal secrets |
+| Service account | the default compute account | `statbotics-matchday` |
+
+So `PROD`, `RELEASE_COMMIT`, the send's batch and pause (`ROW_STORE_BATCH_ROWS`,
+`ROW_STORE_PAUSE_S`) and every other tunable the roll sets are production's values.
 
 ### The changes in production code
 
-Each is a no-op at production's settings, and none names a rehearsal.
+Each is a no-op at production's settings, and none names the rehearsal.
 
 | Change | Where | Why production behaves the same |
 |---|---|---|
-| **The calendar clock.** New `src/clock.py`: `now()`, `now_ms()`, `naive()`, and `rehearsal_time(plan, wall)`, the plan's pure mapping. Every calendar reading in `backend/src` goes through it: today in `src/data/tba.py`, `src/data/wins.py`, `src/data/trailing.py`, `src/data/invariants_event.py`, `src/data/router.py` (`_probe_due_now`), `src/tba/read_tba.py`, `src/site/home.py`, `src/google/storage.py` (the Upcoming files' `now_s`, the cycle stamps), `src/google/trailing_publish.py`, `src/google/site_store.py` (the live set's windows), `src/db_duckdb/main.py` (the API's upcoming cut), `src/data/locations.py`, `src/data/main.py`. Duration readings stay on the wall clock, `site_store._now_ms` splitting into the live set's calendar reading and the 15-minute bound's wall reading | Many | With `CLOCK_PLAN` unset each function returns the same value as the call it replaces (`naive()` equals `datetime.now()` on a machine in UTC, as Cloud Run's and Cloudflare's are). A guard test lists every wall-clock call in `backend/src` and fails on one that is neither through `src/clock.py` nor on its named list of durations |
+| **The calendar clock.** New `src/clock.py`: `now()`, `now_ms()`, `naive()`, `rehearsal_time(plan, wall)` and `wall_time(plan, rehearsal)`. Every calendar reading in `backend/src` goes through it: in `src/data/tba.py` (the settled check included), `src/data/wins.py`, `src/data/trailing.py`, `src/data/invariants_event.py`, `src/data/router.py` (`_probe_due_now`, `_utc_now`), `src/tba/read_tba.py`, `src/site/home.py`, `src/google/storage.py` (the Upcoming files' `now_s`, the cycle stamps), `src/google/trailing_publish.py`, `src/google/site_store.py` (the live set's windows), `src/db_duckdb/main.py` (the API's upcoming cut), `src/data/locations.py`, `src/data/main.py`. `site_store`'s clock splits into the live set's calendar reading and the 15-minute bound's wall reading | Many | With `CLOCK_PLAN` unset each function returns the value of the call it replaces (`naive()` equals `datetime.now()` on a machine in UTC, as Cloud Run's and Cloudflare's are). A guard test lists every wall-clock call in `backend/src`, and every call of a function on its list of wall-time functions, and fails on one not classified |
 | **The current season.** `constants.CURR_YEAR = settings.current_season(2027)`: the setting `CURRENT_SEASON` when set (four digits, from 2002 to the code's value, else `BadSetting`), else the code's value, which season prep keeps editing in `constants.py` | `src/constants.py`, `src/settings.py` | Unset in production |
 | **TBA's address.** `read_prefix = settings.tunable("TBA_URL")`, default TBA's address | `src/tba/main.py`, `src/settings.py` | Unset in production |
-| **The row store's name.** `send.STORE = settings.tunable("ROW_STORE_NAME")`, default `main`, lowercase letters only; the tick's payment and the fill's `--store` read it | `src/row_store/send.py`, `src/data/router.py`, `src/row_store/fill.py` | Unset in production; the record keys stay `state/row_store/main/…` |
-| **The API Worker chooses the row store by address** | `api-worker/src/` (below) | Production's addresses keep `main`; the cache key gains the store's name, which empties the cache once, as every publish does |
+| **The cache key carries the Worker script's name.** `https://cache.statbotics.invalid/{WORKER_NAME}/{in_force}{minute}{path}?{query}`; `WORKER_NAME` is a variable `make ship` passes, read with no default | `api-worker/src/cache.ts`, `types.ts` | Production's script names itself; its keys change once at the ship, as at every publish |
 
-The rehearsal's own code (the recorder, the stand-in, the conductor, the starting data, the
-contained harness) lives in `backend/rehearsal/`, outside `backend/src`. It ships inside the
-image so that the rehearsal runs it from the same image, and production never runs it. A
-guard test fails if anything in `backend/src` imports `rehearsal`.
+The cache key changes because the two scripts are taken to share one cache: Cloudflare's
+documentation (read Mon 2026-12-21) says `caches.default` is "the same cache shared with
+`fetch` requests" and that a request reads "through its own zone's cache", and both scripts
+answer on the zone `popcornpenguins.com`; nothing in it says a script has a cache of its
+own, and no read-only request can show it either way. Without the script's name, an answer
+the rehearsal Worker cached under a publish number production also reaches would be served
+at production's addresses.
+
+The rehearsal's own code (the recorder, the export, the stand-in, the conductor, the
+starting data, the contained harness, the report) lives in `backend/matchday/`, outside
+`backend/src`. It ships inside the image so that the rehearsal runs it from the same image,
+and production never runs it. A guard test fails if anything in `backend/src` imports
+`matchday`.
 
 ### How it is started
 
 The conductor sends the tick: `GET {pipeline}/v3/site/update_curr_year` every five wall
-minutes, on the minute, with the user agent Cloud Scheduler sends, so the pipeline sees the
-request production's scheduler sends. The rehearsal pipeline has no scheduler job and runs
-no daily job: on Sat 2026-03-21 the four daily jobs (04:30 to 07:30 UTC) fall before the
-day's first match. A tick's cycle runs as in production, as the pipeline's own background
-call to its `BACKEND_URL`.
+minutes, on the minute, with Cloud Scheduler's user agent, so the pipeline sees the request
+production's scheduler sends. A tick's cycle runs as in production, as the pipeline's own
+background call to its `BACKEND_URL`. The rehearsal pipeline has no scheduler job.
 
-### The starting data
+The conductor also sends each daily job whose time (04:30, 05:30, 06:30, 07:30 UTC) falls in
+the day's window, at that rehearsal-clock time, as the scheduler would: the blob collection
+and the team refresh, whose TBA reads are recorded. The TBA sweep and the icon update read
+TBA paths outside the 2026 recording (past seasons, team media); if the window holds the
+time of either, the run's `run.json` and the report name it as not sent. For 2026-03-21 the
+window ends before 04:30 UTC of the next date, and no daily job falls in it.
 
-`make rehearsal` makes the season as it stood that morning in the pipeline's own way. The
-clock is held at the day's start meanwhile:
+### The starting data and the empty state
 
-1. **Past seasons** (`python -m rehearsal.setup copy`, a job under the account
-   `statbotics-rehearsal-setup`, which may read production's bucket and write only the
-   rehearsal bucket): copies from production's bucket every object a cycle of 2026 reads
+Every run starts from the same state, made by `python -m matchday.setup` (a job under the
+account `statbotics-matchday-setup`), with the rehearsal clock held at the window's start:
+
+1. **Empty.** It deletes every object of the rehearsal bucket that is not on the copy's
+   list, and every object of the two rehearsal R2 buckets. It refuses any bucket whose name
+   is not one of the three in `matchday.env`. The account can delete nothing else: it may
+   read production's bucket and write only the rehearsal bucket and the two rehearsal R2
+   buckets (through the rehearsal R2 key), so no mistake reaches production.
+2. **Past seasons.** It copies from production's bucket every object a cycle of 2026 reads
    for the seasons before it (their tables and table indexes, `state/records/{year}`, the
-   marker `state/records_all_time_started`), then writes a `manifest.json` holding those
-   seasons' entries alone, with `trailing_year` null. It leaves out snapshots, the TBA
-   cache, prepared files, the row store's records and every 2026 and 2027 object. A copy
-   already made is kept; the step copies only what differs.
-2. **The season that morning**: with no 2026 snapshot, the first tick finds the snapshot
-   absent and starts a full cycle, which reads the whole season from the stand-in and
-   writes the snapshot, the tables, the prepared files and its publish. The conductor sends
-   a tick every 60 s until one answers `skipped` with no cycle running.
-3. **The rehearsal row store**: `python -m src.row_store.fill --store rehearsal` (a job
-   with the rehearsal pipeline's settings) brings it to the tables of every season and
-   writes each last-sent record, so the store equals the tables before the first score. Its
-   check prints `equal=yes` for every table; anything else stops the command.
+   marker `state/records_all_time_started`), copying only what differs, then writes a
+   `manifest.json` holding those seasons' entries alone, with `trailing_year` null. After
+   steps 1 and 2 the rehearsal bucket holds exactly the copy's list and that manifest.
+3. **The season that morning.** The rehearsal pipeline is deployed as a new revision, so
+   no process holds a TBA cache or tables of an earlier run. With no 2026 snapshot, the
+   first tick finds the snapshot absent and starts a full cycle, which reads the whole
+   season from the stand-in and writes the snapshot, the tables, the prepared files and its
+   publish. The conductor sends a tick every 60 s until one answers `skipped` with no cycle
+   running.
+4. **The rehearsal row store.** `python -m src.row_store.fill` (a job with the rehearsal
+   pipeline's settings) brings it to the tables of every season, deleting every key the
+   tables do not hold, and writes each last-sent record, so the store equals the tables
+   before the first score. Its check prints `equal=yes` for every table; anything else stops
+   the command. The rehearsal Worker's client queues hold only the current five-minute
+   interval and drop a ticket after 10 minutes, so nothing of an earlier run's limits is
+   left hours later.
 
-The setup test runs step 1 against a fake production bucket and then a contained morning
-cycle, and fails on any read of an object the copy left out.
+The stand-in holds no state but its list of unrecorded paths, which a new revision starts
+empty. A contained test runs a whole slice, then steps 1, 2 and 4 again, and checks that the
+buckets and the fake row store equal those after a first setup.
 
-## The rehearsal row store and its address
+## The rehearsal Worker and its address
 
-### The API Worker's change
+- `make ship` deploys the rehearsal Worker beside the API Worker, from the same source at
+  the same commit, with a configuration it writes from `wrangler.toml` and `ship.env`: the
+  script name `statbotics-api-worker-matchday`, one custom domain `MATCHDAY_ADDRESS`, the
+  same Durable Object classes and migrations (a script's namespaces are its own), and the
+  variables `TEST_ADDRESS` = `MATCHDAY_ADDRESS`, `WORKER_NAME`, `RELEASE_COMMIT`,
+  `LIMITS_ACT` (production's value), `SERVER_ORIGIN` (the rehearsal pipeline's address) and
+  `SENTRY_DSN` (the project `statbotics-matchday`). Its secret `ROW_STORE_TOKEN` is the
+  secret `matchday-row-store-token`; it has no copy token, so it refuses every copy.
+- At its own address the rehearsal Worker is at its test address: the publish protocol, the
+  row store's timing headers and every public route are there, against the object `main` of
+  its own namespace. Nothing in the API Worker's code changes but the cache key.
+- `MATCHDAY_ADDRESS` is written once, in `ship.env`; the generated configuration takes it
+  from there, and `make ship` refuses it empty or equal to any production address (the
+  primary and legacy API addresses, the test address, the route-test address).
+- The rehearsal Worker's errors and lines go to its own Sentry project, so they never
+  count against production's caps or open an issue in production's list. Its isolates,
+  Durable Objects and client queues are its own, so its load does not queue in front of
+  real clients' requests.
 
-- `wrangler.toml` declares a second custom domain, `api-rehearsal-statbotics.popcornpenguins.com`;
-  `make ship` passes `REHEARSAL_ADDRESS` (in `ship.env`) as a variable, as it passes
-  `TEST_ADDRESS`.
-- `Address` gains `rehearsal`: a request whose host is `REHEARSAL_ADDRESS` and that carries
-  no copy token. A request with the copy token is a copy or a forwarded request, never
-  `rehearsal`.
-- New `src/stores.ts`, the one place that ties an address to a row store:
-  `storeFor(address)` is `rehearsal` for `rehearsal` and `main` for every other address;
-  `publishAt(address)` gives the stores and the token the publish protocol accepts there:
-  `main` and `replay` with `ROW_STORE_TOKEN` at `test`, `rehearsal` with
-  `REHEARSAL_ROW_STORE_TOKEN` at `rehearsal`, nothing elsewhere.
-- Every read of a store names `storeFor(address)` (`routes.ts`, `cache.ts`); the comparison
-  read `sort_values.ts` stays at `test` with `main`.
-- **The cache.** The key becomes `https://cache.statbotics.invalid/{store}/{in_force}{minute}{path}?{query}`,
-  and the isolate holds the publish number in force, its in-force read and its reads in
-  flight per store. Today's key has no store and no host, and the number is held per
-  isolate, so without this change a rehearsal answer cached under a publish number that
-  `main` also reaches would be served at production's addresses.
-- The row store's timing headers are kept at `rehearsal` as at `test`. Request lines carry
-  `address: rehearsal`; the `client-limits` line gains `address`. The rig's readers of the
-  API Worker's lines (`make api-latency`, `make limits-table`, `make cutover-report`,
-  `make copy-differences`) leave out address `rehearsal`.
-- The Upcoming list (`/v3/site/upcoming_matches` with a filter) is chosen from the Worker's
-  own clock, the wall clock, at every address; its answers at the rehearsal address are
-  timed but not judged.
+### A misconfigured host stops the rehearsal
+
+- The production script has no route for the rehearsal address. `make matchday` reads,
+  through Cloudflare's interface with the held token, which script the custom domain
+  `MATCHDAY_ADDRESS` names, and stops unless it is `statbotics-api-worker-matchday`.
+- `GET https://{MATCHDAY_ADDRESS}/_row-store/main/meta` with the rehearsal Worker's token
+  answers 200 only when the rehearsal Worker answers that host as its test address. The
+  command reads it before the first tick, and the conductor reads it every 5 s for the
+  commits; any other answer stops the run with "the rehearsal address is not answered by
+  the rehearsal Worker's test address", whatever the host is classed as.
+- The production script refuses the rehearsal Worker's token (a different secret), so the
+  token can open nothing in production's row store.
 
 ### How isolation is proven
 
-- **By the API Worker's tests** (`api-worker/test/rehearsal/`): for each address and each
-  public route, the row store object asked is `main` at `primary`, `legacy`, `test` and for
-  a copy, and `rehearsal` only at `rehearsal`; the publish protocol at `test` refuses the
-  store `rehearsal` (404) and the rehearsal token (401), and at `rehearsal` refuses `main` and
-  `replay` (404) and production's token (401); two stores at the same publish number and
-  path give two cache keys, and a publish in one moves only its own number.
-- **By construction on the rehearsal's side**: the rehearsal pipeline, the stand-in and the
-  conductor hold no production credential. Their account reads and writes only the
-  rehearsal bucket and the secrets named `rehearsal-*`; the R2 key reaches only the two
-  rehearsal R2 buckets; the row store token is accepted only at the rehearsal address for the
-  store `rehearsal`.
-- **By the isolation check** (`make rehearsal-isolation`, the first step of `make
-  rehearsal`, a job under the account `statbotics-rehearsal`): with the rehearsal's
-  credentials it asks for each forbidden write without making one, and stops the command
-  unless each is refused: `testIamPermissions` for `storage.objects.create` on production's
-  bucket (none granted); a conditional put to `statbotics-site` with an `If-Match` no object
-  has (403, not 412); `GET /_row-store/main/meta` at the test address and at the rehearsal
-  address with the rehearsal token (401 and 404).
+- **By the API Worker's tests**: two scripts' configurations at the same publish number and
+  path give two cache keys; `WORKER_NAME` has no default.
+- **By the rig's tests**: the generated configuration names `MATCHDAY_ADDRESS` as its one
+  custom domain and as `TEST_ADDRESS`, the script name, its own Sentry DSN, and no copy
+  token; `make ship` refuses a `MATCHDAY_ADDRESS` equal to a production address;
+  `matchday.env` names no production bucket, address, account or secret.
+- **By construction**: the rehearsal pipeline, the stand-in and the conductor hold no
+  production credential. Their account reads and writes only the rehearsal bucket, reads
+  the inputs bucket, writes `runs/` in it, and reads the secrets named `matchday-*`; the R2
+  key reaches only the two rehearsal R2 buckets; the row store token opens only the
+  rehearsal Worker's store.
+- **At every run** (`make matchday-isolation`, the first step of `make matchday`, a job
+  under the account `statbotics-matchday`): with the rehearsal's credentials it asks for
+  each forbidden write without making one, and stops the command unless each is refused:
+  `testIamPermissions` for `storage.objects.create` on production's bucket (none granted);
+  a conditional put to `statbotics-site` with an `If-Match` no object has (403, not 412);
+  `GET /_row-store/main/meta` at the test address with the rehearsal token (401). Then it
+  reads back every deployed part's settings (the plan's hash, `CURRENT_SEASON`, `TBA_URL`,
+  `ROW_STORE_URL`, the three buckets, the Sentry project of each DSN) and the rehearsal
+  Worker's variables, and stops on any difference from the run's configuration.
 
 ## The client load
 
-The conductor (`python -m rehearsal.conductor`) sends four kinds of request to
-`https://{REHEARSAL_ADDRESS}`, from one Cloud Run job, at most 64 in flight:
+The conductor (`python -m matchday.conductor`) sends four kinds of request to
+`https://{MATCHDAY_ADDRESS}`, from one Cloud Run job, at most 64 in flight. Each kind has
+its own clients, so the rehearsal Worker's limits (4 in flight and 600 a minute per client)
+count them as real clients are counted:
 
-| Kind | What | Rate |
+| Kind | What | Clients and rate |
 |---|---|---|
-| **Recorded traffic** | The busiest recorded day of the server's request log, the public API's requests in their order and spacing, each recorded client sent under its own user agent `<recorded user agent> statbotics-rehearsal/1 c=<client>`, so the Worker's limits count each client as the real one was counted. A request naming a season after 2026 is left out and counted | Five times the recorded rate, all day |
-| **Written requests** | For each appearance, over the next ten minutes at random moments: the match, its event, each of its six teams' team event and matches at the event, the event's matches; for each event in play, every minute, the event and its team events; the templates are checked against `backend/tests/data/api_routes.json` | As the day unfolds, at the rehearsal clock's pace |
-| **Bursts** | Every ten wall minutes in real-pace hours, one client sends 33 pages of 1,000 matches at once, the shape of the heaviest real client | As stated |
-| **Score watches** | From each appearance, `GET /v3/match/{key}` every 15 s until the answer shows the appeared score (or the correction), at most 30 minutes | One watch a score |
+| **Recorded traffic** | The busiest recorded day, the public API's requests in their order and spacing; a request naming a season after 2026 is left out and counted | One client per recorded client id; five times the recorded rate all day (31,000 requests on the busiest day: about 108 a minute in all; the heaviest recorded client, 7.7 a minute, becomes about 39) |
+| **Written requests** | For each appearance, over the next ten minutes at random moments: the match, its event, each of its six teams' team event and matches at the event, the event's matches; for each event in play, every rehearsal minute, the event and its team events; the templates are checked against `backend/tests/data/api_routes.json` | One client per event: about 2 a minute plus 10 per appearance at real pace, three times that in fast hours |
+| **Bursts** | Every ten wall minutes in real-pace hours, 33 pages of 1,000 matches at once, the shape of the heaviest real client | One client; the limits queue all but 4, as they queue the real one |
+| **Score watches** | From each appearance, `GET /v3/match/{key}` every 15 s until the answer shows the appeared score (or the correction), at most 30 minutes | One client per event: about 4 a minute at most |
 
-**The recorded traffic** comes from the server's request log in Cloud Logging, kept 30 days
-(the oldest entry on Mon 2026-12-21 was from Sat 2026-11-21). `python -m rehearsal.traffic
-export` reads it once into `traffic/{first day}-{last day}.jsonl.gz` in the rehearsal bucket:
-for each public API request its time, path and query, user agent and a client id, the
-keyed hash of address and user agent. No address is kept. After the cutover the server no
-longer sees public traffic, so the export is made before it.
+The report counts 429 answers and limits' queue waits apart. A burst client's own answers
+are reported, not judged by rule 2. A watch poll answered 429 is followed by the next poll;
+only a watch ended at 30 minutes is too little evidence.
 
 ### The observations
 
-The conductor writes, under `runs/{run}/` in the rehearsal bucket, appended as it goes:
+The conductor writes under `runs/{run}/` in the inputs bucket. Google's objects cannot be
+appended to, so each file is a folder of parts, `{file}/{sequence:06}.jsonl`, each part
+holding at most one minute's lines and written whole; a reader joins them in order.
 
 | File | One line per | Fields |
 |---|---|---|
-| `run.json` | run | day, release, pipeline host, plan, disturbances, traffic file, multiplier, real-pace hours |
-| `ticks.jsonl` | tick | `wall`, `rehearsal`, `http`, `status`, `reason`, `seconds` |
-| `requests.jsonl` | request | `wall`, `kind`, `size` (`ordinary`, `bulk`), `path`, `client`, `status`, `seconds`, `cached` (no row store headers) |
-| `scores.jsonl` | appearance | `match`, `correction`, `appeared_wall`, `appeared_rehearsal`, `visible_wall` or null, `polls` |
-| `commits.jsonl` | publish committed | `in_force`, `committed_at`, `seen_wall`, read from `/_row-store/rehearsal/meta` every 5 s |
+| `run.json` (one object) | run | day, window, release, pipeline host, plan, disturbances, traffic file, multiplier, real-pace hours, daily jobs not sent, why the run stopped |
+| `ticks` | tick or daily job sent | `wall`, `rehearsal`, `route`, `http`, `status`, `reason`, `seconds` |
+| `requests` | request | `wall`, `kind`, `client`, `size` (`ordinary`, `bulk`), `path`, `status`, `seconds`, `cached` (no row store headers), `queued` |
+| `scores` | appearance | `match`, `correction`, `appeared_wall`, `appeared_rehearsal`, `visible_wall` or null, `polls` |
+| `publishes` | publish seen at the row store | `publish`, `opened_seen_wall` (first poll with `writing` equal to it), `committed_at`, from `/_row-store/main/meta` every 5 s |
 
 ## The report
 
-`make rehearsal-report RUN=<run>` (`python -m rehearsal.report`) reads the observations,
-the rehearsal pipeline's run lines from the Sentry project `statbotics-rehearsal` (each
-run's finish line: source, start, `duration_s`, `outcome`, `note_kinds`,
-`row_store_send_s`, `row_store_owed`), and the output of the row store comparison
-(`python -m src.row_store.fill --store rehearsal --check-only`, run by the command as the
-run's last step). The judging is a pure function of those three inputs.
+`make matchday-report RUN=<run>` (`python -m matchday.report`) reads the observations, the
+rehearsal pipeline's run lines from the Sentry project `statbotics-matchday` (each run's
+finish line: source, start, `duration_s`, `outcome`, `note_kinds`, `row_store_send_s`,
+`row_store_owed`), and the output of the row store comparison (`python -m
+src.row_store.fill --check-only`, run with the rehearsal's settings as the run's last
+step). The judging is a pure function of those three inputs.
+
+A **send window** is a publish's `[opened_seen_wall − 5 s, committed_at]` as the row store
+saw it: cycles' publishes and ticks' payments alike.
 
 | Pass rule | Judged on | Passes when |
 |---|---|---|
 | 1. Every publish ends before the next is due | Real-pace hours: ticks and current-season cycle finish lines | No tick answered `pipeline-busy`, and every cycle a tick started finished before the next tick |
-| 2. Answers inside the targets while publishes write | Real-pace hours: requests that overlap a send window, a cycle's `[finish − row_store_send_s, finish]` | 99th percentile at most 2 s for `ordinary`, 5 s for `bulk`, each over at least 200 requests |
-| 3. A new score visible within six minutes | Real-pace hours: every appearance | `visible_wall − appeared_wall` at most 360 s for each |
+| 2. Answers inside the targets while publishes write | Real-pace hours: every answer to a non-burst client whose request overlaps a send window, cached or not | 99th percentile at most 2 s for `ordinary`, 5 s for `bulk`, each over at least 200 answers; the same figures without cached answers are printed beside |
+| 3. A new score visible within six minutes | Real-pace hours: every appearance | `visible_wall − appeared_wall` at most 360 s for each; the distribution is printed, with each score's wait for the first publish after its appearance |
 | 4. The row store equals the pipeline's tables | The comparison at the end | `equal=yes` for every table of every season |
 
-- **The reported figure**: the publishes whose finish line names `row-store-behind` (owed
-  rows left), real-pace hours and the whole day apart, with the owed rows of each, and for
-  each score that appeared before such a publish and became visible after a later one, how
-  late it was. In phase 4, with no send budget, the figure counts the publishes whose send
-  had not ended when the next tick came.
-- **A rule with too little evidence fails, and says why**: fewer than 200 requests of a size
-  in send windows, a tick without its finish line, a score whose watch ended at 30 minutes,
-  a run line Sentry did not keep, a comparison that did not run. Nothing is judged from
-  what is missing.
-- Each verdict is also printed per kind of hour (calm, clump, slow), so a failure that
-  only the slow hour makes is seen as such. Times are printed in Pacific time, rehearsal
-  times as `Sat 03-21 08:00 PT`, wall times with their weekday and date.
+- **The reported figure**: the current-season cycles whose finish line has `row_store_owed`
+  above 0 (the budget stopped their send with rows owed), real-pace hours and the whole day
+  apart, with the owed rows of each, and for each score that appeared before such a cycle and
+  became visible after a later publish, how late it was. A complete send that left no time
+  for its check, and a tick payment that sent nothing because its tables were older than the
+  record, note `row-store-behind` too and are not counted. In phase 4, with no send budget,
+  the figure counts the publishes whose send window had not closed when the next tick came.
+- **A rule with too little evidence fails, and says why**: fewer than 200 answers of a size
+  in send windows, a tick without its finish line, a watch ended at 30 minutes, a run line
+  Sentry did not keep, a comparison that did not run. Nothing is judged from what is
+  missing.
+- Each verdict is also printed per kind of hour (calm, clump, slow). Times are printed in
+  Pacific time, rehearsal times as `Sat 03-21 08:00 PT`, wall times with weekday and date.
 
 ```
-rehearsal 2026-03-21 run=20270105T1600Z release=ecd2c474a1b2 pipeline=google
-real-pace hours Sat 03-21 08:00-12:00 PT (wall Tue 01-05 09:10-13:10 PT)
+matchday 2026-03-21 run=2026-03-21-20270105T1600Z release=ecd2c474a1b2 pipeline=google
+window Sat 03-21 06:30 PT to Sat 03-21 21:15 PT; daily jobs in it: none
+real-pace hours Sat 03-21 09:00-13:00 PT (wall Tue 01-05 08:50-12:50 PT)
 rule 1 publishes end before the next is due: pass ticks=48 busy=0 cycles=47 longest=212 s
-rule 2 answers inside targets while publishes write: pass ordinary p99=0.84 s n=2310, bulk p99=1.92 s n=414
-rule 3 new score visible within 6 min: fail scores=842 late=3 worst=7 min 12 s (2026mibel_qm61, slow hour)
+rule 2 answers inside targets while publishes write: pass ordinary p99=0.84 s n=2310 (uncached 1.10 s), bulk p99=1.92 s n=414 (uncached 2.40 s)
+rule 3 new score visible within 6 min: fail scores=842 late=31 p50=3 min 40 s p99=7 min 12 s; first publish after appearance p99=6 min 05 s
 rule 4 row store equals the pipeline's tables: pass tables=126 equal=126
-figure owed rows: publishes leaving owed rows 4 (real-pace 2), scores late by them 37, latest 11 min 02 s
-rehearsal: fail (rule 3)
+figure owed rows: cycles leaving owed rows 4 (real-pace 2), scores late by them 37, latest 11 min 02 s
+limits: 429 answers 12, queued 340 (bursts 330)
+matchday: fail (rule 3)
 ```
 
 The exit status is 1 unless all four pass.
 
 ## The contained rehearsal
 
-`backend/rehearsal/contained.py` runs the whole rehearsal in one process, and
-`backend/tests/test_rehearsal_contained.py` runs it on the slice:
+`backend/matchday/contained.py` runs the whole rehearsal in one process;
+`backend/tests/test_matchday_contained.py` runs it on the slice, and `make matchday-local`
+on the whole day. It shows that the rehearsal runs correctly and holds the volume figures;
+it judges no timing.
 
 - The stand-in's application, mounted on `src.tba.main.session` through a `requests`
   transport, so `_get_tba` and everything above it run as in production.
 - The pipeline's routes through the FastAPI application: the conductor's ticks, and the
   pipeline's own background calls to `BACKEND_URL` routed to the same application.
-- `tests/fake_gcs.py` for Google's storage, `site_store.FAKE` and `PRIVATE_FAKE` for R2,
-  `tests/fake_row_store.py` for the row store, with the name `rehearsal`; the conftest
-  already refuses any outside reach.
+- `tests/fake_gcs.py` for Google's storage (a fake production bucket, the rehearsal bucket),
+  `site_store.FAKE` and `PRIVATE_FAKE` for R2, `tests/fake_row_store.py` for the row store;
+  the conftest already refuses any outside reach.
 - The rehearsal clock moved by the test: the plan's `start_wall` is set against a test wall
   clock that the harness advances five minutes a tick, and a stand-in wait advances it too.
-  Durations stay on real time and are not judged.
-- A transport-level score watch on the fake row store: a score is visible when the row
-  store's committed match row holds it; the contained rule 3 allows one publish period,
-  300 s, the cache's minute being the API Worker's.
+- A score is visible when the fake row store's committed match row holds it; the contained
+  rule 3 allows one publish period, 300 s, the cache's minute being the Worker's.
 
-The suite test runs the slice once (a module fixture): the morning full cycle, a stretch
-at rate 1, a clump, a slow stretch with one unanswered read, a correction and the end, and
-then asserts in separate tests: contained rules 3 and 4; every appearance reaches the row
-store; a tick with no appearance since the last sends no row; the stand-in calls of each tick
-equal one `events/2026` read plus three per event in play plus what each changed event's cycle
-reads; every path the pipeline asked is recorded; the run's upserts per scored match.
+The suite test runs the slice once (a module fixture): the starting data from a fake
+production bucket left as an earlier run would leave it, the morning, a stretch at rate 1, a
+clump, a slow stretch with one unanswered read, a correction and the end, then the
+comparison. Separate tests then assert: contained rules 3 and 4; a tick with no appearance
+since the last sends no row; the stand-in calls of each tick equal one `events/2026` read
+plus three per event in play plus what each changed event's cycle reads; every path the
+pipeline asked is recorded; the upserts per scored match; the prepared files a cycle writes.
 
-`make rehearsal-local DAY=2026-03-21` runs the same harness on the whole recording and the
-copied past seasons, fetched read-only to a local folder, and prints per publish the
-appearances it held, upserts, deletes, rows a scored match, stand-in calls, prepared files
-written and R2 calls, then the rank comparison for every event of the day. It is the
-measurement held against the design figures before any run on the real service: about
-1,170 upserts a scored match (the replay measured 1,174 on this day), and the stand-in calls
-of each tick by the formula above.
+### The volume figures
+
+Held by `make matchday-local` on the whole recording before any run on the real
+infrastructure:
+
+| Figure | Bound | Basis |
+|---|---|---|
+| Upserts per scored match, over the day | 1,000 to 1,400 | The replay measured 1,174 on this day; the design figure is 1,140 |
+| Stand-in calls a tick | Exactly the formula above | The probe's code |
+| Prepared files written, R2 calls a cycle | At most the 99th percentile of production's partial cycles' `files_written` and `r2_calls` over the last 30 days, read once by the build before the local run | Production's run lines |
+| Sentry lines a run | At most 15,000: about 800 of the pipeline (ticks, cycles, progress) and the rehearsal Worker's summary and slow lines | Production's per-day caps and counts |
+
+The slice's own figures are pinned in the suite test when it is written, each with its
+reason, so a change that moves them is seen.
 
 ## The command
 
-`make rehearsal DAY=2026-03-21 [PIPELINE=google|cloudflare]`, from
-`docs/superpowers/rig/deploy`, reading `rehearsal.env` beside `ship.env` (names, addresses,
-multiplier, the traffic file; no secret):
+`make matchday DAY=2026-03-21 [PIPELINE=google]`, from `docs/superpowers/rig/deploy`,
+reading `matchday.env` beside `ship.env` (names, the multiplier, the traffic file; no
+secret):
 
 1. Checks: the recording and the traffic file exist; the rehearsal secrets exist; the
-   release live in production holds `backend/rehearsal` and the five changes.
-2. `make rehearsal-isolation`; any forbidden write not refused stops here.
-3. Computes the plan and the disturbances from the recording, with `start_wall` 20 minutes
-   ahead.
+   release live in production holds `backend/matchday` and the four changes; the rehearsal
+   Worker is at the same release.
+2. `make matchday-isolation`; any forbidden write not refused, or any setting different,
+   stops here. The custom domain check (above).
+3. Computes the window, the plan and the disturbances from the recording, with
+   `start_wall` 20 minutes ahead.
 4. Deploys the stand-in and the rehearsal pipeline (production's live image digest, the
-   settings above), and creates the conductor's job.
-5. The starting data (above).
+   live revision's settings with the table's differences) as new revisions, and creates the
+   conductor's job.
+5. The starting data and the empty state.
 6. Runs the conductor's job until the plan ends: three ticks past the last appearance, the
    15 minutes in which a live season's owed rows must be paid.
 7. The row store comparison, then the report. The stand-in and the rehearsal pipeline are
-   scaled to zero; the buckets and the rehearsal row store stay for the next run.
+   scaled to zero.
+
+These Cloud Run deployments are the one deployment outside `make ship`: they create and
+change only the rehearsal's own services and job, from the image `make ship` built, and
+nothing production serves. DEPLOY.md's section on the rehearsal says so.
 
 ### After phase 4
 
-`PIPELINE=cloudflare` deploys the rehearsal pipeline as a second Cloudflare Container of
-the same image with the same settings (its own store then being the R2 rehearsal bucket
-phase 4's storage interface names), and points the conductor's tick at that container's
-gate. The recording, the stand-in, the clock plan, the rehearsal address, the client load,
-the observations, the comparison and the report do not change. The stand-in stays a
-Cloud Run service until Google is removed; it is a plain container and runs as a
-Cloudflare Container the same way. A week 1 day is the same command with its `DAY`: the
-real pipeline starts the day from week 1's placeholder averages as production did, which the
-replay could not.
+Phase 4 adds `PIPELINE=cloudflare`: the rehearsal pipeline as a second Cloudflare Container
+of the same image with the same settings (its own store being the rehearsal R2 bucket that
+phase 4's storage interface names), the conductor's tick pointed at that container's gate,
+and the empty state applied to that store. The recording, the stand-in, the clock plan, the
+rehearsal Worker, the client load, the observations, the comparison and the report do not
+change. The stand-in is a plain container and runs as a Cloudflare Container the same way
+once Google is removed. A week 1 day is the same command with its `DAY`: the real pipeline
+starts the day from week 1's placeholder averages as production did.
 
 ## What a run costs
 
@@ -539,8 +634,8 @@ Estimated for one run of 2026-03-21, about seven hours from setup to report:
 | The rehearsal pipeline, 2 vCPU and 8 GiB | Google's list prices in us-central1 ($0.000024 a vCPU-second, $0.0000025 a GiB-second), billed while busy; at most seven hours busy | at most $2.00 |
 | The stand-in (1 vCPU, 2 GiB, one instance) and the conductor's job (2 vCPU, 2 GiB) | The same prices, seven hours each | about $2.60 |
 | Rows written to the rehearsal row store | 1,572 scored matches × 1,174 upserts × 4.2 rows written an upsert (the replay: 680,755 written for 162,046), plus the morning's season, about 7.9 million; $1 a million past the 50 million a month the plan includes | $0 to $8 |
-| The first run's fill of the past seasons | About 0.7 million rows of earlier seasons × 4.2; later runs write only what differs | $0 to $3, once |
-| API Worker and row store requests | About 0.3 million requests; the Workers plan includes 10 million a month | $0 |
+| The fill of the past seasons | About 0.7 million rows of earlier seasons × 4.2 at the first run; later runs write only what differs | $0 to $3, once |
+| Worker and row store requests | About 0.3 million requests; the Workers plan includes 10 million a month | $0 |
 | R2 writes of prepared files | About 150 cycles × 500 files at $4.50 a million | about $0.35 |
 
 So $5 to $13 a run, and $16 for the first. The list prices are not read from the bill; the
@@ -548,18 +643,19 @@ first run's figures replace these.
 
 ## How it fails
 
-- **It cannot write to production.** No credential it holds can (section "How isolation
-  is proven"), and the isolation check proves that at every run before anything starts.
-- **It stops and says why rather than going on reduced.** A path the recording lacks is a
-  failure at that path; a starting data comparison that is not equal stops the command; a
-  part that cannot start (a missing secret, a setting refused by `--check server`, the
-  stand-in not answering its health read) stops the command naming it; the conductor
-  stops when the pipeline's gate answers 5xx three ticks running, writing why to
-  `run.json`; the report fails a rule it cannot judge. None of these is retried into a
-  pass.
-- **It is repeatable.** The plan, the disturbances and every draw come from the run's
-  configuration and seed; the recording and the traffic file are fixed objects; the
-  starting data is made the same way each run.
+- **It cannot write to production.** No credential it holds can, the isolation check
+  proves it at every run before anything starts, and a misconfigured rehearsal address stops
+  the run.
+- **It stops and says why rather than going on reduced.** A path the recording lacks stops
+  the run naming it; a starting-data comparison that is not equal stops the command; a part
+  that cannot start (a missing secret, a setting refused by `--check server`, the stand-in's
+  health read not answered) stops the command naming it; the conductor stops when the
+  pipeline's gate answers 5xx three ticks running, or the row store's meta read answers
+  other than 200, writing why to `run.json`; the report fails a rule it cannot judge. None of
+  these is retried into a pass.
+- **It is repeatable.** Every run starts from the empty state; the plan, the disturbances
+  and every draw come from the run's configuration and seed; the recording and the traffic
+  file are fixed objects.
 
 ## What it does not show
 
@@ -568,13 +664,15 @@ the disturbances, week 1 until it is pointed at a week 1 day):
 
 - The rosters, event list and team list of that morning: the stand-in serves today's.
 - Alliance selection and playoff listing as they really happened: the stand-in's rule.
-- The Upcoming list's contents at the rehearsal address, chosen by the Worker's wall
-  clock.
+- The Upcoming list's contents at the rehearsal address, chosen by the Worker's wall clock.
 - Cloud Scheduler's own timing: the conductor sends the tick.
 - Clients from many places: the load comes from one Google region, one address.
 - The pages: prepared files are written, and their writing counts in every publish, but
   no page reads them.
-- The daily jobs, which fall outside the day's matches.
+- The TBA sweep and the icon update, should a day's window hold their times.
+- A pipeline that shares its processors with API requests: the rehearsal pipeline answers
+  none, as production's server will after the cutover; before it, production's two
+  processors also answer the API.
 - A 2027 match day: the run uses this release's code with 2026 as the current season, so
   2027's game breakdown, written after kickoff, is not run.
 
@@ -582,20 +680,69 @@ the disturbances, week 1 until it is pointed at a week 1 day):
 
 - `constants.CURR_YEAR` becomes a setting with the code's value as its value when unset;
   season prep still edits `src/constants.py`.
-- The API Worker's cache key gains the store's name.
-- `fill.py`'s `--store` takes its default from `ROW_STORE_NAME` and accepts `rehearsal`.
-- The owner's page counts the rehearsal's real-pace hours as its judged hours and calls the
-  rest "faster"; this design fixes them as the four densest hours at rate 1 and the rest at
-  rate 3, and puts the clump hour and the slow hour inside the real-pace hours.
-- The owner's page asks first for a page of findings on whether owed rows can keep
-  falling behind on a busy day. It does not exist yet; the plan puts it before the
-  build's runs on the real service.
+- The API Worker's cache key gains the script's name, and `make ship` deploys a second
+  script.
+- The replay (`make replay-match-day`, the row store `replay`) is replaced for its purpose:
+  after the first passing rehearsal it is removed, with the store `replay`, by its own
+  change.
+- The owner's page calls the hours outside the real-pace hours "faster"; this design fixes
+  them at rate 3 and the real-pace hours as the window's four densest.
 
 ## Open for the owner
 
-None. The choices this design makes (the four densest hours at real pace, rate 3 for the
-rest, five times the recorded traffic, the disturbances' values and placement) are test
-design within the owner's page, each stated above where the owner can change it in
-`rehearsal.env` or the run's configuration. Two steps need the owner's hands, not a
-decision; they are listed in the plan: creating the R2 key limited to the rehearsal buckets
-in Cloudflare's dashboard, and the owed-rows findings page the owner asked for first.
+### Choice 1: what rule 3 judges
+
+**What it is.** Rule 3 says a new score is visible through the API within six minutes of
+appearing at the stand-in: one five-minute publish period plus the minute an answer may be
+cached.
+
+**What the arithmetic gives.** A score that appears just after a tick's probe waits up to
+five minutes for the next tick; that tick then probes TBA, runs the cycle and sends its rows
+before the score can be read. Production's cycles on match days are not measured; the
+replay's sends took 9 s on average and 22 s at worst, and a full partial cycle takes longer
+than its send. So a score that appears just after a probe can take five minutes plus a
+cycle plus the cache's minute, which is over six minutes whenever a cycle takes over a
+minute. As stated, rule 3 is expected to fail for the scores that appear in some part of
+every period, not only on a slow day.
+
+**Options.**
+
+- **(a) Keep six minutes for every score**, as written. A user sees the rule fail on most
+  runs; the printed distribution shows how far.
+- **(b) Six minutes at the 95th percentile.** Most scores must be prompt; the slowest
+  twentieth are reported, not judged.
+- **(c) Visible with the first publish that starts after the appearance, plus the cached
+  minute.** This judges what the architecture promises (risk 1 of the owner's page: a
+  publish that is late or skipped), whatever the cycle's length.
+
+**Recommendation: (c), with the six-minute figure printed beside it.** It fails exactly when
+a publish is skipped or a score misses the publish that should carry it, which is what the
+rehearsal exists to find; (a) fails on arithmetic the rehearsal cannot change.
+
+**Not known.** How long a partial cycle of a busy Saturday takes on production's machine:
+the first run measures it.
+
+### Choice 2: whether the disturbance hours count in the verdict
+
+**What it is.** The stand-in clumps scores for an hour and answers slowly for another. The
+design places both inside the real-pace hours, on which rules 1 to 3 are judged.
+
+**What is known.** The slow hour's values are believed; the build writes production's
+measured share of failed TBA reads beside them before the first run. With three reads per
+event in play at every tick (about 120), a median extra half second adds about a minute to a
+tick's probe.
+
+**Options.**
+
+- **(a) Inside the real-pace hours, judged** (as designed). A run passes only if the
+  pipeline keeps up through a slow and a clumped hour; a failure that only those hours make
+  is printed as such.
+- **(b) Inside the real-pace hours, reported but not judged.** The verdict rests on the calm
+  hours; the disturbed hours are figures.
+- **(c) In the fast hours.** The real-pace hours are calm; the disturbances meet the larger
+  publishes of the fast hours.
+
+**Recommendation: (a).** A match day with a slow TBA is a match day; the per-hour verdicts
+already separate the cause.
+
+**Not known.** How slow TBA is on a real match day.
