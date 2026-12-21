@@ -42,8 +42,9 @@ def test_round_trip():
     assert obs.read_file(bucket, RUN, "requests") == [r]
 
     info = obs.RunInfo(run=RUN, day="2026-03-21", window=("2026-03-21T13:30:00Z", "2026-03-22T04:15:00Z"),
-                       release="ecd2c474a1b2", pipeline_host="pipeline.example", plan={"start_wall": "x"},
-                       disturbances={"seed": 1}, traffic_file="traffic/a.jsonl.gz", multiplier=5,
+                       release="ecd2c474a1b2", pipeline="google", pipeline_host="pipeline.example",
+                       plan={"start_wall": "x"}, disturbances={"seed": 1}, traffic_file="traffic/a.jsonl.gz",
+                       multiplier=5, left_out_later_season=3,
                        real_pace_hours=("2026-03-21T16:00:00Z", "2026-03-21T20:00:00Z"),
                        daily_jobs_not_sent=(), stopped=None)
     obs.write_run(bucket, info)

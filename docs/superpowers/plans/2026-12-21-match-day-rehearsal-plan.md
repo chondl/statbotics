@@ -111,9 +111,11 @@ On the branch `soc/rehearsal` (the join branch), from `cph-staging`. Done Mon 20
      `copy(production, rehearsal)`).
    - The Python fallback guard's scope gains `backend/matchday/**/*.py` (and the root
      `CLAUDE.md`'s list of it).
-   - `docs/superpowers/rig/deploy/matchday.env` (every name of the design and its value but
-     `MATCHDAY_ADDRESS` and `MATCHDAY_WORKER`, which unit W writes in `ship.env`, the one
-     place each is written), `matchday.mk` (every target below, each calling its unit's
+   - `matchday.env` (every name of the design and its value but `MATCHDAY_ADDRESS` and
+     `MATCHDAY_WORKER`, which unit W writes in `ship.env`, the one place each is written),
+     at `backend/matchday/matchday.env` since the join, so the image holds the file the rig
+     reads (`matchday.names`: the setup job's buckets, the plan's disturbance defaults);
+     `docs/superpowers/rig/deploy/matchday.mk` (every target below, each calling its unit's
      script), included at the Makefile's end, and `make test-matchday`: the backend tests
      `tests/test_matchday_*.py tests/test_clock*.py tests/test_settings.py`, the API
      Worker's `vitest run test/matchday`, the rig's `test_matchday_*.py`, each timed like
@@ -344,7 +346,7 @@ and W ship apart so that each production change is checked alone.
 | Ship | What merges | What it changes for production |
 |---|---|---|
 | 1 | Unit C (with step 0's `src/clock.py`) | Nothing visible: the new settings are unset, so the clock is the wall clock, the season the code's, TBA's address as before. Checked: the ship's checks, a tick and a cycle's finish lines with the figures of the day before, `make failure-check` |
-| 2 | Unit W | Nothing visible: the API Worker's cache keys change once, as at every publish; a second script answers its own address from its own empty row store. Checked: `api-worker-check`, `make compare-live`, the rehearsal address answers a public route 404 and its meta read refuses production's token |
+| 2 | Unit W, and the Sentry project of unit I (`sentry_setup.py`, `test_sentry_setup.py`) with `SENTRY_DSN_MATCHDAY` in `ship.env` | Nothing visible: the API Worker's cache keys change once, as at every publish; a second script answers its own address from its own empty row store. Before its pull request: `make sentry-setup` makes the project `statbotics-matchday` and writes `SENTRY_DSN_MATCHDAY` into `ship.env`, committed in the same pull request; the ship refuses an empty one before anything is built, so no ship carrying W can go out without it, and none needs a default. Checked: `api-worker-check`, `make compare-live`, the rehearsal address answers a public route 404 and its meta read refuses production's token |
 | 3 | The join branch `soc/rehearsal`: step 0 and units S, E, H, L, R, I | Nothing visible: `backend/matchday` is in the image and never run by the server; the rig gains targets |
 
 The runs on the real infrastructure need all three live. They are not ships: they change

@@ -1,10 +1,13 @@
 """The conductor of the match-day rehearsal (the design, "How it is started", "The client
 load", "The observations" and "How it fails").
 
-  python -m matchday.conductor morning --pipeline URL
-  python -m matchday.conductor run --run RUN --day 2026-03-21 --address HOST --pipeline URL \\
-      --stand-in URL --recording gs://…/recordings/2026/ --inputs BUCKET --traffic OBJECT \\
-      --multiplier 5 --release COMMIT
+  python -m matchday.conductor morning --pipeline-url URL
+  python -m matchday.conductor run --run RUN --day 2026-03-21 --address HOST --pipeline google \\
+      --pipeline-url URL --stand-in URL --recording gs://…/recordings/2026/ --inputs BUCKET \\
+      --traffic OBJECT --multiplier 5 --release COMMIT
+
+`--pipeline` is where the rehearsal pipeline runs (the command's `PIPELINE`), `--pipeline-url`
+its address.
 
 `morning` sends a tick every 60 s while the starting data is made, until one answers
 `skipped` with no cycle running (the design, "The starting data and the empty state",
@@ -290,6 +293,7 @@ class Config:
     day: date
     address: str
     pipeline: str
+    pipeline_url: str
     stand_in: str
     plan: Plan
     plan_json: Dict[str, Any]
@@ -329,6 +333,7 @@ class Conductor:
         self.watches: List[Watch] = []
         self.clients = ClientCounts()
         self.not_sent: List[str] = []
+        self.left_out_later_season = 0
         self.pending = 0
 
     # -- scheduling
@@ -348,16 +353,20 @@ class Conductor:
     def info(self) -> obs.RunInfo:
         c = self.cfg
         return obs.RunInfo(run=c.run, day=c.day.isoformat(), window=(iso(c.window[0].timestamp()),
-                           iso(c.window[1].timestamp())), release=c.release, pipeline_host=c.pipeline,
-                           plan=c.plan_json, disturbances=c.disturbances_json, traffic_file=c.traffic_file,
-                           multiplier=c.multiplier, real_pace_hours=(iso(c.real_pace[0].timestamp()),
+                           iso(c.window[1].timestamp())), release=c.release, pipeline=c.pipeline,
+                           pipeline_host=c.pipeline_url, plan=c.plan_json, disturbances=c.disturbances_json,
+                           traffic_file=c.traffic_file, multiplier=c.multiplier,
+                           left_out_later_season=self.left_out_later_season,
+                           real_pace_hours=(iso(c.real_pace[0].timestamp()),
                            iso(c.real_pace[1].timestamp())), daily_jobs_not_sent=tuple(self.not_sent),
                            stopped=self.stopped)
 
-    def run(self, sends: Sequence[Send], appearances: Sequence[Appearance]) -> int:
+    def run(self, sends: Sequence[Send], appearances: Sequence[Appearance], *, left_out_later_season: int) -> int:
         """Conducts the run; 0 when it ran to its end, 1 when it stopped, its reason in
-        `run.json`."""
+        `run.json`. `left_out_later_season`: the recorded requests the load left out because
+        they name a season after the rehearsal's, kept in `run.json`."""
         c = self.cfg
+        self.left_out_later_season = left_out_later_season
         start_s = c.plan.start_wall.timestamp()
         end_s = c.plan.end_wall.timestamp()
         jobs, self.not_sent = daily_jobs(c.window, self.sources)
@@ -451,7 +460,7 @@ class Conductor:
     # -- ticks
 
     def tick(self) -> None:
-        url = f"{self.cfg.pipeline}{TICK_ROUTE}"
+        url = f"{self.cfg.pipeline_url}{TICK_ROUTE}"
         headers = {"user-agent": user_agent("tick", CONDUCTOR)}
         timeout = float(next(s["deadline_s"] for s in self.sources if s["name"] == "tick"))
 
@@ -469,10 +478,12 @@ class Conductor:
         status, reason = gate_fields(ans)
         self.writers["ticks"].add(obs.Tick(wall=iso(sent), rehearsal=self.rehearsal_iso(sent), route=TICK_ROUTE,
                                            http=ans.status, status=status, reason=reason, seconds=ans.seconds))
-        if ans.status is not None and ans.status >= 500:
+        # A tick no answer came to is the gate failing as much as a 5xx is.
+        if ans.status is None or ans.status >= 500:
             self.ticks_5xx += 1
             if self.ticks_5xx >= BUSY_5XX_RUNNING:
-                self.stop(f"the pipeline's gate answered 5xx {BUSY_5XX_RUNNING} ticks running (last {ans.status})")
+                self.stop(f"the pipeline's gate answered 5xx or nothing {BUSY_5XX_RUNNING} ticks running"
+                          f" (last {ans.status})")
         else:
             self.ticks_5xx = 0
         if unrecorded.status != 200:
@@ -485,7 +496,7 @@ class Conductor:
             self.stop(f"the stand-in was asked a path it has not recorded: {paths[0]} ({len(paths)} in all)")
 
     def daily(self, job: DailyJob) -> None:
-        url = f"{self.cfg.pipeline}{job.route}"
+        url = f"{self.cfg.pipeline_url}{job.route}"
         headers = {"user-agent": user_agent("tick", CONDUCTOR)}
 
         def call() -> Tuple[float, Answer]:
@@ -586,9 +597,9 @@ def morning(pipeline: str, *, http: Http, clock: Any, sources: Optional[Sequence
               f" seconds={ans.seconds:.1f}", flush=True)
         if status == "skipped" and reason != "pipeline-busy":
             return 0
-        running_5xx = running_5xx + 1 if ans.status is not None and ans.status >= 500 else 0
+        running_5xx = running_5xx + 1 if ans.status is None or ans.status >= 500 else 0
         if running_5xx >= BUSY_5XX_RUNNING:
-            print(f"conductor: stopped: the pipeline's gate answered 5xx {BUSY_5XX_RUNNING} ticks running"
+            print(f"conductor: stopped: the pipeline's gate answered 5xx or nothing {BUSY_5XX_RUNNING} ticks running"
                   f" (last {ans.status})", flush=True)
             return 1
         clock.wait(sent + MORNING_TICK_S - clock.now_s(), wake)
@@ -624,15 +635,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
     mo = sub.add_parser("morning", help="tick every 60 s until the morning's full cycle has ended")
-    mo.add_argument("--pipeline", required=True)
+    mo.add_argument("--pipeline-url", required=True)
     ru = sub.add_parser("run", help="conduct the day")
-    for name in ("--run", "--day", "--address", "--pipeline", "--stand-in", "--recording", "--inputs",
+    for name in ("--run", "--day", "--address", "--pipeline-url", "--stand-in", "--recording", "--inputs",
                  "--traffic", "--release"):
         ru.add_argument(name, required=True)
+    ru.add_argument("--pipeline", required=True, choices=("google",))
     ru.add_argument("--multiplier", type=int, required=True)
     a = ap.parse_args(argv)
     if a.command == "morning":
-        return morning(a.pipeline.rstrip("/"), http=RequestsHttp(), clock=RealClock())
+        return morning(a.pipeline_url.rstrip("/"), http=RequestsHttp(), clock=RealClock())
 
     from google.cloud import storage
 
@@ -647,7 +659,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     day = date.fromisoformat(a.day)
     rec = Recording.open(a.recording)
     appearances = timeline.appearances(rec, day, dist)
-    cfg = Config(run=a.run, day=day, address=a.address, pipeline=a.pipeline.rstrip("/"),
+    cfg = Config(run=a.run, day=day, address=a.address, pipeline=a.pipeline, pipeline_url=a.pipeline_url.rstrip("/"),
                  stand_in=a.stand_in.rstrip("/"), plan=plan, plan_json=json.loads(plan_text),
                  disturbances_json=json.loads(dist_text), window=timeline.day_window(rec, day),
                  real_pace=real_pace_hours(plan), release=a.release, traffic_file=a.traffic,
@@ -657,7 +669,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     sends, figures = plan_load(cfg, traffic=bucket.blob(a.traffic).download_as_bytes(), appearances=appearances,
                                teams=teams, seed=dist.seed)
     print("conductor: load " + " ".join(f"{k}={v}" for k, v in figures.items()), flush=True)
-    return Conductor(cfg, http=RequestsHttp(), clock=RealClock(), bucket=bucket).run(sends, appearances)
+    return Conductor(cfg, http=RequestsHttp(), clock=RealClock(), bucket=bucket).run(
+        sends, appearances, left_out_later_season=figures["left_out_later_season"])
 
 
 if __name__ == "__main__":

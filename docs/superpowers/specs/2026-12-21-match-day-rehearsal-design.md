@@ -175,7 +175,7 @@ afresh could see the score. The edge age (below) can delay what a given read see
 | `events/2026`, `districts/2026`, `district/{key}/teams`, `teams/{page}`, `event/{key}/teams/simple` | As recorded, all day |
 | `event/{key}/matches` of an event that ended before the day | As recorded |
 | `event/{key}/matches` of an event that starts after the day | `[]` |
-| `event/{key}/matches` of an event in play | Every qualification match, with `score_breakdown` null, scores `-1`, `winning_alliance` `""`, `actual_time` and `post_result_time` null, until its appearance; then as recorded. A playoff match is absent until its listing time (below), then unscored the same way until its appearance |
+| `event/{key}/matches` of an event in play | Every qualification match, with `score_breakdown` null, scores `-1`, `winning_alliance` `""` and `post_result_time` null until its appearance, and `actual_time` null until the match was played (its recorded `actual_time`); then as recorded. A playoff match is absent until its listing time (below), then unscored the same way until its appearance |
 | `event/{key}/rankings` | `null` before the event's first qualification appearance; then rankings rebuilt from the qualification matches that have appeared; from the last qualification appearance on, as recorded |
 | `event/{key}/alliances` | `null` until the event's alliance time (below), then as recorded |
 
@@ -251,7 +251,8 @@ suspects when production disagrees.
 | `null` alliances during qualifications, HTTP 200; the whole list at once | Seen at an offseason event, Tue 2026-12-08 | `tests/data/tba/recordings/2026isios/` |
 | Alliance time halfway; playoff listing one match ahead | Believed | None |
 | Rebuilt rankings | Believed, checked against final ranks | The rank comparison test |
-| Unscored match shape (`-1`, null breakdown, null times) | Seen | `matches-simple-20261208T011101.json` (the last match unscored) |
+| Unscored match shape (`-1`, null breakdown, null `post_result_time`; `actual_time` once played) | Seen in the simple form, Tue 2026-12-08; believed the same in the full form | `matches-simple-20261208T011101.json` (the last match played and unscored) |
+| 17 offseason events after March hold 500 scored matches with no `post_result_time` | Seen in the recording, Mon 2026-12-21; when TBA first showed those scores is in no record, so the stand-in refuses to place them and a rehearsal of such a day stops naming the match | The recording |
 | Rosters, event list and team list fixed through the day | Believed | None; the recording holds today's rosters, and 2027 rookies in `teams/{page}` |
 | Clumps, slowness, corrections | Believed: put in on purpose | The owner's page; the slow hour beside production's TBA failure share |
 
@@ -382,8 +383,10 @@ Every run starts from the same state, made by `python -m matchday.setup` (a job 
 account `statbotics-matchday-setup`), with the rehearsal clock held at the window's start:
 
 1. **Empty.** It deletes every object of the rehearsal bucket that is not on the copy's
-   list, and every object of the two rehearsal R2 buckets. It refuses any bucket whose name
-   is not one of the three in `matchday.env`. The account can delete nothing else: it may
+   list, and every object of the two rehearsal R2 buckets. The command names the buckets as
+   the job's arguments, and the job refuses any whose name is not the one `matchday.env`
+   gives for its place; `matchday.env` lives in `backend/matchday/`, so the image holds the
+   very file the rig reads. The account can delete nothing else: it may
    read production's bucket and write only the rehearsal bucket and the two rehearsal R2
    buckets (through the rehearsal R2 key), so no mistake reaches production.
 2. **Past seasons.** It copies from production's bucket every object a cycle of 2026 reads
@@ -424,7 +427,11 @@ buckets and the fake row store equal those after a first setup.
   its own namespace. Nothing in the API Worker's code changes but the cache key.
 - `MATCHDAY_ADDRESS` is written once, in `ship.env`; the generated configuration takes it
   from there, and `make ship` refuses it empty or equal to any production address (the
-  primary and legacy API addresses, the test address, the route-test address).
+  primary and legacy API addresses, the test address, the route-test address). Before
+  anything is built the ship also refuses an empty `SENTRY_DSN_MATCHDAY` (written into
+  `ship.env` by `make sentry-setup`, which makes the project) and an `API_WORKER` in
+  `ship.env` that is empty or not the script name in `api-worker/wrangler.toml`: the ship
+  passes it to the API Worker as `WORKER_NAME`, without which every cached route answers 500.
 - The rehearsal Worker's errors and lines go to its own Sentry project, so they never
   count against production's caps or open an issue in production's list. Its isolates,
   Durable Objects and client queues are its own, so its load does not queue in front of
@@ -456,8 +463,9 @@ buckets and the fake row store equal those after a first setup.
   the inputs bucket, writes `runs/` in it, and reads the secrets named `matchday-*`; the R2
   key reaches only the two rehearsal R2 buckets; the row store token opens only the
   rehearsal Worker's store.
-- **At every run** (`make matchday-isolation`, the first step of `make matchday`, a job
-  under the account `statbotics-matchday`): with the rehearsal's credentials it asks for
+- **At every run** (`make matchday-isolation`, the first step of `make matchday`, run by the
+  rig as the account `statbotics-matchday`, through a token minted for that account, and
+  with the rehearsal's R2 key and row store token): with the rehearsal's credentials it asks for
   each forbidden write without making one, and stops the command unless each is refused:
   `testIamPermissions` for `storage.objects.create` on production's bucket (none granted);
   a conditional put to `statbotics-site` with an `If-Match` no object has (403, not 412);
@@ -475,14 +483,22 @@ count them as real clients are counted:
 
 | Kind | What | Clients and rate |
 |---|---|---|
-| **Recorded traffic** | The busiest recorded day, the public API's requests in their order and spacing; a request naming a season after 2026 is left out and counted | One client per recorded client id; five times the recorded rate all day (31,000 requests on the busiest day: about 108 a minute in all; the heaviest recorded client, 7.7 a minute, becomes about 39) |
-| **Written requests** | For each appearance, over the next ten minutes at random moments: the match, its event, each of its six teams' team event and matches at the event, the event's matches; for each event in play, every rehearsal minute, the event and its team events; the templates are checked against `backend/tests/data/api_routes.json` | One client per event: about 2 a minute plus 10 per appearance at real pace, three times that in fast hours |
+| **Recorded traffic** | The busiest recorded day, the public API's requests in their order and spacing; a request naming a season after 2026 is left out and counted (`run.json` and the report give the count) | One client per recorded client id; five times the recorded rate all day. The export's busiest day, 2026-12-16, holds 49,096 requests: at five times about 165 a minute on average and 835 in its busiest minute, 75,273 recorded requests in a run of 2026-03-21 |
+| **Written requests** | For each appearance, over the next ten minutes at random moments: the match, its event, each of its six teams' team event and matches at the event, the event's matches (15 requests); for each event in play, every rehearsal minute, the event and its team events; the templates are checked against `backend/tests/data/api_routes.json` | One client per event: about 2 a minute plus 15 per appearance at real pace, three times that in fast hours |
 | **Bursts** | Every ten wall minutes in real-pace hours, 33 pages of 1,000 matches at once, the shape of the heaviest real client | One client; the limits queue all but 4, as they queue the real one |
 | **Score watches** | From each appearance, `GET /v3/match/{key}` every 15 s until the answer shows the appeared score (or the correction), at most 30 minutes | One client per event: about 4 a minute at most |
 
-The report counts 429 answers and limits' queue waits apart. A burst client's own answers
-are reported, not judged by rule 2. A watch poll answered 429 is followed by the next poll;
-only a watch ended at 30 minutes is too little evidence.
+The report's limits line counts every kind's 429 answers, queue waits and requests no
+answer came to. A burst client's own answers are reported, not judged by rule 2; a request
+of any other client that rule 2 judges and that was refused 429, answered 5xx or not answered
+fails rule 2 (its clients are made to stay inside the limits, so a refusal of one is a
+finding, never left out). A watch poll answered 429 is followed by the next poll; only a
+watch ended at 30 minutes is too little evidence.
+
+A request no answer came to within the conductor's time-out (or whose connection failed) is
+recorded with `status` null, a kept degradation of the conductor: it goes on, and the report
+sees each such request as above; a tick so answered counts toward the three that stop the
+run.
 
 ### The observations
 
@@ -492,20 +508,21 @@ holding at most one minute's lines and written whole; a reader joins them in ord
 
 | File | One line per | Fields |
 |---|---|---|
-| `run.json` (one object) | run | day, window, release, pipeline host, plan, disturbances, traffic file, multiplier, real-pace hours, daily jobs not sent, why the run stopped |
+| `run.json` (one object) | run | day, window, release, pipeline (`google`, in phase 4 `cloudflare`), pipeline host, plan, disturbances, traffic file, multiplier, recorded requests left out as naming a later season, real-pace hours, daily jobs not sent, why the run stopped |
 | `ticks` | tick or daily job sent | `wall`, `rehearsal`, `route`, `http`, `status`, `reason`, `seconds` |
 | `requests` | request | `wall`, `kind`, `client`, `size` (`ordinary`, `bulk`), `path`, `status`, `seconds`, `cached` (no row store headers), `queued` |
 | `scores` | appearance | `match`, `correction`, `appeared_wall`, `appeared_rehearsal`, `visible_wall` or null, `polls` |
-| `publishes` | publish seen at the row store | `publish`, `opened_seen_wall` (first poll with `writing` equal to it), `committed_at`, from `/_row-store/main/meta` every 5 s |
+| `publishes` | publish seen at the row store | `publish`, `opened_seen_wall` (the first poll with `writing` equal to it; for a publish opened and committed between two polls, never seen writing, the poll before, the last moment it was known not open), `committed_at` (null for one seen open and passed over), from `/_row-store/main/meta` every 5 s |
 
 ## The report
 
 `make matchday-report RUN=<run>` (`python -m matchday.report`) reads the observations, the
 rehearsal pipeline's run lines from the Sentry project `statbotics-matchday` (each run's
 finish line: source, start, `duration_s`, `outcome`, `note_kinds`, `row_store_send_s`,
-`row_store_owed`), and the output of the row store comparison (`python -m
-src.row_store.fill --check-only`, run with the rehearsal's settings as the run's last
-step). The judging is a pure function of those three inputs.
+`row_store_owed`), and the output of the row store comparison (`python -m matchday.compare`,
+the fill's check over every season, run as the fill job with the rehearsal's settings as the
+run's last step, which writes its `row-store-fill` lines to `runs/{run}/comparison.txt`). The
+judging is a pure function of those three inputs.
 
 A **send window** is a publish's `[opened_seen_wall − 5 s, committed_at]` as the row store
 saw it: cycles' publishes and ticks' payments alike.
@@ -513,7 +530,7 @@ saw it: cycles' publishes and ticks' payments alike.
 | Pass rule | Judged on | Passes when |
 |---|---|---|
 | 1. Every publish ends before the next is due | Real-pace hours: ticks and current-season cycle finish lines | No tick answered `pipeline-busy`, and every cycle a tick started finished before the next tick |
-| 2. Answers inside the targets while publishes write | Real-pace hours: every answer to a non-burst client whose request overlaps a send window, cached or not | 99th percentile at most 2 s for `ordinary`, 5 s for `bulk`, each over at least 200 answers; the same figures without cached answers are printed beside |
+| 2. Answers inside the targets while publishes write | Real-pace hours: every request of a non-burst client that overlaps a send window, cached or not | None refused 429, answered 5xx or not answered; 99th percentile of the answers at most 2 s for `ordinary`, 5 s for `bulk`, each over at least 200 answers; the same figures without cached answers are printed beside |
 | 3. A new score visible within six minutes | Real-pace hours: every appearance | `visible_wall − appeared_wall` at most 360 s for each; the distribution is printed, with each score's wait for the first publish after its appearance |
 | 4. The row store equals the pipeline's tables | The comparison at the end | `equal=yes` for every table of every season |
 
@@ -535,12 +552,13 @@ saw it: cycles' publishes and ticks' payments alike.
 matchday 2026-03-21 run=2026-03-21-20270105T1600Z release=ecd2c474a1b2 pipeline=google
 window Sat 03-21 06:30 PT to Sat 03-21 21:15 PT; daily jobs in it: none
 real-pace hours Sat 03-21 09:00-13:00 PT (wall Tue 01-05 08:50-12:50 PT)
+recorded traffic traffic/2026-11-21-2026-12-20.jsonl.gz at 5 times; left out, naming a season after 2026: 0
 rule 1 publishes end before the next is due: pass ticks=48 busy=0 cycles=47 longest=212 s
 rule 2 answers inside targets while publishes write: pass ordinary p99=0.84 s n=2310 (uncached 1.10 s), bulk p99=1.92 s n=414 (uncached 2.40 s)
-rule 3 new score visible within 6 min: fail scores=842 late=31 p50=3 min 40 s p99=7 min 12 s; first publish after appearance p99=6 min 05 s
+rule 3 new score visible within 6 min: fail scores=842 late=31 p50=3 min 40 s p99=7 min 12 s within 6 min 811 of 842; first publish after appearance p99=6 min 05 s
 rule 4 row store equals the pipeline's tables: pass tables=126 equal=126
 figure owed rows: cycles leaving owed rows 4 (real-pace 2), scores late by them 37, latest 11 min 02 s
-limits: 429 answers 12, queued 340 (bursts 330)
+limits: 429 answers 12 (bursts 12), queued 340 (bursts 330); no answer 0
 matchday: fail (rule 3)
 ```
 
@@ -591,8 +609,8 @@ reason, so a change that moves them is seen.
 ## The command
 
 `make matchday DAY=2026-03-21 [PIPELINE=google]`, from `docs/superpowers/rig/deploy`,
-reading `matchday.env` beside `ship.env` (names, the multiplier, the traffic file; no
-secret):
+reading `ship.env` and `backend/matchday/matchday.env` (names, the multiplier, the traffic
+file, the disturbances' defaults; no secret), which the image holds too:
 
 1. Checks: the recording and the traffic file exist; the rehearsal secrets exist; the
    release live in production holds `backend/matchday` and the four changes; the rehearsal
@@ -602,13 +620,15 @@ secret):
 3. Computes the window, the plan and the disturbances from the recording, with
    `start_wall` 20 minutes ahead.
 4. Deploys the stand-in and the rehearsal pipeline (production's live image digest, the
-   live revision's settings with the table's differences) as new revisions, and creates the
-   conductor's job.
+   live revision's settings with the table's differences) as new revisions, reads the
+   stand-in's health, and creates the jobs: the conductor's, the setup's and the fill's,
+   each given its arguments at each execution.
 5. The starting data and the empty state.
 6. Runs the conductor's job until the plan ends: three ticks past the last appearance, the
    15 minutes in which a live season's owed rows must be paid.
-7. The row store comparison, then the report. The stand-in and the rehearsal pipeline are
-   scaled to zero.
+7. The row store comparison, then the report; a table not equal does not stop the command
+   before the report, which fails rule 4 naming it. The stand-in and the rehearsal pipeline
+   are scaled to zero.
 
 These Cloud Run deployments are the one deployment outside `make ship`: they create and
 change only the rehearsal's own services and job, from the image `make ship` built, and

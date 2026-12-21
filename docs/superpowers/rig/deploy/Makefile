@@ -262,7 +262,8 @@ MATCHDAY_CHECK_CMD = python3 $(RIG_DIR)/matchday_worker.py check --address "$(MA
   --worker "$(MATCHDAY_WORKER)" --sentry-dsn "$(SENTRY_DSN_MATCHDAY)" --production-address "$(API_DOMAIN)" \
   --production-address "$(LEGACY_API_DOMAIN)" --production-address "$(TEST_ADDRESS)" \
   --production-address "$(ROUTE_TEST_DOMAIN)" --production-worker "$(API_WORKER)" \
-  --production-dsn "$(SENTRY_DSN_SERVER)" --production-dsn "$(SENTRY_DSN_PAGES)"
+  --production-dsn "$(SENTRY_DSN_SERVER)" --production-dsn "$(SENTRY_DSN_PAGES)" \
+  --wrangler-toml $(API_WORKER_DIR)/wrangler.toml
 DEPLOY_MATCHDAY_WORKER_CMD = num=$$($(GC) projects describe $(PROJECT_ID) --format="value(projectNumber)") \
   && { test -n "$$num" || { echo "ERROR: no project number read for $(PROJECT_ID)" >&2; exit 1; }; } \
   && python3 $(RIG_DIR)/matchday_worker.py config --wrangler-toml $(API_WORKER_DIR)/wrangler.toml \

@@ -33,6 +33,7 @@ from zoneinfo import ZoneInfo
 
 from matchday import observations as obs
 from matchday import run_lines as rl
+from matchday.compare import COMPARISON
 from matchday.run_lines import Missing, RunLine
 from src.clock import Plan, parse_plan, rehearsal_time, wall_time
 
@@ -58,7 +59,6 @@ CACHED_S = 60.0
 # judged) and the ticks (the pipeline's, not a client's).
 RULE_2_KINDS = ("recorded", "written", "watch")
 LIMITED = 429
-COMPARISON = "comparison.txt"
 COMPARISON_LINE = re.compile(
     r"^row-store-fill (\d{4}) (\w+) upserts=(\d+) deletes=(\d+) count=(\d+) equal=(yes|no)$")
 
@@ -67,7 +67,7 @@ COMPARISON_LINE = re.compile(
 # Choice 1, what rule 3 judges: "six-minutes" (every score visible within 360 s of its
 # appearance, as written), or "first-publish" (visible by the commit of the first publish
 # that opened after its appearance, plus the cached minute).
-RULE_3_JUDGES = "six-minutes"
+RULE_3_JUDGES = "first-publish"
 # Choice 2, whether the disturbance hours count: True, judged with the calm hours (a); False,
 # the verdict rests on the calm hours alone and the disturbed hours are figures (b).
 DISTURBED_HOURS_JUDGED = True
@@ -286,9 +286,10 @@ def send_windows(publishes: List[obs.Publish]) -> List[Tuple[datetime, Optional[
 def rule_2(requests: List[obs.Request], publishes: List[obs.Publish], hours: Hours,
            kinds: Tuple[str, ...]) -> Verdict:
     """Answers inside the targets while publishes write: over every answer to a client of
-    `RULE_2_KINDS` whose request overlaps a send window, cached or not (429 answers counted
-    apart, in the limits line), the 99th percentile at most 2 s for `ordinary` and 5 s for
-    `bulk`, each over at least 200 answers; the same without cached answers printed beside."""
+    `RULE_2_KINDS` whose request overlaps a send window, cached or not, the 99th percentile at
+    most 2 s for `ordinary` and 5 s for `bulk`, each over at least 200 answers; the same
+    without cached answers printed beside. Such a request refused 429, answered 5xx or not
+    answered fails the rule, counted by cause (the limits line counts every kind's 429s)."""
     v = Verdict()
     windows = send_windows(publishes)
     for start, end, number in windows:
@@ -297,15 +298,30 @@ def rule_2(requests: List[obs.Request], publishes: List[obs.Publish], hours: Hou
                            f"was never seen committed")
     closed = [(s, e) for s, e, _ in windows if e is not None]
     chosen: Dict[str, List[obs.Request]] = {"ordinary": [], "bulk": []}
+    unanswered: Dict[str, int] = {"refused 429": 0, "5xx": 0, "no answer": 0}
     for r in requests:
-        if r.kind not in RULE_2_KINDS or r.status == LIMITED:
+        if r.kind not in RULE_2_KINDS:
             continue
         sent = utc(r.wall)
         if not hours.judged(hours.rehearsal(sent), kinds):
             continue
         done = sent + timedelta(seconds=r.seconds)
-        if any(s <= done and sent <= e for s, e in closed):
+        if not any(s <= done and sent <= e for s, e in closed):
+            continue
+        # A request of a client the rule judges that got no answer (refused by the limits,
+        # an error, none at all) is outside the targets whatever its time: it fails the rule,
+        # counted by cause, and is not timed into the percentile.
+        if r.status is None:
+            unanswered["no answer"] += 1
+        elif r.status == LIMITED:
+            unanswered["refused 429"] += 1
+        elif r.status >= 500:
+            unanswered["5xx"] += 1
+        else:
             chosen[r.size].append(r)
+    if any(unanswered.values()):
+        v.failed.append("requests in send windows not answered: "
+                        + ", ".join(f"{k} {n}" for k, n in unanswered.items() if n))
     parts = []
     for size, target in (("ordinary", ORDINARY_TARGET_S), ("bulk", BULK_TARGET_S)):
         rows = chosen[size]
@@ -513,6 +529,8 @@ def judge(inputs: Inputs, budget: bool, pipeline: str) -> Report:
         f"real-pace hours {pacific(rp[0])[:-3]}-{rp[1].astimezone(PACIFIC).strftime('%H:%M')} PT "
         f"(wall {pacific(wall_time(hours.plan, rp[0]))[:-3]}-"
         f"{wall_time(hours.plan, rp[1]).astimezone(PACIFIC).strftime('%H:%M')} PT)",
+        f"recorded traffic {run.traffic_file} at {run.multiplier} times; "
+        f"left out, naming a season after {season}: {run.left_out_later_season}",
     ]
     if run.stopped is not None:
         out.append(f"the run stopped before the plan's end: {run.stopped}")
@@ -575,10 +593,14 @@ def judge(inputs: Inputs, budget: bool, pipeline: str) -> Report:
     if isinstance(inputs.requests, Missing):
         out.append(f"limits: no figure (missing: {', '.join(_missing(requests=inputs.requests))})")
     else:
-        limited = sum(1 for r in inputs.requests if r.status == LIMITED)
+        limited = [r for r in inputs.requests if r.status == LIMITED]
         queued = [r for r in inputs.requests if r.queued]
-        out.append(f"limits: 429 answers {limited}, queued {len(queued)} "
-                   f"(bursts {sum(1 for r in queued if r.kind == 'burst')})")
+        # Requests no answer came to within the conductor's time-out, whole day: rule 2 fails
+        # on those in send windows, and this line keeps every other one in sight.
+        unanswered = sum(1 for r in inputs.requests if r.status is None)
+        out.append(f"limits: 429 answers {len(limited)} (bursts {sum(1 for r in limited if r.kind == 'burst')}), "
+                   f"queued {len(queued)} (bursts {sum(1 for r in queued if r.kind == 'burst')}); "
+                   f"no answer {unanswered}")
 
     no_verdict = [str(r) for r, v in verdicts.items() if v.state == "no verdict"]
     failed = [str(r) for r, v in verdicts.items() if v.state == "fail"]
@@ -594,14 +616,17 @@ def judge(inputs: Inputs, budget: bool, pipeline: str) -> Report:
 
 # -- reading the inputs -------------------------------------------------------------------
 
-def pipeline_of(host: str) -> Tuple[str, bool]:
+BUDGETED = {"google": True}
+
+
+def pipeline_of(pipeline: str) -> Tuple[str, bool]:
     """The pipeline's place and whether it sends within a budget, from `run.json`'s
-    pipeline host. Only the pipeline at Google (a Cloud Run address) is known today; phase 4
-    adds its own."""
-    if host.endswith(".run.app") or ".run.app/" in host:
-        return "google", True
-    raise SystemExit(f"report: the pipeline host {host!r} is not one this report knows; phase 4 adds the "
-                     f"Cloudflare pipeline's")
+    `pipeline`. Only the pipeline at Google is known today; phase 4 adds `cloudflare`, with no
+    send budget."""
+    if pipeline not in BUDGETED:
+        raise SystemExit(f"report: the pipeline {pipeline!r} is not one this report knows; phase 4 adds"
+                         f" cloudflare")
+    return pipeline, BUDGETED[pipeline]
 
 
 def read_part_file(bucket: Any, run: str, file: str) -> Union[List[Any], Missing]:
@@ -660,7 +685,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                        requests.get)
 
     inputs = read_inputs(bucket, args.run, lines)
-    pipeline, budget = pipeline_of(inputs.run.pipeline_host)
+    pipeline, budget = pipeline_of(inputs.run.pipeline)
     report = judge(inputs, budget, pipeline)
     for line in report.lines:
         print(line)

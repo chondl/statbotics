@@ -35,6 +35,7 @@ import matchday_isolation as iso
 
 HERE = Path(__file__).resolve().parent
 DEPLOY_SH = HERE / "deploy.sh"
+MATCHDAY_ENV = Path(iso.MATCHDAY_ENV)
 PROJECT = "statbotics-staging"
 DIGEST = "us-central1-docker.pkg.dev/statbotics-staging/statbotics/statbotics-api@sha256:" + "a" * 64
 MATCHDAY_DSN = "https://k@o1.ingest.us.sentry.io/4500000000000009"
@@ -54,7 +55,7 @@ PRODUCTION_NAMES = {
 
 
 def settings():
-    s = iso.read_env(HERE / "matchday.env")
+    s = iso.read_env(MATCHDAY_ENV)
     s.update({"MATCHDAY_ADDRESS": "api-matchday-statbotics.popcornpenguins.com",
               "MATCHDAY_WORKER": "statbotics-api-worker-matchday", "SENTRY_DSN_MATCHDAY": MATCHDAY_DSN,
               "LIMITS_ACT": "0", "TEST_ADDRESS": "api-test-statbotics.popcornpenguins.com"})
@@ -99,7 +100,7 @@ def config(**extra):
 
 class MatchdayEnvTest(unittest.TestCase):
     def test_matchday_env_names_nothing_of_production(self):
-        s = iso.read_env(HERE / "matchday.env")
+        s = iso.read_env(MATCHDAY_ENV)
         names = {k: v for k, v in s.items() if not k.startswith(("MATCHDAY_SLOW", "MATCHDAY_CLUMP",
                                                                   "MATCHDAY_CORRECTIONS"))}
         for key, value in names.items():
@@ -174,11 +175,31 @@ class ServicesTest(unittest.TestCase):
         self.assertEqual(names, ["statbotics-matchday-run", "statbotics-matchday-setup", "statbotics-matchday-fill"])
         conductor, setup, fill = spec["jobs"]
         self.assertIn(f"--service-account=statbotics-matchday-setup@{PROJECT}.iam.gserviceaccount.com", setup["flags"])
-        self.assertEqual(setup["env"]["MATCHDAY_PRODUCTION_BUCKET"], "statbotics-staging-site")
+        self.assertEqual(setup["env"], {"PROD": "True", "GCS_BUCKET": "statbotics-matchday", "R2_ACCOUNT_ID": "acct",
+                                        "CURRENT_SEASON": "2026"})
         self.assertEqual(fill["env"], mc.pipeline_settings(revision(), s, config())[0])
         for job in spec["jobs"]:
             self.assertTrue(all(v.startswith("matchday-") for v in job["secrets"].values()), job["name"])
         self.assertIn("--command=python,-m,matchday.conductor", conductor["flags"])
+        self.assertEqual(set(conductor["env"]), {"CLOCK_PLAN", "STAND_IN_DISTURBANCES"})
+        self.assertEqual(set(conductor["secrets"]), {"ROW_STORE_TOKEN"})
+
+    def test_each_job_s_arguments_are_its_module_s(self):
+        # The arguments each execution gives, the flags of the backend modules' own parsers
+        # (matchday.setup, matchday.conductor's `morning` and `run`, matchday.compare).
+        s, cfg = settings(), config(pipeline="google")
+        self.assertEqual(mc.setup_args(s, cfg), ["--production", "statbotics-staging-site",
+                                                 "--rehearsal", "statbotics-matchday",
+                                                 "--site", "statbotics-matchday-site",
+                                                 "--private", "statbotics-matchday-private"])
+        self.assertEqual(mc.conductor_morning_args(cfg)[:2], ["morning", "--pipeline-url"])
+        day = mc.conductor_day_args(s, cfg)
+        self.assertEqual(day[0], "run")
+        flags = dict(zip(day[1::2], day[2::2]))
+        self.assertEqual(set(flags), {"--run", "--day", "--address", "--pipeline", "--pipeline-url", "--stand-in",
+                                      "--recording", "--inputs", "--traffic", "--multiplier", "--release"})
+        self.assertEqual(mc.comparison_args(s, cfg)[:2], ["-m", "matchday.compare"])
+        self.assertEqual(mc.FILL_ARGS, ["-m", "src.row_store.fill"])
 
 
 # --------------------------------------------------------------------------- the isolation check
@@ -467,8 +488,9 @@ class CommandTest(unittest.TestCase):
         cmd.cfg["recording"] = "gs://statbotics-matchday-inputs/recordings/2026/"
         mc.step_plan(cmd)
         self.assertEqual(cmd.cfg["run"], "2026-03-21-20270105T1600Z")
-        self.assertEqual(seen[0][-3:], ["gs://statbotics-matchday-inputs/recordings/2026/", "2026-03-21",
-                                        "2027-01-05T16:00:00Z"])
+        self.assertEqual(seen[0][-8:], ["-m", "matchday.plan", "--recording",
+                                        "gs://statbotics-matchday-inputs/recordings/2026/", "--day", "2026-03-21",
+                                        "--start", "2027-01-05T16:00:00Z"])
 
     def test_targets_exist(self):
         out = subprocess.run(["make", "-s", "-C", str(HERE), "help"], capture_output=True, text=True, timeout=60)
@@ -549,7 +571,7 @@ class DeployStepsTest(unittest.TestCase):
         self.assertIn("limited to statbotics-matchday-site and statbotics-matchday-private", res.stdout)
         # A name that is not the rehearsal's is refused before anything is made.
         env_file = self.root / "matchday.env"
-        env_file.write_text((HERE / "matchday.env").read_text().replace(
+        env_file.write_text((MATCHDAY_ENV).read_text().replace(
             "MATCHDAY_R2_BUCKET=statbotics-matchday-site", "MATCHDAY_R2_BUCKET=statbotics-site"))
         self.log.write_text("")
         res = self.deploy("matchday-buckets", env={"MATCHDAY_ENV_FILE": str(env_file)})

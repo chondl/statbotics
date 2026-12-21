@@ -44,8 +44,9 @@ def R(m: float) -> datetime:
 
 RUN_INFO = obs.RunInfo(
     run=RUN, day="2026-03-21", window=("2026-03-21T13:30:00Z", "2026-03-22T04:15:00Z"),
-    release="ecd2c474a1b2c3d4", pipeline_host="https://statbotics-matchday-abc-uc.a.run.app", plan=PLAN,
-    disturbances=DIST, traffic_file="traffic/2026-11-21-2026-12-20.jsonl.gz", multiplier=5,
+    release="ecd2c474a1b2c3d4", pipeline="google", pipeline_host="https://statbotics-matchday-abc-uc.a.run.app",
+    plan=PLAN, disturbances=DIST, traffic_file="traffic/2026-11-21-2026-12-20.jsonl.gz", multiplier=5,
+    left_out_later_season=0,
     real_pace_hours=("2026-03-21T16:00:00Z", "2026-03-21T20:00:00Z"), daily_jobs_not_sent=(), stopped=None)
 
 TICK_MINUTES = list(range(0, 250, 5))  # 0 to 245: 48 in the real-pace hours, and the next two
@@ -177,9 +178,18 @@ def test_rule_2():
     # Cached answers count; the uncached figure is printed beside.
     cached = with_slow("ordinary", 2.5, 3, cached=True)
     assert cached.verdicts[2].state == "fail" and "(uncached 0.50 s)" in out_line(cached, "rule 2 ")
-    # Burst clients' answers are reported, not judged; 429 answers are counted apart.
+    # Burst clients' answers are reported, not judged.
     assert with_slow("ordinary", 9.0, 3, kind="burst").verdicts[2].state == "pass"
-    assert with_slow("ordinary", 9.0, 3, status=429).verdicts[2].state == "pass"
+    assert with_slow("ordinary", 0.1, 1, kind="burst", status=429).verdicts[2].state == "pass"
+    # A judged client's request refused 429, answered 5xx or not answered fails the rule,
+    # however fast: a refusal never vanishes from the judgement.
+    refused = with_slow("ordinary", 0.01, 1, status=429)
+    assert refused.verdicts[2].state == "fail"
+    assert "requests in send windows not answered: refused 429 1" in refused.verdicts[2].failed
+    assert with_slow("bulk", 0.01, 1, status=503).verdicts[2].state == "fail"
+    none = with_slow("ordinary", 60.0, 2, status=None)
+    assert "requests in send windows not answered: no answer 2" in none.verdicts[2].failed
+    assert "no answer 2" in out_line(none, "limits: ")
 
     # An answer outside every send window is not judged; a tick payment's window counts as any.
     data = good()
@@ -325,9 +335,9 @@ def test_report_reads_its_inputs_and_names_a_missing_file():
     assert rp.read_inputs(bucket, RUN, lines).comparison == COMPARISON
     with pytest.raises(SystemExit, match="no verdict"):
         rp.read_inputs(FakeBucket(), RUN, lines)
-    assert rp.pipeline_of(RUN_INFO.pipeline_host) == ("google", True)
+    assert rp.pipeline_of(RUN_INFO.pipeline) == ("google", True)
     with pytest.raises(SystemExit):
-        rp.pipeline_of("statbotics-matchday.example")
+        rp.pipeline_of("cloudflare")
 
 
 # -- the reported figure ------------------------------------------------------------------

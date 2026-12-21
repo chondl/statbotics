@@ -839,7 +839,7 @@ step_proxy_legacy() {
 # docs/superpowers/specs/2026-12-21-match-day-rehearsal-design.md. Its names are matchday.env's;
 # none is production's (test_matchday_rig.py holds it). Nothing here changes a production
 # resource but one read-only role: the setup account may read production's bucket.
-MATCHDAY_ENV_FILE="${MATCHDAY_ENV_FILE:-$REPO_DIR/docs/superpowers/rig/deploy/matchday.env}"
+MATCHDAY_ENV_FILE="${MATCHDAY_ENV_FILE:-$REPO_DIR/backend/matchday/matchday.env}"
 R2_API="${R2_API:-$REPO_DIR/docs/superpowers/rig/deploy/r2_api.py}"
 
 # matchday_name NAME — NAME, refused unless it is the rehearsal's own (statbotics-matchday… or

@@ -17,7 +17,8 @@ Its steps, in order; the first that fails stops the command with
    (backend `matchday.plan`), with `start_wall` 20 minutes ahead; the run's name.
 4. `deploy`: the stand-in and the rehearsal pipeline from production's live image digest,
    with production's flags and the live revision's settings but the design's table
-   (`deploy.sh matchday-services`), then the jobs (`deploy.sh matchday-jobs`). These are the
+   (`deploy.sh matchday-services`), the stand-in's health read, then the jobs (`deploy.sh
+   matchday-jobs`). These are the
    one deployment outside `make ship`; they create and change only the rehearsal's own
    services and jobs (DEPLOY.md, "The match-day rehearsal").
 5. `read-back`: every deployed part's settings read back and compared with the run's
@@ -25,7 +26,9 @@ Its steps, in order; the first that fails stops the command with
 6. `starting data`: the setup job (empty and past seasons), the conductor's morning (a tick a
    minute until the full cycle is done), the row store fill, whose check must be equal.
 7. `day`: the conductor's job until the plan ends.
-8. `comparison`: the row store fill's check (`--check-only`), which must be equal.
+8. `comparison`: the row store fill's check over every season (`python -m matchday.compare`, as
+   the fill job), its lines written to `runs/{run}/comparison.txt`; a table not equal does not
+   stop the command, the report fails rule 4 on it.
 9. `report`: `python -m matchday.report` for the run; its exit status is the command's.
 
 Once `deploy` has run, the stand-in is scaled to zero on every exit (`deploy.sh
@@ -76,35 +79,9 @@ SETUP_RESOURCES = ["--cpu=2", "--memory=4Gi"]
 SETUP_TASK_TIMEOUT_S = 3600
 FILL_TASK_TIMEOUT_S = 7200
 
-# The plan computed by the backend's own code (unit S's `matchday.plan` and the stand-in's
-# timeline), printed as JSON. Run with the backend's packages; its arguments are the
-# recording's location, the day and the start (ISO 8601, UTC).
-PLAN_CODE = r'''
-import json, sys
-from datetime import date, datetime
-from matchday.recording import Recording
-from matchday.plan import make_plan, real_pace_hours
-from matchday.stand_in.timeline import day_window
-rec = Recording.open(sys.argv[1])
-day = date.fromisoformat(sys.argv[2])
-start = datetime.fromisoformat(sys.argv[3].replace("Z", "+00:00"))
-plan, dist = make_plan(rec, day, start)
-def z(t):
-    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
-def span(s, e):
-    return {"from": z(s), "to": z(e)}
-print(json.dumps({
-    "plan": {"start_wall": z(plan.start_wall),
-             "segments": [dict(span(s.start, s.end), rate=s.rate) for s in plan.segments]},
-    "disturbances": {"seed": dist.seed,
-                     "clump": dict(span(dist.clump.start, dist.clump.end), release_every_s=dist.clump.release_every_s),
-                     "slow": dict(span(dist.slow.start, dist.slow.end), extra_ms_p50=dist.slow.extra_ms_p50,
-                                  extra_ms_p95=dist.slow.extra_ms_p95, no_answer_share=dist.slow.no_answer_share),
-                     "corrections": {"share": dist.corrections.share, "after_s": dist.corrections.after_s}},
-    "window": [z(t) for t in day_window(rec, day)],
-    "real_pace_hours": [z(t) for t in real_pace_hours(plan)],
-}))
-'''
+# Read once the stand-in is deployed: Cloud Run sends it traffic only once it listens, and it
+# opens its recording before it listens, so a deployed stand-in answers 200.
+STAND_IN_HEALTH = "/_stand-in/health"
 
 
 class Stop(Exception):
@@ -231,39 +208,62 @@ def jobs_spec(revision, s, cfg):
     setup_account = account_email(s["MATCHDAY_SETUP_ACCOUNT"], cfg["project"])
     env, secrets = pipeline_settings(revision, s, cfg)
     limits = revision_container(revision)["resources"]["limits"]
+    # The conductor's settings (matchday.conductor); its arguments are given at each execution
+    # (`conductor_morning_args`, `conductor_day_args`).
     conductor = {
         "name": s["MATCHDAY_CONDUCTOR_JOB"],
-        "env": {"MATCHDAY_RUN": cfg["run"], "MATCHDAY_DAY": cfg["day"], "CLOCK_PLAN": cfg["plan_text"],
-                "STAND_IN_DISTURBANCES": cfg["disturbances_text"], "MATCHDAY_PIPELINE_URL": cfg["pipeline_url"],
-                "MATCHDAY_STAND_IN_URL": cfg["stand_in_url"], "MATCHDAY_ADDRESS": s["MATCHDAY_ADDRESS"],
-                "MATCHDAY_INPUTS_BUCKET": s["MATCHDAY_INPUTS_BUCKET"],
-                "MATCHDAY_TRAFFIC_FILE": s["MATCHDAY_TRAFFIC_FILE"], "MATCHDAY_MULTIPLIER": s["MATCHDAY_MULTIPLIER"],
-                "MATCHDAY_RELEASE": cfg["release"]},
-        "secrets": {"ROW_STORE_TOKEN": s["MATCHDAY_ROW_STORE_TOKEN_SECRET"] + ":latest",
-                    "STAND_IN_KEY": s["MATCHDAY_TBA_KEY_SECRET"] + ":latest"},
+        "env": {"CLOCK_PLAN": cfg["plan_text"], "STAND_IN_DISTURBANCES": cfg["disturbances_text"]},
+        "secrets": {"ROW_STORE_TOKEN": s["MATCHDAY_ROW_STORE_TOKEN_SECRET"] + ":latest"},
         "flags": CONDUCTOR_RESOURCES + [f"--task-timeout={CONDUCTOR_TASK_TIMEOUT_S}s", "--max-retries=0",
                                         f"--service-account={account}", "--command=python,-m,matchday.conductor"],
     }
+    if "R2_ACCOUNT_ID" not in env or not env["R2_ACCOUNT_ID"]:
+        raise Stop("the live revision has no R2_ACCOUNT_ID, which the setup job needs")
+    # The setup job's settings (matchday.setup); its buckets are arguments (`setup_args`).
     setup = {
         "name": s["MATCHDAY_SETUP_JOB"],
-        "env": {"GCS_BUCKET": s["MATCHDAY_GCS_BUCKET"], "MATCHDAY_PRODUCTION_BUCKET": cfg["production_bucket"],
-                "R2_ACCOUNT_ID": env["R2_ACCOUNT_ID"] if "R2_ACCOUNT_ID" in env else "",
-                "R2_BUCKET": s["MATCHDAY_R2_BUCKET"], "R2_PRIVATE_BUCKET": s["MATCHDAY_R2_PRIVATE_BUCKET"],
-                "CURRENT_SEASON": str(cfg["season"]), "CLOCK_PLAN": cfg["plan_text"]},
+        # GCS_BUCKET because the pipeline modules it imports require it in production.
+        "env": {"PROD": "True", "GCS_BUCKET": s["MATCHDAY_GCS_BUCKET"], "R2_ACCOUNT_ID": env["R2_ACCOUNT_ID"],
+                "CURRENT_SEASON": str(cfg["season"])},
         "secrets": {"R2_ACCESS_KEY_ID": s["MATCHDAY_R2_KEY_ID_SECRET"] + ":latest",
                     "R2_SECRET_ACCESS_KEY": s["MATCHDAY_R2_SECRET_SECRET"] + ":latest"},
         "flags": SETUP_RESOURCES + [f"--task-timeout={SETUP_TASK_TIMEOUT_S}s", "--max-retries=0",
                                     f"--service-account={setup_account}", "--command=python,-m,matchday.setup"],
     }
-    if not setup["env"]["R2_ACCOUNT_ID"]:
-        raise Stop("the live revision has no R2_ACCOUNT_ID, which the setup job needs")
+    # The fill job: the rehearsal pipeline's settings. Its module is the execution's argument:
+    # the fill at the starting data, the run's comparison at the end.
     fill = {
         "name": s["MATCHDAY_FILL_JOB"], "env": env, "secrets": secrets,
         "flags": [f"--cpu={limits['cpu']}", f"--memory={limits['memory']}",
                   f"--task-timeout={FILL_TASK_TIMEOUT_S}s", "--max-retries=0", f"--service-account={account}",
-                  "--command=python,-m,src.row_store.fill"],
+                  "--command=python"],
     }
     return {"image": cfg["image"], "jobs": [conductor, setup, fill]}
+
+
+def setup_args(s, cfg):
+    """The setup job's arguments: production's bucket to copy from and the three to empty."""
+    return ["--production", cfg["production_bucket"], "--rehearsal", s["MATCHDAY_GCS_BUCKET"],
+            "--site", s["MATCHDAY_R2_BUCKET"], "--private", s["MATCHDAY_R2_PRIVATE_BUCKET"]]
+
+
+def conductor_morning_args(cfg):
+    return ["morning", "--pipeline-url", cfg["pipeline_url"]]
+
+
+def conductor_day_args(s, cfg):
+    return ["run", "--run", cfg["run"], "--day", cfg["day"], "--address", s["MATCHDAY_ADDRESS"],
+            "--pipeline", cfg["pipeline"], "--pipeline-url", cfg["pipeline_url"], "--stand-in", cfg["stand_in_url"],
+            "--recording", cfg["recording"], "--inputs", s["MATCHDAY_INPUTS_BUCKET"],
+            "--traffic", s["MATCHDAY_TRAFFIC_FILE"], "--multiplier", s["MATCHDAY_MULTIPLIER"],
+            "--release", cfg["release"]]
+
+
+FILL_ARGS = ["-m", "src.row_store.fill"]
+
+
+def comparison_args(s, cfg):
+    return ["-m", "matchday.compare", "--run", cfg["run"], "--inputs", s["MATCHDAY_INPUTS_BUCKET"]]
 
 
 # ------------------------------------------------------------------------- the command
@@ -397,8 +397,8 @@ def step_isolation(cmd):
 
 def step_plan(cmd):
     start = (cmd.now() + START_AHEAD).replace(second=0, microsecond=0)
-    out = cmd.backend("-c", PLAN_CODE, cmd.cfg["recording"], cmd.args.day, start.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                      what="the plan from the recording")
+    out = cmd.backend("-m", "matchday.plan", "--recording", cmd.cfg["recording"], "--day", cmd.args.day,
+                      "--start", start.strftime("%Y-%m-%dT%H:%M:%SZ"), what="the plan from the recording")
     computed = json.loads(out)
     cmd.cfg.update(
         run=run_name(cmd.args.day, start), start_wall=start.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -415,7 +415,18 @@ def step_deploy(cmd):
     cmd.deploy_sh("matchday-services", services_spec(cmd.revision, cmd.s, cmd.cfg))
     cmd.cfg["stand_in_url"] = cmd.service_url(cmd.s["MATCHDAY_STAND_IN_SERVICE"])
     cmd.cfg["pipeline_url"] = cmd.service_url(cmd.s["MATCHDAY_PIPELINE_SERVICE"])
+    stand_in_health(cmd)
     cmd.deploy_sh("matchday-jobs", jobs_spec(cmd.revision, cmd.s, cmd.cfg))
+
+
+def stand_in_health(cmd):
+    """The stand-in's health read answers 200 once its recording is open; anything else stops
+    the command (design, "How it fails")."""
+    url = cmd.cfg["stand_in_url"] + STAND_IN_HEALTH
+    status, body = iso.http(cmd.opener, urllib.request.Request(url, headers={"User-Agent": iso.USER_AGENT}))
+    if status != 200:
+        raise Stop(f"the stand-in's health read answered {status}: {body[:200]!r}")
+    cmd.say(f"stand-in: {body.decode('utf-8', 'replace')[:200]}")
 
 
 def step_read_back(cmd):
@@ -431,19 +442,30 @@ def step_read_back(cmd):
 
 
 def step_starting_data(cmd):
-    cmd.execute(cmd.s["MATCHDAY_SETUP_JOB"], "--day", cmd.args.day)
-    cmd.execute(cmd.s["MATCHDAY_CONDUCTOR_JOB"], "--phase", "morning")
-    cmd.execute(cmd.s["MATCHDAY_FILL_JOB"])
+    cmd.execute(cmd.s["MATCHDAY_SETUP_JOB"], *setup_args(cmd.s, cmd.cfg))
+    cmd.execute(cmd.s["MATCHDAY_CONDUCTOR_JOB"], *conductor_morning_args(cmd.cfg))
+    cmd.execute(cmd.s["MATCHDAY_FILL_JOB"], *FILL_ARGS)
     cmd.say("starting data: emptied, past seasons copied, the morning built, the row store equal")
 
 
 def step_day(cmd):
-    cmd.execute(cmd.s["MATCHDAY_CONDUCTOR_JOB"], "--phase", "day")
+    cmd.execute(cmd.s["MATCHDAY_CONDUCTOR_JOB"], *conductor_day_args(cmd.s, cmd.cfg))
 
 
 def step_comparison(cmd):
-    cmd.execute(cmd.s["MATCHDAY_FILL_JOB"], "--check-only")
-    cmd.say("comparison: the row store equals the pipeline's tables")
+    """The comparison writes its lines to `runs/{run}/comparison.txt`, which the report judges
+    (rule 4). A table not equal ends the job with exit 1; the command goes on to the report,
+    which fails rule 4 naming the table, and a comparison that wrote nothing is too little
+    evidence there."""
+    job = cmd.s["MATCHDAY_FILL_JOB"]
+    args = comparison_args(cmd.s, cmd.cfg)
+    code, _, err = cmd.call(["gcloud", f"--project={cmd.args.project}", "run", "jobs", "execute", job,
+                             f"--region={cmd.args.region}", "--wait", f"--args={','.join(args)}"], None)
+    if code != 0:
+        cmd.say(f"comparison: the job {job} ended with exit {code} ({err.strip()[-200:]});"
+                " the report judges rule 4 from what it wrote")
+    else:
+        cmd.say("comparison: the row store equals the pipeline's tables")
 
 
 def step_report(cmd):

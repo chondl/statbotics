@@ -44,9 +44,19 @@ class Refused(Exception):
     pass
 
 
-def check(address, worker, dsn, production_addresses, production_worker, production_dsns):
-    """Every reason the rehearsal's names cannot be shipped; empty when they can."""
+def check(address, worker, dsn, production_addresses, production_worker, production_dsns, production_script=None):
+    """Every reason the rehearsal's names cannot be shipped; empty when they can.
+
+    `production_worker` is ship.env's `API_WORKER`, which the ship passes to the API Worker as
+    `WORKER_NAME`; `production_script` the script name in api-worker/wrangler.toml, which
+    wrangler deploys. A Worker without `WORKER_NAME` answers every cached route 500, so the
+    two must be one non-empty name before anything is built."""
     reasons = []
+    if not production_worker.strip():
+        reasons.append("API_WORKER is empty in ship.env (the API Worker's WORKER_NAME)")
+    elif production_script is not None and production_worker.strip() != production_script:
+        reasons.append(f"API_WORKER {production_worker} in ship.env is not the script name {production_script}"
+                       " in api-worker/wrangler.toml (the API Worker's WORKER_NAME)")
     own = address.strip().lower()
     if not own:
         reasons.append("MATCHDAY_ADDRESS is empty in ship.env")
@@ -101,6 +111,7 @@ def main(argv=None):
     c.add_argument("--production-address", action="append", required=True)
     c.add_argument("--production-worker", required=True)
     c.add_argument("--production-dsn", action="append", required=True)
+    c.add_argument("--wrangler-toml", required=True, help="the API Worker's wrangler.toml, whose name it deploys")
     g = sub.add_parser("config")
     g.add_argument("--wrangler-toml", required=True)
     g.add_argument("--out", required=True)
@@ -108,8 +119,10 @@ def main(argv=None):
         g.add_argument(name, required=True)
     a = ap.parse_args(argv)
     if a.command == "check":
+        with open(a.wrangler_toml, "rb") as f:
+            script = tomllib.load(f)["name"]
         reasons = check(a.address, a.worker, a.sentry_dsn, a.production_address, a.production_worker,
-                        a.production_dsn)
+                        a.production_dsn, script)
         if reasons:
             sys.exit("ERROR: the rehearsal Worker cannot be shipped: " + "; ".join(reasons))
         return 0

@@ -81,8 +81,8 @@ class Servers:
 
 
 def config():
-    return cd.Config(run="2026-03-22-20270105T1600Z", day=date(2026, 3, 22), address=ADDRESS, pipeline=PIPELINE,
-                     stand_in=STAND_IN, plan=PLAN, plan_json=PLAN_JSON, disturbances_json={"seed": 1},
+    return cd.Config(run="2026-03-22-20270105T1600Z", day=date(2026, 3, 22), address=ADDRESS, pipeline="google",
+                     pipeline_url=PIPELINE, stand_in=STAND_IN, plan=PLAN, plan_json=PLAN_JSON, disturbances_json={"seed": 1},
                      window=(utc("2026-03-22T04:00:00Z"), utc("2026-03-22T05:50:00Z")),
                      real_pace=(utc("2026-03-22T04:00:00Z"), utc("2026-03-22T04:20:00Z")), release="abc123",
                      traffic_file="traffic/sample.jsonl.gz", multiplier=5, row_store_token=TOKEN)
@@ -95,7 +95,7 @@ def conduct(sends=(), appearances=(), setup=None):
         setup(servers)
     bucket = FakeBucket()
     c = cd.Conductor(config(), http=servers, clock=clock, bucket=bucket, threads=False)
-    code = c.run(list(sends), list(appearances))
+    code = c.run(list(sends), list(appearances), left_out_later_season=2)
     run = config().run
     return code, servers, {name: obs.read_file(bucket, run, name) for name in obs.FILES}, obs.read_run(bucket, run)
 
@@ -113,6 +113,7 @@ def test_ticks_and_daily_jobs():
     jobs = [x for x in servers.sent if "/v3/data/" in x[2]]
     assert [(x[0], x[2]) for x in jobs] == [(wall("2027-01-05T16:21:40Z"), f"{PIPELINE}/v3/data/gc_blobs")]
     assert info.daily_jobs_not_sent == ("job-tba-sweep",)
+    assert (info.pipeline, info.pipeline_host, info.left_out_later_season) == ("google", PIPELINE, 2)
     lines = files["ticks"]
     assert len(lines) == 9
     gc = next(x for x in lines if x.route == "/v3/data/gc_blobs")
@@ -137,8 +138,16 @@ def test_stops_and_says_why():
 
     code, servers, files, info = conduct(setup=gate_fails)
     assert code == 1
-    assert info.stopped == "the pipeline's gate answered 5xx 3 ticks running (last 503)"
+    assert info.stopped == "the pipeline's gate answered 5xx or nothing 3 ticks running (last 503)"
     assert [x.http for x in files["ticks"]] == [200, 200, 503, 503, 503]
+
+    # A tick no answer came to counts as a 5xx does: nothing never lets the run go on.
+    def gate_silent(servers):
+        servers.gate_http = lambda t: (None if t >= wall("2027-01-05T16:15:00Z") else 503) \
+            if t >= wall("2027-01-05T16:10:00Z") else 200
+
+    code, servers, files, info = conduct(setup=gate_silent)
+    assert code == 1 and info.stopped.endswith("3 ticks running (last None)")
 
     def unrecorded(servers):
         servers.unrecorded = lambda t: ["team/frc9999/media/2026"] if t >= wall("2027-01-05T16:05:00Z") else []

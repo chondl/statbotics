@@ -330,14 +330,18 @@ def _events(rec: Recording) -> Dict[str, Dict[str, Any]]:
     return rec.memo["events"]
 
 
-def _unscored(m: Dict[str, Any]) -> Dict[str, Any]:
+def _unscored(m: Dict[str, Any], at: datetime) -> Dict[str, Any]:
+    """TBA's shape of a match not yet posted at `at`: no score, no breakdown, no
+    `post_result_time`; `actual_time` once the match has been played (TBA shows it for a
+    played, unposted match: seen, 2026isios Tue 2026-12-08)."""
     out = json.loads(json.dumps(m))
     for side in ("red", "blue"):
         out["alliances"][side]["score"] = -1
     out["score_breakdown"] = None
     out["winning_alliance"] = ""
     out["predicted_time"] = m.get("actual_time")
-    out["actual_time"] = None
+    played = _ts(m.get("actual_time"))
+    out["actual_time"] = m.get("actual_time") if played is not None and at >= played else None
     out["post_result_time"] = None
     return out
 
@@ -362,7 +366,7 @@ def _matches_at(tl: _Timeline, recorded: bytes, at: datetime) -> bytes:
         if appeared is None:
             out.append(m)  # never scored at TBA: as recorded
         elif at < appeared:
-            out.append(_unscored(m))
+            out.append(_unscored(m, at))
         elif k in tl.correct_from and at < tl.correct_from[k]:
             out.append(_wrong(m))
         else:

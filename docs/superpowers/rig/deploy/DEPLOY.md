@@ -1758,7 +1758,8 @@ recorded match day against a stand-in for The Blue Alliance, with its own bucket
 own row store and its own address, and prints a verdict for each pass rule
 ([the design](../../specs/2026-12-21-match-day-rehearsal-design.md),
 [the plan](../../plans/2026-12-21-match-day-rehearsal-plan.md)). Its names are in
-`matchday.env`; its address and its Worker's script name in `ship.env`
+`backend/matchday/matchday.env`, which the image holds too (the setup job checks its
+buckets against it); its address and its Worker's script name in `ship.env`
 (`MATCHDAY_ADDRESS`, `MATCHDAY_WORKER`).
 
 ### The one deployment outside make ship
@@ -1799,7 +1800,9 @@ Each step creates only what is absent and can be run again:
    operator may mint tokens for `statbotics-matchday`, which the isolation check asks
    Google as. Reading production's bucket is the one role on a production resource.
 3. `make sentry-setup`: the Sentry project `statbotics-matchday`, its DSN written into
-   `ship.env` as `SENTRY_DSN_MATCHDAY`.
+   `ship.env` as `SENTRY_DSN_MATCHDAY` and committed. This comes first of all, before the
+   first ship that carries the rehearsal Worker: `make ship` refuses an empty
+   `SENTRY_DSN_MATCHDAY` before anything is built.
 4. `make matchday-token`: the rehearsal Worker's row store token.
 5. `./deploy.sh matchday-secrets`: the stand-in's key `matchday-tba-key` (a random value,
    made once), then the R2 key pair `matchday-r2-access-key-id` and
@@ -1838,8 +1841,9 @@ address, the row store's address, each DSN's Sentry project, the account and eve
 the checks (the recording, the traffic file, the secrets, the release live in production
 and the rehearsal Worker at that release), the isolation check, the plan from the
 recording, the deployment, the read-back, the starting data, the day, the row store
-comparison and the report. Once deployed, the stand-in is scaled to zero whatever the
-outcome. `make matchday-report RUN=<run>` prints a finished run's verdicts again.
+comparison and the report. The comparison writes its lines to the run's
+`comparison.txt`; a table not equal goes on to the report, which fails rule 4 naming it.
+Once deployed, the stand-in is scaled to zero whatever the outcome. `make matchday-report RUN=<run>` prints a finished run's verdicts again.
 
 `make matchday-calibrate DAY=2026-03-21` (needs `TBA_AUTH_KEY`) fetches 50 recorded paths
 from The Blue Alliance again and compares each, byte for byte, with what the stand-in

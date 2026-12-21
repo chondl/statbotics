@@ -36,7 +36,7 @@ def settings_file(path):
 
 
 SHIP = settings_file(os.path.join(HERE, "ship.env"))
-MATCHDAY = settings_file(os.path.join(HERE, "matchday.env"))
+MATCHDAY = settings_file(os.path.join(REPO, "backend", "matchday", "matchday.env"))
 DSN = "https://rehearsal-key@o1.ingest.us.sentry.io/3"
 ORIGIN = "https://statbotics-matchday-123456789.us-central1.run.app"
 PRODUCTION_ADDRESSES = ["api-statbotics.popcornpenguins.com", "api-statbotics.iterativerefinement.com",
@@ -161,6 +161,17 @@ class Check(unittest.TestCase):
         self.assertIn("SENTRY_DSN_MATCHDAY is empty", self.reasons(dsn="")[0])
         self.assertEqual(self.reasons(dsn="dsn-server"), ["SENTRY_DSN_MATCHDAY is a production project's address"])
 
+    def test_the_api_worker_s_worker_name_is_its_script_name(self):
+        # The API Worker reads WORKER_NAME with no default and answers 500 without it: ship.env's
+        # API_WORKER, which the ship passes as WORKER_NAME, must be wrangler.toml's script name.
+        def reasons(production_worker, script):
+            return mw.check(SHIP["MATCHDAY_ADDRESS"], SHIP["MATCHDAY_WORKER"], DSN, PRODUCTION_ADDRESSES,
+                            production_worker, ["dsn-server", "dsn-pages"], script)
+        self.assertEqual(reasons("statbotics-api-worker", "statbotics-api-worker"), [])
+        self.assertEqual(reasons("", "statbotics-api-worker"),
+                         ["API_WORKER is empty in ship.env (the API Worker's WORKER_NAME)"])
+        self.assertIn("is not the script name statbotics-api-worker", reasons("other", "statbotics-api-worker")[0])
+
 
 class ShipTarget(test_ship_target.MakeCase):
     def rehearsal_deploys(self):
@@ -179,6 +190,14 @@ class ShipTarget(test_ship_target.MakeCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("SENTRY_DSN_MATCHDAY", out + err)
         self.assertFalse(self.calls("gcloud") or self.calls("yarn"))
+        # The API Worker's WORKER_NAME empty or not its script's name: refused before anything
+        # is built, so no Worker without it ever answers a client.
+        for setting in ("API_WORKER=", "API_WORKER=statbotics-api-worker-old"):
+            open(self.log, "w").close()
+            rc, out, err = self.make("ship", setting)
+            self.assertNotEqual(rc, 0, setting)
+            self.assertIn("API_WORKER", out + err, setting)
+            self.assertFalse(self.calls("gcloud") or self.calls("yarn") or self.calls("wrangler"), setting)
 
     def test_ship_deploys_the_rehearsal_worker_after_the_api_worker_with_its_generated_configuration(self):
         rc, out, err = self.make("ship", fake_env="CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID")

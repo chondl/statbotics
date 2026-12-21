@@ -4,15 +4,21 @@ consecutive whole hours of it holding the most appearances at rate 1 (the real-p
 the rest at rate 3, and the clump and slow hours as the second and third real-pace hours.
 
 The disturbances' seed and values are `matchday.env`'s defaults (`MATCHDAY_SEED`,
-`MATCHDAY_CLUMP_RELEASE_EVERY_S`, `MATCHDAY_SLOW_*`, `MATCHDAY_CORRECTIONS_*`), read from the
-file in the checkout: the plan is computed by the rig and the contained rehearsal, which run
-from the checkout.
+`MATCHDAY_CLUMP_RELEASE_EVERY_S`, `MATCHDAY_SLOW_*`, `MATCHDAY_CORRECTIONS_*`), read from
+`matchday/matchday.env` (`matchday.names`).
+
+`python -m matchday.plan --recording LOCATION --day DAY --start START` prints the run's plan,
+disturbances, window and real-pace hours as one JSON object: the command (`make matchday`,
+its step `plan`) reads it.
 """
+import argparse
 import json
+import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
+from matchday.names import ENV_FILE, env_values
 from matchday.recording import Recording
 from matchday.stand_in import timeline
 from matchday.stand_in.timeline import Clump, Corrections, Disturbances, Slow
@@ -22,21 +28,7 @@ REAL_PACE_RATE = 1
 FAST_RATE = 3
 REAL_PACE_HOURS = 4
 
-ENV_FILE = Path(__file__).resolve().parents[2] / "docs" / "superpowers" / "rig" / "deploy" / "matchday.env"
 HOUR = timedelta(hours=1)
-
-
-def env_values(path: Path = ENV_FILE) -> Dict[str, str]:
-    """The `NAME=value` lines of `matchday.env`."""
-    out = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            name, sep, value = line.partition("=")
-            if not sep:
-                raise ValueError(f"{path}: not NAME=value: {line!r}")
-            out[name.strip()] = value.strip()
-    return out
 
 
 def _densest(times, start: datetime, end: datetime) -> datetime:
@@ -98,3 +90,28 @@ def plan_json(plan: Plan) -> str:
     """The setting `CLOCK_PLAN`'s JSON for `plan` (`src.clock.parse_plan` reads it back)."""
     return json.dumps({"start_wall": _z(plan.start_wall),
                        "segments": [{"from": _z(s.start), "to": _z(s.end), "rate": s.rate} for s in plan.segments]})
+
+
+def run_plan(rec: Recording, day: date, start_wall: datetime) -> Dict[str, Any]:
+    """What the command reads: the plan and the disturbances (each the JSON of its setting),
+    the day's window and the real-pace hours."""
+    plan, dist = make_plan(rec, day, start_wall)
+    return {"plan": json.loads(plan_json(plan)),
+            "disturbances": json.loads(timeline.dump_disturbances(dist)),
+            "window": [_z(t) for t in timeline.day_window(rec, day)],
+            "real_pace_hours": [_z(t) for t in real_pace_hours(plan)]}
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m matchday.plan", description=__doc__.splitlines()[0])
+    ap.add_argument("--recording", required=True, help="the recording's location, ending in /")
+    ap.add_argument("--day", required=True, type=date.fromisoformat)
+    ap.add_argument("--start", required=True, help="start_wall, ISO 8601 in UTC")
+    a = ap.parse_args(argv)
+    start = datetime.fromisoformat(a.start.replace("Z", "+00:00"))
+    print(json.dumps(run_plan(Recording.open(a.recording), a.day, start)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -85,17 +85,23 @@ class RunInfo:
     `CLOCK_PLAN` and `disturbances` its `STAND_IN_DISTURBANCES`, each as their JSON value;
     `real_pace_hours` `[from, to]` in rehearsal time; `daily_jobs_not_sent` the daily jobs
     in the window that read paths outside the recording; `stopped` why the run stopped
-    before the plan's end, None while it runs or when it ran to the end."""
+    before the plan's end, None while it runs or when it ran to the end. `pipeline` is where
+    the rehearsal pipeline runs (the command's `PIPELINE`: `google`, and in phase 4
+    `cloudflare`), which decides whether its publishes send within a budget;
+    `pipeline_host` its address. `left_out_later_season` counts the recorded requests left
+    out because they name a season after the rehearsal's."""
 
     run: str
     day: str
     window: Tuple[str, str]
     release: str
+    pipeline: str
     pipeline_host: str
     plan: Dict[str, Any]
     disturbances: Dict[str, Any]
     traffic_file: str
     multiplier: int
+    left_out_later_season: int
     real_pace_hours: Tuple[str, str]
     daily_jobs_not_sent: Tuple[str, ...]
     stopped: Optional[str]

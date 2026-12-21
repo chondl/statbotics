@@ -118,7 +118,8 @@ from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 SETTINGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ship.env")
-MATCHDAY_SETTINGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "matchday.env")
+MATCHDAY_SETTINGS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..",
+                                                 "backend", "matchday", "matchday.env"))
 NEEDED = ("SENTRY_ORG", "SENTRY_HOST", "SENTRY_PROJECT_SERVER", "SENTRY_PROJECT_PAGES",
           "SENTRY_CRON_MONITOR")
 MONTHLY_ERRORS = 5000

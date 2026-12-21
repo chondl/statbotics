@@ -60,7 +60,9 @@ from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHIP_ENV = os.path.join(HERE, "ship.env")
-MATCHDAY_ENV = os.path.join(HERE, "matchday.env")
+# The rehearsal's names live in the backend, so the image holds them: the setup job checks its
+# buckets against them and the plan reads the disturbances' defaults from them.
+MATCHDAY_ENV = os.path.abspath(os.path.join(HERE, "..", "..", "..", "..", "backend", "matchday", "matchday.env"))
 # The names the rehearsal needs from ship.env (unit W writes the address and the script name;
 # make sentry-setup the DSN).
 SHIP_NEEDED = ("MATCHDAY_ADDRESS", "MATCHDAY_WORKER", "SENTRY_DSN_MATCHDAY", "LIMITS_ACT", "TEST_ADDRESS")

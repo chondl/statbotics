@@ -1,8 +1,9 @@
 # ------------------------------ THE MATCH-DAY REHEARSAL ------------------------------
 # The rehearsal's targets (docs/superpowers/specs/2026-12-21-match-day-rehearsal-design.md;
 # the units in docs/superpowers/plans/2026-12-21-match-day-rehearsal-plan.md), included by
-# the Makefile. Each target calls the script its unit owns. Its names are in matchday.env.
-include $(RIG_DIR)/matchday.env
+# the Makefile. Each target calls the script its unit owns. Its names are in
+# backend/matchday/matchday.env, inside the image, so the rehearsal's jobs read the same file.
+include $(MAIN_DIR)/backend/matchday/matchday.env
 
 # The rehearsal's backend code (backend/matchday), run with the backend's packages.
 MATCHDAY_PY = uv run --directory $(MAIN_DIR)/backend --no-project --python 3.11 --with-requirements requirements.txt python -m

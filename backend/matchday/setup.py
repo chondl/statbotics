@@ -8,9 +8,11 @@ and `copy` refuse, before deleting or writing anything, any bucket whose name is
 never among them, so no mistake of a caller empties them. The account the job runs under
 adds a second wall: it can write and delete only in the rehearsal's buckets.
 
-`NAMES` holds `matchday.env`'s three names: the image holds `backend/` alone, not the rig's
-`matchday.env`, so the job cannot read it at run time. `tests/test_matchday_setup.py` holds
-`NAMES` equal to `matchday.env`.
+`NAMES` holds `matchday.env`'s three names, read from `matchday/matchday.env`, which the
+image holds with the rest of `backend/`.
+
+The job's settings: `PROD=True`, `CURRENT_SEASON` (the copy's seasons end before it),
+`R2_ACCOUNT_ID` and the rehearsal R2 key (`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`).
 
 A bucket's name is read where its client keeps it: google-cloud-storage's `Bucket.name` for
 the rehearsal bucket, `site_store.R2Mirror.bucket` for the two R2 buckets (the suite's fakes
@@ -21,17 +23,19 @@ import sys
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+from matchday.names import env_values
 from src import constants
 from src.google import state_objects
 from src.google.publish import MANIFEST_OBJECT, Manifest
 from src.db_duckdb.schema import PARQUET_PREFIX
 from src.site.records_publish import ALL_TIME_STARTED, SUMMARY_PREFIX
 
+_ENV = env_values()
 # matchday.env's MATCHDAY_GCS_BUCKET, MATCHDAY_R2_BUCKET, MATCHDAY_R2_PRIVATE_BUCKET.
 NAMES: Dict[str, str] = {
-    "rehearsal": "statbotics-matchday",
-    "site": "statbotics-matchday-site",
-    "private": "statbotics-matchday-private",
+    "rehearsal": _ENV["MATCHDAY_GCS_BUCKET"],
+    "site": _ENV["MATCHDAY_R2_BUCKET"],
+    "private": _ENV["MATCHDAY_R2_PRIVATE_BUCKET"],
 }
 
 # The pipeline's first season (`reset_all_years` starts there): a cycle of the current

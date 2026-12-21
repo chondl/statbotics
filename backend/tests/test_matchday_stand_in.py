@@ -58,11 +58,15 @@ def test_score_appears_at_its_post_result_time(rec):
     match = by_key(recorded(rec, path))["2026txwac_qm50"]
     posted = utc(match["post_result_time"])
     before = by_key(served(rec, path, posted - SECOND))["2026txwac_qm50"]
-    # TBA's unscored shape, the times not yet known, predicted at the time it was played.
+    # TBA's unscored shape: played, so its actual_time shows, not yet posted; predicted at the
+    # time it was played.
     assert before["alliances"]["red"]["score"] == before["alliances"]["blue"]["score"] == -1
     assert before["score_breakdown"] is None and before["winning_alliance"] == ""
-    assert before["actual_time"] is None and before["post_result_time"] is None
+    assert before["actual_time"] == match["actual_time"] and before["post_result_time"] is None
     assert before["predicted_time"] == match["actual_time"]
+    # Before it was played, neither time.
+    unplayed = by_key(served(rec, path, utc(match["actual_time"]) - SECOND))["2026txwac_qm50"]
+    assert unplayed["actual_time"] is None and unplayed["post_result_time"] is None
     assert before["alliances"]["red"]["team_keys"] == match["alliances"]["red"]["team_keys"]
     # An answer is at most 61 s old: by then the score shows as recorded.
     assert by_key(served(rec, path, posted + AGE))["2026txwac_qm50"] == match

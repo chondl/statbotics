@@ -3,7 +3,6 @@ and the empty state"): `empty` deletes only in the three rehearsal buckets and r
 other, production's above all; `copy` takes past seasons alone; buckets left by an earlier
 run equal a first setup's after `empty` and `copy`. On the suite's fake buckets only."""
 import json
-from pathlib import Path
 
 import pytest
 
@@ -12,7 +11,6 @@ from src.google import site_store
 from src.google.publish import Manifest
 from tests.fake_gcs import FakeBucket
 
-MATCHDAY_ENV = Path(__file__).resolve().parents[2] / "docs" / "superpowers" / "rig" / "deploy" / "matchday.env"
 NO_STORE = {"cache_control": "no-store"}
 
 # Production's names (the rig's Makefile and ship.env) and the inputs bucket, which the
@@ -140,15 +138,9 @@ def _season(monkeypatch):
     monkeypatch.setattr(setup, "FIRST_SEASON", 2024)
 
 
-def test_names_are_matchday_envs():
-    env = dict(
-        line.split("=", 1) for line in MATCHDAY_ENV.read_text().splitlines() if line and not line.startswith("#")
-    )
-    assert setup.NAMES == {
-        "rehearsal": env["MATCHDAY_GCS_BUCKET"],
-        "site": env["MATCHDAY_R2_BUCKET"],
-        "private": env["MATCHDAY_R2_PRIVATE_BUCKET"],
-    }
+def test_names_are_read_from_matchday_env_and_are_no_production_bucket():
+    # Read from the file inside backend/, which the image holds, never a copy.
+    assert setup.NAMES == {"rehearsal": REHEARSAL, "site": SITE, "private": PRIVATE}
     assert not set(setup.NAMES.values()) & set(PRODUCTION + (INPUTS,))
 
 

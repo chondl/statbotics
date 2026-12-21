@@ -33,17 +33,19 @@ SEEN (from the real TBA, with the date and the evidence):
   event, Tue 2026-12-08 (`tests/data/tba/recordings/2026isios/`).
 - The unscored match's shape (scores `-1`, `winning_alliance` `""`): 2026isios Tue 2026-12-08
   (`matches-simple-20261208T011101.json`, its last match). That answer is the simple form
-  and carries `actual_time` for the match played and not yet posted; the stand-in follows the
-  design and serves `actual_time`, `post_result_time` and `score_breakdown` null until the
-  appearance (believed).
+  and carries `actual_time` for the match played and not yet posted, so the stand-in serves
+  `actual_time` from the moment the match was played and `post_result_time` and
+  `score_breakdown` null until the appearance (that the full form shows the same: believed).
 - Rebuilt final rankings equal TBA's, row for row, for all 208 season events of the recording
   with rankings (checked Mon 2026-12-21; the slice's three in `test_matchday_ranks.py`); the
   sort orders read from TBA's `sort_order_info` and checked against its rows. Rankings part
   way through an event are believed: only final ones can be compared.
 - Every 2026 path the recorder asks answered 200 on Mon 2026-12-21 (1,514 paths, none 404).
 - 17 offseason events after March (2026aroz, 2026sunshow and others) hold 500 scored matches
-  with no `post_result_time`; the stand-in refuses to place them (`timeline.Unposted`) when
-  one of those events is asked from its start, which no rehearsal of a March day does.
+  with no `post_result_time`: TBA serves them scored and never posted, so when their scores
+  first showed is not in any record. The stand-in refuses to place them (`timeline.Unposted`)
+  when one of those events is asked from its start, which no rehearsal of a March day does;
+  a rehearsal of such a day stops naming the match rather than inventing a time.
 
 BELIEVED:
 
