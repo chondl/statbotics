@@ -213,6 +213,105 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## The ship of PRs 133 to 136 on Mon 2026-12-21
+
+**Merged and shipped.** PRs #133 (`docs/soc-progress-5`), #134 (`soc/synthetic-rules`), #135
+(`docs/soc-whole-table-sorts`) and #136 (`soc/stepped-sorts`) were joined on `soc/join-4`
+(head `abb11794`) from `origin/cph-staging` at `e001f18d`, which had not moved since PR #132.
+One conflict: the plan's table "Choices made for the owner to confirm", where #134 and #136
+each added two rows; all four rows kept. No flagged site of the fallback guards was added or
+moved, so the allowed-fallbacks list and the guards' `PINNED` counts stayed as they were. The
+join's pull request #137 merged at `ecd2c474` Mon 2026-12-21 02:11 PT; GitHub marked #133 to
+#136 merged with it. `ship.env` unchanged (`git diff e001f18d ecd2c474 -- ship.env` empty):
+`API_ADDRESSES_SERVED_BY=statbotics-proxy`, `LIMITS_ACT=0`, `COPY_REQUESTS=1`.
+
+**Pre-deploy checklist** (DEPLOY.md §2), the machine quiet (load 0.3 to 0.5 on 8 CPUs):
+
+- On the deploy branch: the primary checkout on `cph-staging` at `ecd2c474`, equal to
+  `origin/cph-staging`.
+- All suites: `make test` on the joined head `abb11794` 02:05 to 02:11 PT, exit 0, `test: 340
+  s in all`: backend `1724 passed`, deploy `Ran 497 tests … OK`, frontend node tests, `tsc`
+  and lint clean, API Worker `364 passed (364)`, `pages: 100 tests, 100 pass, 0 fail, 180.7
+  s`. A first run in the new worktree failed in the frontend, deploy and page suites because
+  the worktree had no `frontend/node_modules` (`next: not found`); after `yarn install
+  --frozen-lockfile` with the ship's cache folder the whole suite passed, nothing changed in
+  the branch.
+- Frontend exports: `make export-site` `postexport: 5 shells written`.
+- Reviewed: each of #133 to #136 reviewed before the join; the join changed only the plan's
+  table (all rows kept).
+- Sentry use: `make sentry-usage` the mirror 82 of 5,000 (server 73, pages 9), the
+  organisation 96.
+- Route on the static site: `statbotics.popcornpenguins.com/* -> statbotics-site`.
+- Shipped: `make ship` 02:11:51 to 02:21:55 PT, ship log
+  `20261221T101151Z-ecd2c474d760.log`: `proxy-secrets: COPY_TOKEN in statbotics-api-worker,
+  statbotics-proxy, legacy statbotics-proxy`; the API Worker's version created 02:14:23 PT;
+  `legacy-forward-check` seven lines `equal`, `the API Worker counted one client for the
+  check's user agent`, `legacy-forward-check: ok`; `api-routes:
+  api-statbotics.popcornpenguins.com/* names statbotics-proxy (unchanged)`; `files-check: ok`;
+  `ship: live in 412 s` with `ship: finding: over 5 minutes to live`; `api-worker-check: …
+  serves release ecd2c474d760 (after 0 s, 1 read)`, both API addresses `answered by the server
+  (no x-statbotics-release)`, `api-worker-check: ok`; `commit: ecd2c474d760 on the server after
+  3 s and the pages after 0 s`; `SHIP CHECK PASSED`; `check-prepared: ok (10515 files)`;
+  `standing: job-tba-sweep failed health-check-failed 2010 since 2026-12-18T05:31:37Z` (from
+  before the ship); `failure-check: ok`; last line `ship: ok`.
+- After: `make smoke` `OK: 10/10 checks passed`; `make verify-web` 200, 200, 200 and the
+  legacy site's 301; `/info` names `ecd2c474…`. Schedulers were not paused.
+
+**Whole-table sorts in steps at Cloudflare** (#136; the question of
+[the whole-table sorts findings](2026-12-17-server-on-cloudflare-whole-table-sorts.md): are
+the lookups sent during a whole-table sort answered before it ends, each well under a
+second?). From an aarch64 Linux machine at the test address, times at the client:
+
+| Run (Mon 2026-12-21 PT) | Sorts: time at the client; the row store's time, steps, passes, rows read (its log line) | Lookups sent at 3 s: count, median, max | Answered before the last sort ended |
+|---|---|---|---|
+| 02:23:24, `SORTS=1 BULK=0 CACHED=0 LOOKUPS=8 LOOKUPS_AT=3000` | 21,176 ms; 20,997 ms, 121 steps, 1 pass, 241,188 rows (walk `rid`, turn) | 8, 585 ms, 921 ms | 8 of 8, at 3.6 to 3.9 s into the burst |
+| 02:25:30, `SORTS=3 BULK=0 CACHED=0 LOOKUPS=8 LOOKUPS_AT=3000` | 19,051, 20,384 and 21,733 ms; 18,854, 20,210 and 21,553 ms, each 121 steps and 1 pass, 241,188, 243,188 and 243,188 rows (walk `rid`, turn) | 8, 733 ms, 1,202 ms | 8 of 8, at 3.7 to 4.2 s |
+
+The answer: yes, each lookup was answered within about a second of being sent while the sort
+it was sent during went on for another 17 s; not every one was well under a second: in the
+first run all eight took 0.57 to 0.92 s, in the second seven took 0.71 to 0.96 s and one
+1.20 s. The lookups alone, with no sort, took a median of 0.64 s in the 29-lookup run below,
+so a sort's steps added little to them. In the second run the three sorts ended 1.3 s apart:
+the first held the turn for its cold walk (about 19 s), the other two waited for it and
+then walked warm.
+
+**The three earlier mixes**, two minutes apart (before: the same mixes on Sun 2026-12-20
+03:45 to 03:50 PT on release `e001f18d`):
+
+| Run (Mon 2026-12-21 PT) | Lookups: count, median, max | Bulk pages: count, median, max | Other client's cached requests: count, median, max | Before |
+|---|---|---|---|---|
+| 02:27:44, `make burst-measure` | 21, 1,696 ms, 2,110 ms (90% 1,886 ms) | 8, 1,646 ms, 2,746 ms | 4, 34 ms, 80 ms | lookups 1,295 / 1,698 ms, pages 1,727 / 2,096 ms |
+| 02:29:46, `BULK=0 LOOKUPS=29` | 29, 642 ms, 1,535 ms (90% 1,513 ms) | none | 4, 72 ms, 74 ms | lookups 632 / 1,607 ms |
+| 02:31:47, `BULK=22 LOOKUPS=7 CACHED_AT=5300` | 7, 2,169 ms, 2,886 ms | 22, 4,189 ms, 5,077 ms (90% 5,047 ms) | 4, 27 ms, 63 ms | lookups 4,466 / 4,471 ms, pages 4,882 / 5,363 ms |
+
+In the third mix the seven lookups now came at a median of 2.2 s, inside the 22 pages' run,
+where before they came at 4.5 s with its end. `make limits-table HOURS=1` (02:49 PT): "Other
+clients during a burst", `during 3 burst intervals: 977 answered, median 0.03 s, 99% 0.47 s,
+max 1.4 s, 6 of 1 s or more, longest wait on the row store 1,441 ms`; `outside them: 4,777
+answered, median 0.03 s, 99% 0.22 s, max 1.6 s, 5 of 1 s or more`. The bursting client's line:
+107 requests, 24 in flight at most, 79 would have waited, the longest 4,233 ms.
+
+**The comparison.** `make compare-live` 02:32 to 02:48 PT: `compare-live: 2451 requests, 2354
+equal, 97 equal under ties, 0 differ`.
+
+**After** (03:15 PT). `make copy-differences HOURS=1` (02:15 to 03:15 PT, all after the API
+Worker's upload at 02:14:23 PT): legacy 568 copies, 568 equal; primary 677, 673 equal, 4 equal
+under ties; 0 differ, changed, failed, unordered or not compared; no `copy-difference` line.
+`make api-latency HOURS=1`: the public API at the API Worker 3,566 requests, median 0.03 s, 90%
+0.05 s, 99% 1.5 s, max 21.7 s (the burst runs' sorts), 5xx 0.0% in every family and address;
+at the server 5,287 requests, median 0.08 s, 99% 1.9 s, max 25.3 s: one stall of 25 s at
+02:17 PT, `no run`, in `ssl.py … recv_into`, when the new instance took its first requests
+after the roll (the new instance's first answers, 16 to 20 s late at earlier ships), and no
+other request over 4.7 s; the failure check's 96.3% 5xx is its 503 for the standing failure
+below. `make failure-check`: `failing: job-tba-sweep failed health-check-failed 2010 since
+2026-12-18T05:31:37Z`, nothing else. `make sentry-open`: 15 open, the same 15 as after the
+ship of PR #132, none first seen since this ship.
+
+**The ledger.** The twelve ticks of 02:20 to 03:15 PT on the new release (`make runs`), each
+`row_store_owed` 0 and `row_store_owed_read_s` 0.0 (`2 probes, nothing changed` at 02:20 PT,
+then `idle, nothing probed`); no publish ran, so `row_store_plan_s` is not yet seen on this
+release.
+
 ## Phase 1's steps 7, 12 and 13 and the route flip, Mon 2026-12-21
 
 Run Mon 2026-12-21 00:17 to 00:59 PT on release `e001f18d`, one step at a time. Nothing
