@@ -160,8 +160,11 @@ traffic keeps testing the API Worker while the rehearsal is built. If the rehear
 fails, clients are already on the API Worker: the fix must land, or the switch be turned
 back, before the first match day.
 
-**Recommendation: Option B.** No match is scored before the season, so the match-day risks
-cannot occur in between, and the rehearsal gates every step that cannot be undone.
+**Decided by the owner, Mon 2026-12-21: Option A.** The cutover waits for the match-day
+rehearsal. The owner's reason: the cutover must not move clients onto an architecture
+that cannot stay current on a match day. Before the rehearsal is built, one question is
+answered first, from measurement: whether owed rows can keep falling further behind on a
+busy day without ever catching up. Its findings are a page of their own.
 
 **Not known.** How much building the stand-in takes. The recorded match day holds each
 match's time. Whether it holds enough to show rankings and alliances as they changed through the day,
