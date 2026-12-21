@@ -883,7 +883,10 @@ request first waits for its client's queue object; a fifth request in flight wai
 and is answered 429 after 30 s; past 600 in a minute at one location it is answered 429
 with `Retry-After`. A fault in the limits (the queue object throws or cannot be reached,
 a request waiting in an object an upload restarts among them) is a 500 and a Sentry issue,
-never an answer without the limits. Each client writes one `client-limits` line per five
+never an answer without the limits. A request leaves its queue after its answer is made;
+a leave that fails (its ticket then holds a slot until dropped after 10 minutes,
+`tickets_dropped`) is one Sentry error per cause a day ("The limits failed, the answer
+unchanged") and `observe_failed`, under 1 as under 0. Each client writes one `client-limits` line per five
 minutes, with its requests, its most in flight, its most in a minute (the queue's own
 count, every location's), how many waited and for how long, how many were refused, its
 `limits_state` (the first that holds: `refused`, a 429; `queued`, a request waited;
@@ -937,6 +940,12 @@ they do not if each ends with the sort. A warm sort (1 to 1.5 s) ends before the
 are sent: the script then says nothing was measured; run it again after the row store has
 been idle, or with a smaller `LOOKUPS_AT`. With `SORTS=3` the sorts take the row store's
 turn one at a time, and the lookups are still answered between their steps.
+**With the limits acting** (`LIMITS_ACT=1`, also at the test address) a burst client has
+at most 4 requests in flight at the row store: the rest wait in its queue, and one that
+waits 30 s is answered 429. So a measured burst, and the synthetic test's bursts (its pages
+within 5 s, cutover conditions 4 and 16), time the queue as well as the row store; read
+each page's `queue_ms` on its slow line, and the client's waits and 429s in
+`make limits-table`, before judging them against results from before the limits acted.
 
 ### The cutover
 

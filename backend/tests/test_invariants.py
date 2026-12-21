@@ -129,10 +129,15 @@ def test_a_known_failure_of_a_past_season_is_recorded_as_known_not_raised(failur
         KNOWN_2010HI[:-1] + ("9999_2010hi",),  # a key different
     ],
 )
-def test_a_known_failure_whose_data_differs_from_the_list_is_raised_again(failures_seen, keys):
+def test_a_known_failure_whose_data_differs_from_the_list_is_raised_again(failures_seen, capsys, keys):
     with failures.run("job-tba-sweep", long=True):
         assert invariants.run_invariants(OBJS, 2010, [playoff_check(keys)])
     assert ("job-tba-sweep", "fail", "health-check-failed", "2010") in failures_seen
+    # The line says which keys are new and which listed ones are gone.
+    [line] = [x for x in capsys.readouterr().out.splitlines() if x.startswith("HEALTH FAIL")]
+    new = sorted(set(keys) - set(KNOWN_2010HI))
+    gone = sorted(set(KNOWN_2010HI) - set(keys))
+    assert line.endswith(f" not_listed={','.join(new)} listed_gone={','.join(gone)}")
 
 
 def test_a_case_not_on_the_list_fails_as_before(failures_seen, monkeypatch):

@@ -486,11 +486,13 @@ type StoreTiming = {
 };
 ```
 
-`run_reads_before` and `run_rows_before` (Mon 2026-12-21): a run is the reads the object
-handles without its clock moving; they are the reads of the read's run that ended ahead of
-it and the rows those reads read, exact because the clock does not move within a run. So a
-read's wait behind others (the run's work ahead of it) is told apart from its own work
-(`rows_read`). Both go on the request's slow line beside `rows_read`
+`run_reads_before` and `run_rows_before` (Mon 2026-12-21): the reads that ended ahead of
+this one and the rows they read. A run is the reads the object handles without its clock
+moving: they count the reads its run ended before it arrived (exact, the clock does not
+move within a run), and every read that ended between its arrival and its end, which for a
+list page that first yields, a stepped read and a read waiting for the turn is the work it
+waited behind. So a read's wait behind others is told apart from its own work
+(`rows_read`); `burst/yield.test.ts` holds it for pages sent together. Both go on the request's slow line beside `rows_read`
 (`w1/store_timing.test.ts`, `burst/lines.test.ts`); `make limits-table` reads them per burst
 (the waves).
 

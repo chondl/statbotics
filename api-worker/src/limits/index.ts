@@ -95,7 +95,7 @@ export type Admission = {
   response: Response | null;
   /** What the queue added to the request, in milliseconds: the figure for the request's line. */
   queueMs: number;
-  /** Leaves the queue with the answer's latency, in the background; call it once the answer is made. */
+  /** Leaves the queue with the answer's latency; call it once the answer is made, and keep the invocation open for it (`ctx.waitUntil` inside `observed`). */
   done: (latency: Latency) => Promise<void>;
 };
 
@@ -225,9 +225,9 @@ export async function admit(
   const ticket = entered.ticket;
   const done = (latency: Latency): Promise<void> => {
     if (ticket === null) return Promise.resolve();
-    const left = stub.leave(ticket, latency);
-    ctx.waitUntil(left);
-    return left;
+    // The caller keeps the invocation open for it, inside `observed`, so a failed leave is
+    // reported (index.ts); a bare waitUntil here would lose its rejection.
+    return stub.leave(ticket, latency);
   };
   let response: Response | null = null;
   if (entered.outcome === "refused-budget") {

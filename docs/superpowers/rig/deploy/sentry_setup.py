@@ -1276,15 +1276,15 @@ def limits_impact(report: Report, rows: list, hours: int) -> None:
                    f" {refused:,} refused  {ua or '(none)'}")
 
 
-def _waves(api: Sentry, mirror: Mirror, minutes: int) -> tuple[str | None, dict[str, list]]:
+def _waves(api: Sentry, mirror: Mirror, minutes: int) -> tuple[str | None, dict[str, list], bool]:
     """(refusal or None, the API Worker's slow lines carrying their run, by the five-minute
-    interval they fell in, as the client-limits lines' `interval_start`)."""
+    interval they fell in, as the client-limits lines' `interval_start`, every line read)."""
     by_interval: dict[str, list] = {}
     for page in range(NEIGHBOUR_PAGES):
         status, body = _log_rows(api, mirror, minutes, query="event:slow part:api-worker", fields=WAVE_FIELDS,
                                  per_page=PAGE, cursor=f"0:{page * PAGE}:0")
         if status != 200:
-            return detail(status, body), by_interval
+            return detail(status, body), by_interval, False
         for r in body["data"]:
             if r[_num("run_reads_before")] is None:
                 continue
@@ -1292,8 +1292,8 @@ def _waves(api: Sentry, mirror: Mirror, minutes: int) -> tuple[str | None, dict[
             key = datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:00Z")
             by_interval.setdefault(key, []).append(r)
         if len(body["data"]) < PAGE:
-            break
-    return None, by_interval
+            return None, by_interval, True
+    return None, by_interval, False
 
 
 def burst_neighbours(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int:
@@ -1338,6 +1338,9 @@ def burst_neighbours(api: Sentry, mirror: Mirror, report: Report, hours: int) ->
                    f" 99% {_secs(_percentile(counts, 0.99, max_s))}, max {_secs(max_s)}, {slow:,} of 1 s or more,"
                    f" longest wait on the row store {int(round(wait)):,} ms")
 
+    if not complete:
+        report.say(f"more than {NEIGHBOUR_PAGES * PAGE:,} client intervals; the earliest {len(rows):,} read, and the"
+                   " impact and the bursts below count those only")
     limits_impact(report, rows, hours)
     report.say(f"Other clients during a burst (an interval in which a client had more than {CAP_IN_FLIGHT} in flight),"
                f" last {hours} h (client-limits lines; the rig's and the synthetic test's clients are no other client):")
@@ -1349,10 +1352,12 @@ def burst_neighbours(api: Sentry, mirror: Mirror, report: Report, hours: int) ->
     outside = [r for r in measured if r["interval_start"] not in bursting and not _rig(r["user_agent"])]
     say(f"during {len(bursting)} burst interval{'' if len(bursting) == 1 else 's'}", during)
     say("outside them", outside)
-    refused, waves = _waves(api, mirror, minutes) if bursting else (None, {})
+    refused, waves, waves_complete = _waves(api, mirror, minutes) if bursting else (None, {}, True)
     if refused is not None:
         report.say(f"limits-table: Sentry answered {refused}")
         return 1
+    if not waves_complete:
+        report.say(f"  more than {NEIGHBOUR_PAGES * PAGE:,} slow lines; the waves count the newest read only")
     for start in sorted(bursting):
         others = [r for r in during if r["interval_start"] == start]
         own = [r for r in measured if r["interval_start"] == start and r["client"] in bursting[start]]
@@ -1368,8 +1373,6 @@ def burst_neighbours(api: Sentry, mirror: Mirror, report: Report, hours: int) ->
         ahead = f", median {behind[(len(behind) - 1) // 2]:,} rows read ahead of each" if behind else ""
         report.say(f"    waves: {len(behind):,} of {len(slow_lines):,} slow lines behind other reads in the row"
                    f" store's run{ahead}")
-    if not complete:
-        report.say(f"  more than {NEIGHBOUR_PAGES * PAGE:,} client intervals; the earliest {len(rows):,} read")
     return summaries_lost(api, mirror, report, hours, sum(int(_figure(r, "sum", "requests")) for r in rows))
 
 
@@ -1439,6 +1442,7 @@ def slow_requests(api: Sentry, mirror: Mirror, report: Report, hours: int) -> in
     a bulk page) and the worst; then per Pacific day."""
     minutes = hours * 60
     agents: dict[str, str] = {}
+    agents_complete = False
     for page in range(NEIGHBOUR_PAGES):
         status, body = _log_rows(api, mirror, minutes, query="event:client-limits",
                                  fields=["client", "user_agent", "count()"], sort="client", per_page=PAGE,
@@ -1448,6 +1452,7 @@ def slow_requests(api: Sentry, mirror: Mirror, report: Report, hours: int) -> in
             return 1
         agents |= {r["client"]: r["user_agent"] or "" for r in body["data"]}
         if len(body["data"]) < PAGE:
+            agents_complete = True
             break
     rows: list = []
     complete = False
@@ -1472,6 +1477,13 @@ def slow_requests(api: Sentry, mirror: Mirror, report: Report, hours: int) -> in
                " rig's clients)")
     if not complete:
         report.say(f"  more than {NEIGHBOUR_PAGES * PAGE:,} slow lines; the newest {len(rows):,} read")
+    if not agents_complete:
+        report.say(f"  more than {NEIGHBOUR_PAGES * PAGE:,} clients in the client-limits lines; the rig's are known"
+                   f" among the first {len(agents):,} only")
+    unknown = sum(1 for r in real if r["client"] not in agents)
+    if unknown:
+        report.say(f"  {unknown:,} of them from clients with no client-limits line in the period (a line of the last"
+                   " five minutes is not written yet), counted as real")
     if not real:
         return 0
 

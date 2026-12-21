@@ -148,6 +148,9 @@ export class RowStore extends DurableObject<Env> {
   // The current run: the clock reading its reads share, and the reads ended in it and the
   // rows they read (StoreTiming's `run_reads_before`, `run_rows_before`).
   private run = { at: -1, reads: 0, rows: 0 };
+  // Every read ended since the object started and the rows they read, never reset: a read
+  // that yields or waits counts what ended between its arrival and its end.
+  private ended = { reads: 0, rows: 0 };
   // The gate between list reads in steps and writes (`release`): whether the turn is held
   // (at most one read that takes it, stepped.ts `takesTurn`), the other stepped reads under
   // way, the writes released and not yet run, and the waiters in arrival order.
@@ -451,8 +454,10 @@ export class RowStore extends DurableObject<Env> {
   async read(req: ReadRequest): Promise<ReadAnswer> {
     const idle = this.touch();
     const age = Date.now() - this.startedAt;
+    // The work ahead of this read: the reads its run ended before it arrived, then every
+    // read that ends between its arrival and its end (it yields, steps or waits its turn).
     const started = this.runNow();
-    const ahead = { reads: started.reads, rows: started.rows };
+    const ahead = { reads: started.reads - this.ended.reads, rows: started.rows - this.ended.rows };
     const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
     const sql = this.ctx.storage.sql;
     const counted = {
@@ -465,9 +470,12 @@ export class RowStore extends DurableObject<Env> {
     // Made once, as the read ends: it counts the read into the run it ends in.
     const timing = (a: { steps: number; passes: number; walk: string | null }, turn: boolean) => {
       const rowsRead = cursors.reduce((n, c) => n + c.rowsRead, 0);
+      const before = { reads: ahead.reads + this.ended.reads, rows: ahead.rows + this.ended.rows };
       const run = this.runNow();
       run.reads += 1;
       run.rows += rowsRead;
+      this.ended.reads += 1;
+      this.ended.rows += rowsRead;
       return {
         rows_read: rowsRead,
         instance_age_ms: age,
@@ -477,8 +485,8 @@ export class RowStore extends DurableObject<Env> {
         passes: a.passes,
         walk: a.walk,
         turn,
-        run_reads_before: ahead.reads,
-        run_rows_before: ahead.rows,
+        run_reads_before: before.reads,
+        run_rows_before: before.rows,
       };
     };
     const none = { steps: 0, passes: 0, walk: null };

@@ -190,7 +190,12 @@ def _judge(
                 noted += [e for e in known if e not in noted]
                 continue
             failures.count("health_checks_failed")
-            print(health_line(year, result))
+            line = health_line(year, result)
+            if (result.name, year) in KNOWN:
+                # A listed case whose keys differ says how.
+                listed, got = KNOWN[(result.name, year)][0], frozenset(result.failing)
+                line += f" not_listed={','.join(sorted(got - listed))} listed_gone={','.join(sorted(listed - got))}"
+            print(line)
             failing[result.name] = {
                 "year": year,
                 "count": result.count,

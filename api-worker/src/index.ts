@@ -175,8 +175,11 @@ async function answeredUnderLimits(
 ): Promise<Made> {
   if (switchOn(env.LIMITS_ACT, "LIMITS_ACT")) {
     const admission = await admit(request, env, ctx, realClock, named);
+    // The leave runs after the answer is made: its failure (a ticket that then holds a
+    // slot until it is dropped) is reported as the limits' (`observeFailed`), never lost.
+    const leave = () => ctx.waitUntil(observed("limits", path, () => answeredIn.then((latency) => admission.done(latency))));
     if (admission.response !== null) {
-      ctx.waitUntil(answeredIn.then((latency) => admission.done(latency)));
+      leave();
       return {
         response: admission.response,
         family: familyFor(url, where),
@@ -187,7 +190,7 @@ async function answeredUnderLimits(
         queueMs: admission.queueMs,
       };
     }
-    ctx.waitUntil(answeredIn.then((latency) => admission.done(latency)));
+    leave();
     const made = await answeredAndCompared(request, env, ctx, url, path, where);
     return { ...made, queueMs: admission.queueMs };
   }

@@ -1377,6 +1377,14 @@ class LogTests(Base):
         self.assertIn("tags[synthetic,boolean]", slow_query["field"])
         self.assertEqual(self.fake.writes(), [])
 
+    def test_slow_requests_says_how_many_come_from_clients_it_cannot_name(self):
+        # A slow line of the last five minutes: its client's client-limits line is not written yet.
+        self.slow_line("2026-12-15T19:58:00+00:00", "n" * 16, 1.4)
+        code, out = self.run_logs("slow-requests", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        self.assertIn("  1 of them from clients with no client-limits line in the period (a line of the last five"
+                      " minutes is not written yet), counted as real", out.splitlines())
+
     def test_limits_table_with_none_says_so(self):
         code, out = self.run_logs("limits-table")
         self.assertEqual((code, out), (0, "limits-table: no client-limits lines in the last 24 h\n"))
