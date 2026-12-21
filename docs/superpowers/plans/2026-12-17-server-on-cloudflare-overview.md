@@ -202,8 +202,9 @@ the live release. Eleven conditions are met. The six that are not:
 - **Phase 1's four remaining verification steps** (one condition): not started.
 
 The three days, read whole (85 hours to the night's reading): 46,088 answers at the
-legacy API address, all equal; 27,057 at the primary API address, of which 20 differed.
-All 20 are explained: 13 from the first morning, and 10 lines on Sun 2026-12-20 at 03:01
+legacy API address, all equal; 27,057 at the primary API address, of which 20 differed and 5
+changed between the two answers. All 23 recorded difference lines are explained: 13 from
+the first morning, and 10 on Sun 2026-12-20 at 03:01
 to 03:06 PT from the three defects the live release fixed. Since the live release:
 7,081 compared, none differing. During ten bursts of real clients in the last day, other
 clients' 99th percentile was 0.31 s.
