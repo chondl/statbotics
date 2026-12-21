@@ -1750,3 +1750,98 @@ The tools this folder gives them:
 Every call to Cloudflare's interface checks its answer, and a refused one stops
 the step with a non-zero exit. `test_retirement.py` runs each tool against fake
 commands; none of them is part of any other target.
+
+## 12. The match-day rehearsal
+
+The match-day rehearsal runs production's own image, under settings only, through a
+recorded match day against a stand-in for The Blue Alliance, with its own buckets, its
+own row store and its own address, and prints a verdict for each pass rule
+([the design](../../specs/2026-12-21-match-day-rehearsal-design.md),
+[the plan](../../plans/2026-12-21-match-day-rehearsal-plan.md)). Its names are in
+`matchday.env`; its address and its Worker's script name in `ship.env`
+(`MATCHDAY_ADDRESS`, `MATCHDAY_WORKER`).
+
+### The one deployment outside make ship
+
+`make matchday DAY=2026-03-21` deploys Cloud Run services and jobs without `make ship`:
+the stand-in `statbotics-matchday-tba`, the rehearsal pipeline `statbotics-matchday`,
+and the jobs `statbotics-matchday-run` (the conductor), `statbotics-matchday-setup` and
+`statbotics-matchday-fill` (`deploy.sh matchday-services`, `matchday-jobs`). It is the
+only deployment outside `make ship`, and it changes nothing production serves:
+
+- It builds nothing. Every part runs the image digest of the live revision of
+  `statbotics-api`, the image `make ship` built and rolled.
+- It creates and changes only the rehearsal's own services and jobs. Each `deploy.sh`
+  step of the rehearsal refuses any name that does not start with `statbotics-matchday`
+  or `matchday-`, and the services step refuses a specification naming any service but
+  the stand-in and the rehearsal pipeline.
+- The parts hold no production credential. They run as the account
+  `statbotics-matchday`, which may write only the rehearsal bucket and `runs/` of the
+  inputs bucket, read only the secrets named `matchday-*`, and reach R2 only through a
+  key limited to the two rehearsal R2 buckets.
+- Before anything is deployed, `make matchday-isolation` asks, with the rehearsal's
+  credentials, for every forbidden write without making one, and the run stops unless
+  each is refused (below).
+
+Production's pipeline, its API Worker, its buckets, its row store and its scheduler are
+untouched. The rehearsal Worker itself is deployed by `make ship`, beside the API Worker.
+
+### Making its resources (once)
+
+Each step creates only what is absent and can be run again:
+
+1. `./deploy.sh matchday-buckets`: the Google bucket `statbotics-matchday` (private:
+   uniform access, public access prevented) and the R2 buckets
+   `statbotics-matchday-site` and `statbotics-matchday-private`.
+2. `./deploy.sh matchday-accounts`: the accounts `statbotics-matchday` (the running
+   parts) and `statbotics-matchday-setup` (the starting data: it may read production's
+   bucket and write the rehearsal bucket, nothing else) and their bucket roles; the
+   operator may mint tokens for `statbotics-matchday`, which the isolation check asks
+   Google as. Reading production's bucket is the one role on a production resource.
+3. `make sentry-setup`: the Sentry project `statbotics-matchday`, its DSN written into
+   `ship.env` as `SENTRY_DSN_MATCHDAY`.
+4. `make matchday-token`: the rehearsal Worker's row store token.
+5. `./deploy.sh matchday-secrets`: the stand-in's key `matchday-tba-key` (a random value,
+   made once), then the R2 key pair `matchday-r2-access-key-id` and
+   `matchday-r2-secret-access-key`, read from the environment variables
+   `MATCHDAY_R2_ACCESS_KEY_ID` and `MATCHDAY_R2_SECRET_ACCESS_KEY`. Without them the step
+   stops naming them.
+
+The R2 key is made by a person: no token the rig holds may make tokens. In Cloudflare's
+dashboard (account "Popcorn Penguins"): R2, Manage API tokens, Create API token, with
+**Object Read & Write** on **specific buckets only**, `statbotics-matchday-site` and
+`statbotics-matchday-private`. Its two values go into the operator's secret store as
+`MATCHDAY_R2_ACCESS_KEY_ID` and `MATCHDAY_R2_SECRET_ACCESS_KEY`, and reach a new shell as
+environment variables.
+
+### The isolation check
+
+`make matchday-isolation` prints a line per check and fails unless every one passes:
+
+- Google: as `statbotics-matchday`, `testIamPermissions` for creating objects in
+  `statbotics-staging-site` grants nothing.
+- R2: a put to `statbotics-site` with the rehearsal key and an `If-Match` no object has
+  answers 403. A 412 means the key could write there; only the condition stopped it.
+- The row store: the rehearsal Worker's token at the test address answers 401.
+- The custom domain `MATCHDAY_ADDRESS` names `statbotics-api-worker-matchday`, and the
+  row store's meta read there answers 200.
+- The rehearsal Worker's variables: its own address and name, production's
+  `LIMITS_ACT`, the rehearsal's Sentry DSN, and no copy token.
+
+During a run, `make matchday` also reads back every deployed part's settings and stops on
+any difference from the run's configuration: the buckets, the plan, the season, TBA's
+address, the row store's address, each DSN's Sentry project, the account and every secret.
+
+### A run
+
+`make matchday DAY=2026-03-21` runs, in order, and stops at the first step that fails:
+the checks (the recording, the traffic file, the secrets, the release live in production
+and the rehearsal Worker at that release), the isolation check, the plan from the
+recording, the deployment, the read-back, the starting data, the day, the row store
+comparison and the report. Once deployed, the stand-in is scaled to zero whatever the
+outcome. `make matchday-report RUN=<run>` prints a finished run's verdicts again.
+
+`make matchday-calibrate DAY=2026-03-21` (needs `TBA_AUTH_KEY`) fetches 50 recorded paths
+from The Blue Alliance again and compares each, byte for byte, with what the stand-in
+serves after the day. It is done when the stand-in is extended or evidence disagrees
+with it; nothing runs it on a schedule.

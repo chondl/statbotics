@@ -598,12 +598,23 @@ class FakeSentry:
         return [c for c in self.calls if c[0] != "GET"]
 
 
+def copy_settings(dest: str) -> None:
+    """ship.env copied to `dest`, holding the line `SENTRY_DSN_MATCHDAY=` the setup writes the
+    rehearsal project's DSN into (the line the rehearsal adds to ship.env)."""
+    with open(os.path.join(HERE, "ship.env")) as f:
+        text = f.read()
+    if not re.search(r"^SENTRY_DSN_MATCHDAY=", text, re.M):
+        text += "SENTRY_DSN_MATCHDAY=\n"
+    with open(dest, "w") as f:
+        f.write(text)
+
+
 def complete(fake: FakeSentry) -> None:
     """Everything sentry_setup makes, already as it should be (a second run's world)."""
     out = io.StringIO()
     with tempfile.TemporaryDirectory() as d:
         settings = os.path.join(d, "ship.env")
-        shutil.copy(os.path.join(HERE, "ship.env"), settings)
+        copy_settings(settings)
         code = ss.main(["setup", "--failure-check-url", CHECK_URL, "--settings", settings],
                        opener=fake, environ={"SENTRY_AUTH_TOKEN": TOKEN}, out=out, now=lambda: NOW)
     assert code == 0, out.getvalue()
@@ -615,7 +626,7 @@ class Base(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
         self.settings = os.path.join(self.dir, "ship.env")
-        shutil.copy(os.path.join(HERE, "ship.env"), self.settings)
+        copy_settings(self.settings)
         self.fake = FakeSentry()
 
     def run_cmd(self, *args, env=None):
@@ -669,8 +680,12 @@ class SetupTests(Base):
         self.assertEqual((q["url"], q["intervalSeconds"], q["timeoutMs"]), (CHECK_URL, 300, 30000))
         self.assertEqual((uptime["config"]["downtimeThreshold"], uptime["config"]["recoveryThreshold"]), (2, 1))
         [mail] = [w for w in self.fake.workflows if w["name"] == ss.WORKFLOW_NAME]
-        streams = {d["id"] for d in self.fake.detectors if d["type"] == "issue_stream"}
-        self.assertEqual(len(streams), 3)  # the organisation's and each project's
+        # The rehearsal's project is made like the server's, and its own stream is in no alert.
+        matchday = self.fake.projects["statbotics-matchday"]
+        self.assertEqual((matchday["platform"], matchday["scrubIPAddresses"]), ("python", True))
+        streams = {d["id"] for d in self.fake.detectors if d["type"] == "issue_stream"
+                   and d["projectId"] != matchday["id"]}
+        self.assertEqual(len(streams), 3)  # the organisation's and each mirror project's
         cron_detector = next(d["id"] for d in self.fake.detectors if d["type"] == "monitor_check_in_failure")
         self.assertEqual(set(mail["detectorIds"]), streams | {uptime["id"], cron_detector})
         self.assertFalse(any(d["id"] in mail["detectorIds"] for d in self.fake.detectors if d["type"] == "error"))
@@ -829,10 +844,13 @@ class SetupTests(Base):
             after = f.read().splitlines()
         server = self.fake.keys["statbotics-server"][0]["dsn"]["public"]
         pages = self.fake.keys["statbotics-pages"][0]["dsn"]["public"]
+        matchday = self.fake.keys["statbotics-matchday"][0]["dsn"]["public"]
         expected = [f"SENTRY_DSN_SERVER={server}" if l.startswith("SENTRY_DSN_SERVER=") else
-                    f"SENTRY_DSN_PAGES={pages}" if l.startswith("SENTRY_DSN_PAGES=") else l for l in before]
+                    f"SENTRY_DSN_PAGES={pages}" if l.startswith("SENTRY_DSN_PAGES=") else
+                    f"SENTRY_DSN_MATCHDAY={matchday}" if l.startswith("SENTRY_DSN_MATCHDAY=") else l for l in before]
         self.assertEqual(after, expected)
         self.assertIn("SENTRY_DSN_SERVER: changed", out)
+        self.assertIn("SENTRY_DSN_MATCHDAY: changed", out)
 
     def test_the_fakes_world_after_setup_matches_the_real_one(self):
         code, out = self.setup()
@@ -846,8 +864,11 @@ class SetupTests(Base):
                          {k: real_opts[k] for k in fake_opts if k in real_opts})
         real_detectors = sorted((d["type"], d["name"], d["projectId"] is None)
                                 for d in seen("after-setup-detectors")["body"])
+        # The calibration predates the rehearsal's project: its detectors are left out.
+        matchday_id = self.fake.projects["statbotics-matchday"]["id"]
         fake_detectors = sorted((d["type"], d["name"], d["projectId"] is None) for d in self.fake.detectors
-                                if d["type"] != "uptime_domain_failure")  # not made at the first setup
+                                if d["type"] != "uptime_domain_failure"  # not made at the first setup
+                                and d["projectId"] != matchday_id)
         self.assertEqual(fake_detectors, real_detectors)
         [real_monitor] = seen("after-setup-monitors")["body"]
         self.assertEqual(self.fake.monitors["location-tables"]["config"], real_monitor["config"])
@@ -874,6 +895,8 @@ class UsageTests(Base):
             "statbotics-server: 12 of 5,000",
             "statbotics-pages: 1,234 of 5,000",
             "the mirror: 1,246 of 5,000",
+            # The rehearsal's project counts against the organisation's limit and is named so.
+            "statbotics-matchday: 0 (not the mirror's)",
             "the organisation: 1,246 of 5,000 (the free plan's limit counts every project's errors)",
         ])
         [q] = self.fake.stats_queries
