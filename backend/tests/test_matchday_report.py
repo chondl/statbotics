@@ -14,6 +14,19 @@ from matchday.run_lines import Missing, RunLine
 from tests.fake_gcs import FakeBucket
 
 RUN = "2026-03-21-20270105T1600Z"
+
+
+def test_rule_3_follows_the_recommendation_until_the_owner_decides():
+    # Choice 1 of the design's "Open for the owner": the build follows option (c).
+    assert rp.RULE_3_JUDGES == "first-publish"
+
+
+@pytest.fixture(autouse=True)
+def six_minutes(request, monkeypatch):
+    """The built observations below are made for rule 3 as written (six minutes); the tests
+    of the first-publish form set it themselves."""
+    if request.node.name != "test_rule_3_follows_the_recommendation_until_the_owner_decides":
+        monkeypatch.setattr(rp, "RULE_3_JUDGES", "six-minutes")
 # The plan: 2.5 rehearsal hours at rate 3 (50 wall minutes), the real-pace hours
 # 16:00-20:00Z at rate 1 (wall 16:50-20:50Z), then rate 3 to the window's end.
 PLAN = {"start_wall": "2027-01-05T16:00:00Z", "segments": [
@@ -407,7 +420,7 @@ def test_verdicts_per_kind_of_hour():
     ]
     # Each kind of hour holds fewer than 200 answers of a size: per kind, too little evidence.
     assert out_line(got, "  rule 2 calm: ").startswith("  rule 2 calm: fail")
-    assert out_line(got, "limits: ") == "limits: 429 answers 1, queued 2 (bursts 1)"
+    assert out_line(got, "limits: ") == "limits: 429 answers 1 (bursts 0), queued 2 (bursts 1); no answer 0"
 
 
 def test_disturbed_hours_reported_not_judged(monkeypatch):
@@ -429,8 +442,10 @@ def test_output_and_exit_status():
         "window Sat 03-21 06:30 PT to Sat 03-21 21:15 PT; daily jobs in it: none",
         "real-pace hours Sat 03-21 09:00-13:00 PT (wall Tue 01-05 08:50-12:50 PT)",
     ]
+    assert ok.lines[3] == ("recorded traffic traffic/2026-11-21-2026-12-20.jsonl.gz at 5 times; "
+                           "left out, naming a season after 2026: 0")
     assert out_line(ok, "figure ") == "figure owed rows: cycles leaving owed rows 0 (real-pace 0), scores late by them 0, latest 0 min 00 s"
-    assert out_line(ok, "limits: ") == "limits: 429 answers 0, queued 0 (bursts 0)"
+    assert out_line(ok, "limits: ") == "limits: 429 answers 0 (bursts 0), queued 0 (bursts 0); no answer 0"
     assert ok.lines[-1] == "matchday: pass" and ok.exit_status == 0
     data = good()
     data["scores"][5] = score(5, TICK_MINUTES[5], visible_after_s=500.0)
