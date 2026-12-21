@@ -92,8 +92,23 @@ class Histogram {
   maxS = 0;
   storeMaxMs = 0;
   cacheHits = 0;
+  // The list reads of the row store (stepped.ts): how many, the most rows read, steps and
+  // passes of one, and how many took the turn.
+  lists = 0;
+  rowsReadMax = 0;
+  stepsMax = 0;
+  passesMax = 0;
+  turns = 0;
 
   add(e: RequestFacts): void {
+    const t = e.timing;
+    if (t !== null && t.walk !== null) {
+      this.lists += 1;
+      this.rowsReadMax = Math.max(this.rowsReadMax, t.rows_read);
+      this.stepsMax = Math.max(this.stepsMax, t.steps);
+      this.passesMax = Math.max(this.passesMax, t.passes);
+      if (t.turn) this.turns += 1;
+    }
     const seconds = Math.max(0, e.durationMs) / 1000;
     this.counts[bucketOf(BOUNDS, seconds)] += 1;
     this.n += 1;
@@ -257,12 +272,17 @@ function iso(ms: number): string {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-function timingAttrs(t: StoreTiming | null): Record<string, number | boolean> {
+function timingAttrs(t: StoreTiming | null): Record<string, number | boolean | string> {
   if (t === null) return {};
-  const out: Record<string, number | boolean> = { rows_read: t.rows_read, instance_age_ms: t.instance_age_ms, first: t.first };
+  const out: Record<string, number | boolean | string> = { rows_read: t.rows_read, instance_age_ms: t.instance_age_ms, first: t.first };
   if (t.idle_ms !== null) out.idle_ms = t.idle_ms;
-  // A whole-table sort's steps (stepped.ts); no other read has any.
-  if (t.steps > 0) out.steps = t.steps;
+  // A list read's steps, passes, walk and turn (stepped.ts); other reads have none.
+  if (t.walk !== null) {
+    out.steps = t.steps;
+    out.passes = t.passes;
+    out.walk = t.walk;
+    out.turn = t.turn;
+  }
   return out;
 }
 
@@ -333,6 +353,13 @@ function closeInterval(): void {
       BUCKETS.forEach((b, i) => (attrs[b] = h.counts[i]));
       if (h.store.some((c) => c > 0)) {
         attrs.store_ms_p99 = percentile(h.store, STORE_BOUNDS_MS, 0.99, h.storeMaxMs);
+      }
+      if (h.lists > 0) {
+        attrs.list_reads = h.lists;
+        attrs.rows_read_max = h.rowsReadMax;
+        attrs.steps_max = h.stepsMax;
+        attrs.passes_max = h.passesMax;
+        attrs.turn_reads = h.turns;
       }
       const counted = `${size}, ${address}${synthetic ? ", synthetic" : ""}`;
       const message =

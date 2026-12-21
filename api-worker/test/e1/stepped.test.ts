@@ -13,10 +13,10 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { answerRead } from "../../src/queries";
 import { ROUTES_BY_NAME } from "../../src/routes";
-import { rowStore, type RowStore } from "../../src/row_store";
+import { rowStore, turns, type RowStore } from "../../src/row_store";
 import { SCHEMA, SIDE_TABLES } from "../../src/schema";
 import { fillStep, servedTables } from "../../src/side_index";
-import { compareValues, listPlan, readList, STEPS } from "../../src/stepped";
+import { compareValues, listPlan, readList, STEPS, takesTurn, wholeTable } from "../../src/stepped";
 import type { Meta, ReadRequest, UpsertRow } from "../../src/types";
 import { BEGIN, load, reset, row } from "../w1/helpers";
 
@@ -55,6 +55,7 @@ type Both = {
   maxKept: number;
   maxKeptBytes: number;
   walk: string;
+  turn: boolean;
 };
 
 // For each request, the single query's answer and rows read, and the stepped read's (null
@@ -75,7 +76,7 @@ async function bothOf(reqs: ReadRequest[], rows: number, bodies = true, served?:
       const a = counter();
       const single = answerRead(a.counted, req, META, 0, tables);
       const plan = listPlan(req, META, tables);
-      const none = { stepped: null, steppedRows: 0, steps: 0, passes: 0, longestRun: 0, maxKept: 0, maxKeptBytes: 0, walk: "" };
+      const none = { stepped: null, steppedRows: 0, steps: 0, passes: 0, longestRun: 0, maxKept: 0, maxKeptBytes: 0, walk: "", turn: false };
       if (plan === null) {
         out.push({ single: bodies ? single.body : "", singleRows: a.rows(), ...none });
         continue;
@@ -104,6 +105,7 @@ async function bothOf(reqs: ReadRequest[], rows: number, bodies = true, served?:
         maxKept: got.maxKept,
         maxKeptBytes: got.maxKeptBytes,
         walk: got.walk,
+        turn: takesTurn(plan),
       });
     }
     return out;
@@ -305,21 +307,31 @@ function shapes(): ReadRequest[] {
 describe("every list route's shapes, on a table made for them", () => {
   beforeAll(world);
 
-  it("answer the single query's bytes and read no more than one step's rows between two turns of the queue", async () => {
-    const rows = 20;
+  it("answer the single query's bytes, read no more than one step's rows between two turns of the queue, and take the turn only when they walk a whole table", async () => {
     const reqs = shapes();
     const events = await runInDurableObject(rowStore(env, "main"), (_i, state) => state.storage.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM "events"`).one().n);
-    for (const served of [new Set<string>(), new Set(SIDE_TABLES)]) {
+    const turnWalks = new Set<string>();
+    const otherWalks = new Set<string>();
+    for (const [served, rows] of [
+      [new Set<string>(), 20],
+      [new Set(SIDE_TABLES), 20],
+      [new Set(SIDE_TABLES), 7],
+    ] as [Set<string>, number][]) {
       if (served.size > 0) await fill(rowStore(env, "main"));
       const results = await bothOf(reqs, rows, false, served);
       const differ: string[] = [];
       const long: string[] = [];
       const more: string[] = [];
+      const turn: string[] = [];
       reqs.forEach((req, i) => {
         const r = results[i];
         const query = (req.params as { query: string }).query;
-        const shape = `${req.route}${query} (${r.walk}, side index ${served.size > 0 ? "served" : "not served"})`;
+        const shape = `${req.route}${query} (${r.walk}, side index ${served.size > 0 ? "served" : "not served"}, steps of ${rows})`;
         if (r.stepped !== "same") differ.push(shape);
+        // Every page here is 8 rows deep, so a read takes the turn exactly when its walk
+        // visits a whole table.
+        (r.turn ? turnWalks : otherWalks).add(r.walk.replace(/:.*/, ":"));
+        if (r.turn !== wholeTable(r.walk)) turn.push(shape);
         // The bound: a step's rows, each an index entry and the row it names; the page's
         // five bodies; for a district reached through events, the events table once; and
         // the two rows SQLite counts besides.
@@ -336,7 +348,10 @@ describe("every list route's shapes, on a table made for them", () => {
       expect(more, `${more.length} of ${reqs.length} read more rows than the single query and the steps`).toEqual([]);
       expect(differ, `${differ.length} of ${reqs.length} differ`).toEqual([]);
       expect(long, `${long.length} of ${reqs.length} read past the bound`).toEqual([]);
+      expect(turn).toEqual([]);
     }
+    expect([...turnWalks].sort()).toEqual(["ord", "rid", "sorted:"]);
+    expect([...otherWalks].sort()).toEqual(["events", "index:", "side:"]);
     // Each table is far larger than the bound, so a whole-table read in one run would fail it.
     expect(reqs.length).toBeGreaterThan(1500);
   }, 120_000);
@@ -455,6 +470,77 @@ describe("the row store's queue during a stepped read", () => {
     const opened = (await stub.publishBegin(BEGIN)) as { publish: number };
     await stub.publishCommit(opened.publish);
     expect((await stub.read(SORT)).timing.steps).toBe(stepsOf(1200, 50));
+  });
+});
+
+// Two seasons of matches, 1,000 of 2025 and 200 of 2026, and 300 team years.
+async function twoSeasons(): Promise<void> {
+  await reset("main");
+  const matches = [];
+  for (let i = 0; i < 1200; i++) {
+    const year = i < 1000 ? 2025 : 2026;
+    const k = `${year}m${String(i).padStart(5, "0")}`;
+    matches.push(row("matches", k, `${year}\t${k}`, { year, key: k, week: i % 4, time: (i * 37) % 1000, red_score: i % 7 }, JSON.stringify({ k })));
+  }
+  const team_years = [];
+  for (let team = 1; team <= 300; team++) {
+    const year = team <= 100 ? 2025 : 2026;
+    team_years.push(row("team_years", `${team}_${year}`, `${year}\t${team}_${year}`, { team, year, epa: team % 13 }, JSON.stringify({ team, year })));
+  }
+  await load({ matches, team_years });
+}
+
+describe("the turn", () => {
+  it("is held by one read at a time: three waiting reads and a held write go in arrival order", async () => {
+    await twoSeasons();
+    const stub = rowStore(env, "main");
+    STEPS.rows = 10;
+    turns.most = turns.held;
+    let steps = 0;
+    STEPS.observe = () => void (steps += 1);
+    const opened = (await stub.publishBegin(BEGIN)) as { publish: number };
+    const order: string[] = [];
+    const sort = (name: string, query: string) => stub.read(list("matches", query)).then((r) => (order.push(name), r));
+    const s1 = sort("S1", "metric=key&limit=5");
+    await until(() => steps >= 3, "the first sort's third step");
+    const s2 = sort("S2", "metric=red_score&limit=5");
+    const s3 = sort("S3", "metric=time&limit=5");
+    const k = "2025m00000";
+    const write = stub
+      .publishRows(opened.publish, { table: "matches", upserts: [row("matches", k, `2025\t${k}`, { year: 2025, key: "zzz", week: 0, time: 0, red_score: 0 }, JSON.stringify({ k, written: true }))], deletes: [] })
+      .then(() => order.push("W"));
+    const s4 = sort("S4", "metric=key&limit=5");
+    const [, , , , last] = await Promise.all([s1, s2, s3, write, s4]);
+    await stub.publishCommit(opened.publish);
+    expect(order).toEqual(["S1", "S2", "S3", "W", "S4"]);
+    expect(turns.most).toBe(1);
+    // The read sent after the write answers the rows it wrote.
+    expect(JSON.parse(last.body)[0]).toEqual({ k, written: true });
+  });
+
+  it("is not taken by a list that walks one season: those step beside a whole-table sort and are answered before it", async () => {
+    await twoSeasons();
+    const stub = rowStore(env, "main");
+    STEPS.rows = 10;
+    let steps = 0;
+    STEPS.observe = () => void (steps += 1);
+    const order: string[] = [];
+    const sort = stub.read(list("matches", "metric=key&limit=5")).then((r) => (order.push("whole-table sort"), r));
+    await until(() => steps >= 3, "the sort's third step");
+    const reads = [
+      ["season and week", list("matches", "year=2026&week=2")],
+      ["season sorted", list("team_years", "year=2026&metric=epa")],
+      ["1,000-row page", list("matches", "year=2026&metric=time&limit=1000")],
+    ] as const;
+    const others = reads.map(([name, req]) => stub.read(req).then((r) => (order.push(name), r)));
+    const [whole, ...answers] = await Promise.all([sort, ...others]);
+    expect(order.at(-1)).toBe("whole-table sort");
+    expect(whole.timing).toMatchObject({ turn: true, walk: "rid" });
+    for (const a of answers) {
+      expect(a.timing.turn).toBe(false);
+      expect(a.timing.walk).toBe("index:year");
+      expect(a.timing.steps).toBeGreaterThan(1);
+    }
   });
 });
 

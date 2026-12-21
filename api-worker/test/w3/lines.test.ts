@@ -75,7 +75,7 @@ function request(over: Partial<lines.RequestFacts> = {}): void {
     client: null,
     cached: false,
     colo: "SJC",
-    timing: { rows_read: 3, instance_age_ms: 61_000, idle_ms: 900, first: false, steps: 0 },
+    timing: { rows_read: 3, instance_age_ms: 61_000, idle_ms: 900, first: false, steps: 0, passes: 0, walk: null, turn: false },
     queueMs: null,
     address: "test",
     size: "ordinary",
@@ -162,6 +162,22 @@ describe("the API latency lines", () => {
     clock = T0 + 4 * INTERVAL_MS;
     await flush();
     expect(ofEvent("summary")).toHaveLength(3);
+  });
+
+  it("a summary line counts its family's list reads: the most rows read, steps and passes of one, and the reads that took the turn", async () => {
+    const list = { rows_read: 0, instance_age_ms: 1, idle_ms: 0, first: false, steps: 1, passes: 1, walk: "index:year", turn: false };
+    request({ family: "match", path: "/v3/matches?year=2026", timing: { ...list, rows_read: 2_000 } });
+    request({ family: "match", path: "/v3/matches?metric=key", timing: { ...list, rows_read: 241_200, steps: 121, walk: "rid", turn: true } });
+    request({ family: "match", path: "/v3/matches?metric=key&offset=240000", timing: { ...list, rows_read: 482_300, steps: 242, passes: 2, walk: "rid", turn: true } });
+    request({ family: "match", path: "/v3/match/2026casf_qm1" });
+    request({ family: "team_year" });
+    clock = T0 + INTERVAL_MS;
+    await flush();
+    const summaries = ofEvent("summary");
+    const match = summaries.find((l) => l.attributes.family === "match")!.attributes;
+    expect(match).toMatchObject({ count: 4, list_reads: 3, rows_read_max: 482_300, steps_max: 242, passes_max: 2, turn_reads: 2 });
+    // A family with no list read carries none of them.
+    expect(summaries.find((l) => l.attributes.family === "team_year")!.attributes).not.toHaveProperty("list_reads");
   });
 
   it("a request of 1 s or more is a slow line, its path cut to PATH_BYTES", async () => {

@@ -64,14 +64,18 @@ export type RowsBody = { table: string; upserts: UpsertRow[]; deletes: string[] 
 // a query's own time cannot be read inside the object (Cloudflare's "Performance and
 // timers"): `rows_read` is the query's work instead, the rows SQLite read for it. The
 // object's age and idle time are as its clock reads them when the read starts: reads run
-// one after another without the clock moving read the same age, with `idle_ms` 0. `steps` is
-// the number of steps a whole-table sort was read in (stepped.ts), 0 for any other read.
+// one after another without the clock moving read the same age, with `idle_ms` 0. A list
+// read (stepped.ts) gives its `steps`, its `passes`, its `walk` and whether it took the
+// `turn`; any other read 0, 0, null and false.
 export type StoreTiming = {
   rows_read: number;
   instance_age_ms: number;
   idle_ms: number | null;
   first: boolean;
   steps: number;
+  passes: number;
+  walk: string | null;
+  turn: boolean;
 };
 
 // A read the row store answers: a route's parsed request (W1 fixes its fields).

@@ -11,9 +11,10 @@
 //
 // The answer is the single query's bytes (queries.ts `listSql`). Each step evaluates the
 // request's whole filter on the rows it visits (`ok`); the rows that pass are merged by
-// SQLite's order of values (`compareValues`), ties by `ord`, which is unique. What a read
-// holds between steps is bounded: at most `offset + limit` rows (rid, `ord`, sort value)
-// and at most STEPS.keptBytes of them. A deeper page is found in passes, each keeping the
+// SQLite's order of values (`compareValues`), ties by `ord` (unique for the pipeline's
+// rows), then `rid`. What a read holds between steps is bounded: at most `offset + limit`
+// rows (rid, `ord`, sort value) and at most STEPS.keptBytes of them for a read that takes
+// the turn, STEPS.otherKeptBytes for any other. A deeper page is found in passes, each keeping the
 // next window of the order after the last one's end. A list with no `metric` walked in
 // `ord`'s order holds nothing but its page: its rows come in the answer's order, so it
 // counts the offset's rows and keeps the page's.
@@ -30,11 +31,26 @@ import type { Meta, ReadRequest } from "./types";
 // Cloudflare by the findings' per-page cost); the most bytes a read keeps between steps
 // (rid, `ord` and sort value of each kept row, as counted by `entryBytes`); and an observer
 // the suite sets to see the steps.
-export const STEPS: { rows: number; keptBytes: number; observe: ((step: number) => void) | null } = {
+// A read that does not take the turn (`takesTurn`) has a window of at most `otherWindow`
+// rows and keeps at most `otherKeptBytes`.
+export const STEPS: { rows: number; keptBytes: number; otherWindow: number; otherKeptBytes: number; observe: ((step: number) => void) | null } = {
   rows: 2000,
   keptBytes: 16 * 1024 * 1024,
+  otherWindow: 2000,
+  otherKeptBytes: 4 * 1024 * 1024,
   observe: null,
 };
+
+// The walks that visit a whole table.
+export const wholeTable = (walk: string): boolean => walk === "rid" || walk === "ord" || walk.startsWith("sorted:");
+
+// Whether a stepped read takes the turn (one at a time, row_store.ts): one that walks a
+// whole table, or whose window (`offset + limit`) is deeper than STEPS.otherWindow (2,000
+// rows). Any other walks one event, team, season, side index value or district's events,
+// keeps at most 2,000 rows and STEPS.otherKeptBytes, and steps beside the turn's holder.
+export function takesTurn(plan: ListPlan): boolean {
+  return wholeTable(plan.walk.name) || plan.offset + plan.limit > STEPS.otherWindow;
+}
 
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 type SqlVal = string | number;
@@ -250,7 +266,10 @@ export type ListAnswer = { body: string; steps: number; passes: number; maxKept:
 // the row store may let queued calls run; the first step runs before the first yield.
 export function* readList(sql: SqlStorage, plan: ListPlan): Generator<number, ListAnswer, void> {
   const sign = plan.direction === "ASC" || plan.direction === "" ? 1 : -1;
-  const order = (a: Kept, b: Kept) => sign * compareValues(a.sv, b.sv) || compareText(a.ord, b.ord);
+  // The answer's order; `rid` last, so a pass's edge is exact even if two rows share `ord`
+  // (which the pipeline's keys never do, and which SQLite would order as it found them).
+  const order = (a: Kept, b: Kept) => sign * compareValues(a.sv, b.sv) || compareText(a.ord, b.ord) || a.rid - b.rid;
+  const keptBytes = takesTurn(plan) ? STEPS.keptBytes : STEPS.otherKeptBytes;
   let steps = 0;
   let passes = 0;
   let maxKept = 0;
@@ -285,7 +304,7 @@ export function* readList(sql: SqlStorage, plan: ListPlan): Generator<number, Li
     }
   } else {
     // Passes: each keeps the best rows after the last pass's window, as many as the page
-    // still needs and STEPS.keptBytes allow.
+    // still needs and its kept bytes allow.
     let skipped = 0;
     let after: Kept | null = null;
     for (;;) {
@@ -300,7 +319,11 @@ export function* readList(sql: SqlStorage, plan: ListPlan): Generator<number, Li
         const visited = walker.step(stepRows(monotone === "sv"));
         visitedSoFar += visited.length;
         steps += 1;
-        const fresh = visited.filter((r) => r.ok === 1 && (after === null || order(r, after) > 0)).sort(order);
+        // Each passing row made a kept row once; the merge keeps those objects.
+        const fresh: Kept[] = visited
+          .filter((r) => r.ok === 1 && (after === null || order(r, after) > 0))
+          .map((r) => ({ rid: r.rid, ord: r.ord, sv: r.sv }))
+          .sort(order);
         matched += fresh.length;
         // The kept rows and the step's, merged; the first `cap` that fit the bytes.
         const merged: Kept[] = [];
@@ -311,7 +334,7 @@ export function* readList(sql: SqlStorage, plan: ListPlan): Generator<number, Li
           const takeKept = j === fresh.length || (i < kept.length && order(kept[i], fresh[j]) <= 0);
           const next = takeKept ? kept[i] : fresh[j];
           const b = entryBytes(next);
-          if (merged.length > 0 && bytes + b > STEPS.keptBytes) {
+          if (merged.length > 0 && bytes + b > keptBytes) {
             // The bytes are spent: this pass's window ends here. The rows kept are still
             // the best so many of every row seen, and no later row may enter past them.
             cap = merged.length;
@@ -319,7 +342,7 @@ export function* readList(sql: SqlStorage, plan: ListPlan): Generator<number, Li
           }
           if (takeKept) i += 1;
           else j += 1;
-          merged.push({ rid: next.rid, ord: next.ord, sv: next.sv });
+          merged.push(next);
           bytes += b;
         }
         kept = merged;

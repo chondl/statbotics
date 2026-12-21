@@ -917,7 +917,8 @@ Whether the steps of a whole-table sort let other calls run at Cloudflare:
 the lookups sent while the sort ran are answered before it, each in well under a second;
 they do not if each ends with the sort. A warm sort (1 to 1.5 s) ends before the lookups
 are sent: the script then says nothing was measured; run it again after the row store has
-been idle, or with a smaller `LOOKUPS_AT`.
+been idle, or with a smaller `LOOKUPS_AT`. With `SORTS=3` the sorts take the row store's
+turn one at a time, and the lookups are still answered between their steps.
 
 ### The cutover
 
