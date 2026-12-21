@@ -1,7 +1,8 @@
 # Can the row store stay current on a match day: working detail
 
 Written Mon 2026-12-21, beside [the findings page](2026-12-17-server-on-cloudflare-staying-current.md),
-and sectioned like it. Times are Pacific. The scripts named here lived in a scratch folder
+holding how each of its figures was obtained and the backing of its two decisions. Times
+are Pacific. The scripts named here lived in a scratch folder
 outside the repository and are described, not kept.
 
 ## The arrival
@@ -186,11 +187,24 @@ is 49 to 67 s, before planning; at the replay's 40,000, 108 to 148 s.
 
 ## The rest of the tick
 
-Each cycle prints its steps' times to the server's log. The two trailing cycles of 2026
-quoted on the findings page: Tue 2026-12-15 11:46 to 11:49 PT (`partial, 4,185 files
+| Step | Tue 2026-12-15 | Thu 2026-12-17 |
+|---|---|---|
+| Ask The Blue Alliance | 39 s | 85 s |
+| Recompute | 22 s | 28 s |
+| Write the prepared files | 122 s (4,185 written) | 80 s (none written) |
+| Records, snapshot, row store | 6 s | 31 s |
+| Other steps | 9 s | 14 s |
+| Whole cycle | 198 s | 238 s |
+
+On Sat 2026-03-21 fewer matches had been played, so recomputing is shorter; but up to 25
+events score in a tick, so asking takes longer and many files are written: hence the
+estimate of 200 to 250 s for a busy day's cycle. Plus the payment, that is close to the 300 s
+between ticks; a longer cycle makes the next tick skip, and its scores wait five minutes more.
+
+Each cycle prints its steps' times to the server's log. The two trailing cycles of 2026 in
+the table: Tue 2026-12-15 11:46 to 11:49 PT (`partial, 4,185 files
 written`, 198 s, before the row store step existed) and Thu 2026-12-17 16:10 to 16:14 PT
-(238 s, its row store step 17.9 s on the code before the sixth ship). "Other steps" on the
-findings page is the whole cycle less the steps listed (averages, records of wins, events
+(238 s, its row store step 17.9 s on the code before the sixth ship). "Other steps" is the whole cycle less the steps listed (averages, records of wins, events
 order files, the time between steps). Other partial cycles of the whole season: 121 s and
 134 s with nothing written. The run lines design (Thu 2026-12-11 to Tue 2026-12-15) found a
 slowest trailing cycle of 280 s and a full current-season cycle, of 2027 with no matches, of
@@ -209,7 +223,93 @@ log bucket keeps 30 days (`retentionDays` 30; the oldest step line found is from
 - The daily sweep of Sun 2026-12-20 21:30 to 21:37 PT: the real requests the API Worker
   answered in that time (a few a minute) stayed at 0.01 to 0.14 s.
 
-## Figures behind "Differences from other pages"
+## Why owed rows do not catch up
+
+Five things in the code hold the sending step's capacity (rows sent in a tick while rows are
+owed) below the arrival (rows changed between two ticks):
+
+1. **A fixed budget.** Each publish and each payment (a tick's send of owed rows only, after
+   its cycle) stops after `ROW_STORE_SEND_BUDGET_S`, 15 s, counted from its start, however
+   much is owed. Planning (`row_store_plan_s`) takes 1.5 to 3 s of it.
+2. **The stop rule keeps half the budget back.** `send_plan` sends no more once what is left
+   is less than the slowest build so far plus `1 + calls_after` of the slowest calls so far
+   (`client.nearly_spent`), where `calls_after` is the commit and one check call per table:
+   eight calls for a current-season publish (six tables). One call of 0.9 s puts 7 s out of
+   reach. The daily sweeps of Fri 2026-12-18 to Sun 2026-12-20 each stopped their past
+   season's publish with 2.8 to 3.5 s unused (above, "The rates").
+3. **The payment pays little.** It reads the season's tables inside the same budget (5 to
+   9 s on Thu 2026-12-17), and the stop rule ends it after its first slow call.
+4. **The same rows go first, every tick.** Tables go in the order season, events, team
+   seasons, team events, matches, and keys in sorted order. About 2,700 team seasons change
+   every tick (above) and are sent first; the matches, which hold the scores, come last.
+5. **The age figure does not reset during play.** The ledger entry's `since` and
+   `changed_since` (`send.record_owed`) stay until the entry owes nothing, so the run figure
+   `row_store_owed_age_s` grows all day even while every owed row is minutes old. DEPLOY.md
+   §3 calls it "the age of its oldest debt"; it is the time since the season last owed
+   nothing.
+
+Planning does not grow with the debt (digests are taken again only of rows whose values
+changed, and a stopped publish sends what it built in one last batch), and nothing makes owed
+rows grow while capacity is spare.
+
+## The decision's backing
+
+**Why the budget exists**, from the plan
+([decision 6](2026-12-17-server-on-cloudflare-plan.md), Differences item 11, decision 30)
+and the interfaces: the send runs after the snapshot so that a slow or failing row store
+never delays a publish of prepared files (the owner's ruling of Thu 2026-12-17: "live pages
+served fast outrank the API's freshness"); it "holds the server's process for at most 15 s a
+publish" (DEPLOY.md §3), the process that also answers the API's clients on 2 shared vCPUs;
+and 15 s was "three times the largest publish the design foresees (week 1, about 5 s of paced
+writes)". After the cutover the server answers no public API request (the API Worker does;
+`/info` and the failure check pass through), so the sharing ends. The send stays after the
+snapshot, so a longer send delays only the next cycle, never the current publish's files. A
+row store that does not answer still ends the step after one call's tries (`TRIES` 3,
+`ROW_STORE_TIMEOUT_S` 10 s); the budget bounds a row store that answers slowly.
+
+**Option A's change.** `ROW_STORE_SEND_BUDGET_S` is a tunable with its default in
+`backend/src/settings.py` but not among `ROLL_TUNABLES`, so today changing it is a code
+change. Made a roll tunable, it is one line in `ship.env` beside `API_ADDRESSES_SERVED_BY`,
+shipped with it. It is read by `send.publish_rows`, the tick's `_pay_live` and the sweep's
+first read (`_answers_within_budget`); tests that name it: `test_settings.py`,
+`test_row_store_publish.py`, `test_row_store_owed.py`, `test_row_store_changed_rows.py`,
+`test_row_store_fill.py`; guides: DEPLOY.md, DATA-REFRESH.md, `backend/CLAUDE.md`.
+
+**Option B's change.** `client.nearly_spent` prices every call it keeps back at the slowest
+call so far. Modelled with one slowest call kept back for the batch and 0.1 s for each call
+after it.
+
+**The model, by option** (Sat 2026-03-21, the corrections above, 13 ticks after play):
+
+| Option | Rates | Owed rows, peak | Scored match rows: delay |
+|---|---|---|---|
+| Today (15 s) | central | 13,475 | median 77 ticks, longest 148 |
+| Today (15 s) | pessimistic | 16,534 | none sent before the daily sweep |
+| A, 30 s | central | 0 | none |
+| A, 30 s | pessimistic | 2,831 | median 0, 90% 6 ticks, longest 14 |
+| A, 60 s | central and pessimistic | 0 | none; sending 13 to 31 s a tick |
+| B | central | 2,093 | median 0, 90% 3 ticks, longest 9 (45 min) |
+| B | pessimistic | 14,277 | median 86 ticks (7 h), longest 161 |
+| C | central | 5,875 | median 1, 90% 3, longest 9 |
+| B and C | central | 3,665 | longest 1 tick |
+| B and C | pessimistic | 6,542 | median 1, 90% 9, longest 30 |
+| A, 60 s, and B | pessimistic | 0 | none |
+
+Week 1 under A: 18,000 rows a tick take 49 to 67 s of sending plus planning, so 60 s is
+enough at the central rates and not at the pessimistic ones; every row changes again at the
+next tick, so what is left stays owed until week 1's play ends.
+
+**The third pass rule's bound.** After A and B: the next tick (0 to 300 s, 150 typical), the
+cycle (estimated 200 to 250 s on a busy day; up to 238 s for the whole season in December),
+the send inside it (13 to 31 s), the API's cache (0 to 60 s): about 7 minutes typical,
+about 11 at worst (300 + 250 + 31 + 60 s), five more for each tick a long cycle makes skip.
+The design ([lateness](../specs/2026-12-16-server-on-cloudflare-design.md), "Expected
+latency: pages") gives a page about 3.5 minutes typical and about 8 at worst as of Wed
+2026-12-16, and about 1 and 4 once phase 4's watcher asks every minute, counting a partial
+run of 30 to 51 s; that figure came from cycles of the 2027 season, which has no matches.
+The plan's Differences item 11 lets the API lag the pages, a failure past 15 minutes.
+
+## Figures behind the corrections to other pages
 
 - Thursday's replay slice (progress file, phase 1 row 8): 61 publishes, 138 matches,
   162,046 rows sent, 680,755 written; its publishes 1 to 30 against today's are in the

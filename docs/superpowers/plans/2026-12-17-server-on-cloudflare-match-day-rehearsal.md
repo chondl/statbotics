@@ -45,7 +45,7 @@ pushed those matches into a spare copy of the row store.
 | | A real match day | The replay |
 |---|---|---|
 | What runs | The whole pipeline: ask The Blue Alliance, compute, write pages, send rows | A separate program that only recomputes ratings and sends rows |
-| Pace | A publish at most every five minutes, holding every match scored since the last: roughly 13 on that day's average, more at its peak | A publish per minute of match time, about 2 matches each, back to back |
+| Pace | A publish at most every five minutes, holding every match scored since the last: about 9 on that day's average, up to 25 at its peak | A publish per minute of match time, about 2 matches each, back to back |
 | The Blue Alliance | Asked at every publish, and it can be slow | Never asked |
 | Rankings and alliances | Change through the day | Left at their final values |
 | Clients | Reading the same row store throughout | About 540 test lookups, nothing like real traffic |
@@ -57,11 +57,10 @@ against the 15 seconds a publish is allowed. A real publish holds several times 
 matches, plus ranking rows the replay left out.
 
 **So risk 1 is not only a week 1 matter.** A busy publish in an ordinary week may pass its
-15 seconds. When that happens nothing breaks: the unsent rows become owed rows and are
-sent by the next publish, so a score reaches the API five or ten minutes late. Whether
-that happens, and how often, is not known. It is the first thing the match-day rehearsal
-measures. If it happens often, the remedy is moving the pipeline to Cloudflare (phase 4),
-which lifts the 15 seconds.
+15 seconds. Since measured and modelled
+([staying current on a match day](2026-12-17-server-on-cloudflare-staying-current.md)):
+on that Saturday it happens at nearly every publish, and a score reaches the API hours
+late, not minutes. That page sets out the remedy for the owner to choose.
 
 ## The match-day rehearsal
 
@@ -103,7 +102,9 @@ flowchart TB
    requests, 5 seconds for 1,000-row pages, at the 99th percentile.
 3. A new score is visible through the API within six minutes of appearing at the
    stand-in: one publish period of five minutes, plus the one minute an answer is allowed
-   to stay cached.
+   to stay cached. A cycle of 200 s or more cannot meet this; how to restate it is a
+   choice for the owner on
+   [staying current on a match day](2026-12-17-server-on-cloudflare-staying-current.md).
 4. At the end, the rehearsal row store equals the pipeline's tables, row for row.
 
 **It also reports one figure for the owner to judge**, which does not by itself fail the

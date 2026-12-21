@@ -143,8 +143,9 @@ first morning and are status and documentation pages that phase 2 did not yet se
 days with few data changes, and each was sent. After phase 3's first ship, however,
 40,293 rows had to be re-sent only because the release changed how rows are checked, not
 because their content changed, and 62 runs in a row each spent their 15 seconds without
-sending any. No answer was wrong meanwhile. The sixth ship fixed this: its first daily sweep sent
-its rows in 13.4 s and left none owed.
+sending any. No answer was wrong meanwhile. The sixth ship fixed this: its first daily sweep left
+none owed. (Its publish of a past season was still stopped by the 15 seconds; the sweep's
+payment, which has no limit, sent the rest in 13.4 s.)
 
 **The synthetic test found real defects, now fixed.** Its first run found three defects
 of the API Worker (a missing header on a redirect, a doubled slash at the start of a
@@ -152,9 +153,11 @@ path, and a cache header on two not-found answers). All three were fixed in the 
 
 **The row counts match the design.** In a replayed day of an ordinary week a scored
 match changed about 1,170 rows (the design said 1,140). In week 1, the first competition
-week, a scored match changes about 20,000, because every team's rating moves with the
-season's average; the design said this too. What does not fit is the time: see the first
-risk below.
+week, every publish changes about 18,000 rows that exist that day (the replay counts about
+40,000, as it also re-predicts matches of events not yet scheduled), because every team's
+rating moves with the season's average; the design said this too. What does not fit is the
+time, in week 1 and on a busy ordinary Saturday alike: see the first risk below and
+[staying current on a match day](2026-12-17-server-on-cloudflare-staying-current.md).
 
 **Bursts.** Three cases were measured at the test address, each one client sending 29
 requests at once, with a second client asking for cached answers meanwhile. "Before" is
@@ -205,8 +208,10 @@ across a change of a test route, none dropped). The five that are not:
   history counts is the owner's judgement. The bursts are measured again with the
   synthetic test.
 - **The cost of a publish of a scored match in production** (one condition). The daily
-  sweep sends its rows in 13.4 s of the 15 s allowed and leaves none owed. No scored
-  match has been published, since no event is playing, and the plan names nothing that
+  sweep leaves none owed, but only because its payment has no limit. A busy Saturday has
+  since been modelled: the sending step falls hours behind
+  ([staying current on a match day](2026-12-17-server-on-cloudflare-staying-current.md)).
+  No scored match has been published, since no event is playing, and the plan names nothing that
   may stand in for one. Real evidence first comes with a 2027 event.
 - **Phase 1's verification** (one condition). Two of its four remaining steps now hold.
   One needs a permission from the owner and does not block. One can no longer run as
@@ -240,8 +245,11 @@ The state of each condition with its evidence is in
 
 ## Risks and what is not known
 
-- **Week 1 of the 2027 season does not fit.** Building the 20,000 rows of a week 1
-  publish takes about 22 s, against the 15 s allowed, so rows would be owed through week
+- **A busy ordinary Saturday does not fit either**: scores would reach the API hours late,
+  modelled. Two small changes are proposed for the owner's decision in
+  [staying current on a match day](2026-12-17-server-on-cloudflare-staying-current.md).
+- **Week 1 of the 2027 season does not fit.** Sending the 18,000 rows of a week 1
+  publish takes about 50 to 70 s, against the 15 s allowed, so rows would be owed through week
   1 match days and the API would answer with older ratings than the pages. Three ways
   out: phase 4, which lifts the 15 seconds; moving the season's average on a 15-minute
   timer instead of at every match; or storing ratings apart from the season's average.
@@ -321,5 +329,7 @@ from the approved design".
 | [The interfaces](2026-12-17-server-on-cloudflare-interfaces.md) | The fixed agreements between the parts |
 | [Operating it](../rig/deploy/DEPLOY.md) | Section 3: the row store and the cutover |
 | [The whole-table sorts](2026-12-17-server-on-cloudflare-whole-table-sorts.md) | Sorts that read a whole table: the cause, the options and their costs |
+| [The match-day rehearsal](2026-12-17-server-on-cloudflare-match-day-rehearsal.md) | The test that proves a match day before the season, and the owner's decision that the cutover waits for it |
+| [Staying current on a match day](2026-12-17-server-on-cloudflare-staying-current.md), with [its details](2026-12-17-server-on-cloudflare-staying-current-details.md) | Whether the row store keeps up on a busy Saturday, why it does not today, and the two decisions about the sending step and the rehearsal's freshness rule |
 | [The backlog](../backlog.md) | The two week 1 ideas |
 | The seven reviews: [plan](2026-12-17-server-on-cloudflare-plan-review.md), [phase 1](2026-12-17-server-on-cloudflare-phase-1-review.md), [changed rows](2026-12-17-server-on-cloudflare-changed-rows-review.md), [phase 2](2026-12-17-server-on-cloudflare-phase-2-review.md), [phase 3 plan](2026-12-17-server-on-cloudflare-phase-3-plan-review.md), [phase 3](2026-12-17-server-on-cloudflare-phase-3-review.md), [after the preparatory ship](2026-12-17-server-on-cloudflare-after-prep-review.md) | Each review's findings and what was done about each |
