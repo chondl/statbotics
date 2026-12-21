@@ -307,6 +307,13 @@ finds no time for the check (`row-store-behind`).
 | B and C | central | 3,665 | longest 1 tick |
 | B and C | slowest | 6,542 | median 1, 90% 9, longest 30 |
 | A, 60 s, and B | slowest | 0 | none |
+| A, 60 s, a publish every other tick (a long cycle) | slowest | 0 after each publish | the skipped tick's five minutes only; sending at most 35.9 s |
+
+The central speeds are the middle of the range tried for each (build 1.3 to 3 ms, slow call
+0.5 to 1.4 s, planning 1.5 to 3 s, read 3 to 8 s), not a judgement that they are the most
+likely. The row store's capacity in a tick, about 450,000 rows, is the median call (about
+0.33 s for 500 rows, some 1,500 rows a second) times the 300 s between ticks: derived from
+call times, not a measured throughput.
 
 Week 1 under A: 18,000 rows a tick take 49 to 67 s of sending plus planning, so 60 s is
 enough at the central rates and not at the slowest ones; every row changes again at the
