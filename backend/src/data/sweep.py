@@ -123,7 +123,7 @@ def _unanswered(year: int, run: Any, fault: Any) -> None:
     if isinstance(fault, tba_main.TBAUnreadable):
         tba_main.record(fault)
     elif fault.kind in failures.KINDS_NOTE:
-        run.note(fault.kind, str(year))
+        run.note(fault.kind, str(year), attrs=fault.log_attrs())
     else:
         run.fail(fault.kind, str(year))
 

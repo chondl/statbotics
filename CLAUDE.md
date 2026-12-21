@@ -134,7 +134,15 @@ When asked whether the system is running smoothly, read these, all from
 - the API latency lines (`make api-latency`): each route family's latency, its
   4xx share (client errors, which send nothing to Sentry) and its 5xx share
   (server errors, each of which is a Sentry issue per route pattern and
-  cause), and the slow-request and loop-stall lines;
+  cause), and the slow-request and loop-stall lines; the API Worker's summary lines
+  there are a lower bound (an isolate that ends loses its open interval), so its
+  latency is judged from the complete `client-limits` lines (`make cutover-report`);
+- the API Worker's limits (`make limits-table`): by Pacific day, the clients and
+  requests at each `limits_state` (refused, queued, close, clear), the waits, the
+  429s and the tickets dropped, then each client queued or refused, the rig's and the
+  synthetic test's clients left out; and the real clients' slow requests by cause
+  (`make slow-requests`: queued by the limits, the publish number, a whole-table sort,
+  a deep offset, a first answer after a quiet spell, other);
 - the leading-indicator notes `run-slow`, `memory-high`, `store-retrying` and
   `collection-backlog` (in `/info`'s failure record and in the run lines) and
   `api-slow` (in `/info`'s failure record, source `api`);
@@ -156,7 +164,13 @@ When asked whether the system is running smoothly, read these, all from
   one some of whose TBA match times the season's order did not keep: the check
   `match_order`, whose log line `MATCH ORDER <event> times_not_kept=<n>` gives
   the count) and any `health-check-failed`, whose `HEALTH FAIL` line names the
-  check (`match_order` among them).
+  check (`match_order` among them). A past season's failure on the checked-in list
+  of known failures (`backend/src/data/known_health_failures.json`, matched key for
+  key) is a `HEALTH KNOWN` line and `health-check-noted` instead; a key that
+  differs fails again;
+- a `tba-unavailable` note's log line, whose `cause` says whether The Blue Alliance
+  took the request and answered too slowly (`slow-answer`) or no connection was made
+  (`connection`), with `elapsed_s`.
 
 For each note that stands, find its cause and fix it, or propose the change
 needed before it becomes a failure. By the owner's decision the notes send no

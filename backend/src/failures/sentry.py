@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 import traceback
-from typing import Any, Callable, Dict, List, Optional, Tuple, cast
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
 from urllib.parse import urlsplit
 
 import sentry_sdk
@@ -364,9 +364,12 @@ def log(
     source: Optional[str] = None,
     kind: Optional[str] = None,
     subject: Optional[str] = None,
+    extra: Optional[Dict[str, Union[str, float]]] = None,
 ) -> None:
-    """One Sentry log line, its attributes named like an error's tags."""
-    attributes: Dict[str, str] = {"part": part, **_tags(source, kind, subject)}
+    """One Sentry log line, its attributes named like an error's tags, with
+    ``extra`` attributes beside them (a fault's cause and time, never text
+    from outside)."""
+    attributes: Dict[str, Union[str, float]] = {"part": part, **_tags(source, kind, subject), **(extra or {})}
     attributes["release"] = settings.required("RELEASE_COMMIT")
     _send(scrub({"type": "log", "level": "warn", "body": message, "attributes": attributes}))
 

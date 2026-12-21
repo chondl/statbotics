@@ -819,6 +819,9 @@ LATENCY_MEANING = (
     "The API Worker's lines (part api-worker) time each request it answered inside the Worker,"
     " cached answers included; it has no pipeline runs and no loop stalls (state none, after"
     " stall -).",
+    "The API Worker's summary lines are a lower bound: an isolate that ends loses its open interval's"
+    " figures (make limits-table counts them against the complete client-limits lines), so its latency"
+    " is judged from the client-limits lines (make cutover-report) and its slow lines (make slow-requests).",
 )
 # The server's own lines (part server): the stalls and the gaps are read from these alone,
 # so an interval the server did not answer stays a gap whatever the API Worker answered.
@@ -1095,6 +1098,17 @@ CAP_IN_FLIGHT = 4
 BUDGET_PER_MINUTE = 600
 LIMITS_SUMS = ("requests", "would_wait", "would_refuse_queue", "would_refuse_budget")
 LIMITS_MAXES = ("max_in_flight", "max_per_minute", "would_wait_ms_max")
+# The rig's own clients, left out of the limits' readers and the slow requests: the
+# synthetic test, the rig's commands and the burst measure's two (api-worker/scripts).
+RIG_USER_AGENTS = ("statbotics-synthetic-test/", "statbotics-rig", "statbotics-burst-")
+# A client-limits line's `limits_state`, the first that holds (api-worker/src/limits,
+# limitsState): refused (a 429), queued (a request waited), close (4 in flight, or 480 or
+# more in a minute), clear.
+LIMITS_STATES = ("refused", "queued", "close", "clear")
+
+
+def _rig(user_agent) -> bool:
+    return (user_agent or "").startswith(RIG_USER_AGENTS)
 
 
 def limits_table(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int:
@@ -1106,7 +1120,7 @@ def limits_table(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int
     fields = ["client", "user_agent"] + [f"sum({_num(a)})" for a in LIMITS_SUMS] + [
         f"max({_num(a)})" for a in LIMITS_MAXES]
     clients: dict = {}
-    more = False
+    more = rig = False
     for by in ("max_in_flight", "max_per_minute"):
         status, body = _log_rows(api, mirror, minutes, query="event:client-limits", fields=fields,
                                  sort=f"-max({_num(by)})", per_page=PAGE)
@@ -1114,11 +1128,14 @@ def limits_table(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int
             report.say(f"limits-table: Sentry answered {detail(status, body)}")
             return 1
         more = more or len(body["data"]) == PAGE
+        rig = rig or any(_rig(r["user_agent"]) for r in body["data"])
         for r in body["data"]:
-            clients[(r["client"], r["user_agent"])] = r
+            if not _rig(r["user_agent"]):
+                clients[(r["client"], r["user_agent"])] = r
 
     if not clients:
-        report.say(f"limits-table: no client-limits lines in the last {hours} h")
+        others = " but the rig's" if rig else ""
+        report.say(f"limits-table: no client-limits lines{others} in the last {hours} h")
         return 0
 
     def figure(r: dict, f: str, name: str) -> int:
@@ -1131,8 +1148,10 @@ def limits_table(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int
     rows = sorted(clients.values(), key=lambda r: (-nearness(r), r["client"]))[:PAGE]
     report.say(f"Clients by nearness to a limit, last {hours} h (client-limits lines; nearness is the larger of"
                f" the most in flight over {CAP_IN_FLIGHT} and the most in a minute over {BUDGET_PER_MINUTE}):")
-    report.say("While the limits see only the proxies' copies (phase 2), each sent after its client has its"
-               " answer, in_flight and the waits understate a client's own; a_minute counts every copy of the client.")
+    report.say("While the routing switch names statbotics-proxy the limits see the proxies' copies, each sent after"
+               " its client has its answer, so in_flight and the waits understate a client's own; once it names"
+               " statbotics-api-worker they are the client's own requests. The rig's and the synthetic test's clients"
+               " are left out.")
     report.say(f"{'nearness':>8} {'in_flight':>9} {'a_minute':>8} {'requests':>10} {'would_wait':>10} {'wait_ms_max':>11}"
                f" {'refuse_queue':>12} {'refuse_budget':>13}  {'client':<16}  user_agent")
     for r in rows:
@@ -1148,21 +1167,133 @@ def limits_table(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int
     return burst_neighbours(api, mirror, report, hours)
 
 
-# -- other clients during a burst (the burst findings, fault D) ---------------------------------
+# -- the limits' impact, and other clients during a burst (the burst findings, fault D) ---------
 # A burst: a five-minute interval in which a client had more than CAP_IN_FLIGHT requests in
 # flight. Each client-limits line carries its client's latency at the API Worker in the
-# latency lines' buckets, prefixed `lat_` (api-worker/src/limits).
+# latency lines' buckets, prefixed `lat_`, the bulk pages' apart, prefixed `lat_bulk_`, and
+# its answered requests by size (api-worker/src/limits). These lines are the complete record:
+# each client's queue object writes them by an alarm, so no isolate's end loses one.
 LAT_BUCKETS = tuple(f"lat_{b}" for b in BUCKETS)
+LAT_BULK_BUCKETS = tuple(f"lat_bulk_{b}" for b in BUCKETS)
 NEIGHBOUR_PAGES = 30
-NEIGHBOUR_FIELDS = (["interval_start", "client", f"max({_num('max_in_flight')})", f"sum({_num('requests')})",
-                     f"sum({_num('answered')})", f"sum({_num('lat_slow')})", f"max({_num('lat_max_s')})",
-                     f"max({_num('store_wait_ms_max')})"] + [f"sum({_num(b)})" for b in LAT_BUCKETS])
+IMPACT_SUMS = ("would_wait", "would_wait_ms_total", "would_refuse_queue", "would_refuse_budget", "tickets_dropped")
+# The latency of a client-limits line by size: what a verdict per size is read from.
+SIZE_FIELDS = ([f"sum({_num('answered')})", f"sum({_num('answered_ordinary')})", f"sum({_num('answered_bulk')})",
+                f"max({_num('lat_max_s')})", f"max({_num('lat_bulk_max_s')})"]
+               + [f"sum({_num(b)})" for b in LAT_BUCKETS + LAT_BULK_BUCKETS])
+NEIGHBOUR_FIELDS = (["interval_start", "client", "user_agent", "limits_state", f"max({_num('max_in_flight')})",
+                     f"sum({_num('requests')})", f"sum({_num('lat_slow')})", f"max({_num('store_wait_ms_max')})",
+                     f"max({_num('would_wait_ms_max')})"] + [f"sum({_num(a)})" for a in IMPACT_SUMS] + SIZE_FIELDS)
 # The summary lines' families that are no public request, which the limits do not see.
 UNLIMITED_FAMILIES = ("row_store", "compare")
+# A slow line's place in the row store's run: the reads of its run that ended ahead of it and
+# the rows they read (StoreTiming's `run_reads_before`, `run_rows_before`).
+WAVE_FIELDS = ["timestamp", _num("run_reads_before"), _num("run_rows_before")]
 
 
 def _figure(r: dict, f: str, name: str):
     return r[f"{f}({_num(name)})"]
+
+
+def _sum(members: list, f: str, name: str) -> int:
+    return sum(int(float(_figure(r, f, name))) for r in members)
+
+
+def _by_size(members: list) -> dict | None:
+    """The members' latency by size, {size: (counts, max_s)}; None when a member counts
+    requests in neither size (a line written before the split by size, or an interval kept
+    over the deploy that brought it), since no verdict by size can place them. The ordinary
+    pages' top is the lines' maximum, an upper bound of theirs."""
+    if any(_figure(r, "sum", "answered_bulk") is None for r in members):
+        return None
+    if _sum(members, "sum", "answered") != _sum(members, "sum", "answered_ordinary") + _sum(members, "sum", "answered_bulk"):
+        return None
+    total = [_sum(members, "sum", b) for b in LAT_BUCKETS]
+    bulk = [_sum(members, "sum", b) for b in LAT_BULK_BUCKETS]
+    max_s = max((float(_figure(r, "max", "lat_max_s")) for r in members), default=0.0)
+    bulk_max = max((float(_figure(r, "max", "lat_bulk_max_s")) for r in members), default=0.0)
+    return {"ordinary": ([t - b for t, b in zip(total, bulk)], max_s), "bulk": (bulk, bulk_max)}
+
+
+def _size_verdicts(by_size: dict | None) -> str:
+    """Each size's answered requests and 99th percentile, `over` past its bound (2 s, 5 s)."""
+    if by_size is None:
+        return "no split by size (a line written before it)"
+    said = []
+    for size in SIZES:
+        counts, max_s = by_size[size]
+        if sum(counts):
+            p99 = _percentile(counts, 0.99, max_s)
+            over = f" over {BOUND_S[size]:g} s" if p99 > BOUND_S[size] else ""
+            said.append(f"{size} {sum(counts):,} at 99% {_secs(p99)}{over}")
+    return ", ".join(said) or "none answered"
+
+
+def _pacific_day(iso: str) -> tuple[str, str]:
+    """(sortable date, `Mon 12-21`) of the Pacific day a UTC time falls in."""
+    t = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(PACIFIC)
+    return t.strftime("%Y-%m-%d"), t.strftime("%a %m-%d")
+
+
+def limits_impact(report: Report, rows: list, hours: int) -> None:
+    """Who the limits queued or refused, how often and for how long: per Pacific day the
+    clients and requests in each state, the waits, the 429s and the tickets dropped; then
+    each client queued or refused. The rig's and the synthetic test's clients are left out."""
+    stated = [r for r in rows if r["limits_state"] in LIMITS_STATES and not _rig(r["user_agent"])]
+    unstated = sum(1 for r in rows if r["limits_state"] not in LIMITS_STATES)
+    report.say(f"Impact of the limits by Pacific day, last {hours} h (client-limits lines; the rig's and the synthetic"
+               " test's clients left out):")
+    if unstated:
+        report.say(f"  {unstated:,} client interval{'' if unstated == 1 else 's'} without a state (written before the"
+                   " lines carried one) left out")
+    days: dict = {}
+    for r in stated:
+        days.setdefault(_pacific_day(r["interval_start"]), []).append(r)
+    for (_, label), members in sorted(days.items()):
+        states = []
+        for state in LIMITS_STATES:
+            of = [r for r in members if r["limits_state"] == state]
+            states.append(f"{state} {len({r['client'] for r in of}):,} clients ({_sum(of, 'sum', 'requests'):,} requests)")
+        refused = _sum(members, "sum", "would_refuse_queue") + _sum(members, "sum", "would_refuse_budget")
+        longest = max(float(_figure(r, "max", "would_wait_ms_max")) for r in members) / 1000
+        report.say(f"  {label}: " + ", ".join(states) + f"; {_sum(members, 'sum', 'would_wait'):,} waited, in all"
+                   f" {_secs(_sum(members, 'sum', 'would_wait_ms_total') / 1000)}, the longest {_secs(longest)};"
+                   f" {refused:,} refused (429); {_sum(members, 'sum', 'tickets_dropped'):,} tickets dropped")
+    hit: dict = {}
+    for r in stated:
+        if r["limits_state"] in ("refused", "queued"):
+            hit.setdefault((r["client"], r["user_agent"] or ""), []).append(r)
+    if not hit:
+        report.say("  no client was queued or refused")
+        return
+    report.say("  queued or refused, by client (most waiting first):")
+    for (client, ua), members in sorted(hit.items(), key=lambda kv: (-_sum(kv[1], "sum", "would_wait_ms_total"), kv[0])):
+        refused = _sum(members, "sum", "would_refuse_queue") + _sum(members, "sum", "would_refuse_budget")
+        longest = max(float(_figure(r, "max", "would_wait_ms_max")) for r in members) / 1000
+        report.say(f"    {client}  {len(members):,} interval{'' if len(members) == 1 else 's'},"
+                   f" {_sum(members, 'sum', 'would_wait'):,} waited (in all"
+                   f" {_secs(_sum(members, 'sum', 'would_wait_ms_total') / 1000)}, the longest {_secs(longest)}),"
+                   f" {refused:,} refused  {ua or '(none)'}")
+
+
+def _waves(api: Sentry, mirror: Mirror, minutes: int) -> tuple[str | None, dict[str, list], bool]:
+    """(refusal or None, the API Worker's slow lines carrying their run, by the five-minute
+    interval they fell in, as the client-limits lines' `interval_start`, every line read)."""
+    by_interval: dict[str, list] = {}
+    for page in range(NEIGHBOUR_PAGES):
+        status, body = _log_rows(api, mirror, minutes, query="event:slow part:api-worker", fields=WAVE_FIELDS,
+                                 per_page=PAGE, cursor=f"0:{page * PAGE}:0")
+        if status != 200:
+            return detail(status, body), by_interval, False
+        for r in body["data"]:
+            if r[_num("run_reads_before")] is None:
+                continue
+            t = int(datetime.fromisoformat(r["timestamp"].replace("Z", "+00:00")).timestamp()) // 300 * 300
+            key = datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:00Z")
+            by_interval.setdefault(key, []).append(r)
+        if len(body["data"]) < PAGE:
+            return None, by_interval, True
+    return None, by_interval, False
 
 
 def burst_neighbours(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int:
@@ -1207,22 +1338,41 @@ def burst_neighbours(api: Sentry, mirror: Mirror, report: Report, hours: int) ->
                    f" 99% {_secs(_percentile(counts, 0.99, max_s))}, max {_secs(max_s)}, {slow:,} of 1 s or more,"
                    f" longest wait on the row store {int(round(wait)):,} ms")
 
+    if not complete:
+        report.say(f"more than {NEIGHBOUR_PAGES * PAGE:,} client intervals; the earliest {len(rows):,} read, and the"
+                   " impact and the bursts below count those only")
+    limits_impact(report, rows, hours)
     report.say(f"Other clients during a burst (an interval in which a client had more than {CAP_IN_FLIGHT} in flight),"
-               f" last {hours} h (client-limits lines):")
+               f" last {hours} h (client-limits lines; the rig's and the synthetic test's clients are no other client):")
     if unmeasured:
         report.say(f"  {unmeasured:,} client interval{'' if unmeasured == 1 else 's'} without latency figures"
                    " (written before the release that counts them) left out")
-    during = [r for r in measured if r["interval_start"] in bursting and r["client"] not in bursting[r["interval_start"]]]
-    outside = [r for r in measured if r["interval_start"] not in bursting]
+    during = [r for r in measured if r["interval_start"] in bursting
+              and r["client"] not in bursting[r["interval_start"]] and not _rig(r["user_agent"])]
+    outside = [r for r in measured if r["interval_start"] not in bursting and not _rig(r["user_agent"])]
     say(f"during {len(bursting)} burst interval{'' if len(bursting) == 1 else 's'}", during)
     say("outside them", outside)
+    refused, waves, waves_complete = _waves(api, mirror, minutes) if bursting else (None, {}, True)
+    if refused is not None:
+        report.say(f"limits-table: Sentry answered {refused}")
+        return 1
+    if not waves_complete:
+        report.say(f"  more than {NEIGHBOUR_PAGES * PAGE:,} slow lines; the waves count the newest read only")
     for start in sorted(bursting):
         others = [r for r in during if r["interval_start"] == start]
+        own = [r for r in measured if r["interval_start"] == start and r["client"] in bursting[start]]
         counts, max_s, slow, _ = merged(others)
+        own_counts, own_max, _, _ = merged(own)
         report.say(f"  {pacific(start)}: bursting {', '.join(sorted(bursting[start]))};"
                    f" others {sum(counts):,} answered, max {_secs(max_s)}, {slow:,} of 1 s or more")
-    if not complete:
-        report.say(f"  more than {NEIGHBOUR_PAGES * PAGE:,} client intervals; the earliest {len(rows):,} read")
+        report.say(f"    the bursting: {sum(own_counts):,} answered, 99% {_secs(_percentile(own_counts, 0.99, own_max))},"
+                   f" max {_secs(own_max)}; {_size_verdicts(_by_size(own))}")
+        slow_lines = waves.get(start, [])
+        behind = sorted(int(float(r[_num("run_rows_before")])) for r in slow_lines
+                        if float(r[_num("run_reads_before")]) > 0)
+        ahead = f", median {behind[(len(behind) - 1) // 2]:,} rows read ahead of each" if behind else ""
+        report.say(f"    waves: {len(behind):,} of {len(slow_lines):,} slow lines behind other reads in the row"
+                   f" store's run{ahead}")
     return summaries_lost(api, mirror, report, hours, sum(int(_figure(r, "sum", "requests")) for r in rows))
 
 
@@ -1239,8 +1389,126 @@ def summaries_lost(api: Sentry, mirror: Mirror, report: Report, hours: int, limi
     summarised = sum(int(r[f"sum({_num('count')})"]) for r in body["data"] if r["family"] not in UNLIMITED_FAMILIES)
     lost = limited - summarised
     report.say(f"Requests counted, last {hours} h: {limited:,} by the client-limits lines, {summarised:,} by the"
-               f" summary lines; the summaries lost {lost:,} ({lost / limited:.0%})" if limited else
+               f" summary lines; the summaries lost {lost:,} ({lost / limited:.0%}), so their figures are a lower"
+               " bound" if limited else
                f"Requests counted, last {hours} h: none by the client-limits lines, {summarised:,} by the summary lines")
+    return 0
+
+
+# -- real clients' slow requests by cause (the API Worker's slow lines) --------------------------
+# A request is slow at 1 s or more (api-worker/src/latency.ts API_SLOW_S): its slow line, sent
+# with its request, so none is lost. A wait is a cause from half a second. Every cause that
+# applies is counted; `other` when none does.
+CAUSE_WAIT_MS = 500
+SLOW_CAUSES = (("queued", "queued by the limits"),
+               ("publish_number", "waited for the publish number (behind a write)"),
+               ("whole_table", "a sort of a whole table"),
+               ("deep_offset", "a deep offset (extra passes)"),
+               ("first", "a first answer after a quiet spell"),
+               ("other", "other"))
+# A walk of a whole table (StoreTiming.walk): by row id, in the server's order, or sorted.
+WHOLE_TABLE_WALKS = ("rid", "ord")
+SLOW_FIELDS = ["timestamp", "path", "size", "address", "client", "walk", _bool("synthetic"),
+               _bool("first"), _num("duration_s"), _num("queue_ms"), _num("in_force_ms"), _num("passes")]
+
+
+def _at_least(r: dict, name: str, bound: float) -> bool:
+    """Whether a figure is at least `bound`; a slow line carries `queue_ms` only when the limits
+    act, `in_force_ms` only when the publish number was read and `passes` only for a list read."""
+    value = r[_num(name)]
+    return value is not None and float(value) >= bound
+
+
+def slow_causes(r: dict) -> list[str]:
+    found = []
+    if _at_least(r, "queue_ms", CAUSE_WAIT_MS):
+        found.append("queued")
+    if _at_least(r, "in_force_ms", CAUSE_WAIT_MS):
+        found.append("publish_number")
+    walk = r["walk"] or ""
+    if walk in WHOLE_TABLE_WALKS or walk.startswith("sorted:"):
+        found.append("whole_table")
+    if _at_least(r, "passes", 2):
+        found.append("deep_offset")
+    if _is_true(r[_bool("first")]):
+        found.append("first")
+    return found or ["other"]
+
+
+def slow_requests(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int:
+    """Every slow request of a real client at the API Worker in the last `hours`, by cause: the
+    synthetic test's, the test address's and the rig's clients (named by the client-limits
+    lines' user agents) left out; per cause the requests, those over their line (2 s, 5 s for
+    a bulk page) and the worst; then per Pacific day."""
+    minutes = hours * 60
+    agents: dict[str, str] = {}
+    agents_complete = False
+    for page in range(NEIGHBOUR_PAGES):
+        status, body = _log_rows(api, mirror, minutes, query="event:client-limits",
+                                 fields=["client", "user_agent", "count()"], sort="client", per_page=PAGE,
+                                 cursor=f"0:{page * PAGE}:0")
+        if status != 200:
+            report.say(f"slow-requests: Sentry answered {detail(status, body)}")
+            return 1
+        agents |= {r["client"]: r["user_agent"] or "" for r in body["data"]}
+        if len(body["data"]) < PAGE:
+            agents_complete = True
+            break
+    rows: list = []
+    complete = False
+    for page in range(NEIGHBOUR_PAGES):
+        status, body = _log_rows(api, mirror, minutes, query="event:slow part:api-worker", fields=SLOW_FIELDS,
+                                 per_page=PAGE, cursor=f"0:{page * PAGE}:0")
+        if status != 200:
+            report.say(f"slow-requests: Sentry answered {detail(status, body)}")
+            return 1
+        rows += body["data"]
+        if len(body["data"]) < PAGE:
+            complete = True
+            break
+    synthetic = [r for r in rows if _is_true(r[_bool("synthetic")])]
+    rest = [r for r in rows if not _is_true(r[_bool("synthetic")])]
+    test = [r for r in rest if r["address"] == "test"]
+    # A client with no client-limits line in the period is not known to be the rig's: kept.
+    rig = [r for r in rest if r["address"] != "test" and _rig(agents.get(r["client"]))]
+    real = [r for r in rest if r["address"] != "test" and not _rig(agents.get(r["client"]))]
+    report.say(f"Slow requests of real clients at the API Worker (1 s or more), last {hours} h: {len(real):,}"
+               f" (left out: {len(synthetic):,} synthetic, {len(test):,} at the test address, {len(rig):,} of the"
+               " rig's clients)")
+    if not complete:
+        report.say(f"  more than {NEIGHBOUR_PAGES * PAGE:,} slow lines; the newest {len(rows):,} read")
+    if not agents_complete:
+        report.say(f"  more than {NEIGHBOUR_PAGES * PAGE:,} clients in the client-limits lines; the rig's are known"
+                   f" among the first {len(agents):,} only")
+    unknown = sum(1 for r in real if r["client"] not in agents)
+    if unknown:
+        report.say(f"  {unknown:,} of them from clients with no client-limits line in the period (a line of the last"
+                   " five minutes is not written yet), counted as real")
+    if not real:
+        return 0
+
+    def over(r: dict) -> bool:
+        return float(r[_num("duration_s")]) > BOUND_S["bulk" if r["size"] == "bulk" else "ordinary"]
+
+    tagged = [(r, slow_causes(r)) for r in real]
+    report.say("A request counts under every cause that applies; over: past its line, 2 s (5 s for a bulk page).")
+    report.say(f"  {'cause':<48} {'requests':>8} {'over':>6}  worst")
+    for key, label in SLOW_CAUSES:
+        of = [r for r, causes in tagged if key in causes]
+        if not of:
+            report.say(f"  {label:<48} {0:>8} {0:>6}")
+            continue
+        worst = max(of, key=lambda r: float(r[_num("duration_s")]))
+        report.say(f"  {label:<48} {len(of):>8,} {sum(1 for r in of if over(r)):>6,}  {pacific(worst['timestamp'])}"
+                   f"  {_secs(float(worst[_num('duration_s')]))}  {worst['path']}")
+    report.say("by Pacific day:")
+    days: dict = {}
+    for r, causes in tagged:
+        days.setdefault(_pacific_day(r["timestamp"]), []).append((r, causes))
+    for (_, label), members in sorted(days.items()):
+        counts = ", ".join(f"{key} {sum(1 for _, c in members if key in c):,}" for key, _ in SLOW_CAUSES)
+        report.say(f"  {label}: {len(members):,} slow, {sum(1 for r, _ in members if over(r)):,} over their line;"
+                   f" {counts}")
     return 0
 
 
@@ -1429,6 +1697,9 @@ def cutover_report(api: Sentry, mirror: Mirror, report: Report, at: datetime, be
     report.say(f"Verdicts: the 99th percentile within 2 s (ordinary) or 5 s (bulk), on at least {min_sample:,}"
                " requests; the 4xx and 5xx shares against the server's over like hours, `above` past one request in"
                f" {min_sample:,}. The synthetic test's requests and hours are left out.")
+    report.say("The API Worker's blocks are from its summary lines, a lower bound (an isolate that ends loses its open"
+               " interval's figures); the latency verdict after the cutover is the complete client-limits lines',"
+               " below the table.")
 
     # The synthetic test's hours inside the bake: the server's lines cannot tell its requests
     # apart, the API Worker's can, so those hours are left out of every block of the bake.
@@ -1508,6 +1779,8 @@ def cutover_report(api: Sentry, mirror: Mirror, report: Report, at: datetime, be
         report.say("  none")
     for family in passed:
         blocks(family, judged=False)
+    if after is not None and complete_verdict(api, mirror, report, after, min_sample):
+        return 1
 
     report.say("synthetic test runs left out of the bake's blocks: " + (_hour_runs(synthetic) or "none"))
     if left_out:
@@ -1518,6 +1791,37 @@ def cutover_report(api: Sentry, mirror: Mirror, report: Report, at: datetime, be
     if _user_agents(api, mirror, report, before, after, like_periods, min_requests):
         return 1
     return _new_refused(api, mirror, report, before, after)
+
+
+def complete_verdict(api: Sentry, mirror: Mirror, report: Report, after, min_sample: int) -> int:
+    """The latency verdict after the cutover per size, from the client-limits lines, the
+    complete record (each client's queue object writes them by an alarm, where an isolate that
+    ends loses its summary lines' open interval); the rig's and the synthetic test's clients
+    left out."""
+    refused, rows, complete = _paged(api, mirror, after, "event:client-limits", ["user_agent"] + SIZE_FIELDS,
+                                     "user_agent", CUTOVER_PAGES)
+    if refused is None and not complete:
+        refused = f"more than {CUTOVER_PAGES * PAGE:,} user agents"
+    if refused is not None:
+        report.say(f"cutover-report: the client-limits lines: {refused}")
+        return 1
+    report.say("Latency after the cutover, the verdict (client-limits lines, complete; the rig's and the synthetic"
+               " test's clients left out):")
+    by_size = _by_size([r for r in rows if not _rig(r["user_agent"]) and _figure(r, "sum", "answered") is not None])
+    if by_size is None:
+        report.say("  no verdict: some lines count requests in neither size (written before the split by size);"
+                   " read a period that starts after the release that brought it")
+        return 0
+    for size in SIZES:
+        counts, max_s = by_size[size]
+        n, p99, bound = sum(counts), _percentile(counts, 0.99, max_s), BOUND_S[size]
+        if n < min_sample:
+            verdict = f"too few ({n:,} requests, fewer than {min_sample:,})"
+        else:
+            verdict = f"within {bound:g} s" if p99 <= bound else f"over (the bound {bound:g} s)"
+        report.say(f"  {size}: {n:,} answered, median {_secs(_percentile(counts, 0.5, max_s))}, 99% {_secs(p99)},"
+                   f" max {_secs(max_s)}; {verdict}")
+    return 0
 
 
 def _requests_by_agent(api: Sentry, mirror: Mirror, periods) -> tuple[str | None, dict[str, float]]:
@@ -1903,7 +2207,7 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived", "runs",
                                         "api-latency", "copy-differences",
-                                        "limits-table", "cutover-report", "quiet-hours",
+                                        "limits-table", "slow-requests", "cutover-report", "quiet-hours",
                                         "open", "archive-tests"))
     ap.add_argument("--failure-check-url", help="the failure check at the server's run.app address")
     ap.add_argument("--minutes", type=int, default=60)
@@ -1965,6 +2269,8 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return copy_differences(api, mirror, report, args.hours)
     if args.command == "limits-table":
         return limits_table(api, mirror, report, args.hours)
+    if args.command == "slow-requests":
+        return slow_requests(api, mirror, report, args.hours)
     if args.command == "cutover-report":
         return cutover_report(api, mirror, report, at, args.before_hours, args.after_hours, args.min_requests,
                               args.min_sample, now())

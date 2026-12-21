@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "known": [
+    {
+      "check": "playoff_team_without_alliance",
+      "season": 2010,
+      "event": "2010hi",
+      "keys": ["1548_2010hi", "2477_2010hi", "2896_2010hi", "2932_2010hi", "3008_2010hi", "3306_2010hi"],
+      "decided": "2026-12-21",
+      "why": "TBA lists 6 alliances of the 8-alliance bracket: the 7th and 8th, blue in qf1 (1548, 3008, 2477) and qf3 (2932, 2896, 3306), are missing from TBA's alliance list"
+    }
+  ]
+}

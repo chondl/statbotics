@@ -274,7 +274,13 @@ function iso(ms: number): string {
 
 function timingAttrs(t: StoreTiming | null): Record<string, number | boolean | string> {
   if (t === null) return {};
-  const out: Record<string, number | boolean | string> = { rows_read: t.rows_read, instance_age_ms: t.instance_age_ms, first: t.first };
+  const out: Record<string, number | boolean | string> = {
+    rows_read: t.rows_read,
+    instance_age_ms: t.instance_age_ms,
+    first: t.first,
+    run_reads_before: t.run_reads_before,
+    run_rows_before: t.run_rows_before,
+  };
   if (t.idle_ms !== null) out.idle_ms = t.idle_ms;
   // A list read's steps, passes, walk and turn (stepped.ts); other reads have none.
   if (t.walk !== null) {

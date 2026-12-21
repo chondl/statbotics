@@ -93,6 +93,87 @@ describe("the limits, logging without acting", () => {
   });
 });
 
+// The acting path at the entry (`LIMITS_ACT` 1, production's setting since Mon 2026-12-21).
+// The suite's default stays 0 (vitest.config.ts): several suites send bursts from one client,
+// which acting would queue on the real clock. So each case here sets 1 itself, with a
+// stand-in for the `CLIENT_QUEUE` namespace whose calls the case controls.
+describe("the limits, acting", () => {
+  type Calls = { enter: number; leave: number };
+
+  function queue(enter: () => Promise<unknown>, leave: () => Promise<void> = async () => undefined): { ns: Env["CLIENT_QUEUE"]; calls: Calls } {
+    const calls: Calls = { enter: 0, leave: 0 };
+    const ns = {
+      idFromName: (name: string) => name,
+      get: () => ({
+        enter: () => (calls.enter++, enter()),
+        leave: () => (calls.leave++, leave()),
+      }),
+    } as unknown as Env["CLIENT_QUEUE"];
+    return { ns, calls };
+  }
+
+  async function acting(ns: Env["CLIENT_QUEUE"], headers: Record<string, string> = CLIENT): Promise<Response> {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      new Request("https://api-test.statbotics.invalid/v3/", { headers }),
+      { ...env, LIMITS_ACT: "1", CLIENT_QUEUE: ns } as Env,
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    return response;
+  }
+
+  it("a fault in the limits is a 500 and one lines.error, never an answer without them", async () => {
+    const { ns } = queue(() => Promise.reject(new Error("the queue object could not be reached")));
+    const response = await acting(ns);
+    expect(response.status).toBe(500);
+    expect(lines.error).toHaveBeenCalledTimes(1);
+    expect(String(lines.error.mock.calls[0][0])).toContain("the queue object could not be reached");
+    expect(lines.observeFailed).not.toHaveBeenCalled();
+  });
+
+  it("a client over the limit is answered 429 with CORS and the release, compared with nothing, and leaves no ticket", async () => {
+    const { ns, calls } = queue(async () => ({ ticket: null, outcome: "refused-queue" }));
+    let asked = 0;
+    copy.server.fetch = async () => (asked++, new Response(ROOT, { status: 200 }));
+    const response = await acting(ns, { ...(await copyHeaders(ROOT)), origin: "https://example.org" });
+    expect([response.status, await response.text()]).toEqual([429, '{"detail":"Too Many Requests"}']);
+    expect(response.headers.get("retry-after")).toBeNull();
+    expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    expect(response.headers.get("x-statbotics-release")).toBe(env.RELEASE_COMMIT);
+    expect([asked, lines.copyLine.mock.calls.length, calls.leave]).toEqual([0, 0, 0]);
+    expect(lines.request.mock.calls[0][0]).toMatchObject({ status: 429 });
+  });
+
+  it("a queued request is answered once its turn comes, and leaves its ticket after the answer", async () => {
+    let release!: () => void;
+    const turn = new Promise<void>((r) => (release = r));
+    const { ns, calls } = queue(async () => (await turn, { ticket: "t1", outcome: "go" }));
+    const pending = acting(ns);
+    // Turns of the event loop until the request waits in its queue (no timer of production's).
+    while (calls.enter === 0) await new Promise((r) => setTimeout(r, 0));
+    expect([calls.enter, calls.leave]).toEqual([1, 0]);
+    release();
+    const response = await pending;
+    expect([response.status, await response.text()]).toEqual([200, ROOT]);
+    expect(calls.leave).toBe(1);
+    expect(typeof (lines.request.mock.calls[0][0] as { queueMs: number }).queueMs).toBe("number");
+  });
+
+  it("a leave that fails after the answer is reported as the limits' failure, the answer unchanged", async () => {
+    const { ns } = queue(
+      async () => ({ ticket: "t1", outcome: "go" }),
+      () => Promise.reject(new Error("the leave was lost")),
+    );
+    const response = await acting(ns);
+    expect([response.status, await response.text()]).toEqual([200, ROOT]);
+    expect(lines.observeFailed).toHaveBeenCalledTimes(1);
+    expect(lines.observeFailed.mock.calls[0][1]).toEqual({ path: "/v3/", what: "limits" });
+    expect(String(lines.observeFailed.mock.calls[0][0])).toContain("the leave was lost");
+    expect(lines.error).not.toHaveBeenCalled();
+  });
+});
+
 describe("the copy comparison", () => {
   it("a copy whose answer matches the server's is answered as any request and counted equal", async () => {
     const r = await get("/v3/", { headers: await copyHeaders(ROOT) });
