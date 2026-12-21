@@ -1,0 +1,227 @@
+# Can the row store stay current on a match day: working detail
+
+Written Mon 2026-12-21, beside [the findings page](2026-12-17-server-on-cloudflare-staying-current.md),
+and sectioned like it. Times are Pacific. The scripts named here lived in a scratch folder
+outside the repository and are described, not kept.
+
+## The arrival
+
+**How it was held.** A script ran the replay's own machinery (`src/row_store/replay.py`:
+`load_season`, `epa_seed`, `day_plan`, `season_at`) on the seventh ship's code (`ecd2c474`)
+with five-minute windows of match time in place of one-minute ones. Each window was planned
+by `send.plan_publish` against an in-memory last-sent record kept by `record.taken`, and
+sent by `send.send_plan` with no budget to `tests/fake_row_store.py`, the fake the tests
+use, so each window's count is what a publish of that window would send if nothing were
+owed. The season's tables were read from production's bucket read-only (the downloads
+went to the scratch folder). A window is a five-minute span of the matches' times
+(`Match.time`, TBA's scheduled time), aligned to the clock as the ticks are. Windows with no
+scored match were left out: no cycle runs for them. Sat 2026-03-21 ran in parts in
+parallel (windows 0 to 84, 85 to 139 and 140 to 168; the second part was stopped by the
+machine's memory limit at window 141 and the third began again at 140), each part starting
+from the season with every earlier window played; Sat 2026-03-07 (1,167 scored matches in
+214 windows) ran its first 6 windows only (below).
+
+**Corrections to the replay's count**, both shown separately:
+
+- *Match rows of events not yet started.* The recorded tables hold every match of the
+  season, so the replay re-predicts matches of events weeks away. On the day, The Blue
+  Alliance held no schedule for them. Rows of matches whose event starts after the day are
+  counted apart and left out of "existing that day".
+- *Rankings and alliances*, which the replay holds at their final values. Estimate: every
+  team event of an event with a qualification match scored in the window (its ranking
+  moves), and at an event's first playoff match its alliance teams' team events and the
+  event, each only when the window did not already change that row. An upper bound for
+  rankings, as not every team's rank moves with every match.
+
+**Sat 2026-03-21** (169 windows, 05:45 to 20:25 PT, 1,572 scored matches), rows a window:
+
+| | Median | 90% | Peak | Mean |
+|---|---|---|---|---|
+| Scored matches | 8 | 18 | 25 | 9 |
+| Rows changed, by the replay's rule | 5,018 | 7,877 | 10,705 | 5,048 |
+| of them, match rows of events not yet started | 1,165 | 2,552 | 3,716 | 1,266 |
+| Rows changed that existed that day | 3,981 | 5,378 | 7,177 | 3,782 |
+| The same with the ranking and alliance estimate (the arrival) | 4,209 | 5,737 | 7,676 | 3,990 |
+| By table: the season | 1 | 1 | 1 | 1 |
+| events | 61 | 121 | 162 | 64 |
+| team seasons | 2,698 | 3,235 | 3,486 | 2,504 |
+| team events | 904 | 1,577 | 3,025 | 935 |
+| matches (by the replay's rule) | 1,427 | 3,083 | 4,399 | 1,544 |
+
+The busiest window, 08:30 PT, held 21 matches of 21 events and 7,177 rows that existed.
+Over the day a scored match changed 407 rows that existed (543 by the replay's rule);
+in windows of ten matches or more, 319. Every row whose inputs changed also changed its
+answer (rows built equal rows sent in every window). The first window (2 matches, 4,472
+rows) equals publish 1 of both replays, a check that the script plans as the replay does.
+
+**Sat 2026-03-07** (week 1, first 6 windows, one match each): every window changed about
+40,000 rows (39,105 to 40,176), of which 21,940 were match rows of events not yet started;
+18,015 at the median existed that day: every team season (3,835), every team event
+(about 11,400, rosters being known weeks ahead), every event (341) and every existing match
+(2,401). One match moves the season's score average, from which every team's rating is
+made, so a window of one match and a window of twenty change the same rows. Running the
+whole day was not needed for that figure and was stopped after 6 windows to free the
+machine.
+
+**Why team seasons dominate after week 1.** A team season row holds its normalised rating
+(`norm_epa`, on the season's mean and spread) and its ranks and percentiles (world,
+country, state, district), each relative to every team of the season
+(`backend/src/db/models/team_year.py`), so one scored match moves most of them.
+
+## The rates
+
+**The row store's calls.** The API Worker logs every five minutes a summary of its
+`row_store` family (the pipeline's and the replay's calls) and a line for every call of
+1 s or more. During the replay slice of Mon 2026-12-21 13:01 to 13:23 PT on the seventh
+ship (the replay sends rows in calls of up to 500, so a median call of about 0.33 s is
+some 1,500 rows a second):
+
+| Five minutes ending | Calls | Median | 90% | Longest |
+|---|---|---|---|---|
+| 13:05 | 78 | 0.39 s | 0.87 s | 1.6 s |
+| 13:10 | 60 | 0.28 s | 0.95 s | 1.8 s |
+| 13:15 | 72 | 0.28 s | 0.88 s | 1.4 s |
+| 13:20 | 63 | 0.33 s | 0.99 s | 1.4 s |
+
+During Thursday's slice (Thu 2026-12-17 11:54 to 12:27 PT, code before the sixth ship) the
+same family's median was 0.13 to 0.19 s and its 90th percentile 0.60 to 0.79 s. During the
+daily sweep of Sun 2026-12-20 (2013's rows, much smaller) the main row store's calls had a
+median of 0.12 to 0.13 s and a longest of 0.18 s. Why the seventh ship's calls on 2026 rows
+are twice as slow at the median is not known; the sixth ship added the side index and the
+seventh the stepped reads.
+
+**The replay slice.** `make replay-match-day DAY=2026-03-21 PUBLISHES=30`, started 12:39 PT,
+execution `statbotics-replay-4tqh2`, writing only the `replay` row store. Its projection
+(`publishes=31 upserts=76804`) was read before its writes and was in line with Thursday's
+first 31 publishes. Publish 0 sent 18,124 rows in 100.3 s. Publishes 1 to 30 sent the same
+58,680 rows as Thursday's publishes 1 to 30:
+
+| | Thursday's code | The seventh ship |
+|---|---|---|
+| Rows written per row sent | 4.17 | 1.00 |
+| Mean send a publish (1,956 rows) | 9.7 s | 12.2 s |
+| End to end | 202 rows/s | 160 rows/s |
+| Fit, seconds a publish | 2.42 + 3.72 ms a row | 4.23 + 4.09 ms a row |
+| Longest | 19.7 s | 25.1 s |
+
+The replay's send time includes building the rows, and the replay runs the build with the
+garbage collector walking the deep copies of the season it holds (it calls `send_plan`
+directly, without the pipeline's `_collector_frozen`). So its rate is a floor for the
+pipeline's, not the pipeline's.
+
+**The pipeline's own building**, from the daily sweep of Sun 2026-12-20 on the sixth ship,
+read from its progress lines a minute apart:
+
+| Step | Planning | Whole step | Rows built | Rows sent | Calls |
+|---|---|---|---|---|---|
+| 2013's publish, budget 15 s, stopped at matches | 2.17 s | 11.52 s | 8,701 | 1,720 | 6 |
+| The payment of 2013's owed rows, no budget | 1.97 s | 13.43 s | 6,708 | 2,492 | 6 |
+
+The sweep's run, all its sends together: 34,829 rows built, 8,661 sent, 23 calls; its last
+gauge `row_store_send_s` (13.43 s) is the payment's alone. Its log line at 21:32 PT: `ROW
+STORE 2013 behind: the budget of 15 s stopped the publish at matches; 6356 rows owed`. The
+two sweeps before stopped the same way: 2011's publish (Fri 2026-12-18, 12.21 s, 2,434
+rows owed) and 2012's (Sat 2026-12-19, 11.68 s, 1,820 owed), so each of the three left
+2.8 to 3.5 s of its 15 s unused.
+
+That is at most 1.1 and 1.7 ms a row built, calls included, for 2013's small rows. Rows of
+2026 are larger (match rows carry board columns): locally 0.42 ms a row built and sent to
+the fake, and production ran the same Python work 3 to 5 times slower (the interfaces,
+"Settled after the preparatory ship"), so 1.3 to 2.1 ms.
+
+**Planning** (`row_store_plan_s`): 0.92 s at the 2027 cycle on Sun 2026-12-20, 1.97 to
+2.17 s at the sweep's 2013 publishes. For 2026 after one scored match the digests took
+0.51 s locally, so about 1.5 to 2.5 s in production, plus five metadata calls.
+
+**The payment's read** (`row_store_owed_read_s`): 5 to 9 s on Thu 2026-12-17, before the
+collector was frozen; 2.0 s locally after. No tick has paid since, so the live figure is
+not known; the model takes 5 s.
+
+## The model
+
+`send.send_plan`, unchanged, driven with a clock the model moves (`client._monotonic` and
+`client._sleep` replaced) and a client whose calls cost what was measured. Each played
+tick: the cycle's publish with a budget of 15 s less planning, then the payment with 15 s
+less the read and planning, changed rows only; each after-play tick, the payment alone.
+The last-sent record is kept by the pipeline's rule (a row is sent when its answer differs
+from what the row store holds; its digest settles when built). The publish carries the
+teams table, with nothing to send, so the stop rule keeps back eight calls as it does for
+the current season.
+
+| Parameter | Central | Range tried | From |
+|---|---|---|---|
+| Building a row | 2 ms | 1.3 to 3 ms | the pipeline's building, above |
+| A rows call | 0.1 s + 0.5 ms a row | | the row store's median |
+| One slow call a publish | 0.9 s | 0.5 to 1.4 s | the row store's 90% and longest |
+| Planning | 2.5 s | 1.5 to 3 s | above |
+| The payment's read | 5 s | 3 to 8 s | above |
+
+The slow call is each publish's third rows call: the first calls carry the season's one
+row and the few event rows. Results over the 169 played ticks of Sat 2026-03-21 and the 13
+ticks after play to the daily sweep (21:30 PT), arrival with the corrections above:
+
+| Scenario | Build, slow call, planning, read | Capacity while owing | Owed rows, peak | Owed at 21:30 PT | Scored match rows: delay to the row store |
+|---|---|---|---|---|---|
+| Central | 2 ms, 0.9 s, 2.5 s, 5 s | 2,957 a tick | 13,475 (14:45 PT) | 0 (paid by 19:15 PT) | median 77 ticks (6.4 h), 90% 128, longest 148 (12.3 h) |
+| Optimistic | 1.3 ms, 0.5 s, 1.5 s, 3 s | at least 7,676 (never owing) | 0 | 0 | none |
+| Pessimistic | 3 ms, 1.4 s, 3 s, 8 s | 1,063 a tick | 16,534 | 5,917 | none sent before the daily sweep |
+| Central, a publish every other tick (a cycle over 5 minutes) | as central | 3,110 a publish, half as many publishes | 17,306 | 0 | longer than central |
+| Central, the stop rule keeping back one slowest call and 0.1 s a later call | as central | | 2,093 | 0 | median 0, 90% 3 ticks, longest 9 (45 min) |
+| Central, team seasons sent every third tick | as central | | 5,875 | 0 | median 1, 90% 3, longest 9 |
+| Central, both | as central | | 3,665 | 0 | median 0, longest 1 tick |
+| Pessimistic, both | as pessimistic | | 6,542 | 0 | median 1, 90% 9, longest 30 (2.5 h) |
+
+Owed rows in the central run, Sat 2026-03-21: 8,211 at 07:45 PT, 11,355 at 09:45, 10,778 at
+11:50, 13,100 at 13:50, 12,415 at 15:50, 5,721 at 17:50, none from 19:15.
+
+In the central run the payment's budget after the read and planning is 7.5 s, and the
+stop rule ends it after its first slow call; after play, when only payments run, each sends
+one batch of 500 rows.
+
+Without the budget (the same rates, every tick's rows sent): sending takes a median of
+13.1 s a tick, 17.3 s in the busiest tenth and 22.8 s at most (central); 17.8, 23.6 and
+31.0 s (pessimistic); with the replay's rule's larger counts, 20.8, 31.7 and 42.3 s. No row
+is ever owed. For week 1, 18,000 rows a tick at 2.7 to 3.7 ms a row (building and calls)
+is 49 to 67 s, before planning; at the replay's 40,000, 108 to 148 s.
+
+## The rest of the tick
+
+Each cycle prints its steps' times to the server's log. The two trailing cycles of 2026
+quoted on the findings page: Tue 2026-12-15 11:46 to 11:49 PT (`partial, 4,185 files
+written`, 198 s, before the row store step existed) and Thu 2026-12-17 16:10 to 16:14 PT
+(238 s, its row store step 17.9 s on the code before the sixth ship). "Other steps" on the
+findings page is the whole cycle less the steps listed (averages, records of wins, events
+order files, the time between steps). Other partial cycles of the whole season: 121 s and
+134 s with nothing written. The run lines design (Thu 2026-12-11 to Tue 2026-12-15) found a
+slowest trailing cycle of 280 s and a full current-season cycle, of 2027 with no matches, of
+261 s. The mirror did serve the
+2026 season, but no run record of it is kept: the run lines began Tue 2026-12-15 and the
+log bucket keeps 30 days (`retentionDays` 30; the oldest step line found is from Tue 2026-11-24).
+
+## Readers while writing
+
+- Thursday's replay probes (the progress file, row 8 of phase 1): 538 probe lines, none
+  failed; lookups p50 222 ms, p90 532, p99 739, longest 1,074; 1,000-row pages p50 362,
+  p90 668, p99 935, longest 1,501. Code before the sixth ship, calls about half as long as
+  now.
+- The synthetic test's publish part, Sun 2026-12-20: three publishes seen, 75 answers
+  during them, the slowest a 1,000-row page of 1.21 s.
+- The daily sweep of Sun 2026-12-20 21:30 to 21:37 PT: the real requests the API Worker
+  answered in that time (a few a minute) stayed at 0.01 to 0.14 s.
+
+## Figures behind "Differences from other pages"
+
+- Thursday's replay slice (progress file, phase 1 row 8): 61 publishes, 138 matches,
+  162,046 rows sent, 680,755 written; its publishes 1 to 30 against today's are in the
+  table under "The rates".
+- The replay of 2026-03-07 (progress file, phase 1 row 8) sent about 40,000 rows a publish
+  of one match, as the local run's first 6 windows did; the overview's "about 20,000" a
+  scored match matches neither that nor the 18,000 that existed that day.
+- The rehearsal page's "roughly 13 on that day's average" against 1,572 matches in the
+  169 ticks that had any (9.3 on average).
+
+## Production writes made for this page
+
+One: the replay slice above, to the `replay` row store, which no client reads. Nothing
+else was written; the Cloud Run job `statbotics-replay` was made afresh by the command, as
+it always is.
