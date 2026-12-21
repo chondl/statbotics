@@ -1,6 +1,6 @@
 # The mirror's server on Cloudflare: overview and where it stands
 
-State as of Mon 2026-12-21 00:10 PT, after the measurements of the night of Sun 2026-12-20. This page is the whole of the work in one place: what
+State as of Mon 2026-12-21 03:30 PT, after the measurements of the night of Sun 2026-12-20 and the seventh ship. This page is the whole of the work in one place: what
 it is for, what is live, what the evidence says, what is left, and what waits on the
 owner. The other documents of the work are detail behind it, listed in the last section.
 
@@ -18,10 +18,13 @@ and Google can be removed.
   decides whether the server or the API Worker answers clients. It still names the
   server. Changing it is the **cutover**, and it is the owner's call.
 - **Nothing a client or a visitor can see has changed so far.**
-- **The cutover is not yet ready.** Of its seventeen conditions, eleven are met and six
-  are not. No wrong answer of the API Worker is known on **the live release** (the sixth
-  ship, Sun 2026-12-20 03:42 PT). What is left is listed under "What stands between now
-  and the cutover".
+- **The cutover is not yet ready.** Of its seventeen conditions, twelve are met and five
+  are not. No wrong answer of the API Worker is known. Two of the five need the
+  synthetic test run again, which happens in the night of Mon 2026-12-21; three need the
+  owner's judgement. All are under "What stands between now and the cutover".
+- **The live release** is the seventh ship, Mon 2026-12-21 02:21 PT. It changed how the
+  row store reads every list, so the three days of comparison ran on code that is no
+  longer the code that would answer clients.
 - **Phases 4 to 6 are held** until the owner says to go on.
 
 ## Terms
@@ -50,7 +53,7 @@ The requirements the owner set, and what the evidence says of each so far.
 
 | Requirement | Evidence so far |
 |---|---|
-| An ordinary API request answers within 2 s at the 99th percentile, a 1,000-row page within 5 s | The synthetic test's paced requests, 99th percentile: ordinary 1.3 s, 1,000-row pages 1.5 s. Measured on the live release: ordinary 1.13 s, 1,000-row pages 1.25 s. One answer took 20.8 s, cause not known |
+| An ordinary API request answers within 2 s at the 99th percentile, a 1,000-row page within 5 s | The synthetic test's paced requests, 99th percentile: ordinary 1.3 s, 1,000-row pages 1.5 s. Measured on the sixth ship: ordinary 1.13 s, 1,000-row pages 1.25 s. One answer took 20.8 s, a sort that reads a whole table (below) |
 | A client that sends a burst does not slow other clients | Met in the measured bursts; the bursting client itself still passes 5 s in the heaviest case. Figures under "Bursts" below |
 | Answers identical to upstream Statbotics, so no client changes code | About 51,000 real requests compared in the first 62 hours of the three days: none wrong. Seven differed on the first morning, explained below. After the cutover a client can meet the four intended differences of the next section |
 | API reads stay fast while rows are written | In a replay (a past match day's publishes run again into a second, separate row store), during publishes, 99th percentile: single lookups 0.74 s, 1,000-row pages 0.94 s. The design's line for building a second row store was 1 s |
@@ -140,13 +143,12 @@ first morning and are status and documentation pages that phase 2 did not yet se
 days with few data changes, and each was sent. After phase 3's first ship, however,
 40,293 rows had to be re-sent only because the release changed how rows are checked, not
 because their content changed, and 62 runs in a row each spent their 15 seconds without
-sending any. No answer was wrong meanwhile. The live release fixes this: its first daily sweep sent
+sending any. No answer was wrong meanwhile. The sixth ship fixed this: its first daily sweep sent
 its rows in 13.4 s and left none owed.
 
 **The synthetic test found real defects, now fixed.** Its first run found three defects
 of the API Worker (a missing header on a redirect, a doubled slash at the start of a
-path, and a cache header on two not-found answers). All three are fixed in the live
-release. Its second run, on the live release, found no wrong answer but did not pass: see "What stands between now and the cutover".
+path, and a cache header on two not-found answers). All three were fixed in the sixth ship. Its second run, on the sixth ship, found no wrong answer but did not pass: see "What stands between now and the cutover".
 
 **The row counts match the design.** In a replayed day of an ordinary week a scored
 match changed about 1,170 rows (the design said 1,140). In week 1, the first competition
@@ -155,74 +157,81 @@ season's average; the design said this too. What does not fit is the time: see t
 risk below.
 
 **Bursts.** Three cases were measured at the test address, each one client sending 29
-requests at once, with a second client asking for cached answers meanwhile. "The fixes" are in the live
-release: a cached answer no longer waits behind a burst, a team's matches are found by an
-index, and a page of 1,000 rows gives way to waiting lookups. The API Worker at the test
-address is the one that would answer clients after the cutover.
+requests at once, with a second client asking for cached answers meanwhile. "Before" is
+the fifth ship, "after" the live release.
 
-| Case | The bursting client before the fixes | After | The second client, at most |
+| Case | The bursting client before | After | The second client, at most |
 |---|---|---|---|
-| 21 lookups and 8 pages of 1,000 rows | 4.5 to 5.4 s | 1.3 to 2.1 s | 0.07 s |
-| 29 lookups | 1.7 to 2.2 s | 0.6 to 1.6 s | 0.08 s |
-| 7 lookups and 22 pages of 1,000 rows | 4.8 to 5.9 s | 4.5 to 5.4 s | 0.10 s |
+| 21 lookups and 8 pages of 1,000 rows | 4.5 to 5.4 s | 1.6 to 2.7 s | 0.08 s |
+| 29 lookups | 1.7 to 2.2 s | 0.6 to 1.5 s | 0.07 s |
+| 7 lookups and 22 pages of 1,000 rows | 4.8 to 5.9 s | 2.2 to 5.1 s | 0.03 s |
 
-Before the fixes the second client's cached answers waited behind the burst. Real
-clients' answers were being compared at the same time; across those, cached or not, the
-99th percentile during the bursts was 0.21 s. The third
-case barely improved: the bursting client still passes 5 s.
+In the third case the bursting client's lookups now take 2.2 to 2.9 s and its slowest
+page 5.1 s, at the line. In the synthetic test of the night before, on the sixth ship,
+one client sending five such bursts in a row saw its pages reach 6.4 s; that is to be
+measured again.
 
-**Ships.** Six ships carried the work. Four ended `ship: ok`. Two ended in a failed
+**Sorts that read a whole table.** A sorted list with no narrowing filter, such as every
+match sorted by key, has no index to use and reads the whole table: 241,088 match rows,
+about 20 s when the row store has not touched them recently. On the sixth ship every
+other client waited behind it, up to 8.5 s. No real client has sent such a request since
+the server's log begins in July; the synthetic test does. The live release reads every
+list in steps of at most 2,000 rows and lets waiting requests run between steps.
+Measured at the test address: during such a sort (still 19 to 22 s for the client that
+sends it), eight lookups from another client took 0.6 to 1.2 s, against 0.64 s with no
+sort running. Making the sort itself fast is a choice with a cost, in "Waiting on the
+owner".
+
+**Ships.** Seven ships carried the work. Five ended `ship: ok`. Two ended in a failed
 check after the code was live: one from two time-outs on calls to The Blue Alliance
 (cause not known), one because the machine running the check was overloaded by other
 build work.
 
 ## What stands between now and the cutover
 
-[The plan](2026-12-17-server-on-cloudflare-plan.md) names seventeen conditions. In the
-night of Sun 2026-12-20 the three days were read whole and the synthetic test was run on
-the live release. Eleven conditions are met. The six that are not:
+[The plan](2026-12-17-server-on-cloudflare-plan.md) names seventeen conditions. Twelve
+are met, among them the three days of real traffic read whole, the share of failed
+answers (none), and changing the routing while requests are in flight (650 requests
+across a change of a test route, none dropped). The five that are not:
 
-- **The synthetic test's verdict is "fail"** (two conditions), though it found no wrong
-  answer. Of 5,654 requests it classed 24 as defects of the API Worker, and each is a
-  gap in the test's own rules: seven where both sides hold the same rows and the server
-  orders them by accident of its query, fourteen where a redirect through the legacy API
-  address correctly names the legacy API address, and three tied rows asked during a
-  publish. The rules need correcting and the test running again, which can only happen
-  in its quiet hours, 21:00 to 03:00 PT.
+- **The synthetic test passing** (two conditions). Its run on the sixth ship found no
+  wrong answer but ended "fail": of 5,654 requests it classed 24 as defects of the API
+  Worker, each a gap in the test's own rules, and two of its five bursts went over their
+  line. The rules are corrected in the live release. The next run is in the test's quiet
+  hours, the night of Mon 2026-12-21.
 - **The latency verdict** (one condition). At the 99th percentile ordinary requests took
-  1.13 s against 2 s and 1,000-row pages 1.25 s against 5 s. Two things keep it open.
-  One client sending five bursts in a row saw its own 1,000-row pages reach 6.4 s (other
-  clients stayed under 1.7 s). And one answer took 20.8 s, with the row store held for
-  20.5 s at Sun 2026-12-20 22:02 PT; the cause is not known.
-- **The cost of a real publish** (one condition). The daily sweep sent its rows in 13.4
-  s of the 15 s allowed, with 49,660 rows checked and none left owed. No publish of a
-  scored match has happened, since no event is playing; the condition asks for one.
-- **Changing the routing while requests are in flight** (one condition): its command has
-  not been run.
-- **Phase 1's four remaining verification steps** (one condition): not started.
+  1.13 s against 2 s and 1,000-row pages 1.25 s against 5 s. Over the three days two
+  kinds of request were over the line, both from before the burst fixes; whether that
+  history counts is the owner's judgement. The bursts are measured again with the
+  synthetic test.
+- **The cost of a publish of a scored match in production** (one condition). The daily
+  sweep sends its rows in 13.4 s of the 15 s allowed and leaves none owed. No scored
+  match has been published, since no event is playing, and the plan names nothing that
+  may stand in for one. Real evidence first comes with a 2027 event.
+- **Phase 1's verification** (one condition). Two of its four remaining steps now hold.
+  One needs a permission from the owner and does not block. One can no longer run as
+  written, because the command it used was removed in phase 3; what replaces it is the
+  owner's judgement.
 
-The three days, read whole (85 hours to the night's reading): 46,088 answers at the
-legacy API address, all equal; 27,057 at the primary API address, of which 20 differed and 5
-changed between the two answers. All 23 recorded difference lines are explained: 13 from
-the first morning, and 10 on Sun 2026-12-20 at 03:01
-to 03:06 PT from the three defects the live release fixed. Since the live release:
-7,081 compared, none differing. During ten bursts of real clients in the last day, other
-clients' 99th percentile was 0.31 s.
-
-A defect of the reporting command was also found: it has never left the synthetic test's
-own requests out of the three days' figures.
+The three days, read whole (85 hours): 46,088 answers at the legacy API address, all
+equal; 27,057 at the primary API address, of which 20 differed and 5 changed between
+the two answers. All 23 recorded difference lines are explained: 13 from the first
+morning, and 10 on Sun 2026-12-20 at 03:01 to 03:06 PT from the three defects the sixth
+ship fixed. On the live release so far: 1,245 compared, none differing, and the 2,451
+hand-picked requests again 2,354 equal and 97 equal under ties.
 
 The state of each condition with its evidence is in
-[the progress file](2026-12-17-server-on-cloudflare-progress.md), "Before the cutover
-ship: the conditions on Sun 2026-12-20 night".
+[the progress file](2026-12-17-server-on-cloudflare-progress.md).
 
 ## Waiting on the owner
 
 | Item | What it is | Where the backing is |
 |---|---|---|
-| The cutover | Changing the routing switch, once the conditions are read | [The progress file](2026-12-17-server-on-cloudflare-progress.md), the conditions table |
+| The cutover | Changing the routing switch, once the conditions are read. Three conditions need a judgement first: whether the three days' two slow kinds of request from before the burst fixes count; what stands in for a scored-match publish while no event plays; what replaces phase 1's step whose command was removed | [The progress file](2026-12-17-server-on-cloudflare-progress.md), the conditions table |
 | When limits act, and the heaviest burst | In 62 hours the limits would have queued about 257 requests (longest wait 4.4 s) and refused none; one client held 31 requests in flight against the limit of 4. Limits acting would queue the heaviest burst; a second row store would share its load at up to $64 a competition season | [The burst findings](2026-12-17-server-on-cloudflare-burst-findings.md), "Options for the owner" |
-| A rate limiting rule on the legacy API address | A rule set at Cloudflare in July, outside this work, refuses a client that sends more than 60 requests in 10 s, before any of this code sees the request. It refused between 400 and 16,228 requests on the days read. Kept, it goes on refusing those clients after the cutover, differently from the primary API address, and the synthetic test cannot pass there. Removed, those clients are answered and the API Worker's own limits are the only ones. Which clients it refuses has not been read | Not written up beyond this row |
+| How long the comparison runs on the live release | The three days of real traffic ran on the code before the list reads changed. The comparison is still running; the owner set three days for the first period and has not said what the changed code needs | This page, "What stands between now and the cutover" |
+| Sorts that read a whole table | Other clients no longer wait behind one, at no cost. Making the sort itself fast costs: the large columns moved to their own table (most sorts 2 to 3 s, two kinds slower, up to $64 more a competition season, a migration), an index for every sortable column ($200 to $1,650 a competition season), or refusing such requests, which breaks compatibility. Also: whether a very deep offset, which takes several passes over a table, is refused past some depth | [The whole-table sorts](2026-12-17-server-on-cloudflare-whole-table-sorts.md); [the plan](2026-12-17-server-on-cloudflare-plan.md), "Choices made for the owner to confirm" |
+| A rate limiting rule on the legacy API address | A rule set at Cloudflare in July, outside this work, refuses a client that sends more than 60 requests in 10 s, before any of this code sees the request. It refused between 400 and 16,228 requests on the days read. Kept, it goes on refusing those clients after the cutover, differently from the primary API address; it refused 181 of the synthetic test's requests in its first run and none in its second. Removed, those clients are answered and the API Worker's own limits are the only ones. Which clients it refuses has not been read | Not written up beyond this row |
 | The legacy account's API token | The token that lets a ship upload to the legacy account is due to be replaced, as the owner said during the design. Nothing fails meanwhile. The owner makes a new one at Cloudflare and stores it under the same name | The owner's own instruction |
 | A token that may only clear cached files | Phase 5's cache clearing needs it; the existing tokens are refused that permission | [The design](../specs/2026-12-16-server-on-cloudflare-design.md), the owner's list |
 | Week 1 | Which of the three ways under "Risks" lands before week 1, the first competition week of the 2027 season, some weeks after kickoff in January | "Risks" below for the three ways; [the backlog](../backlog.md) for the two that are not phase 4 |
@@ -237,8 +246,14 @@ ship: the conditions on Sun 2026-12-20 night".
   out: phase 4, which lifts the 15 seconds; moving the season's average on a 15-minute
   timer instead of at every match; or storing ratings apart from the season's average.
   The last two are in [the backlog](../backlog.md).
-- **The heaviest burst still passes 5 s** for the client that sends it (the third case
-  under "Bursts").
+- **The heaviest burst is at the 5 s line** for the client that sends it (the third case
+  under "Bursts"), and several in a row passed it on the sixth ship.
+- **A sort that reads a whole table takes about 20 s** for the client that sends it.
+  Other clients are no longer held, but each such request is billed for 241,000 rows
+  read.
+- **Writes wait behind a read that walks a whole table.** A row send that waits past the
+  pipeline's 10 s time-out is sent again; the repeat writes nothing, and rows not sent
+  in the 15 seconds are owed rows.
 - **The row store answers a burst in waves**, releasing queued answers together.
   Cloudflare does not document this. If it changed for the worse, bursting clients would
   wait longer; the latency lines of every request would show it.
@@ -266,9 +281,8 @@ from the approved design".
 
 ## How the build went
 
-- Thirteen pull requests merged (117, 121 to 132); one open (133, the progress record
-  and this page).
-- Seven reviews. Every high-severity finding was fixed; the worst was a publish that
+- Eighteen pull requests merged (117, 121 to 137); one open (138, the progress record).
+- Ten reviews. Every high-severity finding was fixed; the worst was a publish that
   could leave real changes unsent.
 - The whole suite runs in about five and a half minutes, at the edge of the project's
   target of a few minutes.
@@ -306,5 +320,6 @@ from the approved design".
 | [The synthetic test](2026-12-17-server-on-cloudflare-synthetic-test.md) | What the synthetic test asks and what passing means |
 | [The interfaces](2026-12-17-server-on-cloudflare-interfaces.md) | The fixed agreements between the parts |
 | [Operating it](../rig/deploy/DEPLOY.md) | Section 3: the row store and the cutover |
+| [The whole-table sorts](2026-12-17-server-on-cloudflare-whole-table-sorts.md) | Sorts that read a whole table: the cause, the options and their costs |
 | [The backlog](../backlog.md) | The two week 1 ideas |
 | The seven reviews: [plan](2026-12-17-server-on-cloudflare-plan-review.md), [phase 1](2026-12-17-server-on-cloudflare-phase-1-review.md), [changed rows](2026-12-17-server-on-cloudflare-changed-rows-review.md), [phase 2](2026-12-17-server-on-cloudflare-phase-2-review.md), [phase 3 plan](2026-12-17-server-on-cloudflare-phase-3-plan-review.md), [phase 3](2026-12-17-server-on-cloudflare-phase-3-review.md), [after the preparatory ship](2026-12-17-server-on-cloudflare-after-prep-review.md) | Each review's findings and what was done about each |
