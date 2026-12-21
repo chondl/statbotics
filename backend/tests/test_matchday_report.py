@@ -1,0 +1,480 @@
+"""The report of a match-day rehearsal run (the design, "The report"): each pass rule passing
+and failing at its bound, too little evidence failing with its reason, a missing input giving
+no verdict, the reported figure, and the printed lines. Built observations, no network."""
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List
+
+import pytest
+
+from matchday import observations as obs
+from matchday import report as rp
+from matchday import run_lines as rl
+from matchday.run_lines import Missing, RunLine
+from tests.fake_gcs import FakeBucket
+
+RUN = "2026-03-21-20270105T1600Z"
+# The plan: 2.5 rehearsal hours at rate 3 (50 wall minutes), the real-pace hours
+# 16:00-20:00Z at rate 1 (wall 16:50-20:50Z), then rate 3 to the window's end.
+PLAN = {"start_wall": "2027-01-05T16:00:00Z", "segments": [
+    {"from": "2026-03-21T13:30:00Z", "to": "2026-03-21T16:00:00Z", "rate": 3},
+    {"from": "2026-03-21T16:00:00Z", "to": "2026-03-21T20:00:00Z", "rate": 1},
+    {"from": "2026-03-21T20:00:00Z", "to": "2026-03-22T04:15:00Z", "rate": 3}]}
+DIST = {"seed": 20260321,
+        "clump": {"from": "2026-03-21T17:00:00Z", "to": "2026-03-21T18:00:00Z", "release_every_s": 900},
+        "slow": {"from": "2026-03-21T18:00:00Z", "to": "2026-03-21T19:00:00Z",
+                 "extra_ms_p50": 500, "extra_ms_p95": 3000, "no_answer_share": 0.002},
+        "corrections": {"share": 0.01, "after_s": 600}}
+WALL0 = datetime(2027, 1, 5, 16, 50, tzinfo=timezone.utc)
+REH0 = datetime(2026, 3, 21, 16, 0, tzinfo=timezone.utc)
+
+
+def iso(t: datetime) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def W(m: float) -> datetime:
+    """The wall time `m` minutes into the real-pace hours."""
+    return WALL0 + timedelta(minutes=m)
+
+
+def R(m: float) -> datetime:
+    return REH0 + timedelta(minutes=m)
+
+
+RUN_INFO = obs.RunInfo(
+    run=RUN, day="2026-03-21", window=("2026-03-21T13:30:00Z", "2026-03-22T04:15:00Z"),
+    release="ecd2c474a1b2c3d4", pipeline_host="https://statbotics-matchday-abc-uc.a.run.app", plan=PLAN,
+    disturbances=DIST, traffic_file="traffic/2026-11-21-2026-12-20.jsonl.gz", multiplier=5,
+    real_pace_hours=("2026-03-21T16:00:00Z", "2026-03-21T20:00:00Z"), daily_jobs_not_sent=(), stopped=None)
+
+TICK_MINUTES = list(range(0, 250, 5))  # 0 to 245: 48 in the real-pace hours, and the next two
+
+
+def tick(m: float, **kw: Any) -> obs.Tick:
+    t = obs.Tick(wall=iso(W(m)), rehearsal=iso(R(m)), route=rp.TICK_ROUTE, http=200, status="started",
+                 reason=None, seconds=0.5)
+    return replace(t, **kw)
+
+
+def line(source: str, start: datetime, duration_s: float, **kw: Any) -> RunLine:
+    base = dict(source=source, at=start + timedelta(seconds=duration_s), duration_s=duration_s, outcome="ok",
+                season=2026 if source != "tick" else None, note_kinds="", scheduled=1.0 if source == "tick" else None,
+                row_store_owed=0.0 if source != "tick" else None, row_store_send_s=None)
+    base.update(kw)
+    return RunLine(**base)
+
+
+def publish(i: int, m: float, send_s: float = 20.0) -> obs.Publish:
+    return obs.Publish(publish=i, opened_seen_wall=iso(W(m) + timedelta(seconds=60)),
+                       committed_at=iso(W(m) + timedelta(seconds=60 + send_s)))
+
+
+def request(at: datetime, size: str, seconds: float, **kw: Any) -> obs.Request:
+    r = obs.Request(wall=iso(at), kind="recorded", client="3f9c0a1b2d4e", size=size, path="/v3/matches",
+                    status=200, seconds=seconds, cached=False, queued=False)
+    return replace(r, **kw)
+
+
+def score(i: int, m: float, visible_after_s: float = 240.0, **kw: Any) -> obs.Score:
+    appeared = W(m) + timedelta(seconds=30)
+    s = obs.Score(match=f"2026txhou_qm{i}", correction=False, appeared_wall=iso(appeared),
+                  appeared_rehearsal=iso(R(m) + timedelta(seconds=30)),
+                  visible_wall=iso(appeared + timedelta(seconds=visible_after_s)), polls=17)
+    return replace(s, **kw)
+
+
+COMPARISON = "\n".join(
+    [f"row-store-fill 2025 {t} upserts=0 deletes=0 count=10 equal=yes" for t in
+     ("year", "events", "team_years", "team_events", "matches")]
+    + [f"row-store-fill 2026 {t} upserts=0 deletes=0 count=10 equal=yes" for t in
+       ("year", "events", "team_years", "team_events", "matches", "teams")]) + "\n"
+
+
+def good() -> Dict[str, Any]:
+    """A run that passes every rule: a tick every five minutes, each starting a 100 s cycle
+    whose publish writes for 20 s a minute after the tick; five ordinary and five bulk answers
+    in each send window; a score per period, visible four minutes after it appeared."""
+    ticks = [tick(m) for m in TICK_MINUTES]
+    lines: List[RunLine] = []
+    pubs, reqs, scores = [], [], []
+    for i, m in enumerate(TICK_MINUTES):
+        lines.append(line("tick", W(m) + timedelta(seconds=0.2), 0.3))
+        lines.append(line("cycle-current", W(m) + timedelta(seconds=3), 100.0))
+        pubs.append(publish(i, m))
+        for k in range(5):
+            at = W(m) + timedelta(seconds=62 + 3 * k)
+            reqs.append(request(at, "ordinary", 0.5))
+            reqs.append(request(at, "bulk", 1.5, cached=k == 0))
+        scores.append(score(i, m))
+    return dict(run=RUN_INFO, ticks=ticks, requests=reqs, scores=scores, publishes=pubs, run_lines=lines,
+                comparison=COMPARISON)
+
+
+def run(budget: bool = True, **over: Any) -> rp.Report:
+    data = good()
+    data.update(over)
+    return rp.judge(rp.Inputs(**data), budget=budget, pipeline="google")
+
+
+def out_line(report: rp.Report, prefix: str) -> str:
+    found = [x for x in report.lines if x.startswith(prefix)]
+    assert len(found) == 1, (prefix, report.lines)
+    return found[0]
+
+
+# -- rule 1 -------------------------------------------------------------------------------
+
+def test_rule_1():
+    ok = run()
+    assert ok.verdicts[1].state == "pass"
+    assert out_line(ok, "rule 1 ") == ("rule 1 publishes end before the next is due: pass ticks=48 busy=0 "
+                                       "cycles=48 longest=100 s")
+
+    # One tick answered pipeline-busy fails the rule.
+    data = good()
+    data["ticks"][10] = replace(data["ticks"][10], status="skipped", reason="pipeline-busy")
+    busy = run(ticks=data["ticks"])
+    assert busy.verdicts[1].state == "fail"
+    assert "busy=1" in out_line(busy, "rule 1 ")
+
+    # A cycle that ends exactly at the next tick has not ended before it; one second sooner has.
+    for duration, state in ((297.0, "fail"), (296.0, "pass")):
+        data = good()
+        lines = [x if not (x.source == "cycle-current" and x.start == W(50) + timedelta(seconds=3))
+                 else line("cycle-current", x.start, duration) for x in data["run_lines"]]
+        assert run(run_lines=lines).verdicts[1].state == state, duration
+
+    # Outside the real-pace hours a late cycle is not judged.
+    data = good()
+    lines = data["run_lines"] + [line("cycle-current", W(-20) + timedelta(seconds=3), 900.0)]
+    early = [tick(-20, rehearsal=iso(R(0) - timedelta(minutes=60)))]
+    assert run(ticks=early + data["ticks"], run_lines=lines).verdicts[1].state == "pass"
+
+
+# -- rule 2 -------------------------------------------------------------------------------
+
+def test_rule_2():
+    ok = run()
+    assert ok.verdicts[2].state == "pass"
+    assert out_line(ok, "rule 2 ") == ("rule 2 answers inside targets while publishes write: pass ordinary "
+                                       "p99=0.50 s n=240 (uncached 0.50 s), bulk p99=1.50 s n=240 (uncached 1.50 s)")
+
+    def with_slow(size: str, seconds: float, n: int, **kw: Any) -> rp.Report:
+        data = good()
+        slow = [i for i, r in enumerate(data["requests"]) if r.size == size][:n]
+        for i in slow:
+            data["requests"][i] = replace(data["requests"][i], seconds=seconds, **kw)
+        return run(requests=data["requests"])
+
+    # The 99th percentile of 240 answers is the 238th: three slow answers move it, two do not.
+    assert with_slow("ordinary", 2.0, 3).verdicts[2].state == "pass"
+    assert with_slow("ordinary", 2.01, 2).verdicts[2].state == "pass"
+    over = with_slow("ordinary", 2.01, 3)
+    assert over.verdicts[2].state == "fail" and "ordinary p99 2.01 s is over 2 s" in over.verdicts[2].failed
+    assert with_slow("bulk", 5.0, 3).verdicts[2].state == "pass"
+    assert with_slow("bulk", 5.01, 3).verdicts[2].state == "fail"
+    # Cached answers count; the uncached figure is printed beside.
+    cached = with_slow("ordinary", 2.5, 3, cached=True)
+    assert cached.verdicts[2].state == "fail" and "(uncached 0.50 s)" in out_line(cached, "rule 2 ")
+    # Burst clients' answers are reported, not judged; 429 answers are counted apart.
+    assert with_slow("ordinary", 9.0, 3, kind="burst").verdicts[2].state == "pass"
+    assert with_slow("ordinary", 9.0, 3, status=429).verdicts[2].state == "pass"
+
+    # An answer outside every send window is not judged; a tick payment's window counts as any.
+    data = good()
+    outside = [request(W(m) + timedelta(seconds=200), "ordinary", 9.0) for m in TICK_MINUTES]
+    assert run(requests=data["requests"] + outside).verdicts[2].state == "pass"
+    payment = obs.Publish(publish=999, opened_seen_wall=iso(W(7)), committed_at=iso(W(7) + timedelta(seconds=10)))
+    assert run(requests=data["requests"] + outside, publishes=data["publishes"] + [payment]).verdicts[2].state == "pass"
+    inside = [request(W(7), "ordinary", 9.0) for _ in range(3)]
+    assert run(requests=data["requests"] + inside, publishes=data["publishes"] + [payment]).verdicts[2].state == "fail"
+    # A request that started before a window opens and was still answering in it overlaps it.
+    overlap = [request(W(7) - timedelta(seconds=30), "ordinary", 40.0) for _ in range(3)]
+    assert run(requests=data["requests"] + overlap, publishes=data["publishes"] + [payment]).verdicts[2].state == "fail"
+
+
+# -- rule 3 -------------------------------------------------------------------------------
+
+def test_rule_3():
+    ok = run()
+    assert ok.verdicts[3].state == "pass"
+    assert out_line(ok, "rule 3 ") == ("rule 3 new score visible within 6 min: pass scores=48 late=0 "
+                                       "p50=4 min 00 s p99=4 min 00 s; first publish after appearance "
+                                       "p99=0 min 50 s")
+    for after, state in ((360.0, "pass"), (361.0, "fail")):
+        data = good()
+        data["scores"][5] = score(5, TICK_MINUTES[5], visible_after_s=after)
+        got = run(scores=data["scores"])
+        assert got.verdicts[3].state == state, after
+    assert "late=1" in out_line(got, "rule 3 ")
+    assert "6 min 01 s" in got.verdicts[3].failed[0]
+
+
+def test_rule_3_judged_by_the_first_publish(monkeypatch):
+    """The owner's choice 1, option (c): visible by the first publish after the appearance
+    plus the cached minute, the six-minute count beside."""
+    monkeypatch.setattr(rp, "RULE_3_JUDGES", "first-publish")
+    # Appeared 30 s after the tick; the next publish commits 50 s later; a minute more: 110 s.
+    scores = [score(i, m, visible_after_s=110.0) for i, m in enumerate(TICK_MINUTES)]
+    assert run(scores=scores).verdicts[3].state == "pass"
+    scores[5] = score(5, TICK_MINUTES[5], visible_after_s=111.0)
+    got = run(scores=scores)
+    assert got.verdicts[3].state == "fail"
+    assert "within 6 min 48 of 48" in out_line(got, "rule 3 ")
+    # The base run's scores, visible four minutes after appearing, pass six minutes and fail this.
+    assert run().verdicts[3].state == "fail"
+
+
+# -- rule 4 -------------------------------------------------------------------------------
+
+def test_rule_4():
+    ok = run()
+    assert ok.verdicts[4].state == "pass"
+    assert out_line(ok, "rule 4 ") == "rule 4 row store equals the pipeline's tables: pass tables=11 equal=11"
+    bad = run(comparison=COMPARISON.replace("2025 matches upserts=0 deletes=0 count=10 equal=yes",
+                                            "2025 matches upserts=3 deletes=0 count=10 equal=no"))
+    assert bad.verdicts[4].state == "fail" and bad.verdicts[4].failed == ["2025 matches not equal"]
+    # Lines of the job's own log are not tables; a table line of another form is refused.
+    assert run(comparison="RUN job-row-store-fill finished\n" + COMPARISON).verdicts[4].state == "pass"
+    with pytest.raises(ValueError):
+        run(comparison="row-store-fill 2026 matches equal=yes\n")
+
+
+# -- too little evidence, and missing inputs ----------------------------------------------
+
+def test_missing_evidence_fails():
+    data = good()
+    # Fewer than 200 answers of a size in send windows.
+    few = run(requests=[r for r in data["requests"] if r.size == "ordinary"][:199] +
+              [r for r in data["requests"] if r.size == "bulk"])
+    assert few.verdicts[2].state == "fail"
+    assert few.verdicts[2].short == ["199 ordinary answers in send windows, 200 needed"]
+    # A tick without its finish line.
+    no_line = run(run_lines=[x for x in data["run_lines"] if not (x.source == "tick" and x.start < W(1))])
+    assert no_line.verdicts[1].state == "fail"
+    assert no_line.verdicts[1].short == ["the tick at Tue 01-05 08:50 PT has no finish line"]
+    # A tick that started a cycle with no finish line; a tick not answered.
+    no_cycle = run(run_lines=[x for x in data["run_lines"] if not (x.source == "cycle-current" and x.start < W(1))])
+    assert no_cycle.verdicts[1].short == ["a cycle the tick at Tue 01-05 08:50 PT started has no finish line"]
+    ticks = list(data["ticks"])
+    ticks[0] = replace(ticks[0], http=None, status=None)
+    assert run(ticks=ticks).verdicts[1].short == ["the tick at Tue 01-05 08:50 PT was not answered"]
+    ticks[0] = replace(ticks[0], http=503, status=None)
+    assert run(ticks=ticks).verdicts[1].short == [
+        "the tick at Tue 01-05 08:50 PT answered 503 without the gate's status"]
+    no_figure = [replace(x, scheduled=None) if x.source == "tick" and x.start < W(1) else x for x in data["run_lines"]]
+    assert run(run_lines=no_figure).verdicts[1].short == [
+        "the finish line of the tick at Tue 01-05 08:50 PT carries no scheduled"]
+    # A watch ended at 30 minutes.
+    scores = list(data["scores"])
+    scores[0] = replace(scores[0], visible_wall=None, polls=120)
+    ended = run(scores=scores)
+    assert ended.verdicts[3].state == "fail"
+    assert ended.verdicts[3].short == ["the watch of 2026txhou_qm0 at Tue 01-05 08:50 PT ended at 30 minutes"]
+    # A publish never seen committed.
+    pubs = list(data["publishes"])
+    pubs[3] = replace(pubs[3], committed_at=None)
+    assert run(publishes=pubs).verdicts[2].short == [
+        "publish 3, seen writing at Tue 01-05 09:06 PT, was never seen committed"]
+    # A comparison that printed no table, or none of the current season.
+    assert run(comparison="").verdicts[4].short == ["the comparison printed no table"]
+    only_past = "\n".join(x for x in COMPARISON.splitlines() if " 2025 " in x)
+    assert run(comparison=only_past).verdicts[4].short == ["the comparison printed no table of 2026"]
+    # Nothing in the hours judged.
+    assert run(ticks=[], scores=[]).verdicts[1].short == ["no tick in the hours judged"]
+    assert run(scores=[]).verdicts[3].short == ["no score appeared in the hours judged"]
+
+
+def test_missing_input_gives_no_verdict_naming_it():
+    got = run(run_lines=Missing("SENTRY_AUTH_TOKEN is not set"), comparison=Missing("no runs/x/comparison.txt"))
+    assert got.verdicts[1].state == "no verdict"
+    assert out_line(got, "rule 1 ") == ("rule 1 publishes end before the next is due: no verdict "
+                                        "(missing: run lines (SENTRY_AUTH_TOKEN is not set))")
+    assert out_line(got, "rule 4 ").endswith("no verdict (missing: comparison (no runs/x/comparison.txt))")
+    assert got.verdicts[2].state == "pass" and got.verdicts[3].state == "pass"
+    assert out_line(got, "figure ") == "figure owed rows: no figure (missing: run lines (SENTRY_AUTH_TOKEN is not set))"
+    assert got.lines[-1] == "matchday: no verdict (rule 1, 4 missing an input)"
+    assert got.exit_status == 1
+    for name, rule in (("ticks", 1), ("requests", 2), ("scores", 3), ("publishes", 2)):
+        assert run(**{name: Missing("no part")}).verdicts[rule].state == "no verdict", name
+
+
+def test_report_reads_its_inputs_and_names_a_missing_file():
+    bucket = FakeBucket()
+    data = good()
+    obs.write_run(bucket, RUN_INFO)
+    for file in ("ticks", "requests", "scores"):
+        w = obs.PartWriter(bucket, RUN, file, lambda: 0.0)
+        for x in data[file]:
+            w.add(x)
+        w.flush()
+    periods = []
+
+    def lines(period):
+        periods.append(period)
+        return data["run_lines"]
+
+    inputs = rp.read_inputs(bucket, RUN, lines)
+    assert inputs.ticks == data["ticks"] and inputs.run_lines == data["run_lines"]
+    assert inputs.publishes == Missing(f"no part of runs/{RUN}/publishes/")
+    assert inputs.comparison == Missing(f"no runs/{RUN}/comparison.txt: the comparison did not run")
+    assert periods == [(datetime(2027, 1, 5, 15, 0, tzinfo=timezone.utc),
+                        datetime(2027, 1, 6, 0, 5, tzinfo=timezone.utc))]
+    bucket.put(f"runs/{RUN}/comparison.txt", COMPARISON.encode())
+    assert rp.read_inputs(bucket, RUN, lines).comparison == COMPARISON
+    with pytest.raises(SystemExit, match="no verdict"):
+        rp.read_inputs(FakeBucket(), RUN, lines)
+    assert rp.pipeline_of(RUN_INFO.pipeline_host) == ("google", True)
+    with pytest.raises(SystemExit):
+        rp.pipeline_of("statbotics-matchday.example")
+
+
+# -- the reported figure ------------------------------------------------------------------
+
+def test_owed_rows_figure():
+    data = good()
+    lines = list(data["run_lines"])
+    # The cycle of the tick at minute 50 left 1,234 rows owed; the score that appeared before
+    # it became visible after the next publish, 7 min 30 s after it appeared.
+    i = next(k for k, x in enumerate(lines) if x.source == "cycle-current" and x.start == W(50) + timedelta(seconds=3))
+    lines[i] = replace(lines[i], row_store_owed=1234.0, note_kinds="row-store-behind:1")
+    scores = list(data["scores"])
+    scores[9] = score(9, 45, visible_after_s=450.0)
+    # A cycle that noted row-store-behind with nothing owed (a complete send with no time for
+    # its check), and a tick payment with rows owed, are not counted; nor is a past season's.
+    j = next(k for k, x in enumerate(lines) if x.source == "cycle-current" and x.start == W(100) + timedelta(seconds=3))
+    lines[j] = replace(lines[j], note_kinds="row-store-behind:1")
+    t = next(k for k, x in enumerate(lines) if x.source == "tick" and x.start == W(150) + timedelta(seconds=0.2))
+    lines[t] = replace(lines[t], row_store_owed=500.0)
+    lines.append(line("cycle-current", W(-100), 100.0, row_store_owed=99.0, season=2025))
+    # Before the real-pace hours, a cycle with rows owed counts for the whole day only.
+    lines.append(line("cycle-current", W(-30), 100.0, row_store_owed=10.0))
+    got = run(run_lines=lines, scores=scores)
+    assert [x for x in got.lines if x.startswith(("figure", "  cycle"))] == [
+        "figure owed rows: cycles leaving owed rows 2 (real-pace 1), scores late by them 1, latest 7 min 30 s",
+        "  cycle Tue 01-05 08:20 PT owed=10",
+        "  cycle Tue 01-05 09:40 PT owed=1,234",
+    ]
+    # The figure fails no rule by itself: rule 1 passes; the late score fails rule 3 on its own.
+    assert got.verdicts[1].state == "pass" and got.verdicts[3].state == "fail"
+    # A cycle line without row_store_owed gives no figure.
+    lines[i] = replace(lines[i], row_store_owed=None)
+    assert out_line(run(run_lines=lines), "figure ") == (
+        "figure owed rows: no figure (1 cycle finish lines without row_store_owed)")
+
+
+def test_figure_without_budget():
+    data = good()
+    pubs = list(data["publishes"])
+    pubs[10] = publish(10, TICK_MINUTES[10], send_s=241.0)  # opened at +60 s, committed after the next tick
+    pubs[11] = publish(11, TICK_MINUTES[11], send_s=240.0)  # committed exactly at the next tick
+    scores = list(data["scores"])
+    scores[9] = score(9, TICK_MINUTES[9], visible_after_s=700.0)
+    got = run(budget=False, publishes=pubs, scores=scores)
+    assert [x for x in got.lines if x.startswith(("figure", "  publish"))] == [
+        "figure unsent rows: publishes still sending at the next tick 1 (real-pace 1), "
+        "scores late by them 1, latest 11 min 40 s, publishes with no next tick 1",
+        "  publish 10 seen writing at Tue 01-05 09:41 PT",
+    ]
+
+
+# -- per kind of hour, the limits line, the printed lines ---------------------------------
+
+def test_verdicts_per_kind_of_hour():
+    data = good()
+    lines = [x if not (x.source == "cycle-current" and x.start == W(65) + timedelta(seconds=3))
+             else line("cycle-current", x.start, 400.0) for x in data["run_lines"]]
+    reqs = data["requests"] + [request(W(5) + timedelta(seconds=62), "bulk", 1.0, kind="burst", queued=True),
+                               request(W(5) + timedelta(seconds=62), "ordinary", 0.1, status=429, queued=True)]
+    got = run(run_lines=lines, requests=reqs)
+    assert got.verdicts[1].state == "fail"
+    assert [x for x in got.lines if x.startswith("  rule 1")] == [
+        "  rule 1 calm: pass ticks=24 busy=0 cycles=24 longest=100 s",
+        "  rule 1 clump: fail ticks=12 busy=0 cycles=12 longest=400 s; the cycle started at Tue 01-05 09:55 PT "
+        "ended at Tue 01-05 10:01 PT, after the next tick at Tue 01-05 10:00 PT",
+        "  rule 1 slow: pass ticks=12 busy=0 cycles=12 longest=100 s",
+    ]
+    # Each kind of hour holds fewer than 200 answers of a size: per kind, too little evidence.
+    assert out_line(got, "  rule 2 calm: ").startswith("  rule 2 calm: fail")
+    assert out_line(got, "limits: ") == "limits: 429 answers 1, queued 2 (bursts 1)"
+
+
+def test_disturbed_hours_reported_not_judged(monkeypatch):
+    """The owner's choice 2, option (b): the verdict rests on the calm hours alone."""
+    data = good()
+    lines = [x if not (x.source == "cycle-current" and x.start == W(65) + timedelta(seconds=3))
+             else line("cycle-current", x.start, 400.0) for x in data["run_lines"]]
+    monkeypatch.setattr(rp, "DISTURBED_HOURS_JUDGED", False)
+    got = run(run_lines=lines)
+    assert got.verdicts[1].state == "pass"
+    assert out_line(got, "  rule 1 clump: ").startswith("  rule 1 clump: fail")
+    assert "rules 1 to 3 judged on the calm hours; the clump and slow hours are figures" in got.lines
+
+
+def test_output_and_exit_status():
+    ok = run()
+    assert ok.lines[:3] == [
+        "matchday 2026-03-21 run=2026-03-21-20270105T1600Z release=ecd2c474a1b2 pipeline=google",
+        "window Sat 03-21 06:30 PT to Sat 03-21 21:15 PT; daily jobs in it: none",
+        "real-pace hours Sat 03-21 09:00-13:00 PT (wall Tue 01-05 08:50-12:50 PT)",
+    ]
+    assert out_line(ok, "figure ") == "figure owed rows: cycles leaving owed rows 0 (real-pace 0), scores late by them 0, latest 0 min 00 s"
+    assert out_line(ok, "limits: ") == "limits: 429 answers 0, queued 0 (bursts 0)"
+    assert ok.lines[-1] == "matchday: pass" and ok.exit_status == 0
+    data = good()
+    data["scores"][5] = score(5, TICK_MINUTES[5], visible_after_s=500.0)
+    bad = run(scores=data["scores"], comparison=COMPARISON.replace("equal=yes", "equal=no", 1))
+    assert bad.lines[-1] == "matchday: fail (rule 3, 4)" and bad.exit_status == 1
+    stopped = run(run=replace(RUN_INFO, stopped="the row store's meta read answered 401",
+                              daily_jobs_not_sent=("job-tba-sweep",)))
+    assert "the run stopped before the plan's end: the row store's meta read answered 401" in stopped.lines
+    assert stopped.lines[1].endswith("daily jobs in it: job-tba-sweep (not sent)")
+
+
+# -- the finish lines from Sentry ---------------------------------------------------------
+
+class Answer:
+    def __init__(self, status: int, body: Any) -> None:
+        self.status_code, self.body = status, body
+
+    def json(self) -> Any:
+        return self.body
+
+
+def row(i: int) -> Dict[str, Any]:
+    return {"timestamp": iso(W(i)), "source": "tick", "outcome": "ok", "note_kinds": None,
+            "tags[duration_s,number]": 0.3, "tags[season,number]": None, "tags[scheduled,number]": 1.0,
+            "tags[row_store_owed,number]": None, "tags[row_store_send_s,number]": None}
+
+
+def test_run_lines_read_every_page():
+    asked: List[Dict[str, Any]] = []
+    pages = [[row(i) for i in range(100)], [row(i) for i in range(100, 130)]]
+
+    def get(url, headers, timeout, params=None):
+        assert headers["Authorization"] == "Bearer t0k"
+        if url.endswith("/projects/"):
+            return Answer(200, [{"slug": "statbotics-matchday", "id": 7}, {"slug": "other", "id": 8}])
+        asked.append(params)
+        return Answer(200, {"data": pages[len(asked) - 1]})
+
+    period = (W(-60), W(300))
+    got = rl.read("statbotics-matchday", period, "t0k", "https://sentry.example", "org", get)
+    assert isinstance(got, list) and len(got) == 130
+    assert got[0] == RunLine(source="tick", at=W(0), duration_s=0.3, outcome="ok", season=None, note_kinds="",
+                             scheduled=1.0, row_store_owed=None, row_store_send_s=None)
+    assert [p["cursor"] for p in asked] == ["0:0:0", "0:100:0"]
+    assert asked[0]["project"] == ["7"] and asked[0]["query"] == "event:finish"
+    assert asked[0]["start"] == "2027-01-05T15:50:00Z" and asked[0]["end"] == "2027-01-05T21:50:00Z"
+
+
+def test_run_lines_missing_says_why():
+    def refuse(url, headers, timeout, params=None):
+        return Answer(403, {"detail": "no"}) if "events" in url else Answer(200, [{"slug": "statbotics-matchday", "id": 7}])
+
+    period = (W(0), W(10))
+    assert rl.read("statbotics-matchday", period, None, "h", "o", refuse) == Missing("SENTRY_AUTH_TOKEN is not set")
+    assert rl.read("statbotics-matchday", period, "t", "h", "o", refuse) == Missing(
+        "Sentry answered 403 to page 1 of the finish lines")
+    assert rl.read("absent", period, "t", "h", "o", refuse) == Missing("Sentry has no project absent")
