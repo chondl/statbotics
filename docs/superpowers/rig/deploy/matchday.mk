@@ -9,9 +9,11 @@ include $(MAIN_DIR)/backend/matchday/matchday.env
 MATCHDAY_PY = uv run --directory $(MAIN_DIR)/backend --no-project --python 3.11 --with-requirements requirements.txt python -m
 MATCHDAY_INPUTS = gs://$(MATCHDAY_INPUTS_BUCKET)
 
-TEST_MATCHDAY_BACKEND = uv run --directory $(MAIN_DIR)/backend --no-project --python 3.11 --with-requirements requirements.txt \
+# Run from backend/, so the shell expands the test files' patterns there.
+TEST_MATCHDAY_BACKEND = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt \
   --with pytest --with httpx==0.24.1 python -m pytest -q tests/test_matchday_*.py tests/test_clock*.py tests/test_settings.py
-TEST_MATCHDAY_API_WORKER = yarn --cwd $(MAIN_DIR)/api-worker -s vitest run test/matchday
+TEST_MATCHDAY_API_WORKER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen-lockfile --non-interactive \
+  && yarn -s vitest run test/matchday
 TEST_MATCHDAY_RIG = python3 -m unittest discover -s $(RIG_DIR) -p "test_matchday_*.py"
 
 .PHONY: test-matchday matchday-traffic matchday-token matchday-record matchday-local matchday-fetch \
