@@ -163,6 +163,20 @@ def test_a_publish_keeps_back_one_batch_and_the_commit_at_its_slowest_call(monke
     assert 15.0 - (clock.t - began) <= 2 * 2.0
 
 
+def test_a_first_build_that_would_end_past_the_budget_is_not_begun_so_the_publish_closes(monkeypatch, clock):
+    """Second review of PR 140, S1: 0.1 s a call, 500 rows built in 1 s, 0.8 s left after
+    the opening. The first build, untimed, is kept back at the slowest measured rate (3 ms a
+    row, 1.5 s), so it is not begun: the publish commits cleanly inside its budget, every row
+    owed, where before the build ended past the budget and the commit was refused."""
+    client, adapter = _client(monkeypatch, clock, lambda kind, n, i, r: 0.1)
+    began = clock.t
+    result = sd.send_plan(2026, _plan(clock, _events(500), "a", 0.002), previous=lambda t, s: {},
+                          client=client, source="tick", budget_s=0.9)
+    assert adapter.calls == ["begin", "commit"]
+    assert not result.complete and result.publish is not None and result.stopped_at == "events"
+    assert clock.t - began <= 0.9
+
+
 def test_one_slow_spell_of_checks_leaves_every_later_publish_free_to_open_and_send(monkeypatch, clock):
     """The review of PR 140, High 1: a price kept from one send to the next sealed itself.
     Six checks of 2.2 s once (a sweep's publish, no budget); then 50 publishes of 12.5 s each
@@ -300,7 +314,8 @@ def busy_saturday(monkeypatch, clock, budget_s):
             return SLOW_S if rows_calls == 2 else CALL_S + ROW_S * n
         return CALL_S
 
-    client, _ = _client(monkeypatch, clock, cost)
+    client, adapter = _client(monkeypatch, clock, cost)
+    complete, skipped = 0, 0
     held, versions = _held()
     record: Dict[str, Dict[str, str]] = {}
 
@@ -316,9 +331,12 @@ def busy_saturday(monkeypatch, clock, budget_s):
             pending = {t: list(owed[t]) for t in ORDER}
             if not any(pending.values()) or budget_s - sum(before) <= 0:
                 continue
-            began = clock.t
+            began, checks_before = clock.t, adapter.calls.count("check")
             result = _close(client, _plan(clock, pending, f"t{tick}", BUILD_S, held, row), record, budget_s - sum(before))
             overruns.append(clock.t - began - (budget_s - sum(before)))
+            if result.complete:
+                complete += 1
+                skipped += adapter.calls.count("check") == checks_before
             for t, settled in result.settled.items():
                 for k in settled:
                     first = owed[t].pop(k)
@@ -333,6 +351,8 @@ def busy_saturday(monkeypatch, clock, budget_s):
         "match_delay_90": sorted(delays)[int(0.9 * len(delays))],
         "match_delay_max": max(delays),
         "overrun_max": max(overruns),
+        "complete_sends": complete,
+        "checks_skipped": skipped,
     }
 
 
@@ -347,3 +367,6 @@ def test_a_busy_saturday_owes_rows_at_15_s_and_none_at_the_api_worker_s_30_s(mon
     at_30 = busy_saturday(monkeypatch, clock, 30.0)
     assert (at_30["owed_peak"], at_30["match_delay_max"]) == (0, 0), at_30
     assert at_30["overrun_max"] <= 0.0
+    # How often a complete send skips its check (DEPLOY.md §3, "The stop rule").
+    assert (at_15["complete_sends"], at_15["checks_skipped"]) == (99, 63), at_15
+    assert (at_30["complete_sends"], at_30["checks_skipped"]) == (169, 2), at_30

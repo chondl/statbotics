@@ -94,6 +94,11 @@ CHANGED_PART = "changed"
 # the slowest call of this budget so far (the rule before kept back the check's calls too,
 # eight calls for a current-season publish; the check that does not fit is skipped).
 CLOSING_CALLS = 2
+# What a send keeps back for its first build, before any build of this budget is timed: the
+# slowest measured rate of building rows in production, 3 ms a row (the findings on staying
+# current, "The rates"; 1.3 to 3 ms), so 1.5 s for a batch of 500. A build that ends past
+# the budget would leave no time to commit.
+UNTIMED_BUILD_S_PER_ROW = 0.003
 # The ledger's clock (epoch seconds); tests set it.
 _now: Callable[[], float] = time.time
 # How deep the step is inside _collector_frozen (a tick's payment holds a publish).
@@ -263,7 +268,7 @@ def send_plan(
     order = _ordered(plan)
     result = SendResult()
     client.start_budget(budget_s)
-    slowest_build_s = [0.0]
+    slowest_build_s: List[Optional[float]] = [None]
     befores: Dict[str, Dict[str, str]] = {}
     where: List[Optional[str]] = [order[0] if order else None]
 
@@ -295,16 +300,18 @@ def send_plan(
         tp, before, built = plan[table], befores[table], result.built[table]
         pending: List[Tuple[str, Optional[Row]]] = []
         for start in range(0, len(keys), batch_rows):
-            if client.nearly_spent(CLOSING_CALLS, before_s=slowest_build_s[0]):
+            chunk = keys[start : start + batch_rows]
+            timed = slowest_build_s[0]
+            build_s = UNTIMED_BUILD_S_PER_ROW * len(chunk) if timed is None else timed
+            if client.nearly_spent(CLOSING_CALLS, before_s=build_s):
                 # No time to build more; the rows built and not yet sent go while one
                 # batch still fits, so what this publish built is not built again.
                 if pending:
                     send(n, table, pending)
                 return False
-            chunk = keys[start : start + batch_rows]
             began = rc._monotonic()
             rows = tp.build(chunk)
-            slowest_build_s[0] = max(slowest_build_s[0], rc._monotonic() - began)
+            slowest_build_s[0] = max(timed or 0.0, rc._monotonic() - began)
             for k in chunk:
                 r = rows[k]
                 built[k] = r.h

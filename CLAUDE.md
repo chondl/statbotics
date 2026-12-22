@@ -150,8 +150,10 @@ When asked whether the system is running smoothly, read these, all from
 - the leading-indicator notes `run-slow`, `memory-high`, `store-retrying` and
   `collection-backlog` (in `/info`'s failure record and in the run lines) and
   `api-slow` (in `/info`'s failure record, source `api`);
-- the row store's note `row-store-behind` (rows a publish's budget left owed, its log
-  line giving the count; expected for a publish or two after a ship) and the run lines'
+- the row store's note `row-store-behind` (rows a publish's budget left owed, or a
+  complete send that left no time for the check, its log line saying which; expected for a
+  publish or two after a ship, and at the 15 s budget through much of a busy match day,
+  when most complete sends skip the check: DEPLOY.md §3, "The stop rule") and the run lines'
   `row_store_owed` and `row_store_owed_age_s` (the time since the entry that has owed
   longest last owed nothing, not the age of the oldest row owed): a live season's (or the teams table's)
   rows whose inputs changed, which every tick pays, are the failure `row-store-owed`

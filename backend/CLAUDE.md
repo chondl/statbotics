@@ -1122,7 +1122,8 @@ it, while the server keeps the pipeline and this step.
   record's reads, the digests, building the rows, every call, the waits and pauses, and
   the check. Each call's time-out is the smaller of `ROW_STORE_TIMEOUT_S` and what is left,
   no call starts once it is spent, and no rows are built and no batch is sent unless
-  building them (at the slowest build so far), the batch and the commit
+  building them (at the slowest build so far; the first build of a send at 3 ms a row,
+  `send.UNTIMED_BUILD_S_PER_ROW`), the batch and the commit
   (`send.CLOSING_CALLS`) still fit, each at the slowest call of this budget so far; nothing
   is kept from one budget to the next. The check's calls are not kept back while sending:
   after a complete send the check runs only while its calls fit (`send.check_fits`). A

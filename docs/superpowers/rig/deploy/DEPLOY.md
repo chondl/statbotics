@@ -761,11 +761,27 @@ adds one budget more: about 57 s and 102 s.
 **The stop rule.** A publish builds and sends no more once what is left of its budget is
 less than building the next rows (at the slowest build so far) and two calls, a batch and
 the commit, each at the slowest call of this budget so far (`send.CLOSING_CALLS`). Nothing
-is kept from one budget to the next, so a slow spell is forgotten at the next send. The
+is kept from one budget to the next, so a slow spell is forgotten at the next send. Before
+the first build of a send is timed it is kept back at the slowest measured rate, 3 ms a row
+(`send.UNTIMED_BUILD_S_PER_ROW`, 1.5 s for a batch of 500), so a build never ends past the
+budget and leaves the commit refused. The
 check's calls are not kept back while sending: after a complete send the check starts only
 while its calls, one a table, fit at this budget's slowest call (`send.check_fits`), and
-otherwise it is skipped with the note `row-store-behind` ("left no time for the check").
-A publish always opens while any of its budget is left. A tick's payment begins a later
+otherwise it is skipped with the note `row-store-behind` ("left no time for the check";
+nothing counted as checked, nothing owed). A publish always opens while any of its budget
+is left.
+
+How often the check runs: on the modelled busy day below, 63 of the 99 complete sends skip
+it at 15 s (up to 8 in a row), and 2 of 169 at 30 s. So at 15 s through a busy match day
+the check that the row store equals the tables runs on about a third of the complete sends,
+and the note `row-store-behind` stands much of the day. What still checks: any later
+complete send with time left (quiet ticks, and nearly every send at 30 s); the daily sweep's
+payments, which have no budget, so their check always runs for every entry they pay; and
+the fill, whose check compares every row. A day with nothing owed at the sweep gets no
+sweep check of the live season; a difference is then found by the next send whose check
+fits, the sample (`check_sample`) included.
+
+A tick's payment begins a later
 entry's read only while more is left than this tick's slowest read of the same kind (a
 season's tables, or the teams table); the first read of a tick always starts. On a
 synthetic day shaped on Sat 2026-03-21 (its median, 90th percentile and peak tick sizes,
