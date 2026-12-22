@@ -26,7 +26,8 @@ def targets(makefile):
 class DeployDocument(unittest.TestCase):
     def setUp(self):
         self.deploy = read(HERE, "DEPLOY.md")
-        self.makefile = read(HERE, "Makefile")
+        # The Makefile and the rehearsal's targets it includes (matchday.mk).
+        self.makefile = read(HERE, "Makefile") + read(HERE, "matchday.mk")
 
     def test_deploy_md_section_2_s_reviewed_item_points_to_the_lens(self):
         checklist = section(self.deploy, 2)

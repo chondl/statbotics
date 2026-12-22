@@ -1,0 +1,58 @@
+"""The run's clock plan and disturbances from the recording (the match-day rehearsal's design,
+"The clock plan"; `matchday/plan.py`)."""
+from datetime import date, datetime, timedelta, timezone
+
+from matchday import plan as plan_mod
+from matchday.stand_in import timeline
+from src import clock
+from tests.test_matchday_stand_in import rec, recorded, utc  # noqa: F401
+
+DAY = date(2026, 3, 21)
+HOUR = timedelta(hours=1)
+
+
+def test_window_and_densest_hours(rec):
+    # The day: matches scheduled on 2026-03-21 in their event's zone; the window from 30
+    # minutes before the first appearance to 15 minutes after the last.
+    posted = [utc(m["post_result_time"]) for e in ("2026arli", "2026txwac")
+              for m in recorded(rec, f"event/{e}/matches")
+              if datetime.fromtimestamp(m["time"], timezone(timedelta(hours=-5))).date() == DAY]
+    start, end = timeline.day_window(rec, DAY)
+    assert (start, end) == (min(posted) - timedelta(minutes=30), max(posted) + timedelta(minutes=15))
+    assert len(timeline.day_matches(rec, DAY)) == len(posted)
+    assert not any(m[0].startswith("2026txmca") for m in timeline.day_matches(rec, DAY))
+
+    wall = datetime(2027, 1, 5, 16, tzinfo=timezone.utc)
+    plan, dist = plan_mod.make_plan(rec, DAY, wall)
+    real_from, real_to = plan_mod.real_pace_hours(plan)
+    assert real_to - real_from == 4 * HOUR and real_from.minute == real_from.second == 0
+    assert start <= real_from and real_to <= end
+
+    def count(h):
+        return sum(1 for t in posted if h <= t < h + 4 * HOUR)
+
+    # The four whole hours holding the most appearances; no other four whole hours hold more.
+    h = start.replace(minute=0, second=0) + HOUR
+    while h + 4 * HOUR <= end:
+        assert count(h) <= count(real_from)
+        h += HOUR
+    # Rate 3 around them, rate 1 inside; contiguous over the window.
+    assert [(s.start, s.end, s.rate) for s in plan.segments] == [
+        (start, real_from, 3), (real_from, real_to, 1), (real_to, end, 3)]
+    assert plan.start_wall == wall
+    # The clump and slow hours are the second and third real-pace hours, with matchday.env's values.
+    assert (dist.clump.start, dist.clump.end) == (real_from + HOUR, real_from + 2 * HOUR)
+    assert (dist.slow.start, dist.slow.end) == (real_from + 2 * HOUR, real_from + 3 * HOUR)
+    env = plan_mod.env_values()
+    assert dist.seed == int(env["MATCHDAY_SEED"])
+    assert dist.clump.release_every_s == int(env["MATCHDAY_CLUMP_RELEASE_EVERY_S"])
+    assert (dist.slow.extra_ms_p50, dist.slow.extra_ms_p95, dist.slow.no_answer_share) == (
+        int(env["MATCHDAY_SLOW_EXTRA_MS_P50"]), int(env["MATCHDAY_SLOW_EXTRA_MS_P95"]),
+        float(env["MATCHDAY_SLOW_NO_ANSWER_SHARE"]))
+    assert (dist.corrections.share, dist.corrections.after_s) == (
+        float(env["MATCHDAY_CORRECTIONS_SHARE"]), int(env["MATCHDAY_CORRECTIONS_AFTER_S"]))
+    # The settings' JSON reads back through the pipeline's and the stand-in's parsers.
+    assert clock.parse_plan(plan_mod.plan_json(plan)) == plan
+    assert timeline.parse_disturbances(timeline.dump_disturbances(dist)) == dist
+    assert clock.rehearsal_time(plan, wall) == start
+    assert clock.rehearsal_time(plan, plan.end_wall) == end

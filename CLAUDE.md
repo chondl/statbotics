@@ -299,7 +299,7 @@ absent or failing, and fail on any flagged site the allowed-fallbacks list does 
 - `backend/tests/test_allowed_fallbacks.py`, by Python's syntax tree: an exception handler
   with no `raise` (or `sys.exit` with a message), and an environment read that cannot fail
   (`os.environ.get`, `os.getenv`, `os.environ.setdefault`) outside `backend/src/settings.py`.
-  Its scope: `backend/src/**/*.py`, `backend/main.py`,
+  Its scope: `backend/src/**/*.py`, `backend/main.py`, `backend/matchday/**/*.py`,
   `docs/superpowers/rig/deploy/*.py`, `docs/superpowers/rig/smoke/**/*.py`,
   `docs/superpowers/rig/verify/**/*.py`, `backend/scripts/make_location_tables.py` and
   `backend/scripts/check_health.py` (test files left out).
