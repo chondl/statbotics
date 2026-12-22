@@ -631,6 +631,10 @@ at the interval's end (an alarm): `event: "client-limits"`, `client`, `user_agen
 `would_wait`, `would_wait_ms_max` and `would_wait_ms_total` (how long they waited, or
 would have), `would_refuse_queue` (waited past 30 s), `would_refuse_budget` (past 600 a
 minute), `tickets_dropped` (a ticket not left within 10 minutes), `acting` (`LIMITS_ACT`),
+(a request counts in `requests` in the interval it entered in; its wait, with its time and
+any refusal, in the interval in which the wait ended, and an answer in the interval it was
+made in, so a burst near an interval's end has the next interval's line, with the client's
+user agent, `acting` and place, even when that interval holds no request of its own),
 `limits_state` (Mon 2026-12-21; the first that holds: `refused`, a 429; `queued`, a request
 waited; `close`, `max_in_flight` 4 or `max_per_minute` 480 or more; `clear`), and with the
 latency figures `answered_ordinary`, `answered_bulk`, `lat_bulk_max_s` and the bulk pages'
