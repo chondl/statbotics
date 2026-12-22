@@ -18,6 +18,7 @@ self-calls, the cycles, the publish step, the fill, the setup job) agree with ea
 through a whole match day and start the same way twice.
 """
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timedelta
@@ -438,24 +439,77 @@ def test_the_comparison_leaves_out_only_what_no_two_runs_share_in_the_failure_re
     assert not same(first, _record([], [("snapshot-absent", "2025")]))
 
 
+def test_the_state_comparison_catches_a_leak_while_it_leaves_out_the_expected_kinds():
+    """Two mornings' stored states, as `Rig.state` makes them, that differ in the three kinds
+    left out (the second morning's `memory-high` and `run-slow` notes and its pre-fill
+    `row-store-differs` on another table) and in four leaks: an object of the earlier run
+    left in the rehearsal bucket, one left in the private bucket, a row left in the row
+    store, and the fill's own `row-store-differs` (the fill ended unequal). Exactly the four
+    leaks are differences."""
+    def state(cycle: bytes, fill: bytes, extra_object: bool, extra_row: bool) -> Dict[str, Any]:
+        private = {"failures/cycle-current.json": cycle, "failures/job-row-store-fill.json": fill}
+        rehearsal = {"manifest.json": b"{}"}
+        if extra_object:
+            rehearsal["v2/events/2026.bbbbbbbbbbbb"] = b"an earlier run's"
+            private["failures/stray.json"] = b"{}"
+        rows = {"2026zzzz_qm1": b"{}"} if extra_row else {}
+        return {"rehearsal": {n: contained.comparable("rehearsal", n, d, 1) for n, d in rehearsal.items()},
+                "site": {}, "private": {n: contained.comparable("private", n, d, 1) for n, d in private.items()},
+                "row_store": {"matches": rows}}
+
+    quiet_fill = _record([], [])
+    first = state(_record([("row-store-differs", "row_store/matches/2026")], []), quiet_fill, False, False)
+    second_cycle = _record([("row-store-differs", "row_store/matches/2026", 2),
+                            ("row-store-differs", "row_store/team_events/2026", 2)],
+                           [("memory-high", None, 5), ("run-slow", None)])
+    assert contained.differences(first, state(second_cycle, _record([], [("memory-high", None)]), False, False)) == []
+    leaked = state(second_cycle, _record([("row-store-differs", "row_store/matches/2026")], []), True, True)
+    assert sorted(contained.differences(first, leaked)) == [
+        "private failures/job-row-store-fill.json: differs", "private failures/stray.json: only second",
+        "rehearsal v2/events/2026.bbbbbbbbbbbb: only second", "row_store matches 2026zzzz_qm1: only second"]
+
+
 def test_objects_on_disk_behave_as_a_dict_one_file_a_content(tmp_path):
     """The fake buckets' objects are kept in files (`contained.OnDisk`): a dict's answers,
     one file for equal contents, and a written name in the fake Google bucket drops its
-    generation as the in-memory objects do."""
-    held = contained.OnDisk(tmp_path)
+    generation as the in-memory objects do. A file goes when no name holds its content any
+    more, so a replaced or deleted object leaves nothing on disk."""
+    files = contained.ObjectFiles(tmp_path)
+    held = contained.OnDisk(files)
     held["a"], held["b"], held["c"] = b"same", b"same", bytearray(b"other")
     assert held["a"] == b"same" and held.get("c") == b"other" and held.get("z") is None
     assert sorted(held) == ["a", "b", "c"] and len(held) == 3 and "b" in held
-    assert len(list(tmp_path.iterdir())) == 2
+    assert len(list(tmp_path.iterdir())) == 2 and files.bytes == 9
     assert held.pop("a") == b"same" and "a" not in held and held["b"] == b"same"
-    bucket = contained._asked_bucket("b", tmp_path)
+    assert len(list(tmp_path.iterdir())) == 2
+    del held["b"]
+    held["c"] = b"third"
+    assert len(list(tmp_path.iterdir())) == 1 and files.bytes == 5 and files.peak == 10
+    del held["c"]
+    bucket = contained._asked_bucket("b", files)
     first = bucket.put("x", b"one")
     assert bucket.blob("x").download_as_bytes() == b"one"
     second = bucket.put("x", b"two")
     assert second > first and bucket.objects["x"] == b"two" and bucket.blob("x", second).download_as_bytes() == b"two"
-    # Without object versioning: the generation replaced is no longer readable.
+    # Without object versioning: the generation replaced is no longer readable, nor kept.
     with pytest.raises(Exception, match="No such object"):
         bucket.blob("x", first).download_as_bytes()
+    assert [p.read_bytes() for p in tmp_path.iterdir()] == [b"two"]
+    bucket.blob("x").delete()
+    assert list(tmp_path.iterdir()) == [] and files.bytes == 0
+
+
+def test_a_killed_run_s_objects_folder_is_removed_by_the_next_run(tmp_path, monkeypatch):
+    """Each run's objects are under `OBJECTS_ROOT`, in a folder named by its process id; a
+    run removes the folders of processes that are gone, and leaves any other."""
+    monkeypatch.setattr(contained, "OBJECTS_ROOT", tmp_path)
+    gone, other, alive = tmp_path / "999999999", tmp_path / "not-a-run", tmp_path / "1"
+    for folder in (gone, other, alive):
+        (folder / "f").parent.mkdir()
+        (folder / "f").write_bytes(b"x")
+    mine = contained.objects_folder()
+    assert mine == tmp_path / str(os.getpid()) and mine.is_dir() and not list(mine.iterdir())
+    assert not gone.exists() and other.exists() and alive.exists()
 
 
 def test_the_whole_day_s_volume_bounds_fail_the_command(run):

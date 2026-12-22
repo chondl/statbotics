@@ -48,11 +48,11 @@ address"), the same script given `--account`, the one Google account granted the
   row_store_token.py --project P --secret matchday-row-store-token \\
       --worker statbotics-api-worker-matchday --account statbotics-matchday --wrangler "…" [--rotate]
 
-It allows only the rehearsal's own names, as the other rehearsal steps do (deploy.sh's
-`matchday_name`): a secret named `matchday-…`, an account `statbotics-matchday` or
-`statbotics-matchday-…`, and the Worker `statbotics-api-worker-matchday`; any other name is
-refused before anything runs, so the rehearsal's token can never be put into production's Worker
-nor production's token into the rehearsal's. Google's
+It allows only the rehearsal token's own names: matchday.env's MATCHDAY_ROW_STORE_TOKEN_SECRET
+and MATCHDAY_ACCOUNT, and the Worker `statbotics-api-worker-matchday`; any other name is refused
+before anything runs. Without `--account`, a secret named `matchday-…` and the rehearsal Worker
+are refused. So the rehearsal's token can never be put into production's Worker nor production's
+token into the rehearsal's. Google's
 half is `deploy.sh matchday-token-secret`: made or rotated as above, granted to the account
 `--account` alone (never the compute account), the secret's policy read back naming no other
 member. Then, as above, the value is put into `--worker` as ROW_STORE_TOKEN when that Worker
@@ -68,6 +68,7 @@ import subprocess
 import sys
 
 from http_reads import Reader, urlopen_transport
+from matchday_isolation import MATCHDAY_ENV, read_env
 
 API = "https://api.cloudflare.com/client/v4"
 TOKEN_VAR = "POPCORNPENGUINS_CLOUDFLARE_API_TOKEN"
@@ -79,17 +80,21 @@ COPY_SECRET = "COPY_TOKEN"
 DEPLOY_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "deploy.sh")
 SECRET_LINE = re.compile(r"^row-store-secret: (created|exists|rotated), granted$", re.M)
 COPY_LINE = re.compile(r"^copy-secret: (created|exists|rotated)$", re.M)
-# The rehearsal's own names, the only ones `--account` allows (deploy.sh's `matchday_name` for
-# the secret and the account; the ship's one rehearsal script name for the Worker).
+# The rehearsal Worker, the ship's one rehearsal script name (matchday_worker.py).
 REHEARSAL_WORKER = "statbotics-api-worker-matchday"
 
 
+def rehearsal_names(matchday_env=MATCHDAY_ENV):
+    """The one secret, account and Worker of the rehearsal's token: matchday.env's
+    MATCHDAY_ROW_STORE_TOKEN_SECRET and MATCHDAY_ACCOUNT, and the rehearsal Worker."""
+    env = read_env(matchday_env)
+    return {"secret": env["MATCHDAY_ROW_STORE_TOKEN_SECRET"], "account": env["MATCHDAY_ACCOUNT"],
+            "worker": REHEARSAL_WORKER}
+
+
 def rehearsal_name(kind, name):
-    """`name` when it is the rehearsal's own `kind` of name; exits naming it otherwise."""
-    own = {"secret": name.startswith("matchday-"),
-           "account": name == "statbotics-matchday" or name.startswith("statbotics-matchday-"),
-           "worker": name == REHEARSAL_WORKER}[kind]
-    if not own:
+    """`name` when it is the rehearsal token's own `kind` of name; exits naming it otherwise."""
+    if name != rehearsal_names()[kind]:
         sys.exit(f"row-store-token: the {kind} '{name}' is not a name of the match-day rehearsal; refused")
     return name
 
@@ -196,6 +201,9 @@ def main(argv=None, *, run=subprocess.run, transport=urlopen_transport, environ=
         rehearsal_name("secret", a.secret)
         rehearsal_name("worker", a.worker)
         rehearsal_name("account", a.account)
+    elif a.secret.startswith("matchday-") or a.worker == REHEARSAL_WORKER:
+        sys.exit("row-store-token: the rehearsal's secrets and Worker are reached only with --account"
+                 " (make matchday-token); refused")
     token, account = need(environ, TOKEN_VAR), need(environ, ACCOUNT_VAR)
     if a.proxy:
         need(environ, LEGACY_TOKEN_VAR)

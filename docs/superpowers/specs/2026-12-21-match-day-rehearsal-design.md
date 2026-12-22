@@ -496,9 +496,10 @@ buckets and the fake row store equal those after a first setup.
   bucket (none granted); a conditional put with an `If-Match` no object has to each of
   production's R2 buckets, `statbotics-site` and `statbotics-private` (the failure record)
   (403, not 412); `GET /_row-store/main/meta` at the test address with the rehearsal token
-  (401). A check that cannot run (the R2 key not yet stored, a token not minted, a service
-  that did not answer) prints `NOT RUN` with its reason and makes the result `incomplete`,
-  which stops the command as a failure does: only every check run and passed is `ok`. Then it
+  (401). A check that cannot run (the R2 key not yet stored, a token not minted, a read
+  answered with an error status) prints `NOT RUN` with its reason and makes the result
+  `incomplete`, which stops the command as a failure does: only every check run and passed is
+  `ok`; a connection that fails or times out stops the check with its error. Then it
   reads back every deployed part's settings (the plan's hash, `CURRENT_SEASON`, `TBA_URL`,
   `ROW_STORE_URL`, the three buckets, the Sentry project of each DSN) and the rehearsal
   Worker's variables, and stops on any difference from the run's configuration.
@@ -619,7 +620,15 @@ it judges no timing.
   only the rows of the day's season and the teams; every other season's row is kept as its
   key, hash, year and a digest of its content, which answer the fill's check, the comparison
   and the second run's state the same. Every row of 25 seasons held whole took the process
-  past 11 GB during the first fill.
+  past 11 GB during the first fill. A file goes when no object holds its content any more;
+  each run's files are in `~/.cache/statbotics-matchday/contained-objects/<process id>/`, and
+  a run removes the folders of runs whose process is gone.
+- The second run's state is compared with the first's object for object and row for row,
+  and in every entry of the failure record but three kinds: `memory-high` and `run-slow`,
+  measured from the one process and never from stored state, and the `row-store-differs`
+  the morning's cycles record before the fill, which names what the previous run left in the
+  row store (in the fill's own record it is compared: there it means the fill ended
+  unequal). Each fill must end equal or the run stops.
 - The rehearsal clock moved by the test: the plan's `start_wall` is set against a test wall
   clock that the harness advances five minutes a tick, and a stand-in wait advances it too.
 - A score is visible when the fake row store's committed match row holds it; the contained

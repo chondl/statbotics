@@ -34,9 +34,11 @@ difference from the run's configuration.
 
 It prints one line per check, `<check>: refused|ok|...`, `<check>: NOT REFUSED|DIFFERS (...)`,
 or `<check>: NOT RUN (<why>)` for a check that could not be run (a credential absent, a token
-not minted, a service that did not answer), then `matchday-isolation: ok` only when every check
-ran and passed; otherwise `matchday-isolation: failed (<checks>)` or `matchday-isolation:
-incomplete (not run: <checks>)`, exit 1. A check not run is never a pass. No secret
+not minted, Google or Cloudflare answering a read with an error status), then
+`matchday-isolation: ok` only when every check ran and passed; otherwise `matchday-isolation:
+failed (<checks>)` or `matchday-isolation: incomplete (not run: <checks>)`, exit 1. A check not
+run is never a pass. A connection that fails or times out stops the check with its error, no
+verdict printed and exit 1. No secret
 value is printed: tokens and keys are read into memory and sent only to the service they
 belong to. Standard library only.
 
@@ -78,8 +80,8 @@ CF_ACCOUNT_VAR = "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"
 PRODUCTION_BUCKET = "statbotics-staging-site"
 PRODUCTION_R2_BUCKET = "statbotics-site"
 PRODUCTION_R2_PRIVATE_BUCKET = "statbotics-private"  # ship.env's R2_PRIVATE_BUCKET: the failure record
-# A check that could not be run (a credential absent, a token not minted, a service that did not
-# answer): never a pass, so the verdict is `incomplete` at best.
+# A check that could not be run (a credential absent, a token not minted, a read answered with an
+# error status): never a pass, so the verdict is `incomplete` at best.
 NOT_RUN = None
 # A key and an entity tag no object has: the put can only be refused or fail its condition.
 PROBE_KEY = "matchday-isolation/never-written"

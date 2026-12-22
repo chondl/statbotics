@@ -60,7 +60,7 @@ def test_fetch_copies_the_recording_and_past_seasons_read_only(tmp_path):
     # The folder is production's bucket as the contained rehearsal opens it: its copy list
     # is what the fetch took.
     (tmp_path / "store").mkdir()
-    loaded = contained.load_production(tmp_path / "production", tmp_path / "store")
+    loaded = contained.load_production(tmp_path / "production", contained.ObjectFiles(tmp_path / "store"))
     assert setup.copy_list(loaded, setup.FIRST_SEASON, 2026) == setup.copy_list(prod, setup.FIRST_SEASON, 2026)
 
 

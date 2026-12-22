@@ -460,17 +460,31 @@ class Token(unittest.TestCase):
         self.assertRegex(out.splitlines()[1], "rehearsal pipeline reads it")
 
     def test_only_the_rehearsal_s_own_names_are_allowed_before_anything_runs(self):
-        # The same allow rule as deploy.sh's matchday steps: a name outside the rehearsal's own
-        # is refused, production's and any other alike.
+        # Only the rehearsal token's own names (matchday.env's secret and account, the rehearsal
+        # Worker): production's, the rehearsal's other secrets and accounts, any other, refused.
         for kwargs in ({"secret": "row-store-token"}, {"secret": "copy-token"}, {"secret": "tba-auth-key"},
-                       {"secret": "other-matchday-token"}, {"worker": "statbotics-api-worker"},
+                       {"secret": "other-matchday-token"}, {"secret": "matchday-r2-access-key-id"},
+                       {"secret": "matchday-tba-key"}, {"worker": "statbotics-api-worker"},
                        {"worker": "statbotics-proxy"}, {"worker": "statbotics-api-worker-matchday2"},
-                       {"account": "statbotics-api"}, {"account": "matchday"}):
+                       {"account": "statbotics-api"}, {"account": "matchday"},
+                       {"account": "statbotics-matchday-setup"}):
             with self.subTest(**kwargs):
                 r = Runner()
                 rc, out = token(r, **kwargs)
                 self.assertEqual(rc, 1, kwargs)
                 self.assertIn("is not a name of the match-day rehearsal; refused", out)
+                self.assertEqual(r.calls, [])
+
+    def test_without_account_the_rehearsal_s_secret_and_worker_are_refused(self):
+        for secret, worker in (("matchday-row-store-token", "statbotics-api-worker"),
+                               ("row-store-token", "statbotics-api-worker-matchday")):
+            with self.subTest(secret=secret, worker=worker):
+                r = Runner()
+                argv = ["--project", "statbotics-staging", "--secret", secret, "--worker", worker,
+                        "--wrangler", "yarn -s wrangler", "--api", "https://cf.test/client/v4"]
+                with self.assertRaises(SystemExit) as stopped:
+                    rst.main(argv, run=r, transport=None, environ=PRIMARY)
+                self.assertIn("reached only with --account", str(stopped.exception.code))
                 self.assertEqual(r.calls, [])
 
     def test_with_no_rehearsal_worker_it_leaves_the_worker_alone(self):

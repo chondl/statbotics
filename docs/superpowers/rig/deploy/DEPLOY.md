@@ -1866,9 +1866,9 @@ only deployment outside `make ship`, and it changes nothing production serves:
   `-scale-down`) refuses any name that does not start with `statbotics-matchday` or
   `matchday-`, and the services step refuses a specification naming any service but the
   stand-in and the rehearsal pipeline. `make matchday-token` (`row_store_token.py`, before it
-  runs the step `matchday-token-secret`) allows the same way only the rehearsal's own names: a
-  secret `matchday-…`, the account `statbotics-matchday…` and the Worker
-  `statbotics-api-worker-matchday`.
+  runs the step `matchday-token-secret`) allows only the rehearsal token's own names:
+  `matchday.env`'s `MATCHDAY_ROW_STORE_TOKEN_SECRET` and `MATCHDAY_ACCOUNT`, and the Worker
+  `statbotics-api-worker-matchday`; `make row-store-token` refuses those.
 - The parts hold no production credential. They run as the account
   `statbotics-matchday`, which may write only the rehearsal bucket and `runs/` of the
   inputs bucket, read only the secrets named `matchday-*`, and reach R2 only through a
@@ -1921,7 +1921,7 @@ environment variables.
 `make matchday-isolation` prints a line per check and its result: `ok` only when every check
 ran and passed; `failed (…)` naming each that did not pass; `incomplete (not run: …)` when
 a check could not run, which fails the command too. A check that cannot run prints `NOT RUN`
-with its reason. Run straight after `matchday-accounts`, its Google line may say `NOT RUN`
+with its reason; a connection that fails or times out stops the check with its error. Run straight after `matchday-accounts`, its Google line may say `NOT RUN`
 (`iam.serviceAccounts.getAccessToken` denied) until the operator's new token role takes
 effect at Google, a few minutes later; until the owner's R2 key is stored, its two R2 lines
 say `NOT RUN` naming the absent secret.

@@ -31,7 +31,8 @@ The parts, as in production but each in this process:
   buckets keep no replaced generation (as the real buckets, without object versioning), and
   the row store keeps whole only the day's season and the teams, every other season's rows
   as digests (`FakeRowStore`'s `keep_whole`); 25 seasons' rows held whole took the process
-  past 11 GB during the first fill.
+  past 11 GB during the first fill. The buckets' objects are files under `OBJECTS_ROOT`
+  (`ObjectFiles`). It reads its memory from Linux's `/proc`: it is run on Linux.
 - **The clock**: the plan from `matchday.plan.make_plan`, set as `CLOCK_PLAN`, with
   `CURRENT_SEASON` the recording's season; the harness moves the wall clock through
   `clock._wall_s`, five minutes a tick (one minute a tick in the morning, as the conductor).
@@ -277,28 +278,82 @@ class StandInTransport(BaseAdapter):
 # --------------------------------------------------------------------------- the buckets
 
 
-class OnDisk(MutableMapping):
-    """Bytes by key, as a dict holds them, each kept in a file of `folder` named by the
-    digest of its content (one file for equal contents): the fake buckets' objects, so a
-    whole day's writes are not all held in memory."""
+# Where a run keeps its fake buckets' objects: one folder a run, named by its process id, so
+# a run killed before its clean-up (by the memory limit, a signal) leaves a folder the next
+# run finds and removes.
+OBJECTS_ROOT = LOCAL_ROOT / "contained-objects"
+
+
+def objects_folder() -> Path:
+    """This run's folder under `OBJECTS_ROOT`, made new, after removing the folders of runs
+    whose process is gone (each named by a process id; a name that is not one is left)."""
+    OBJECTS_ROOT.mkdir(parents=True, exist_ok=True)
+    for left in OBJECTS_ROOT.iterdir():
+        if left.name.isdigit() and not Path("/proc", left.name).exists():
+            shutil.rmtree(OBJECTS_ROOT / left.name)
+    folder = OBJECTS_ROOT / str(os.getpid())
+    folder.mkdir()
+    return folder
+
+
+class ObjectFiles:
+    """The files of a run's fake objects, one a content, named by its digest, shared by every
+    bucket of the run: a file goes when the last name holding its content does, so a replaced
+    generation leaves nothing on disk. Keeps the bytes held and their peak."""
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
+        self.lock = threading.Lock()
+        self.refs: Dict[str, int] = {}
+        self.sizes: Dict[str, int] = {}
+        self.bytes = 0
+        self.peak = 0
+
+    def add(self, data: bytes) -> str:
+        digest = hashlib.sha256(data).hexdigest()
+        with self.lock:
+            if digest not in self.refs:
+                part = self.folder / f"{digest}.part{threading.get_ident()}"
+                part.write_bytes(data)
+                os.replace(part, self.folder / digest)
+                self.refs[digest], self.sizes[digest] = 0, len(data)
+                self.bytes += len(data)
+                self.peak = max(self.peak, self.bytes)
+            self.refs[digest] += 1
+        return digest
+
+    def drop(self, digest: str) -> None:
+        with self.lock:
+            self.refs[digest] -= 1
+            if self.refs[digest] == 0:
+                del self.refs[digest]
+                self.bytes -= self.sizes.pop(digest)
+                (self.folder / digest).unlink()
+
+    def read(self, digest: str) -> bytes:
+        return (self.folder / digest).read_bytes()
+
+
+class OnDisk(MutableMapping):
+    """Bytes by key, as a dict holds them, each kept in the run's `ObjectFiles` (one file for
+    equal contents): the fake buckets' objects, so a whole day's writes are not all held in
+    memory."""
+
+    def __init__(self, files: ObjectFiles) -> None:
+        self.files = files
         self._digests: Dict[Any, str] = {}
 
     def __setitem__(self, key: Any, data: bytes) -> None:
-        data = bytes(data)
-        digest = hashlib.sha256(data).hexdigest()
-        file = self.folder / digest
-        if not file.exists():
-            file.write_bytes(data)
+        digest = self.files.add(bytes(data))
+        if key in self._digests:
+            self.files.drop(self._digests[key])
         self._digests[key] = digest
 
     def __getitem__(self, key: Any) -> bytes:
-        return (self.folder / self._digests[key]).read_bytes()
+        return self.files.read(self._digests[key])
 
     def __delitem__(self, key: Any) -> None:
-        del self._digests[key]
+        self.files.drop(self._digests.pop(key))
 
     def __contains__(self, key: object) -> bool:
         return key in self._digests
@@ -314,8 +369,8 @@ class _OnDiskObjects(OnDisk):
     """`tests/fake_gcs.py`'s live objects on disk: writing a name drops its generation, as
     there (`_Objects`)."""
 
-    def __init__(self, folder: Path, generations: Dict[str, int]) -> None:
-        super().__init__(folder)
+    def __init__(self, files: ObjectFiles, generations: Dict[str, int]) -> None:
+        super().__init__(files)
         self._generations = generations
 
     def __setitem__(self, key: Any, data: bytes) -> None:
@@ -323,9 +378,9 @@ class _OnDiskObjects(OnDisk):
         super().__setitem__(key, data)
 
 
-def _asked_bucket(name: str, store: Path) -> Any:
+def _asked_bucket(name: str, store: ObjectFiles) -> Any:
     """A fake bucket that keeps every name read and found absent (`misses`), its objects in
-    files under `store` (`OnDisk`)."""
+    the run's files (`OnDisk`)."""
     from tests.fake_gcs import FakeBlob, FakeBucket
 
     class AskedBlob(FakeBlob):
@@ -349,7 +404,8 @@ def _asked_bucket(name: str, store: Path) -> Any:
         def delete(self) -> None:
             live = self.bucket.generation_of(self.name)
             super().delete()
-            self.bucket.history.pop((self.name, live), None)
+            if (self.name, live) in self.bucket.history:
+                del self.bucket.history[(self.name, live)]
 
         def exists(self) -> bool:
             found = super().exists()
@@ -372,8 +428,8 @@ def _asked_bucket(name: str, store: Path) -> Any:
         def put(self, blob_name: str, data: bytes, **metadata: Optional[str]) -> int:
             replaced = self.generations.get(blob_name)
             g = super().put(blob_name, data, **metadata)
-            if replaced is not None:
-                self.history.pop((blob_name, replaced), None)
+            if replaced is not None and (blob_name, replaced) in self.history:
+                del self.history[(blob_name, replaced)]
             return g
 
         def blob(self, blob_name: str, generation: Optional[int] = None) -> Any:
@@ -392,7 +448,7 @@ def _asked_bucket(name: str, store: Path) -> Any:
     return AskedBucket()
 
 
-def load_production(folder: Path, store: Path) -> Any:
+def load_production(folder: Path, store: ObjectFiles) -> Any:
     """Production's bucket as `make matchday-fetch` copied it: every file of `folder`,
     named by its path under it (its objects kept under `store`)."""
     bucket = _asked_bucket(PRODUCTION_BUCKET, store)
@@ -566,7 +622,7 @@ def fast_plan(plan: Any) -> Any:
 class Rig:
     """The run's parts and its record."""
 
-    def __init__(self, opts: Options, rec: Recording, cache_dir: str, store: Path) -> None:
+    def __init__(self, opts: Options, rec: Recording, cache_dir: str, store: ObjectFiles) -> None:
         global RIG
         import main as pipeline_main
         import src.tba.main as tba_main
@@ -813,8 +869,10 @@ class Rig:
 
 
 def _memory(rig: Rig) -> Dict[str, Any]:
-    """The process's resident memory and its peak so far (MB), and the names the fakes keep
-    bookkeeping for (each name written, about 1.4 KB in the two buckets together)."""
+    """The process's resident memory and its peak so far (MB), the names the fakes keep
+    bookkeeping for (each name written, about 1.4 KB in the two buckets together), and the
+    fake objects' files on disk and their peak (MB). Read from Linux's `/proc` and
+    `ru_maxrss` in kilobytes: the contained run is run on Linux."""
     import resource
 
     from src.google import site_store
@@ -823,7 +881,8 @@ def _memory(rig: Rig) -> Dict[str, Any]:
         rss_pages = int(f.read().split()[1])
     return {"rss_mb": rss_pages * resource.getpagesize() // 2**20,
             "rss_peak_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
-            "names_held": len(rig.rehearsal.metadata) + len(site_store.FAKE.metadata)}
+            "names_held": len(rig.rehearsal.metadata) + len(site_store.FAKE.metadata),
+            "objects_mb": rig.store.bytes // 2**20, "objects_peak_mb": rig.store.peak // 2**20}
 
 
 def _held_rows(rig: Rig) -> Dict[str, Any]:
@@ -1008,14 +1067,14 @@ def comparable(place: str, name: str, data: bytes, generation: int) -> bytes:
             record["tables"] = record.get("tables") == generation
             data = json.dumps(record, sort_keys=True).encode()
     if place == "private" and name.startswith("failures/"):
-        data = json.dumps(_no_times(_not_compared(json.loads(data))), sort_keys=True).encode()
+        data = json.dumps(_no_times(_not_compared(json.loads(data), not_compared(name))), sort_keys=True).encode()
     return data
 
 
 # Entries of the failure record no two runs share, left out of the comparison, each for its
 # reason. Leaving them out cannot hide state leaking from one run into the next: every
 # object of the three buckets and every row of the row store after the fill is compared
-# byte for byte (or by its digest), the fill must print `equal=yes` for every table or the
+# byte for byte (or by its digest), each fill must print `equal=yes` for every table or the
 # run stops, and every other entry of the failure record, of every kind and subject, is
 # still compared.
 #
@@ -1029,17 +1088,26 @@ def comparable(place: str, name: str, data: bytes, generation: int) -> bytes:
 #   design, "The contained rehearsal": "The morning's cycles record `row-store-differs`
 #   while the row store still holds an earlier run's rows, which only the fill removes").
 #   Its subjects name the tables that run touched, which differ from run to run by design;
-#   the row store itself, after the fill, is compared row by row (`Rig.state`).
-NOT_COMPARED = frozenset({"memory-high", "run-slow", "row-store-differs"})
+#   the row store itself, after the fill, is compared row by row (`Rig.state`). Only the
+#   records of the sources that run before the fill: in the fill's own record
+#   (`failures/job-row-store-fill.json`) the kind means the fill ended unequal, and is
+#   compared.
+PROCESS_NOTES = frozenset({"memory-high", "run-slow"})
+BEFORE_THE_FILL = frozenset({"row-store-differs"})
+FILL_RECORD = "failures/job-row-store-fill.json"
 
 
-def _not_compared(value: Any) -> Any:
-    """`value` with every entry whose `kind` is in `NOT_COMPARED` left out of its lists."""
+def not_compared(name: str) -> frozenset:
+    """The kinds left out of the failure record `name`."""
+    return PROCESS_NOTES if name == FILL_RECORD else PROCESS_NOTES | BEFORE_THE_FILL
+
+
+def _not_compared(value: Any, kinds: frozenset) -> Any:
+    """`value` with every entry whose `kind` is in `kinds` left out of its lists."""
     if isinstance(value, dict):
-        return {k: _not_compared(v) for k, v in value.items()}
+        return {k: _not_compared(v, kinds) for k, v in value.items()}
     if isinstance(value, list):
-        return [_not_compared(v) for v in value
-                if not (isinstance(v, dict) and v.get("kind") in NOT_COMPARED)]
+        return [_not_compared(v, kinds) for v in value if not (isinstance(v, dict) and v.get("kind") in kinds)]
     return value
 
 
@@ -1102,17 +1170,18 @@ def run(opts: Options) -> Dict[str, Any]:
     started = time.monotonic()
     rec = Recording.open(opts.recording)
     cache_dir = tempfile.mkdtemp(prefix="matchday-tba-cache-")
-    store = Path(tempfile.mkdtemp(prefix="matchday-objects-"))
+    store = ObjectFiles(objects_folder())
     try:
         # matchday.env's name (`setup.NAMES`, which imports `src.constants`: not yet).
         apply_settings(rec.manifest.season, env_values()["MATCHDAY_GCS_BUCKET"], cache_dir)
         return _run(opts, rec, cache_dir, store, started)
     finally:
         shutil.rmtree(cache_dir, ignore_errors=True)
-        shutil.rmtree(store, ignore_errors=True)
+        # A clean-up that fails raises naming the folder; the next run removes it.
+        shutil.rmtree(store.folder)
 
 
-def _run(opts: Options, rec: Recording, cache_dir: str, store: Path, started: float) -> Dict[str, Any]:
+def _run(opts: Options, rec: Recording, cache_dir: str, store: ObjectFiles, started: float) -> Dict[str, Any]:
     from matchday.stand_in import timeline
     from src import clock
     from src.google import site_store
@@ -1133,7 +1202,8 @@ def _run(opts: Options, rec: Recording, cache_dir: str, store: Path, started: fl
     morning_fill = rig.fill(check_only=False)
     if not morning_fill["equal"]:
         raise Stopped("the morning's fill did not print equal=yes for every table")
-    first_morning = rig.state()
+    # Read back only when the second run will compare with it: it holds every object's bytes.
+    first_morning = rig.state() if opts.second_run else {}
 
     marks = stages(rig.plan, rig.dist)
     at = START_WALL
@@ -1155,6 +1225,8 @@ def _run(opts: Options, rec: Recording, cache_dir: str, store: Path, started: fl
             rig.wall = MORNING_WALL.timestamp()
         rig.morning("second-morning")
         second_fill = rig.fill(check_only=False)
+        if not second_fill["equal"]:
+            raise Stopped("the second run's fill did not print equal=yes for every table")
         second_morning = rig.state()
         found = differences(first_morning, second_morning)
         _keep_differences(opts.out / "second-run", first_morning, second_morning, found)
