@@ -213,6 +213,215 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## The night of Mon 2026-12-21: measurements on the twelfth ship
+
+Read Mon 2026-12-21 21:07 to 21:45 PT on release `21b71946` (the twelfth ship, live since
+18:31 PT). Nothing shipped, `ship.env` unchanged (`API_ADDRESSES_SERVED_BY=statbotics-proxy`,
+`LIMITS_ACT=1`), no code changed. Since the night of Sun 2026-12-20 the limits act: the
+API Worker queues a client's fifth request in flight for up to 30 s, then answers 429.
+
+**The owner's decisions of Mon 2026-12-21 that change how the conditions are read.** Real
+traffic to date is adequate: no further comparison period is needed (conditions 2 and 3).
+The heaviest burst at the 5 s line is accepted, with tracking (conditions 5, 14 and the
+synthetic test's bursts). The condition about a scored-match publish (15) is replaced by
+the match-day rehearsal, which the cutover now waits for
+([the rehearsal page](2026-12-17-server-on-cloudflare-match-day-rehearsal.md), "The
+decision"). Phase 1's out-of-date steps (condition 1) are replaced as that page's section
+"The out-of-date steps of phase 1" says: the slow first answer by the slow-requests report,
+old answers in Cloudflare's cache by the rehearsal's third pass rule, every publish checked
+by the rehearsal's fourth pass rule and a last fill check before the cutover.
+
+**The synthetic test did not run whole: its window moved.** `make synthetic-test`, 21:08:09
+PT: `quiet-hours: 11:00 to 17:00 PT; not sharp: 19:00 to 01:00 PT has 90 requests a day
+more, under the day-to-day noise of 2,288`, then `synthetic-test: stopped at lookups/0:
+lookups asks the server, outside the window 11-17 PT; not started` (run file
+`20261222T050809Z-21b71946812d.jsonl`, the window line and the stop alone). The window is
+the last 7 days' six quietest Pacific hours. On Sun 2026-12-20 night the same reading gave
+`21:00 to 03:00 PT` with 11:00 to 17:00 PT 512 requests a day busier; tonight the order is
+reversed. Both differences are under the day-to-day noise, so the window follows noise from
+night to night. The runner keeps a part that asks the server inside the window, and
+the window is not chosen by hand here. The next whole run fits Tue 2026-12-22 11:00 to
+17:00 PT, if `quiet-hours` still names those hours then.
+
+**The bursts part alone** (it asks the test address only, so the runner allows it outside
+the window): `make synthetic-test PART=bursts`, Mon 2026-12-21 21:08:58 to about 21:11 PT,
+run file `20261222T050858Z-21b71946812d.jsonl`, Cloudflare location HNL. Its summary line
+counts no judged line (every bursts line is classed `asked`) and ends `bursts 0/5 within;
+… verdict fail`. From the run file:
+
+| Burst | Bulk pages: statuses, median, max, over 5 s | Second client's lookups: count, 99th, max |
+|---|---|---|
+| 1 | 33 × 200; 3.93 s, 6.20 s, 9 of 33 | 20, 0.37 s, 0.37 s |
+| 2 | 33 × 200; 5.63 s, 11.16 s, 19 of 33 | 20, 0.59 s, 0.59 s |
+| 3 | 33 × 200; 5.62 s, 9.17 s, 18 of 33 | 20, 0.17 s, 0.17 s |
+| 4 | 33 × 200; 5.36 s, 10.73 s, 18 of 33 | 20, 0.21 s, 0.21 s |
+| 5 | 33 × 200; 5.02 s, 10.01 s, 18 of 33 | 20, 0.16 s, 0.16 s |
+
+No 429 in any burst: every page waited its turn and was answered within the queue's 30 s.
+Each burst's lookups were 16 × 200 and 4 × 404, the catalogue's two teams with letters in
+their keys, which answer 404 at both sides. Before the limits acted (Sun 2026-12-20, release
+`e001f18d`) the pages went over 5 s only in bursts 4 (16 of 33) and 5 (27 of 33); the
+second client's lookups then reached 1.70 s at their worst, tonight 0.59 s.
+
+**How the synthetic test treats the limits now that they act**, from
+`api-worker/scripts/synthetic-test.ts`, `api-worker/src/synthetic/generate.ts`,
+`api-worker/src/limits/index.ts` and [the synthetic test
+document](2026-12-17-server-on-cloudflare-synthetic-test.md):
+
+- The test's clients are not exempt. A client is its IP address and user agent
+  (`clientId`); the Worker's limits hold no exception for the user agent
+  `statbotics-synthetic-test/1`, and the document says its requests "stay in the limits'
+  lines". The bursting client (the 33 bulk pages, `statbotics-synthetic-test/1`) is one
+  client, capped at 4 in flight. The second client (`statbotics-synthetic-test/1
+  second-client`) is another client with its own queue.
+- A 429 is neither expected nor judged as such. The pass condition (the document's item
+  4, `summarise`) holds every bulk page of a burst within 5 s, time to the last byte, and
+  the second client's lookups within 2 s at the 99th percentile. A page's time includes its
+  wait in the queue. A 429 after the queue's 30 s fails by its time. A 429 refused at once
+  by the per-minute budget would pass, because `within` checks only that a status came and
+  how fast: a gap in the rule, not met tonight.
+- With 33 pages at once against a cap of 4, about nine pages wait for every four answered,
+  so every page within 5 s holds only if each page takes about half a second. Tonight's
+  pages over 5 s are the limits doing what they should to the bursting client. The rule that
+  judges that client's pages was written before the limits acted; the document does not
+  mention a queue or a 429. The second client's lookups, the figure that measures harm to
+  other clients, are within 2 s in all five bursts.
+- No Worker defect was found. Whether the bursting client's pages are still judged against
+  5 s now that the limits queue them, and whether a quick 429 should fail, is a change to
+  the document and the runner (not made here). The owner's acceptance of the heaviest burst
+  at the 5 s line bears on the first.
+
+**The publish step in production: the daily sweep.** `job-tba-sweep` ran Mon 2026-12-21
+21:30:01 to 21:36:54 PT, `season 2014: 315 paths checked, 4 changed (notes:
+row-store-behind)`, 412 s. From the server's own log (`make pipeline-logs`):
+
+- 2014's publish: `ROW STORE 2014 behind: the budget of 15 s stopped the publish at
+  matches; 5665 rows owed, 5665 of them changed` at 21:32:54 PT, the step `2014 Row Store
+  0:00:14.255`. The stop rule used 14.26 of the 15 s and left 0.74 s unused. Before the
+  ninth ship, three sweeps stopped with 2.8 to 3.5 s unused
+  ([the staying-current findings](2026-12-17-server-on-cloudflare-staying-current.md)); on
+  Sun 2026-12-20 the sweep's send took 13.43 s (1.57 s unused).
+- Then 2027's publish (`2027 Row Store 0:00:06.084`, no `behind` line) and the teams
+  table's (`Row Store 0:00:00.986`).
+- Then `ROW STORE paying what is owed: 2014` at 21:36:39 PT, with no budget, ending with
+  the run at 21:36:54 PT.
+- The run's finish line: `row_store_plan_s` 2.06, `row_store_send_s` 11.57 (the last send,
+  the payment), `row_store_digested` 56,382, `row_store_checked` 12, `row_store_upserts`
+  4,665, `row_store_deletes` 0, `row_store_built` 38,077, `row_store_owed` 0,
+  `row_store_owed_age_s` 0, `rss_peak_mb` 5,965 of 8,192.
+- `make runs HOURS=1` (21:39 PT): `job-tba-sweep 1 planned plan_s p50 2.1 max 2.1 send_s
+  max 11.6 digested max 56,382 row-store-behind 1 row-store-owed 15 min 0, 26 h 0`.
+- The note's one Sentry line: `row-store-behind row_store/matches/2014` at 21:32 PT, the
+  stop rule's. No line says `left no time for the check`, so no check was skipped; the
+  payment checked 12 tables.
+- No row send waited behind a stepped read: the row store's calls in the API Worker's
+  summary lines (family `row_store`) were 11 in 21:30 to 21:35 PT, max 0.73 s, and 9 in
+  21:35 to 21:40 PT, max 0.11 s. No `slow` line of the API Worker in 21:15 to 21:40 PT.
+  These summary lines are a lower bound.
+- The ticks before and after: `row_store_owed` 0. Two ticks skipped as busy during the
+  sweep. During the sweep the server's loop stalled 6 to 7 s twice, the slowest public
+  answer 6.4 s (`/v3/matches`, 21:31 PT).
+
+**The 2010 health check is still a failure, and stays one until the sweep reaches 2010.**
+The sweep checks one past season a night, round-robin (`next_sweep_year` in
+`backend/src/data/sweep.py`): 2013 on Sun, 2014 tonight. `health-check-failed` is kept per
+season (`run_invariants` in `backend/src/data/invariants.py`), so only a run that checks
+2010 again writes `HEALTH KNOWN` and `health-check-noted` in its place. Tonight's run wrote
+neither. `make failure-check` 21:40 PT: `failing: job-tba-sweep failed health-check-failed
+2010 since 2026-12-18T05:31:37Z`, `failure-check: 1 failing`. Counted from the code, with no
+reprocessing of 2010 in between and the trailing window closing Mon 2026-12-28: 2015 to
+2020, 2022 to 2026, then 2002 to 2009, so 2010 about Sun 2027-01-10. The records of the
+eighth and ninth ships expected the change at tonight's sweep; that was wrong. The uptime
+monitor's issue STATBOTICS-SERVER-A stays open while the failure check answers 503:
+`make sentry-open` 21:41 PT, 1 open, -A (last Thu 12-17 06:44 PT).
+
+**The comparison.** `make copy-differences HOURS=3` (from about 18:10 PT, so 22 minutes
+before the twelfth ship's end): legacy 1,574 copies, all equal; primary 605, all equal; no
+`copy-difference` line. `HOURS=19` (from about 02:10 PT, the seventh ship's API Worker
+upload at 02:14 PT): legacy 9,132, all equal; primary 5,024, 5,017 equal, 7 equal under
+ties, 0 differ, changed, failed, unordered or not compared; no `copy-difference` line.
+`make compare-live` was not run on this release (last on `ecd2c474`, Mon 02:32 PT, `0
+differ`).
+
+**The limits** (`make limits-table HOURS=24`, 21:12 PT). The switch names the proxy, so the
+limits see the proxies' copies, each sent after its client already has the server's
+answer: no real client's answer waited or was refused because of the limits.
+
+- Impact, Mon 12-21: `refused 1 clients (0 requests), queued 1 clients (424 requests),
+  close 4 clients (324 requests), clear 116 clients (6,901 requests); 14 waited, in all
+  702 s, the longest 30.0 s; 17 refused (429)`.
+- The refused client, `6a3db9ffde173323` (no user agent, 17 refused, 701 s of waits), is the
+  rig's `make burst-measure` of 14:59 PT. Its line lost the user agent, the defect recorded
+  at the ship of PR 139, so the table could not leave it out.
+- The one real client queued, `705e34f85c9002c9` (`node`): one interval, Mon 19:15 PT, 424
+  requests, 10 in flight at most; its copies waited 14 times, 1.7 s in all, the longest
+  0.23 s; its answers 99% 0.44 s, max 0.53 s.
+- Nearest a limit among real clients: `python-httpx/0.28.1`, 13 in flight, 15,589 requests,
+  25 copies waited, the longest 7.3 s, none refused.
+- Other clients during a burst: `during 19 burst intervals: 2,208 answered, median 0.03 s,
+  99% 0.93 s, max 19.6 s, 21 of 1 s or more`. The 19.6 s is Mon 00:05 PT, before the
+  seventh ship's stepped reads. Outside them: 35,866, 99% 0.37 s.
+- The summaries lost 18,086 (37%) of the requests the client-limits lines counted.
+
+**Slow requests** (`make slow-requests`, 24 h): 93 of real clients (left out: 365
+synthetic, 149 at the test address, 7 of the rig's clients); queued by the limits 0; waited
+for the publish number 51 (41 over their line, worst Mon 00:09 PT 12.3 s); whole-table sort
+0; deep offset 0; first answer after a quiet spell 0; other 42 (11 over, worst Mon 16:27 PT
+11.7 s, `/v3/team_year/5454/2026`).
+
+**Whole-table reads of real clients.** No slow line of a real client in 24 h carries a
+whole-table walk (`rid`, `ord` or `sorted:`). The API Worker's summary lines outside the
+test address with `turn_reads` above 0 are 10 in 24 h: reads that took the turn for a
+window deeper than 2,000 rows, at most `steps_max` 6, `passes_max` 1 and `rows_read_max`
+9,327, max 0.86 s. None was a whole table. These lines are a lower bound.
+
+**The timing verdict** (`make cutover-report AT=2026-12-21T10:14:00Z BEFORE_HOURS=72
+AFTER_HOURS=19`, the seventh ship's upload).
+
+- The 72 h before: within for team_year ordinary (29,576 copies, 99th 0.11 s), team_event
+  ordinary (9,439, 0.22 s), team_event bulk (623, 0.25 s) and match bulk (15,699, 0.25 s).
+  `over` for team_year bulk (132, 6.1 s) and match ordinary (177, 6.0 s): the bursts before
+  the burst fixes, as on Sun.
+- The 19 h after: team_year ordinary (7,925, 0.21 s), team_event ordinary (2,582, 0.26 s),
+  team_event bulk (126, 0.36 s) and match bulk (3,286, 0.24 s), each within. Every other
+  block too few. The API Worker's 4xx and 5xx not above the server's in any block.
+- The report now names the synthetic test's runs it leaves out (`Sat 12-19 23:00 to 04:00
+  PT`, `Sun 12-20 21:00 to 00:00 PT`), so the rig defect recorded on Sun night no longer
+  shows.
+
+**The standing state.** `make api-latency HOURS=24`: the public API at the server 44,058
+requests, 99th 1.7 s, 5xx 0.0%; at the API Worker 29,947, 99th 1.2 s, 5xx 0.0%, 429 0.1%.
+Every 429 is at the test address (`match bulk test` 2.4%, the rig's burst measurements);
+the primary and legacy addresses' copies answered no 429. `make failure-check`: the 2010
+health check alone. `make sentry-open`: 1 open, -A.
+
+## Before the cutover ship: the conditions on Mon 2026-12-21 night
+
+Read Mon 2026-12-21 21:07 to 21:45 PT on release `21b71946`; evidence from "[The night of
+Mon 2026-12-21](#the-night-of-mon-2026-12-21-measurements-on-the-twelfth-ship)", or from
+the earlier tables where nothing changed. 12 met, 3 not met (4, 5 and 16), 2 replaced by
+the owner's decisions (1 and 15).
+
+| Line | State | Evidence, or what would settle it |
+|---|---|---|
+| 1 Phase 1 verified | replaced | the owner's decision of Mon 12-21: steps 10 and 12 and the cache step replaced as the rehearsal page says (the slow-requests report, the rehearsal's third and fourth pass rules, a last `make row-store-fill CHECK_ONLY=1` before the cutover); step 13's check printed every table `equal=yes` Mon 00:50 PT; step 7 holds |
+| 2 The bake | met | 72 hours, Thu 2026-12-17 08:49 PT to Sun 2026-12-20 08:49 PT; the owner judged real traffic to date adequate, no further period |
+| 3 Every difference classified, `compare-live` `D` = 0 | met | since the seventh ship (19 h) 5,024 primary and 9,132 legacy copies, 0 differ, no `copy-difference` line; since the twelfth (3 h) all equal; `make compare-live` `0 differ` Mon 02:32 PT on `ecd2c474`, not run on `21b71946` |
+| 4 The synthetic test passed | not met | no whole run tonight: `quiet-hours` named 11:00 to 17:00 PT; the bursts part alone `bursts 0/5 within`, the bursting client's pages queued by the limits (no 429, no Worker defect); the rule for those pages predates the limits acting |
+| 5 The timing verdict | not met | over the 72 h before the seventh ship `over` for team_year bulk (6.1 s) and match ordinary (6.0 s), the bursts before the fixes; every block with enough copies since then within; the synthetic test's latency part: the second client within 2 s in all five bursts, the bursting client's pages over 5 s in all five (queued); the owner accepted the heaviest burst at the 5 s line with tracking, so what is left is the synthetic test's whole run and its rule for queued pages |
+| 6 The 5xx share | met | the API Worker's 5xx 0.0% in every block and family (`make cutover-report`, `make api-latency HOURS=24`); no API Worker issue open |
+| 7 No outside caller of the pipeline's paths | met | Sat: `0 from Cloudflare's addresses` over 50 h |
+| 8 The preparatory ship's checks held | met | Sat |
+| 9 The forward verified at the legacy API address | met | `legacy-forward-check: ok` at every ship of Mon 12-21, the twelfth included |
+| 10 A route flipped under requests | met | `make route-flip-check` Mon 00:59 PT: `650 requests … 0 not a Worker's`, `ok` |
+| 11 `content-length` through the legacy forward | met | Sun's synthetic test legacy slice (headers compared) |
+| 12 A read in flight while a ship uploads the API Worker | met | the ship of `e001f18d` |
+| 13 The analytics script in the HTML documentation pages | met | Sun's synthetic test, `http/260` to `262` and `http/32` equal |
+| 14 Burst isolation measured at the test address | met | (a) the three `make burst-measure` runs; (b) `make limits-table HOURS=24`: `during 19 burst intervals: … 99% 0.93 s` |
+| 15 The publish step's production cost | replaced | the owner's decision of Mon 12-21: replaced by the match-day rehearsal, which the cutover waits for; tonight's sweep stopped 2014's publish 0.74 s short of 15 s, paid the debt, `row-store-owed 15 min 0, 26 h 0` |
+| 16 The synthetic test passed after these fixes shipped | not met | as line 4: no whole run on `21b71946` |
+| 17 The answers Cloudflare shapes, at the test address | met | Sun's synthetic test, `http/134` to `160` (`redirect-origin`), `http/171` and `172` equal |
+
 ## The match-day rehearsal made ready, Mon 2026-12-21
 
 From 18:35 to 18:55 PT on release `21b71946` (the primary checkout), following
