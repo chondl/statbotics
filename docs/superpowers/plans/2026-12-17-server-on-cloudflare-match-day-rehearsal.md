@@ -53,11 +53,11 @@ pushed those matches into a spare copy of the row store.
 
 It showed two things. A scored match changes about 1,170 rows, which matches the design.
 And a replay publish of about 2 matches took 9 seconds on average and 22 at worst to send,
-against the 15 seconds a publish is allowed. A real publish holds several times as many
+against the 15-second send limit, the time a publish may spend sending its rows. A real publish holds several times as many
 matches, plus ranking rows the replay left out.
 
 **So risk 1 is not only a week 1 matter.** A busy publish in an ordinary week may pass its
-15 seconds. Since measured and modelled
+send limit. Since measured and modelled
 ([staying current on a match day](2026-12-17-server-on-cloudflare-staying-current.md)):
 on that Saturday it happens at nearly every publish, and a score reaches the API hours
 late, not minutes. That page sets out the remedy for the owner to choose.
@@ -70,7 +70,7 @@ flowchart TB
     tba --> pipe["The real pipeline,<br/>every five minutes"]
     pipe --> store[("Rehearsal row store")]
     pipe --> files["Rehearsal prepared files"]
-    clients["Match-day requests"] --> worker["The API Worker"]
+    clients["Match-day requests"] --> worker["The rehearsal Worker"]
     worker --> store
 ```
 
@@ -90,7 +90,9 @@ flowchart TB
   begins in July. The rehearsal sends the recorded off-season traffic at several times its rate,
   plus requests written to ask for the day's own events, teams and matches as they are
   scored, plus bursts like those the heaviest real clients send. The requests go through
-  Cloudflare's cache as public requests do.
+  Cloudflare's cache as public requests do, to **the rehearsal Worker**: the API Worker's
+  code from the same commit, as its own Worker script at its own address, so production's
+  Worker and row store are never touched.
 - **Pace.** The busiest hours run at the real pace. The rest of the day may run faster,
   which is harder on writing. Pass rules 1 to 3 below are judged on the real-pace hours
   only, pass rule 4 on the whole day.
@@ -108,8 +110,8 @@ flowchart TB
 4. At the end, the rehearsal row store equals the pipeline's tables, row for row.
 
 **It also reports one figure for the owner to judge**, which does not by itself fail the
-rehearsal: how many publishes passed their 15 seconds and left owed rows, and how late each
-such score reached the API. After phase 4 there is no 15-second allowance, and the figure
+rehearsal: how many publishes passed their send limit and left owed rows, and how late each
+such score reached the API. After phase 4 there is no send limit, and the figure
 is how many publishes had not sent all their rows before the next was due.
 
 **What it still does not show:**
@@ -134,8 +136,9 @@ It is a repeatable command, run at each point where what it proves could change:
 3. **Before Google is removed** (phase 6), as the last gate, together with a week 1 day
    once the week 1 remedy exists.
 
-What a run costs (a second machine of production's size and a second row store, for a day)
-is not known. It is part of what comes back to the owner before anything is built.
+A run (a second machine of production's size and a second row store, for a day) is
+estimated at $5 to $13, the first at $16, almost all of it rows written to the rehearsal
+row store ([the rehearsal's design](../specs/2026-12-21-match-day-rehearsal-design.md)).
 
 ## The decision: does the cutover wait for the match-day rehearsal
 
@@ -167,10 +170,14 @@ that cannot stay current on a match day. Before the rehearsal is built, one ques
 answered first, from measurement: whether owed rows can keep falling further behind on a
 busy day without ever catching up. Its findings are a page of their own.
 
-**Not known.** How much building the stand-in takes. The recorded match day holds each
-match's time. Whether it holds enough to show rankings and alliances as they changed through the day,
-and whether the pipeline accepts a set date and starting data without change, are looked
-at first. The result comes back to the owner before anything is built.
+**Where it stands** (Mon 2026-12-21 23:30 PT). Built and shipped in four ships, with no
+change for production. Its local run of the whole day, on the code of pull request 146,
+passed: a median of 4,908 rows a publish with scores, a peak of 8,475, 272 rows a scored
+match (the replay's 1,170 counted re-predicted matches of events weeks away, rows that did
+not exist that day), every match scored and the rehearsal row store equal to the tables at the end. The
+first real run waits on a local run recorded on the live release (under way at the time
+of writing), the owner's storage key, and an isolation check that passes whole; then one
+command runs the day and reports each pass rule.
 
 ## The out-of-date steps of phase 1
 
@@ -190,9 +197,8 @@ Approving this page confirms the three replacements.
 On Mon 2026-12-21 the owner decided: the limits act before the cutover, with logging of
 their effect; slow requests, bursts and The Blue Alliance's time-outs are handled by
 logging, not by further changes; no second row store; a past season's failure that never
-changes is handled once, not raised every day. The overview's table of what waits on the
-owner is older than these decisions. Each item below is a small change. They ship
-together, with the limits turned on, before the cutover. Where a detail was open, the
+changes is handled once, not raised every day. Each item below is a small change, shipped
+with the limits turned on in the eighth and ninth ships. Where a detail was open, the
 choice made is stated, so the owner can change it.
 
 | Item | What is built | Choice made |
@@ -201,13 +207,13 @@ choice made is stated, so the owner can change it.
 | Slow requests | A report that groups every slow request of real clients by cause: queued by the limits, waiting behind a write, a sort of a whole table, a deep offset, a first answer after a quiet spell | "Slow" stays at 1 second for every request, the line already logged, so more is seen, not less |
 | Bursts and waves | The row store records how long each request waited for its turn, apart from how long its own work took, so the cost of waves to other clients can be read from real traffic | None |
 | The Blue Alliance time-outs | A time-out's log line gains its cause and the time it took, so a slow answer can be told from a network fault | Log only, no mail, like the mirror's other warnings that are not failures |
-| Log lines lost when Cloudflare ends an instance | Stopping the loss needs a change of architecture, so it is not built. Latency is judged from the per-request lines, which are complete, and the lossy summary lines are treated as a lower bound | The three days' latency verdict was read from the lossy summary lines; the overview's statement that it came from complete lines is wrong and is being corrected. The verdict is re-read from the complete lines before the cutover |
+| Log lines lost when Cloudflare ends an instance | Stopping the loss needs a change of architecture, so it is not built. Latency is judged from the per-request lines, which are complete, and the lossy summary lines are treated as a lower bound | The latency verdict is read from the complete lines; it was read so on Mon 2026-12-21 night |
 | The 2010 failure | The Blue Alliance lists 6 of the 8 alliances for one 2010 event, and always has. Such a case is recorded once as known, matched to the exact data, and is raised again only if the data changes | A person records each known case. Nothing is accepted automatically |
 
-Done on Mon 2026-12-21, replacing what the overview says of each: the rate limiting rule
-on the legacy API address is removed. 14 of 16 open Sentry issues are closed: 12 with
-their cause, and the 2 about the 2010 failure pending the change above, until which they
-may reopen. The uptime monitor already watched the public address.
+Done on Mon 2026-12-21: the rate limiting rule on the legacy API address is removed.
+Every Sentry issue is closed with its cause; none was open at 23:29 PT. Season 2010 was
+processed again with the known-failures list in place, and the failure check has passed
+since. The uptime monitor already watched the public address.
 
 ## Reminders
 
@@ -216,6 +222,6 @@ may reopen. The uptime monitor already watched the public address.
   it under the same name, open new agent shells, let the next ship's permission step
   prove it, then revoke the old one.
 - **Week 1** needs one of the three recorded remedies before the season: moving the pipeline
-  to Cloudflare (phase 4), which lifts the 15-second allowance; moving the season's score
+  to Cloudflare (phase 4), which lifts the send limit; moving the season's score
   average every 15 minutes instead of at every publish; or storing ratings relative to
   that average. This is to be looked at after the cutover.

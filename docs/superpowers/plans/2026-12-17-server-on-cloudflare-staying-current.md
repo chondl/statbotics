@@ -81,6 +81,16 @@ seconds), so a slow row store holds the next cycle at most about a minute. B sto
 rule wasting half of any send limit, including that of the payments after play ends. C only
 if the rehearsal shows A and B are not enough; it is large and comes back to the owner first.
 
+**As built** (the ninth ship, Mon 2026-12-21, a choice made for the owner to confirm): B,
+and A as 15 s a send while the server answers clients and 30 s a send once the API Worker
+does, so a tick's two sends hold the next cycle about 72 s at most. The two sends can run
+on different server instances, so one 60 s limit could not be shared between them; 30 s
+each keeps the tick's total near 60 s. In the model that sends every score at once at
+central speeds, but at the slowest speeds scores can be up to 14 ticks late (2,831 rows
+owed at the peak; [the details](2026-12-17-server-on-cloudflare-staying-current-details.md)).
+The alternative, 60 s for the publish's send, sends every score at once at every modelled
+speed and holds the next cycle up to about 102 s.
+
 **Not known:** the build speed in production, on which B's outcome swings; whether a
 match-day cycle plus its send fits in the 300 seconds between ticks.
 
