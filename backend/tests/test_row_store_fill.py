@@ -158,6 +158,16 @@ def test_the_fill_keeps_each_row_s_input_digest_so_a_publish_of_the_same_season_
     assert not run.failed and run.figures["row_store_checked"] == 5
 
 
+def test_the_fill_lets_go_of_each_season_that_is_not_live_once_filled(tables_dir, store, gcs):
+    """As a publish of a season that is not live does (`send.publish_rows`): the process holds
+    the live seasons and the teams alone, not every season the fill went through."""
+    from src.google import state_objects
+
+    assert fill.main(["--year", "2019"]) == 0
+    assert [k for k in rs._DIGESTED if k[0] == 2019] == []
+    assert [k for k in state_objects._held if "/2019/" in k] == []
+
+
 def test_the_fill_runs_with_no_budget(tables_dir, store, gcs, monkeypatch):
     budgets = []
     real = sd.send_season

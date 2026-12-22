@@ -735,6 +735,9 @@ class Rig:
             "finished": [_finish(line) for line in self.run_lines[first_line:] if _is_finish(line)],
             # This process's seconds for the tick: where a run's time goes; judges nothing.
             "process_s": round(time.monotonic() - began, 2),
+            # Its memory now and its peak so far, and what the fakes hold of it: where a run's
+            # memory goes and what climbs through the day; judges nothing.
+            **_memory(self),
         }
         self.ticks.append(tick)
         if self.stand_in.unrecorded:
@@ -807,6 +810,20 @@ class Rig:
             "row_store": {t: {k: json.dumps(r, sort_keys=True).encode() for k, r in rows.items()}
                           for t, rows in self.row_store.stores["main"].rows.items()},
         }
+
+
+def _memory(rig: Rig) -> Dict[str, Any]:
+    """The process's resident memory and its peak so far (MB), and the names the fakes keep
+    bookkeeping for (each name written, about 1.4 KB in the two buckets together)."""
+    import resource
+
+    from src.google import site_store
+
+    with open("/proc/self/statm") as f:
+        rss_pages = int(f.read().split()[1])
+    return {"rss_mb": rss_pages * resource.getpagesize() // 2**20,
+            "rss_peak_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
+            "names_held": len(rig.rehearsal.metadata) + len(site_store.FAKE.metadata)}
 
 
 def _held_rows(rig: Rig) -> Dict[str, Any]:
@@ -991,8 +1008,39 @@ def comparable(place: str, name: str, data: bytes, generation: int) -> bytes:
             record["tables"] = record.get("tables") == generation
             data = json.dumps(record, sort_keys=True).encode()
     if place == "private" and name.startswith("failures/"):
-        data = json.dumps(_no_times(json.loads(data)), sort_keys=True).encode()
+        data = json.dumps(_no_times(_not_compared(json.loads(data))), sort_keys=True).encode()
     return data
+
+
+# Entries of the failure record no two runs share, left out of the comparison, each for its
+# reason. Leaving them out cannot hide state leaking from one run into the next: every
+# object of the three buckets and every row of the row store after the fill is compared
+# byte for byte (or by its digest), the fill must print `equal=yes` for every table or the
+# run stops, and every other entry of the failure record, of every kind and subject, is
+# still compared.
+#
+# - `memory-high` and `run-slow`: notes measured from this process (its memory against the
+#   machine's limit, its durations against their limits), never from stored state. The
+#   contained run holds in one process what the real run keeps in separate services, so a
+#   later morning meets a fuller process; the note says so about the machine, not about
+#   what the run starts from.
+# - `row-store-differs`: the morning's cycles check the row store before the fill (setup
+#   step 4) brings it to the tables, so they record what the previous run left there (the
+#   design, "The contained rehearsal": "The morning's cycles record `row-store-differs`
+#   while the row store still holds an earlier run's rows, which only the fill removes").
+#   Its subjects name the tables that run touched, which differ from run to run by design;
+#   the row store itself, after the fill, is compared row by row (`Rig.state`).
+NOT_COMPARED = frozenset({"memory-high", "run-slow", "row-store-differs"})
+
+
+def _not_compared(value: Any) -> Any:
+    """`value` with every entry whose `kind` is in `NOT_COMPARED` left out of its lists."""
+    if isinstance(value, dict):
+        return {k: _not_compared(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_not_compared(v) for v in value
+                if not (isinstance(v, dict) and v.get("kind") in NOT_COMPARED)]
+    return value
 
 
 def differences(first: Dict[str, Any], second: Dict[str, Any]) -> List[str]:
@@ -1137,6 +1185,7 @@ def _run(opts: Options, rec: Recording, cache_dir: str, store: Path, started: fl
         "day_matches": len(timeline.day_matches(rec, opts.day)),
         "second_run": second,
         "row_store_rows": _held_rows(rig),
+        "memory": _memory(rig),
         "sentry_errors": len(rig.sentry_events),
         "sentry_events": [_event_text(ev) for ev in rig.sentry_events],
         "seconds": round(time.monotonic() - started, 1),
@@ -1232,7 +1281,8 @@ def summary(record: Dict[str, Any], rec: Recording, volume: bool = True) -> Tupl
         lines.append(f"second run's morning: {'the same' if not second['differences'] else str(len(second['differences'])) + ' differences'}")
         if second["differences"]:
             failed.append(f"the second run's morning differs from the first's in {len(second['differences'])} places")
-    lines.append(f"run: {record['seconds']} s on this machine (judges nothing)")
+    lines.append(f"run: {record['seconds']} s and a peak of {record['memory']['rss_peak_mb']:,} MB on this machine"
+                 " (judges nothing)")
     return lines, failed
 
 

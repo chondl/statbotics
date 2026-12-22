@@ -47,7 +47,7 @@ matchday-fetch: ## Copy the recording and production's past seasons' tables into
 matchday-local: ## The whole day contained, from matchday-fetch's folder: the volume figures against their bounds, no timing judged (unit H). Usage: make matchday-local DAY=<day>
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
 	$(MATCHDAY_PY) matchday.contained --day $(DAY) --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ \
-	  --production $(MATCHDAY_LOCAL)/$(DAY)/production/ --release $$(git -C $(MAIN_DIR) rev-parse HEAD)
+	  --production $(MATCHDAY_LOCAL)/$(DAY)/production/ --release $$(git -C $(MAIN_DIR) rev-parse HEAD) --no-second-run
 
 matchday-report: ## Each pass rule's verdict and the reported figure of a run (unit R). Usage: make matchday-report RUN=<run>
 	@test -n "$(RUN)" || { echo "ERROR: set RUN=<run>, e.g. 2026-03-21-20270105T1600Z" >&2; exit 1; }

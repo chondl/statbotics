@@ -288,6 +288,16 @@ class ShipTarget(test_ship_target.MakeCase):
         self.assertIn("PROJECT_ID", out + err)
         self.assertFalse([c for c in fakes.read_log(self.log) if c["cmd"] == "probe"])
 
+    def test_matchday_local_runs_the_whole_day_once_for_the_release(self):
+        # The empty state is the suite test's second run (the design, "The contained
+        # rehearsal"); the whole day runs once.
+        rc, out, err = self.make("matchday-local", "DAY=2026-03-21", "MATCHDAY_PY=probe")
+        self.assertEqual(rc, 0, out + err)
+        [args] = [c["args"] for c in fakes.read_log(self.log) if c["cmd"] == "probe"]
+        self.assertEqual(args[0], "matchday.contained")
+        self.assertIn("--no-second-run", args)
+        self.assertRegex(args[args.index("--release") + 1], "^[0-9a-f]{40}$")
+
     def test_matchday_token_gives_the_script_the_rehearsal_s_names_and_account(self):
         rc, out, err = self.make("matchday-token", "ROW_STORE_TOKEN_PY=probe")
         self.assertEqual(rc, 0, out + err)

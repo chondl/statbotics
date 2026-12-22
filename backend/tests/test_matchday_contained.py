@@ -355,6 +355,11 @@ def test_the_row_store_keeps_seasons_the_day_does_not_touch_as_digests(run):
     held = run["row_store_rows"]
     assert held["digested"] > 0 and held["whole"] > 0
     assert set(held["digested_seasons"]) == {2025}
+    # Every tick records the process's memory and the names the fakes keep, so a whole day's
+    # record says where its memory went.
+    assert [(t["rss_mb"], t["rss_peak_mb"], t["names_held"]) for t in run["ticks"]
+            if not (t["rss_mb"] > 0 and t["rss_peak_mb"] > 0 and t["names_held"] > 0)] == []
+    assert run["memory"]["rss_peak_mb"] >= max(t["rss_peak_mb"] for t in run["ticks"])
 
 
 def _row(table: str, key: str, year: Any, body: str) -> Dict[str, Any]:
@@ -404,6 +409,33 @@ def test_fake_row_store_keeps_rows_outside_keep_whole_as_digests_answering_the_s
     other = FakeRowStore("t", keep_whole=lambda table, cols: False)
     _publish(other, "team_years", [dict(rows[0], body="another body")])
     assert other.stores["main"].rows["team_years"]["2025_1"] != held["2025_1"]
+
+
+def _record(failures: List[Dict[str, Any]], notes: List[Dict[str, Any]]) -> bytes:
+    def entry(kind: str, subject: Any, count: int = 1) -> Dict[str, Any]:
+        return {"count": count, "first": "2027-01-05T15:30:00Z", "kind": kind, "last": "2027-01-05T15:31:00Z",
+                "subject": subject}
+    return json.dumps({"schema": 1, "source": "cycle-current", "failures": [entry(*f) for f in failures],
+                       "notes": [entry(*n) for n in notes]}).encode()
+
+
+def test_the_comparison_leaves_out_only_what_no_two_runs_share_in_the_failure_record():
+    """A morning's failure record compared between two runs leaves out the notes measured
+    from this process (`memory-high`, `run-slow`) and the morning's `row-store-differs`
+    (its check reading the row store the previous run left, before the fill); any other
+    entry, or another subject of a kept kind, still differs."""
+    first = _record([("row-store-differs", "row_store/matches/2026")], [("snapshot-absent", "2026")])
+    second = _record([("row-store-differs", "row_store/matches/2026", 2),
+                      ("row-store-differs", "row_store/team_events/2026", 2)],
+                     [("snapshot-absent", "2026"), ("memory-high", None, 5), ("run-slow", None)])
+
+    def same(a: bytes, b: bytes) -> bool:
+        return (contained.comparable("private", "failures/cycle-current.json", a, 1)
+                == contained.comparable("private", "failures/cycle-current.json", b, 1))
+
+    assert same(first, second)
+    assert not same(first, _record([("write-failed", "v2/events/2026")], [("snapshot-absent", "2026")]))
+    assert not same(first, _record([], [("snapshot-absent", "2025")]))
 
 
 def test_objects_on_disk_behave_as_a_dict_one_file_a_content(tmp_path):

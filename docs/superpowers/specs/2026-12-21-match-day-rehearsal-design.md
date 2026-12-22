@@ -635,7 +635,11 @@ with its real-pace stretch cut to one hour and every other stretch at rate 6, so
 the cycles carry every stage: the starting data from a fake production bucket left as an
 earlier run would leave it, the morning, a stretch at rate 1, a clump, a slow stretch with
 one unanswered read, a correction and the end, then the comparison. `make matchday-local`
-runs the day's own plan. An error raised after an answer started (a background task's, a
+runs the day's own plan, without the second run: the empty state is shown by the suite
+test's second run, through the same setup, morning and fill code after a real day (the
+copy that skips what is already there, the emptying of a day's objects, the fill's deletes
+of a day's rows); the whole day's second run adds only scale, and doubled the run's time
+spent outside the day and its peak memory. An error raised after an answer started (a background task's, a
 self-call the rehearsal refused) stops the run naming it, and every day cycle must end `ok`.
 Separate tests then assert: contained rules 3 and 4; a tick with no appearance since the
 last sends no row; the stand-in calls of each tick equal one `events/2026` read
