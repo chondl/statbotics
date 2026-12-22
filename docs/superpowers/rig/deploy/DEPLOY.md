@@ -1862,13 +1862,20 @@ only deployment outside `make ship`, and it changes nothing production serves:
 - It builds nothing. Every part runs the image digest of the live revision of
   `statbotics-api`, the image `make ship` built and rolled.
 - It creates and changes only the rehearsal's own services and jobs. Each `deploy.sh`
-  step of the rehearsal refuses any name that does not start with `statbotics-matchday`
-  or `matchday-`, and the services step refuses a specification naming any service but
-  the stand-in and the rehearsal pipeline.
+  step of the rehearsal (`matchday-buckets`, `-accounts`, `-secrets`, `-services`, `-jobs`,
+  `-scale-down`) refuses any name that does not start with `statbotics-matchday` or
+  `matchday-`, and the services step refuses a specification naming any service but the
+  stand-in and the rehearsal pipeline. The token step `matchday-token-secret` (run by `make
+  matchday-token`) refuses instead, in `row_store_token.py`, production's secret
+  `row-store-token` and production's Worker `statbotics-api-worker` by name.
 - The parts hold no production credential. They run as the account
   `statbotics-matchday`, which may write only the rehearsal bucket and `runs/` of the
   inputs bucket, read only the secrets named `matchday-*`, and reach R2 only through a
-  key limited to the two rehearsal R2 buckets.
+  key limited to the two rehearsal R2 buckets. Two reaches remain that the isolation check
+  does not ask: production's Google bucket is readable by anyone until the old blob
+  addresses are retired (§11, `blobs-retire`), so the rehearsal's accounts can read it too;
+  and production's compute account, an editor of the project, may write the rehearsal's
+  Google bucket, as project editors own every bucket of the project.
 - Before anything is deployed, `make matchday-isolation` asks, with the rehearsal's
   credentials, for every forbidden write without making one, and the run stops unless
   each is refused (below).
@@ -1908,7 +1915,11 @@ environment variables.
 
 ### The isolation check
 
-`make matchday-isolation` prints a line per check and fails unless every one passes:
+`make matchday-isolation` prints a line per check and fails unless every one passes. Run
+straight after `matchday-accounts`, its Google line may say `NOT ASKED`
+(`iam.serviceAccounts.getAccessToken` denied) until the operator's new token role takes
+effect at Google, a few minutes later; until the owner's R2 key is stored, its R2 line says
+`NOT ASKED` naming the absent secret.
 
 - Google: as `statbotics-matchday`, `testIamPermissions` for creating objects in
   `statbotics-staging-site` grants nothing.
