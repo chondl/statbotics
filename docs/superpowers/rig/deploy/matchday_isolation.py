@@ -85,7 +85,9 @@ def read_env(path):
     with open(path) as f:
         for line in f:
             line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
+            if line and not line.startswith("#"):
+                if "=" not in line:
+                    sys.exit(f"matchday: {path}: not NAME=value: {line!r}")
                 name, value = line.split("=", 1)
                 values[name] = value
     return values

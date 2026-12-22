@@ -64,6 +64,10 @@ class Buckets:
 
 
 def _check(place: str, name: Optional[str]) -> None:
+    # The prefix rule deploy.sh applies too: a wrong name in matchday.env itself cannot make
+    # the job that deletes reach a bucket that is not the rehearsal's.
+    if not NAMES[place].startswith("statbotics-matchday"):
+        raise Refused(f"matchday.env names {NAMES[place]!r} for the {place} bucket, not a statbotics-matchday name")
     if name != NAMES[place]:
         raise Refused(
             f"matchday setup refuses the {place} bucket {name!r}: matchday.env names {NAMES[place]!r}"

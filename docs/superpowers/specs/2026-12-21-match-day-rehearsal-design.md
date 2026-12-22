@@ -520,7 +520,7 @@ holding at most one minute's lines and written whole; a reader joins them in ord
 |---|---|---|
 | `run.json` (one object) | run | day, window, release, pipeline (`google`, in phase 4 `cloudflare`), pipeline host, plan, disturbances, traffic file, multiplier, recorded requests left out as naming a later season, real-pace hours, daily jobs not sent, why the run stopped |
 | `ticks` | tick or daily job sent | `wall`, `rehearsal`, `route`, `http`, `status`, `reason`, `seconds` |
-| `requests` | request | `wall`, `kind`, `client`, `size` (`ordinary`, `bulk`), `path`, `status`, `seconds`, `cached` (no row store headers), `queued` |
+| `requests` | request | `wall` (when it was due, its planned time), `kind`, `client`, `size` (`ordinary`, `bulk`), `path`, `status` (null when no whole answer came), `seconds` (from when it was due to its answer, so a load that fell behind shows as slowness), `cached` (no row store headers), `queued`, `late_s` (how long after it was due it was sent), `error` (the transport error's class when no answer came) |
 | `scores` | appearance | `match`, `correction`, `appeared_wall`, `appeared_rehearsal`, `visible_wall` or null, `polls` |
 | `publishes` | publish seen at the row store | `publish`, `opened_seen_wall` (the first poll with `writing` equal to it; for a publish opened and committed between two polls, never seen writing, the poll before, the last moment it was known not open), `committed_at` (null for one seen open and passed over), from `/_row-store/main/meta` every 5 s |
 
@@ -539,9 +539,9 @@ saw it: cycles' publishes and ticks' payments alike.
 
 | Pass rule | Judged on | Passes when |
 |---|---|---|
-| 1. Every publish ends before the next is due | Real-pace hours: ticks and current-season cycle finish lines | No tick answered `pipeline-busy`, and every cycle a tick started finished before the next tick |
+| 1. Every publish ends before the next is due | Real-pace hours: ticks and current-season cycle finish lines | No tick answered `pipeline-busy`, and every cycle a tick started finished with outcome `ok` before the next tick (a failed or stopped cycle published nothing whole) |
 | 2. Answers inside the targets while publishes write | Real-pace hours: every request of a non-burst client that overlaps a send window, cached or not | None refused 429, answered 5xx or not answered; 99th percentile of the answers at most 2 s for `ordinary`, 5 s for `bulk`, each over at least 200 answers; the same figures without cached answers are printed beside |
-| 3. A new score visible within six minutes | Real-pace hours: every appearance | `visible_wall − appeared_wall` at most 360 s for each; the distribution is printed, with each score's wait for the first publish after its appearance |
+| 3. A new score visible within six minutes | Real-pace hours: every appearance | `visible_wall − appeared_wall` at most 360 s for each, as the owner's page states it. Printed beside, marked not chosen and not counted: the restatements of the staying-current page (a fixed 11 minutes; behind the publish that should carry the score by at most the send limit and the cached minute), and the distribution of the scores' times to the API by whole minute ("Open for the owner", choice 1) |
 | 4. The row store equals the pipeline's tables | The comparison at the end | `equal=yes` for every table of every season |
 
 - **The reported figure**: the current-season cycles whose finish line has `row_store_owed`
@@ -553,8 +553,10 @@ saw it: cycles' publishes and ticks' payments alike.
   the figure counts the publishes whose send window had not closed when the next tick came.
 - **A rule with too little evidence fails, and says why**: fewer than 200 answers of a size
   in send windows, a tick without its finish line, a watch ended at 30 minutes, a run line
-  Sentry did not keep, a comparison that did not run. Nothing is judged from what is
-  missing.
+  Sentry did not keep, a comparison that did not run, and a load that fell behind its
+  schedule (a judged request sent over 1 s after it was due: latency is timed from when each
+  request was due, and the bursts have a lane of their own). Nothing is judged from what is
+  missing. A run that stopped before its plan's end has no verdict.
 - Each verdict is also printed per kind of hour (calm, clump, slow). Times are printed in
   Pacific time, rehearsal times as `Sat 03-21 08:00 PT`, wall times with weekday and date.
 
@@ -564,8 +566,8 @@ window Sat 03-21 06:30 PT to Sat 03-21 21:15 PT; daily jobs in it: none
 real-pace hours Sat 03-21 09:00-13:00 PT (wall Tue 01-05 08:50-12:50 PT)
 recorded traffic traffic/2026-11-21-2026-12-20.jsonl.gz at 5 times; left out, naming a season after 2026: 0
 rule 1 publishes end before the next is due: pass ticks=48 busy=0 cycles=47 longest=212 s
-rule 2 answers inside targets while publishes write: pass ordinary p99=0.84 s n=2310 (uncached 1.10 s), bulk p99=1.92 s n=414 (uncached 2.40 s)
-rule 3 new score visible within 6 min: fail scores=842 late=31 p50=3 min 40 s p99=7 min 12 s within 6 min 811 of 842; first publish after appearance p99=6 min 05 s
+rule 2 answers inside targets while publishes write: pass ordinary p99=0.84 s n=2310 (uncached 1.10 s, without watches 0.97 s), bulk p99=1.92 s n=414 (uncached 2.40 s)
+rule 3 new score visible within 6 min: fail scores=842 late=31 p50=3 min 40 s p90=5 min 20 s p99=7 min 12 s max=8 min 03 s; to the API by minute 1-2:40 2-3:210 3-4:330 4-5:180 5-6:51 6-7:22 7-8:8 8-9:1; not chosen, not counted: within 11 min 842 of 842, behind the publish that should carry it by at most 30 s and the cached minute 836 of 842
 rule 4 row store equals the pipeline's tables: pass tables=126 equal=126
 figure owed rows: cycles leaving owed rows 4 (real-pace 2), scores late by them 37, latest 11 min 02 s
 limits: 429 answers 12 (bursts 12), queued 340 (bursts 330); no answer 0
@@ -598,22 +600,28 @@ it judges no timing.
 - The morning's cycles record `row-store-differs` while the row store still holds an
   earlier run's rows, which only the fill (step 4) removes.
 
-The suite test runs the slice once (a module fixture): the starting data from a fake
-production bucket left as an earlier run would leave it, the morning, a stretch at rate 1, a
-clump, a slow stretch with one unanswered read, a correction and the end, then the
-comparison. Separate tests then assert: contained rules 3 and 4; a tick with no appearance
-since the last sends no row; the stand-in calls of each tick equal one `events/2026` read
+The suite test runs the slice once (a module fixture), on the suite's plan: the day's plan
+with its real-pace stretch cut to one hour and every other stretch at rate 6, so about half
+the cycles carry every stage: the starting data from a fake production bucket left as an
+earlier run would leave it, the morning, a stretch at rate 1, a clump, a slow stretch with
+one unanswered read, a correction and the end, then the comparison. `make matchday-local`
+runs the day's own plan. An error raised after an answer started (a background task's, a
+self-call the rehearsal refused) stops the run naming it, and every day cycle must end `ok`.
+Separate tests then assert: contained rules 3 and 4; a tick with no appearance since the
+last sends no row; the stand-in calls of each tick equal one `events/2026` read
 plus three per event in play plus what each changed event's cycle reads; every path the
 pipeline asked is recorded; the upserts per scored match; the prepared files a cycle writes.
 
 ### The volume figures
 
 Held by `make matchday-local` on the whole recording before any run on the real
-infrastructure:
+infrastructure: a figure outside its bound fails the command, and only a run that holds
+writes the record for its release that `make matchday`'s checks require.
 
 | Figure | Bound | Basis |
 |---|---|---|
-| Upserts per scored match, over the day | 1,000 to 1,400 | The replay measured 1,174 on this day; the design figure is 1,140 |
+| Upserts per scored match, over the day | 250 to 650 | The staying-current page computed about 410 rows a scored match for this day with the sending step as it now builds rows (the replay's older 1,174 rebuilt every row of a team whole) |
+| Median upserts of a publish with scores | 2,500 to 6,000 | The same page: a median 4,200 rows a tick |
 | Stand-in calls a tick | Exactly the formula above | The probe's code |
 | Prepared files written, R2 calls a cycle | At most the 99th percentile of production's partial cycles' `files_written` and `r2_calls` over the last 30 days, read once by the build before the local run | Production's run lines |
 | Sentry lines a run | At most 15,000: about 800 of the pipeline (ticks, cycles, progress) and the rehearsal Worker's summary and slow lines | Production's per-day caps and counts |
@@ -628,20 +636,27 @@ reading `ship.env` and `backend/matchday/matchday.env` (names, the multiplier, t
 file, the disturbances' defaults; no secret), which the image holds too:
 
 1. Checks: the recording and the traffic file exist; the rehearsal secrets exist; the
-   release live in production holds `backend/matchday` and the four changes; the rehearsal
+   release live in production holds `backend/matchday` and the four changes; `make
+   matchday-local` held the whole day's volume figures for that release; the rehearsal
    Worker is at the same release.
 2. `make matchday-isolation`; any forbidden write not refused, or any setting different,
    stops here. The custom domain check (above).
-3. Computes the window, the plan and the disturbances from the recording, with
-   `start_wall` 20 minutes ahead.
-4. Deploys the stand-in and the rehearsal pipeline (production's live image digest, the
-   live revision's settings with the table's differences) as new revisions, reads the
-   stand-in's health, and creates the jobs: the conductor's, the setup's and the fill's,
-   each given its arguments at each execution.
-5. The starting data and the empty state.
-6. Runs the conductor's job until the plan ends: three ticks past the last appearance, the
-   15 minutes in which a live season's owed rows must be paid.
-7. The row store comparison, then the report; a table not equal does not stop the command
+3. Computes the window, the plan and the disturbances from the recording, the plan held:
+   its `start_wall` a day ahead, so the rehearsal clock stays at the window's start.
+4. Deploys the stand-in, reads its health, then deploys the rehearsal pipeline with every
+   setting it starts with (production's live image digest, the live revision's settings with
+   the table's differences, `BACKEND_URL` in Cloud Run's project-number form, the same
+   `make ship` gives the rehearsal Worker as `SERVER_ORIGIN`, checked among the service's
+   addresses), then creates the jobs: the conductor's, the setup's and the fill's, each
+   given its arguments at each execution. Every setting is read back.
+5. The starting data and the empty state, the clock held.
+6. Sets `start_wall` 10 minutes ahead, names the run by it, deploys the three parts again
+   with that plan (settings only) and reads them back.
+7. Runs the conductor's job until the plan ends: three ticks past the last appearance, the
+   15 minutes in which a live season's owed rows must be paid. The command refuses the day
+   once its start has passed, and the conductor refuses a run it starts over a minute late:
+   every overdue tick and request would go out at once.
+8. The row store comparison, then the report; a table not equal does not stop the command
    before the report, which fails rule 4 naming it. The stand-in and the rehearsal pipeline
    are scaled to zero.
 
@@ -698,7 +713,12 @@ Beyond the owner's list (what real clients ask on a match day, TBA's real behavi
 the disturbances, week 1 until it is pointed at a week 1 day):
 
 - The rosters, event list and team list of that morning: the stand-in serves today's.
-- Alliance selection and playoff listing as they really happened: the stand-in's rule.
+- Alliance selection and playoff listing as they really happened: the stand-in's rule. The
+  alliance list served from the alliance time is the final one, with each alliance's final
+  playoff status and any backup robot called in later.
+- A 304 over a changed body (TBA's ETags are not content fingerprints): the stand-in's ETag
+  follows the body on matches, rankings and alliances, and the one path whose ETag it holds
+  (`teams/simple`) is served as recorded all day, so this behaviour is not rehearsed.
 - The Upcoming list's contents at the rehearsal address, chosen by the Worker's wall clock.
 - Cloud Scheduler's own timing: the conductor sends the tick.
 - Clients from many places: the load comes from one Google region, one address.
@@ -740,19 +760,22 @@ cycle plus the cache's minute, which is over six minutes whenever a cycle takes 
 minute. As stated, rule 3 is expected to fail for the scores that appear in some part of
 every period, not only on a slow day.
 
-**Options.**
+**The options** are those of
+[the staying-current page](../plans/2026-12-17-server-on-cloudflare-staying-current.md),
+"The decision: the rehearsal's freshness rule" (on the branch `docs/soc-progress-6`):
+(1) a fixed 11 minutes; (2) relative to the pages: the API at most the send limit plus its
+cached minute behind the publish that should carry the score, no score left for a later
+publish, the time itself reported (that page's recommendation); (3) six minutes kept as
+phase 4's target, not a gate.
 
-- **(a) Keep six minutes for every score**, as written. A user sees the rule fail on most
-  runs; the printed distribution shows how far.
-- **(b) Six minutes at the 95th percentile.** Most scores must be prompt; the slowest
-  twentieth are reported, not judged.
-- **(c) Visible with the first publish that starts after the appearance, plus the cached
-  minute.** This judges what the architecture promises (risk 1 of the owner's page: a
-  publish that is late or skipped), whatever the cycle's length.
-
-**Recommendation: (c), with the six-minute figure printed beside it.** It fails exactly when
-a publish is skipped or a score misses the publish that should carry it, which is what the
-rehearsal exists to find; (a) fails on arithmetic the rehearsal cannot change.
+**What the report does until the owner chooses.** It judges rule 3 as the owner's rehearsal
+page states it, six minutes from the appearance, and prints beside it, marked not chosen and
+not counted in the verdict, the figures of options 1 and 2 and the distribution of the
+scores' times to the API by whole minute, so a real run shows each option's outcome. For
+option 2 the publish that should carry a score is that of the first tick sent at least the
+stand-in's edge age (61 s) after the appearance, the first a fresh read can see it at, and
+the send limit is the rehearsal's 30 s. A form is never printed as the verdict under
+another's name.
 
 **Not known.** How long a partial cycle of a busy Saturday takes on production's machine:
 the first run measures it.

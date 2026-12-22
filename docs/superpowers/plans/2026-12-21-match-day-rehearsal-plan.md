@@ -29,8 +29,9 @@ timing the pass rules are judged on comes from the run on the real infrastructur
    `~/agents/control`, and a new agent shell. Only unit I's last step and the runs on the
    real infrastructure wait for it.
 2. **The two choices in the design's "Open for the owner"** (what rule 3 judges; whether
-   the disturbance hours count). The build goes ahead on the recommendations meanwhile;
-   each is one value in the report.
+   the disturbance hours count). Meanwhile the report judges rule 3 as the owner's page
+   states it (six minutes), with the other forms printed beside and not counted, and judges
+   the disturbance hours (the recommendation, one value in the report).
 
 Nothing else. The Google accounts, buckets and secrets, the Sentry project (`make
 sentry-setup` creates projects today with the token held), the rehearsal Worker's token,
