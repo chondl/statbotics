@@ -213,6 +213,143 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## The ship of PR 144 on Mon 2026-12-21
+
+**Shipped alone**, the twelfth ship of the build, after the ship of PR 143 was `ship: ok`
+and verified. PR #144 (`soc/rehearsal`): the match-day rehearsal's own code
+(`backend/matchday/`: stand-in, conductor, load, report, setup, the contained local
+rehearsal), the rig's `matchday.mk` targets, `matchday_isolation.py` and the `deploy.sh`
+steps `matchday-*`, and DEPLOY.md §12. It adds no production behaviour; the ship path gains
+only `include matchday.mk`. `origin/cph-staging` (`5a995a4a`) merged into the branch first
+(`eed24ac0`, no conflict; `ship.env` identical to `cph-staging`); the PR's base changed from
+`soc/rehearsal-ship-2` to `cph-staging`; merged with a merge commit at `21b71946` 18:20 PT,
+the branch deleted.
+
+**Pre-deploy checklist** (DEPLOY.md §2):
+
+- On the deploy branch: the primary checkout on `cph-staging` at `21b71946` after the pull.
+- Suites: `make test` on the PR's head (`eed24ac0`) in a worktree, 18:11 to 18:17 PT, 387 s
+  in all: `test-backend` 1921 passed (101 s); `test-frontend` passed, lint clean (6 s);
+  `test-deploy` 548 + 6 + 3 OK (39 s); `test-api-worker` 380 tests passed (37 s);
+  `test-pages` 100 tests, 100 pass (204 s with its export).
+- Frontend exports: done inside the ship (`export-site`).
+- Reviewed: reviewed twice before this ship (the PR).
+- Shipped: `make ship` 18:20:38 to 18:31 PT, log
+  `ship-logs/20261222T022038Z-21b71946812d.log`: `settings-check: ok (7 settings)`;
+  `proxy-secrets` all three Workers; `legacy-forward-check: ok`; `api-routes: … names
+  statbotics-proxy (unchanged)`; `files-check: ok` (134 files after 20 s, 4 rounds; 3
+  answered 404 in an earlier round); `ship: live in 501 s` with `ship: finding: over 5
+  minutes to live`; `api-worker-check: ok` (the test address serves `21b71946812d` after
+  0 s); `commit: 21b71946812d on the server after 3 s and the pages after 0 s`; `SHIP CHECK
+  PASSED`; `check-prepared: ok (10515 files)` (1425 reads in 28 s, none retried);
+  `failure-check: ok` with the standing 2010 health check; `deploy-matchday-worker`
+  uploaded `statbotics-api-worker-matchday` at the release; last line `ship: ok`.
+- Route on the static site: `make site-route-show` prints
+  `statbotics.popcornpenguins.com/* -> statbotics-site`.
+
+**In production**, Mon 2026-12-21:
+
+- `make smoke` 18:32 PT: `OK: 10/10 checks passed`. `make verify-web`: the site, both API
+  addresses 200, the legacy site 301 to the primary. `/info` names `21b71946812d…`,
+  `TRAILING_YEAR` 2026 and `TRAILING_WINDOW_OPEN` true.
+- `make failure-check` 18:33 PT: only the standing `job-tba-sweep failed
+  health-check-failed 2010 since 2026-12-18T05:31:37Z`. `make sentry-open`: 1 open,
+  STATBOTICS-SERVER-A (last Thu 12-17 06:44 PT); nothing new.
+- `make copy-differences HOURS=1` 18:33 PT: 500 copies (legacy) and 144 (primary), all
+  equal; no `copy-difference` line.
+- `make api-latency HOURS=1` 18:33 PT: the public API 5xx 0.0% at the server (1,202
+  requests) and at the API Worker (664); `failure_check` 92.9% 5xx, its 503 for the standing
+  2010 failure.
+- `make test-matchday` from the primary checkout, 18:33 PT: backend 202 passed (18 s), API
+  Worker 5 passed (2 s), rig 44 tests OK (6 s).
+
+**Created outside the repository**: nothing new; the rehearsal Worker's script was uploaded
+again at the release. The rehearsal's other resources (buckets, accounts, secrets, the row
+store token) are not made yet.
+
+## The ship of PR 143 on Mon 2026-12-21
+
+**Shipped alone**, the eleventh ship of the build. PR #143 (`soc/rehearsal-ship-2`): the
+match-day rehearsal's second ship, the rehearsal Worker `statbotics-api-worker-matchday` at
+`api-matchday-statbotics.popcornpenguins.com` (deployed as the ship's last step, after
+production's checks), the API Worker's cache key beginning with its script name
+(`WORKER_NAME`), and the rehearsal's Sentry project. Its purpose for production is to
+change nothing a client sees. The PR's base was still `soc/rehearsal-ship-1` (kept after
+#142), so its base was changed to `cph-staging` before the merge; merged with a merge commit
+at `5a995a4a` 17:51 PT, the branch kept until #144 was merged.
+
+**Before the merge**, 17:45 PT: `sentry_setup.py setup` was first run with every write
+withheld (a script that let only reads through): the only write it would make was
+`POST teams/…/projects/` for `statbotics-matchday`; every item of production's projects,
+the cron and uptime monitors and the alert answered `found`. Then `make sentry-setup`:
+`project statbotics-matchday: created`, `changed (scrubIPAddresses)`, `spike protection
+statbotics-matchday: found`, `SENTRY_DSN_MATCHDAY: changed`, every other item `found`,
+`sentry-setup: ok`. The DSN (a public project address, the same form as the two DSNs
+already in `ship.env`) was committed on the PR's branch as `da6dade7` and merged into
+`soc/rehearsal` (#144) as `683aa8ca`. Read-only lists at Cloudflare before the ship: no
+Worker script, Worker custom domain, zone route or DNS record in either account held the
+rehearsal Worker's name or address.
+
+**Pre-deploy checklist** (DEPLOY.md §2):
+
+- On the deploy branch: the primary checkout on `cph-staging` at `5a995a4a` after the pull.
+- Suites: `make test` on the PR's head (`da6dade7`) in a worktree, 17:46 to 17:52 PT, 354 s
+  in all, the machine quiet (load 0.1 on 8 CPUs): `test-backend` 1810 passed (83 s);
+  `test-frontend` passed, lint clean (6 s); `test-deploy` 525 + 6 + 3 OK (39 s);
+  `test-api-worker` 46 files, 380 tests passed (24 s); `test-pages` 100 tests, 100 pass
+  (202 s with its export). `requests.test.mjs` passed with the rest.
+- Frontend exports: done inside the ship (`export-site`).
+- Reviewed: reviewed twice before this ship (the PR).
+- Sentry use: `make sentry-usage` 17:52 PT: the mirror 82 of 5,000, `statbotics-matchday`
+  0, the organisation 98.
+- Shipped: `make ship` 17:51:58 to 18:07 PT, log
+  `ship-logs/20261222T015158Z-5a995a4a5990.log`: `settings-check: ok (7 settings)`;
+  `proxy-secrets` all three Workers; both proxies uploaded; `legacy-forward-check: ok`;
+  `api-routes: … names statbotics-proxy (unchanged)`; `files-check: ok` (134 files, 402
+  reads in 14 s); `ship: live in 727 s` with `ship: finding: over 5 minutes to live`;
+  `api-worker-check: ok` (the test address serves `5a995a4a5990` after 0 s; both API
+  addresses answered by the server); `commit: 5a995a4a5990 on the server after 3 s and the
+  pages after 0 s`; `SHIP CHECK PASSED`; `check-prepared: ok (10515 files)` (1425 reads in
+  28 s, none retried); `failure-check: ok` with the standing `job-tba-sweep failed
+  health-check-failed 2010 since 2026-12-18T05:31:37Z`; `deploy-matchday-worker`: uploaded
+  `statbotics-api-worker-matchday` with its own `RowStore` and `ClientQueue` Durable
+  Objects and the variables `TEST_ADDRESS`, `WORKER_NAME`, `RELEASE_COMMIT`, `LIMITS_ACT`
+  (1), `SERVER_ORIGIN` and `SENTRY_DSN` (the rehearsal's project), no copy token, at the
+  custom domain `api-matchday-statbotics.popcornpenguins.com`; last line `ship: ok`.
+- Route on the static site: `make site-route-show` prints
+  `statbotics.popcornpenguins.com/* -> statbotics-site`.
+
+**In production**, Mon 2026-12-21:
+
+- `make smoke` 18:08 PT: `OK: 10/10 checks passed`. `make verify-web`: the site, both API
+  addresses 200, the legacy site 301 to the primary. `/info` names `5a995a4a5990…`,
+  `TRAILING_YEAR` 2026 and `TRAILING_WINDOW_OPEN` true.
+- `make failure-check` 18:09 PT: only the standing 2010 health check. `make sentry-open`:
+  1 open, STATBOTICS-SERVER-A (last Thu 12-17 06:44 PT); nothing new.
+- `make copy-differences HOURS=1` 18:10 PT: 459 copies (legacy) and 122 (primary), all
+  equal; no `copy-difference` line. `make compare-live` was not run (about 12 minutes).
+- At the test address a new `/v3/team_years` page answered 200 with the row store's three
+  timing headers and `x-statbotics-release`, and the same request asked again answered from
+  the cache (`cf-cache-status: HIT`, no timing headers), as before the ship. `/v3/team/254`
+  at the server's own address and at both API addresses: the same status, headers (but for
+  `server`, `cf-cache-status` and the per-request ones) and body bytes.
+- `make api-latency HOURS=1` 18:10 PT: the public API 5xx 0.0% at the server (1,198
+  requests) and at the API Worker (600); `failure_check` 96.2% 5xx, its 503 for the standing
+  2010 failure.
+- The rehearsal Worker at its own address answers `x-statbotics-release: 5a995a4a…`; its
+  meta read `/_row-store/meta` without a token answers 401 (it holds no `ROW_STORE_TOKEN`
+  yet, so every token is refused). Its public routes (`/v3/`, `/v3/team/254`,
+  `/v3/teams?limit=2`) answer **500**, not the 404 the plan's ship table expects: with no
+  publish committed, the query code throws `the row store holds no curr_year: no publish has
+  been committed` (`api-worker/src/queries.ts`). Not a production fault; open for the
+  rehearsal's next step. The isolation check (`make matchday-isolation`, shipped in #144)
+  waits for the rehearsal's account, keys and token.
+
+**Created outside the repository**: the Sentry project `statbotics-matchday` and its key;
+the Worker script `statbotics-api-worker-matchday` with its two Durable Object namespaces;
+its custom domain `api-matchday-statbotics.popcornpenguins.com` (with the DNS record and
+certificate Cloudflare makes for a custom domain).
+
 ## The ship of PR 142 on Mon 2026-12-21
 
 **Shipped alone**, the tenth ship of the build. PR #142 (`soc/rehearsal-ship-1`, head
