@@ -1,6 +1,6 @@
 # The mirror's server on Cloudflare: overview and where it stands
 
-State as of Mon 2026-12-21 23:30 PT, after the thirteenth ship. This page is the whole of
+State as of Tue 2026-12-22 00:40 PT, after the thirteenth ship. This page is the whole of
 the work in one place: what it is for, what is live, what the evidence says, what is left,
 and what waits on the owner. The other documents of the work are detail behind it, listed
 in the last section.
@@ -23,12 +23,13 @@ and Google can be removed.
 - **Live since the owner's decisions of Mon 2026-12-21:** the limits on heavy clients act;
   new logging of slow requests, bursts and The Blue Alliance's time-outs; a new stop rule
   for the step that sends rows, with a send limit that follows the routing switch; and the
-  match-day rehearsal's code with its own Worker. The live release is the thirteenth ship,
-  Mon 2026-12-21 23:15 PT. At 23:29 PT the failure check passed and nothing was open in
-  Sentry.
+  match-day rehearsal's code with its own Worker. The live release is the thirteenth ship
+  (pull requests 146 and 147, Mon 2026-12-21 23:15 to 23:26 PT, `ship: ok`). At 23:29 PT
+  the failure check passed and nothing was open in Sentry.
 - **The cutover waits for the match-day rehearsal**, by the owner's decision of Mon
-  2026-12-21: the real pipeline run through a recorded busy Saturday. It is built; its
-  first real run waits on a storage key only the owner can make.
+  2026-12-21: the real pipeline run through a recorded busy Saturday. It is built, its
+  local run on the live release passed, and its first real run waits only on a storage
+  key the owner must make.
 - **Staying current on a match day:** the row store is fast enough by a wide margin; the
   sending step, which could fall behind, is changed. Every timing still has to come from
   the rehearsal's real run.
@@ -170,10 +171,11 @@ behind is the sending step, and how far depends on the send limit (the first cho
 "Waiting on the owner"). What binds after that is the pipeline's own cycle at Google, which
 took 121 to 238 of the 300 s between ticks in December (one earlier record 280).
 
-The rehearsal's local run of the whole day, on the code of pull request 146 before it
-merged, agrees on volume: a median of 4,908 rows a publish with scores and a peak of
-8,475, against the model's 4,200 typical and 7,700 peak; every match scored and the row
-store equal to the tables at the end. It counts 272 rows a scored match where the replay
+The rehearsal's local run of the whole day on the live release agrees on volume: a median
+of 4,908 rows a publish with scores and a peak of 8,475, against the model's 4,200 typical
+and 7,700 peak; all 1,572 matches in 93 publishes and the row store equal to the tables at
+the end ([the progress file](2026-12-17-server-on-cloudflare-progress.md), "The ship of
+PRs 146 and 147, and the whole-day local rehearsal on the live release"). It counts 272 rows a scored match where the replay
 counted about 1,170, because the replay re-predicted matches of events weeks away, rows
 that did not exist that day. A local run measures no time: how long a match-day cycle and
 its send take comes only from the real run.
@@ -188,11 +190,11 @@ Cloudflare. It passes when every publish ends before the next is due, answers st
 the latency targets, a new score reaches the API in time (**the third pass rule**, which
 waits on the owner's choice), and the row store equals the tables at the end.
 
-It is built and shipped. Its local run passed once on the code of pull request 146 (the
-figures are in that pull request's comments); the real run accepts only a local run
-recorded on the live release, which started Mon 2026-12-21 23:27 PT and was under way at
-the time of writing. The progress file's section on the thirteenth ship and that run is
-being written. After it, the first real run waits on the owner's storage key.
+It is built and shipped. Its local run on the live release (Mon 2026-12-21 23:27 to Tue
+2026-12-22 00:34 PT) passed and wrote the record the real run requires. The real run's
+command now stops only on the owner's storage key, and the isolation check, which must see
+every write into production refused, is incomplete only in the storage part that needs
+that key. So the first real run waits on the owner's key alone.
 
 ## What stands between now and the cutover
 
@@ -208,8 +210,9 @@ dropped). Two are replaced by the owner's decisions of Mon 2026-12-21:
   rehearsal's third pass rule; every publish checked by its fourth, with one more check of
   every table as the last act before the cutover.
 
-Three are not met, and one thing closes all three: **the synthetic test run whole, in its
-window of 11:00 to 17:00 PT, on the restated rules, and passing.** Two of the three are
+Three are not met (4, 5 and 16), and one thing closes all three: **the synthetic test run
+whole, in its window of 11:00 to 17:00 PT, on the restated rules, and passing**; the next
+window is Tue 2026-12-22. Two of the three are
 the synthetic test passing, before and after the last fixes. The third is the timing
 verdict: real requests are within the targets since the seventh ship, and the owner
 accepted the heaviest burst at the 5 s line, so what is left of it is the synthetic test's
@@ -261,8 +264,11 @@ Older choices of the build are in [the plan](2026-12-17-server-on-cloudflare-pla
   which lifts the send limit; moving the season's average on a 15-minute timer instead of
   at every match; or storing ratings apart from the season's average. The last two are in
   [the backlog](../backlog.md).
-- **The local run's memory grows by about 1.3 GB through the day for a reason not yet
-  found.** It did not stop the passing run; it is the first suspect if a longer run fails.
+- **The local run's memory peaks at about 9.8 GB on a 12 GiB machine**, part of its growth
+  through the day not yet explained. It did not stop the passing run; it is the first
+  suspect if a longer run fails.
+- **The rehearsal's Sentry project has taken 79 errors this month**, counted against the
+  organisation's shared monthly limit of 5,000.
 - **The heaviest burst is at the 5 s line** for the client that sends it, accepted by the
   owner and tracked by the synthetic test's burst rules.
 - **A sort that reads a whole table takes about 20 s** for the client that sends it, and

@@ -170,14 +170,18 @@ that cannot stay current on a match day. Before the rehearsal is built, one ques
 answered first, from measurement: whether owed rows can keep falling further behind on a
 busy day without ever catching up. Its findings are a page of their own.
 
-**Where it stands** (Mon 2026-12-21 23:30 PT). Built and shipped in four ships, with no
-change for production. Its local run of the whole day, on the code of pull request 146,
-passed: a median of 4,908 rows a publish with scores, a peak of 8,475, 272 rows a scored
+**Where it stands** (Tue 2026-12-22 00:40 PT). Built and shipped in four ships, the last
+the thirteenth (Mon 2026-12-21 23:15 to 23:26 PT), with no change for production. Its
+local run of the whole day on the live release (Mon 2026-12-21 23:27 to Tue 2026-12-22
+00:34 PT; [the progress file](2026-12-17-server-on-cloudflare-progress.md), "The ship of
+PRs 146 and 147, and the whole-day local rehearsal on the live release") passed and wrote
+the record the real run requires: a median of 4,908 rows a publish with scores, a peak of 8,475, 272 rows a scored
 match (the replay's 1,170 counted re-predicted matches of events weeks away, rows that did
-not exist that day), every match scored and the rehearsal row store equal to the tables at the end. The
-first real run waits on a local run recorded on the live release (under way at the time
-of writing), the owner's storage key, and an isolation check that passes whole; then one
-command runs the day and reports each pass rule.
+not exist that day), all 1,572 matches in 93 publishes, the rehearsal row store equal to
+the tables at the end, and a peak of about 9.8 GB on a 12 GiB machine, part of its growth
+not yet explained. The first real run waits on the owner's storage key alone: the real
+run's command stops only on it, and the isolation check is incomplete only in the storage
+part that needs it. Then one command runs the day and reports each pass rule.
 
 ## The out-of-date steps of phase 1
 
