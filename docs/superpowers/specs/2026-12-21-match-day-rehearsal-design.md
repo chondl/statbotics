@@ -433,8 +433,9 @@ buckets and the fake row store equal those after a first setup.
   `statbotics-api-worker-matchday`) and refuses every other value before anything is built:
   wrangler deploys a custom domain over an existing one, and a script over an existing one,
   without asking when its output is not a terminal, so any other host or script of the zone
-  could be taken over. The rehearsal Worker is the ship's last change, after the pages are
-  marked shipped, so a fault of its own leaves production whole. Before
+  could be taken over. The rehearsal Worker is the ship's last step, after production's own
+  verification (the failure check among it), so a fault of its own leaves production whole
+  and verified, and is reported as that step's failure. Before
   anything is built the ship also refuses an empty `SENTRY_DSN_MATCHDAY` (written into
   `ship.env` by `make sentry-setup`, which makes the project) and an `API_WORKER` in
   `ship.env` that is empty or not the script name in `api-worker/wrangler.toml`: the ship
