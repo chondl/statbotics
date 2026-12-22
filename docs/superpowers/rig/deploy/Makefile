@@ -720,10 +720,10 @@ burst-measure: ## One measured burst at the test address (at most 33 in flight; 
 
 # ---------------------- THE CUTOVER (phase 3, interfaces 16.9) ----------------------
 # The synthetic test (its script is api-worker/scripts/synthetic-test.ts; DEPLOY.md §3, "The
-# cutover"): `quiet-hours` checks the stated window SYNTHETIC_WINDOW against the last 7 days
-# (it stops the target only when another window is quieter by more than the day-to-day
-# noise), then the runner against the server's own address, the two API addresses and the
-# test address, in that window. Its run file goes to synthetic-runs/ beside this Makefile (ignored by
+# cutover"): `quiet-hours` checks the stated window SYNTHETIC_WINDOW (on a resume, the window
+# the run file records) against the last 7 days, and stops the target when another window is
+# quieter past the noise (the synthetic test document, "Hours"); then the runner against the
+# server's own address, the two API addresses and the test address, in that window. Its run file goes to synthetic-runs/ beside this Makefile (ignored by
 # git). synthetic-catalogue makes the catalogue once from the server's own address.
 # cutover-report and quiet-hours read the API latency lines from Sentry. outside-callers
 # reads the server's request logs for the pipeline's paths. legacy-forward-check is the
@@ -734,6 +734,11 @@ QUIET_HOURS_LOGS = --project $(PROJECT_ID) --service $(API_SERVICE) --region $(R
 # The Pacific hours in which the synthetic test asks the server (the synthetic test document,
 # "Hours"): a stated setting, moved by a person when `quiet-hours` says it does not hold.
 SYNTHETIC_WINDOW = 11-17
+# The parts that ask no server, which run at any hour: no window is checked for them.
+SYNTHETIC_NO_SERVER_PARTS = http-legacy bursts idle publish
+# A resumed run keeps the window its run file's first line records; that window is the one
+# checked. The run file's path is the repository's, as the runner reads it.
+SYNTHETIC_RUN_WINDOW = python3 -c 'import json, os, sys; print(json.loads(open(os.path.join(sys.argv[1], sys.argv[2])).readline())["window"])' $(API_WORKER_DIR)/..
 SYNTHETIC_CATALOGUE = $(API_WORKER_DIR)/scripts/synthetic/catalogue.json
 OUTSIDE_CALLERS_PY = python3 $(RIG_DIR)/outside_callers.py
 ROUTE_FLIP_CHECK_PY = python3 $(RIG_DIR)/route_flip_check.py
@@ -742,13 +747,15 @@ ROUTE_TEST_DOMAIN ?= api-route-test-statbotics.popcornpenguins.com
 .PHONY: synthetic-test synthetic-catalogue cutover-report quiet-hours outside-callers legacy-forward-check route-flip-check
 synthetic-test: ## The synthetic test against the server and the API Worker, in SYNTHETIC_WINDOW. Usage: make synthetic-test [PART=<part>] [RESUME=<run file>]
 	@set -e; \
-	$(SENTRY_SETUP) quiet-hours --days 7 --window $(SYNTHETIC_WINDOW) $(QUIET_HOURS_LOGS); \
+	window=$(SYNTHETIC_WINDOW); \
+	$(if $(RESUME),window=$$($(SYNTHETIC_RUN_WINDOW) $(RESUME)); echo "synthetic-test: resuming in the window its run recorded: $$window";) \
+	$(if $(filter $(PART),$(SYNTHETIC_NO_SERVER_PARTS)),echo "synthetic-test: PART=$(PART) asks no server; no window is checked";,$(SENTRY_SETUP) quiet-hours --days 7 --window $$window $(QUIET_HOURS_LOGS);) \
 	server_url=$$($(SERVER_URL_READ)); $(SERVER_URL_REQUIRE); \
 	$(API_WORKER_DEPS_CMD) >/dev/null; \
 	cd $(API_WORKER_DIR); \
 	node --import tsx scripts/synthetic-test.ts --server $$server_url --public https://$(API_DOMAIN) \
 	  --legacy https://$(LEGACY_API_DOMAIN) --worker https://$(TEST_ADDRESS) --catalogue $(SYNTHETIC_CATALOGUE) \
-	  --window $(SYNTHETIC_WINDOW) --project $(PROJECT_ID)$(if $(PART), --part $(PART))$(if $(RESUME), --resume $(RESUME))
+	  --window $$window --project $(PROJECT_ID)$(if $(PART), --part $(PART))$(if $(RESUME), --resume $(RESUME))
 
 synthetic-catalogue: ## Make the synthetic test's catalogue from the server's own address (read-only; checked in by a pull request)
 	@set -e; \

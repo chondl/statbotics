@@ -97,9 +97,11 @@ before, its requests an hour in like hours and after, and `fell to none` only wh
 hours made at least FELL_MIN requests expected after; then the refused request forms after
 `--at` that no refused line of the bake holds. `quiet-hours` prints the server's public API requests per Pacific hour over
 `--days`, a day on average, then the quietest window as long as `--window` (the synthetic
-test's window, a stated setting), then whether `--window` holds: it holds unless it has more
-requests a day than the quietest window by more than the day-to-day noise, and then the
-command exits 1.
+test's window, a stated setting), its requests an hour beside the most the run asks, then
+whether `--window` holds (`_window_verdict`: not when its mean daily difference from the
+quietest is over the noise of the mean, or its latest whole day's is past the earlier days'
+by more than LATEST_DAY_DEVIATIONS standard deviations, or fewer than 2 whole days were
+read), and when it does not, the command exits 1.
 
 Sentry's interface is `SENTRY_HOST`/api/0/, organisation `SENTRY_ORG`, both from the rig
 settings file. The token is `SENTRY_AUTH_TOKEN` from the environment; it is never printed
@@ -2001,21 +2003,31 @@ def parse_window(text: str) -> tuple[int, int]:
     return int(m.group(1)), int(m.group(2)) % 24
 
 
+# How far the latest whole day's difference may pass the earlier days' mean, in their standard
+# deviations, before the window is refused on that day alone: by chance about 1 day in 40.
+LATEST_DAY_DEVIATIONS = 2
+# The run's pacing (the synthetic test document, "Pacing"): at the server's median answer of
+# 0.13 s, about 2.6 requests a second, the server held at most a third of the time.
+RUN_REQUESTS_PER_SECOND = 2.6
+
+
 def _window_verdict(by_hour: dict[int, int], window: int, best: int, per_hour: list[int], hours: int,
                     days: int, start: int, end: int) -> tuple[bool, str]:
-    """Whether the stated window holds, and the line that says why. It holds when it is the
-    quietest, or when the quietest has fewer requests a day by no more than the day-to-day
-    noise: the sample standard deviation of the two windows' daily differences, whole window
-    against whole window, the latest of each paired with the latest of the other. The
-    windows' order within the noise changes from day to day (Sun 2026-12-20 and Mon 12-21), so
-    only a difference over it says the stated window is busier."""
+    """Whether the stated window holds, and the line that says why. The daily differences are
+    the window's requests less the quietest window's, whole window against whole window, the
+    latest of each paired with the latest of the other; at least 2 whole days of both are
+    needed to judge. The window does not hold when (a) the mean difference is over the noise
+    of the mean (the differences' sample standard deviation over the square root of their
+    number), so a difference that lasts is refused, or (b) the latest whole day's difference
+    is over the earlier days' mean by more than LATEST_DAY_DEVIATIONS of their standard
+    deviations (with at least 2 earlier days), so a shift is refused on the first whole day it
+    shows. The windows' order within the noise changes from day to day (Sun 2026-12-20 and
+    Mon 12-21), so only a difference past it says the stated window is busier."""
     def total(s):
         return sum(per_hour[(s + i) % 24] for i in range(hours))
 
     def name(s):
         return f"{s:02d}:00 to {(s + hours) % 24:02d}:00 PT"
-    if total(window) <= total(best):
-        return True, f"quiet-hours: the window {name(window)} is the quietest; it holds"
 
     def instances(s):
         out = []
@@ -2030,17 +2042,30 @@ def _window_verdict(by_hour: dict[int, int], window: int, best: int, per_hour: l
     if len(pairs) < 2:
         return False, (f"quiet-hours: the window {name(window)} cannot be judged against {name(best)}:"
                        " fewer than 2 whole days of both windows read")
-    diffs = [w - b for w, b in pairs]
-    mean = sum(diffs) / len(diffs)
-    noise = (sum((d - mean) ** 2 for d in diffs) / (len(diffs) - 1)) ** 0.5
-    more = round((total(window) - total(best)) / days)
-    requests = f"{more:,} request{'' if more == 1 else 's'} a day"
-    if more <= noise:
-        return True, (f"quiet-hours: the window {name(window)} holds: {name(best)} has {requests} fewer,"
-                      f" within the day-to-day noise of {noise:,.0f}")
-    return False, (f"quiet-hours: the window {name(window)} does not hold: it has {requests} more than"
-                   f" {name(best)}, over the day-to-day noise of {noise:,.0f}; a person moves SYNTHETIC_WINDOW"
-                   " in the rig's Makefile")
+    if total(window) <= total(best):
+        return True, f"quiet-hours: the window {name(window)} is the quietest; it holds"
+    move = "; a person moves SYNTHETIC_WINDOW in the rig's Makefile"
+    diffs = [w - b for w, b in pairs]  # the latest day first
+
+    def spread(xs):
+        m = sum(xs) / len(xs)
+        return m, (sum((x - m) ** 2 for x in xs) / (len(xs) - 1)) ** 0.5
+    mean, deviation = spread(diffs)
+    noise = deviation / len(diffs) ** 0.5
+    more = round(mean)
+    requests = f"{abs(more):,} request{'' if abs(more) == 1 else 's'} a day"
+    if more > noise:
+        return False, (f"quiet-hours: the window {name(window)} does not hold: it has {requests} more than"
+                       f" {name(best)}, over the noise of the mean, {noise:,.0f}{move}")
+    if len(diffs) >= 3:
+        earlier_mean, earlier_deviation = spread(diffs[1:])
+        if diffs[0] - earlier_mean > LATEST_DAY_DEVIATIONS * earlier_deviation:
+            return False, (f"quiet-hours: the window {name(window)} does not hold: on the latest whole day it had"
+                           f" {diffs[0]:,} requests more than {name(best)}, past the earlier days' mean of"
+                           f" {earlier_mean:,.0f} by more than {LATEST_DAY_DEVIATIONS} of their standard deviations"
+                           f" of {earlier_deviation:,.0f}{move}")
+    return True, (f"quiet-hours: the window {name(window)} holds: {name(best)} has {requests} "
+                  f"{'fewer' if more >= 0 else 'more'}, within the noise of the mean, {noise:,.0f}")
 
 
 def quiet_hours(api: Sentry, mirror: Mirror, report: Report, days: int, window: tuple[int, int], own,
@@ -2091,6 +2116,10 @@ def quiet_hours(api: Sentry, mirror: Mirror, report: Report, days: int, window: 
         report.say(f"  {h:02d}:00 {per_hour[h] / days:>10,.0f}")
     best = min(range(24), key=lambda s: (sum(per_hour[(s + i) % 24] for i in range(hours)), s))
     report.say(f"quiet-hours: the quietest {hours} hours: {best:02d}:00 to {(best + hours) % 24:02d}:00 PT")
+    an_hour = sum(per_hour[(start_hour + i) % 24] for i in range(hours)) / days / hours
+    report.say(f"quiet-hours: the window {start_hour:02d}:00 to {end_hour:02d}:00 PT has {an_hour:,.0f} public requests an"
+               f" hour; the run asks the server at most about {RUN_REQUESTS_PER_SECOND * 3600:,.0f} an hour, paced to a"
+               " third of its time")
     holds, line = _window_verdict(by_hour, start_hour, best, per_hour, hours, days,
                                   int(since.timestamp()) // 3600 * 3600, int(now.timestamp()))
     report.say(line)

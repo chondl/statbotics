@@ -1359,7 +1359,8 @@ Swagger UI and ReDoc from the address FastAPI's pages name, as the server's do.
 - **`make quiet-hours [DAYS=7]`** runs `sentry_setup.py quiet-hours --days …
   --window $(SYNTHETIC_WINDOW)`: the server's public requests per Pacific hour from its
   summary lines, the quietest window as long as `SYNTHETIC_WINDOW` (`quiet-hours: the
-  quietest 6 hours: HH:00 to HH:00 PT`), then whether `SYNTHETIC_WINDOW` holds (`quiet-hours:
+  quietest 6 hours: HH:00 to HH:00 PT`), the window's public requests an hour beside the
+  most the run asks, then whether `SYNTHETIC_WINDOW` holds (`quiet-hours:
   the window … holds` or `is the quietest; it holds`, exit 0; `does not hold` or `cannot be
   judged`, exit 1), by the rule of the synthetic test document's "Hours".
 

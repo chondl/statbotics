@@ -505,64 +505,118 @@ function httpLegacy(out: Lines, httpLines: RequestLine[]): void {
 export const CLIENT_IN_FLIGHT = 4;
 export const QUEUE_WAIT_MS = 30_000;
 
-// The bursts part (the synthetic test document, "The parts" and "Latency"): five bursts, each
-// 33 bulk pages of the bursting client (the runner's own user agent), sent at most
-// CLIENT_IN_FLIGHT at a time, and 20 lookups of the second client; then the over-limit burst,
-// 9 whole-table sorts and 20 bulk pages of the over-limit client sent at once, over its limit,
-// with 20 lookups of the second client.
-export const BURSTS = 5;
+// The bursts part (the synthetic test document, "The parts" and "The bursts and the limits"):
+// seven bursts. Five page bursts: 33 bulk pages of the bursting client (the runner's own user
+// agent), sent at most CLIENT_IN_FLIGHT at a time. The app burst: four app clients, each with
+// its own user agent and each at most CLIENT_IN_FLIGHT at a time, together 4 bulk pages and 36
+// of a team's matches, as the heaviest real burst of several clients (`Scouty/0.1`, 4 client
+// ids, Fri 2026-12-18 10:18 PT: 4 bulk pages of team years and about 30 of a team's matches).
+// The over-limit burst: 9 whole-table sorts and 20 bulk pages of the over-limit client at once,
+// past its limit. Beside every burst the second client asks one lookup at a time for as long
+// as the burst's own clients are asking; its lines are a supply the runner draws on.
+export const PAGE_BURSTS = 5;
+export const APP_BURST = 5;
+export const OVER_LIMIT_BURST = 6;
+export const BURSTS = 7;
 export const BURST_PAGES = 33;
-export const BURST_LOOKUPS = 20;
+export const APP_CLIENTS = 4;
+export const APP_PAGES = 1;
+export const APP_LOOKUPS = 9;
 export const OVER_LIMIT_SORTS = 9;
 export const OVER_LIMIT_PAGES = 20;
+// The second client's supply of lookups: one about every 0.15 s covers a page burst or the
+// app burst of 45 s and the over-limit burst of 60 s, well past what each took on Mon 12-21.
+export const SECOND_LOOKUPS = 300;
+export const SECOND_LOOKUPS_OVER_LIMIT = 400;
 export const SECOND_CLIENT_AGENT = "statbotics-synthetic-test/1 second-client";
 export const OVER_LIMIT_CLIENT_AGENT = "statbotics-synthetic-test/1 over-limit-client";
+export const appClientAgent = (k: number): string => `statbotics-synthetic-test/1 app-client-${k + 1}`;
 
-export type BurstClient = "bursting" | "second" | "over-limit";
-/** A line of the bursts part by its position in the part: its burst (BURSTS for the over-limit burst) and its client. */
-export function burstRole(index: number): { burst: number; client: BurstClient } {
-  const per = BURST_PAGES + BURST_LOOKUPS;
-  if (index < BURSTS * per) return { burst: Math.floor(index / per), client: index % per < BURST_PAGES ? "bursting" : "second" };
-  const at = index - BURSTS * per;
-  if (at >= OVER_LIMIT_SORTS + OVER_LIMIT_PAGES + BURST_LOOKUPS) throw new Error(`synthetic: no line ${index} in the bursts part`);
-  return { burst: BURSTS, client: at < OVER_LIMIT_SORTS + OVER_LIMIT_PAGES ? "over-limit" : "second" };
+export type BurstClient = "bursting" | "app" | "over-limit" | "second";
+
+// Each burst's own lines (its own clients'), then the second client's supply.
+function burstSizes(n: number): { own: number; second: number } {
+  if (n < PAGE_BURSTS) return { own: BURST_PAGES, second: SECOND_LOOKUPS };
+  if (n === APP_BURST) return { own: APP_CLIENTS * (APP_PAGES + APP_LOOKUPS), second: SECOND_LOOKUPS };
+  return { own: OVER_LIMIT_SORTS + OVER_LIMIT_PAGES, second: SECOND_LOOKUPS_OVER_LIMIT };
 }
 
-function bursts(out: Lines, c: Catalogue, schema: Schema): void {
+/**
+ * A line of the bursts part by its position in the part: its burst (0 to 4 the page bursts,
+ * APP_BURST, OVER_LIMIT_BURST), its client, and for an app client which one (0 to 3).
+ */
+export function burstRole(index: number): { burst: number; client: BurstClient; app?: number } {
+  let at = index;
+  for (let n = 0; n < BURSTS; n++) {
+    const { own, second } = burstSizes(n);
+    if (at < own) {
+      if (n < PAGE_BURSTS) return { burst: n, client: "bursting" };
+      if (n === APP_BURST) return { burst: n, client: "app", app: Math.floor(at / (APP_PAGES + APP_LOOKUPS)) };
+      return { burst: n, client: "over-limit" };
+    }
+    if (at < own + second) return { burst: n, client: "second" };
+    at -= own + second;
+  }
+  throw new Error(`synthetic: no line ${index} in the bursts part`);
+}
+
+// `run` makes the part's requests differ from run to run (the runner gives the minute its run
+// started): an answer is cached for a day under the publish number in force, so a run asking
+// what an earlier run asked under the same number would be answered from the cache, not the
+// row store. The runner still tells each answer from the cache from one from the row store.
+function bursts(out: Lines, c: Catalogue, run: number): void {
   const rows = c.bulk.matches;
   const sorts: [string, Sent][][] = [[], [["metric", "time"]], [["metric", "time"], ["ascending", "true"]], [["metric", "red_score"]], [["metric", "blue_score"]]];
-  void schema;
-  const teams = teamList(c);
-  const lookups = (): void => {
-    for (let i = 0; i < BURST_LOOKUPS; i++) {
-      const t = teams[i % teams.length];
-      out.add("bursts", `/v3/team/${t}`, "", { sides: "worker", headers: [["user-agent", SECOND_CLIENT_AGENT]], status: c.teams.lettered.includes(t) ? 404 : 200 });
+  // 1 to spacing - 1 past a page's place: never 0, so never an offset another part asks.
+  const shift = (spacing: number): number => 1 + (run % Math.max(1, spacing - 1));
+  const years: number[] = [];
+  for (let y = c.seasons.first; y <= c.seasons.previous; y++) if (y !== c.seasons.absent) years.push(y);
+  // Team numbers for the lookups, each used once in the part, starting where `run` says.
+  let k = 0;
+  const team = (): number => 1 + ((run * 131 + k++) % 9999);
+  const second = (n: number): void => {
+    for (let i = 0; i < burstSizes(n).second; i++) {
+      const parts: [string, Sent][] = [["team", String(team())], ["year", String(years[i % years.length])]];
+      out.add("bursts", "/v3/matches", q(parts), { sides: "worker", headers: [["user-agent", SECOND_CLIENT_AGENT]], status: 200 });
     }
   };
-  for (let b = 0; b < BURSTS; b++) {
+  for (let b = 0; b < PAGE_BURSTS; b++) {
     for (let i = 0; i < BURST_PAGES; i++) {
-      const offset = Math.floor((i * rows) / BURST_PAGES);
+      const offset = Math.floor((i * rows) / BURST_PAGES) + shift(Math.floor(rows / BURST_PAGES));
       const parts: [string, Sent][] = [["year", enc(c.seasons.previous)], ...sorts[b], ["limit", "1000"], ["offset", String(offset)]];
       out.add("bursts", "/v3/matches", q(parts), { sides: "worker", status: 200 });
     }
-    lookups();
+    second(b);
   }
+  // The app burst: each app client's bulk page of team years, then its team's matches.
+  for (let a = 0; a < APP_CLIENTS; a++) {
+    const agent: [string, string] = ["user-agent", appClientAgent(a)];
+    for (let i = 0; i < APP_PAGES; i++) {
+      const parts: [string, Sent][] = [["year", enc(c.seasons.previous)], ["metric", "epa"], ["limit", "1000"], ["offset", String(1000 * (a * APP_PAGES + i) + shift(1000))]];
+      out.add("bursts", "/v3/team_years", q(parts), { sides: "worker", headers: [agent], status: 200 });
+    }
+    for (let i = 0; i < APP_LOOKUPS; i++) {
+      const parts: [string, Sent][] = [["team", String(team())], ["year", enc(c.seasons.previous)], ["metric", "time"], ["limit", "15"]];
+      out.add("bursts", "/v3/matches", q(parts), { sides: "worker", headers: [agent], status: 200 });
+    }
+  }
+  second(APP_BURST);
   // The over-limit burst: whole-table sorts of the matches (each seconds long at the row
   // store, so the requests queued behind them wait past QUEUE_WAIT_MS, as `make burst-measure
   // SORTS=9 BULK=20` showed on Mon 2026-12-21: 17 and 20 refused after 30 s), at offsets no
-  // other part asks, and bulk pages in an order no other part asks, so the cache holds none.
+  // other part asks, and bulk pages in an order no other part asks.
   const over: [string, string] = ["user-agent", OVER_LIMIT_CLIENT_AGENT];
   const sortBy = ["time", "red_score", "blue_score"];
   for (let i = 0; i < OVER_LIMIT_SORTS; i++) {
-    const parts: [string, Sent][] = [["metric", sortBy[i % sortBy.length]], ["ascending", i % 2 === 0 ? "true" : "false"], ["limit", "100"], ["offset", String(24_000 * (i + 1))]];
+    const parts: [string, Sent][] = [["metric", sortBy[i % sortBy.length]], ["ascending", i % 2 === 0 ? "true" : "false"], ["limit", "100"], ["offset", String(24_000 * (i + 1) + shift(997))]];
     out.add("bursts", "/v3/matches", q(parts), { sides: "worker", headers: [over] });
   }
   for (let i = 0; i < OVER_LIMIT_PAGES; i++) {
-    const offset = Math.floor((i * rows) / OVER_LIMIT_PAGES);
+    const offset = Math.floor((i * rows) / OVER_LIMIT_PAGES) + shift(Math.floor(rows / OVER_LIMIT_PAGES));
     const parts: [string, Sent][] = [["year", enc(c.seasons.previous)], ["metric", "key"], ["ascending", "false"], ["limit", "1000"], ["offset", String(offset)]];
     out.add("bursts", "/v3/matches", q(parts), { sides: "worker", headers: [over] });
   }
-  lookups();
+  second(OVER_LIMIT_BURST);
 }
 
 function idle(out: Lines, c: Catalogue): void {
@@ -591,7 +645,8 @@ function publish(out: Lines, c: Catalogue): void {
   out.add("publish", "/v3/team_years", q([["year", enc(c.seasons.current)], ["metric", "epa"], ["limit", "100"]]), { status: 200 });
 }
 
-export function generate(profile: Profile, catalogue: Catalogue, schema: Schema): RequestLine[] {
+// `run` varies the bursts part only (its `bursts` above); the same inputs give the same lines.
+export function generate(profile: Profile, catalogue: Catalogue, schema: Schema, run = 0): RequestLine[] {
   for (const table of TABLE_NAMES) TABLE_COLUMNS_CACHE.set(table, columnsOf(schema, table));
   const out = new Lines();
   lookups(out, catalogue);
@@ -608,7 +663,7 @@ export function generate(profile: Profile, catalogue: Catalogue, schema: Schema)
     return out.lines.filter((l) => l.sides === "both" && !PASSED_THROUGH.has(l.path));
   }
   httpLegacy(out, out.lines.filter((l) => l.part === "http"));
-  bursts(out, catalogue, schema);
+  bursts(out, catalogue, run);
   idle(out, catalogue);
   publish(out, catalogue);
   return out.lines;
