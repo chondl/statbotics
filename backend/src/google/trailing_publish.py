@@ -9,11 +9,10 @@ trailing publish that commits after the window closed aborts (Review Focus
 """
 
 import json
-import time
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
 
 import src.constants as constants
+from src import clock
 from src.data import trailing
 from src.data.utils import objs_type
 from src.db.models import Team
@@ -75,11 +74,11 @@ def trailing_publish(
     # store's step too.
     parquet = (built or build_parquet(year, objs, teams)).uploads
 
-    cycle = datetime.now(timezone.utc).isoformat()
+    cycle = clock.now().isoformat()
     plan = plan_uploads(rendered, prev, cycle)
     storage._fold_parquet(plan, prev, parquet)
     team_years_changed = parquet_logical(year, "team_years") in plan.blob_updates
-    windows = unsettled_windows(list(objs[2].values()), int(time.time() * 1000))
+    windows = unsettled_windows(list(objs[2].values()), clock.now_ms())
 
     def mutate(m: Manifest) -> None:
         _require_live(year)

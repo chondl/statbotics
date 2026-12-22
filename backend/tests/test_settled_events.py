@@ -21,8 +21,7 @@ from datetime import datetime
 import pytest
 
 import src.data.tba as data_tba
-import src.tba.read_tba as read_tba
-from src import failures
+from src import clock, failures
 from src.data import invariants
 from src.data import invariants_event as inv
 from src.data import playoffs, wins
@@ -47,14 +46,8 @@ REGIONAL = 0  # TBA's event_type of a regional, an official in-season event
 
 
 def freeze(monkeypatch, when: datetime) -> None:
-    class Frozen(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return when
-
-    monkeypatch.setattr(read_tba, "datetime", Frozen)
-    monkeypatch.setattr(data_tba, "datetime", Frozen)
-    monkeypatch.setattr(inv, "_now_ms", lambda: ms(when))
+    """The calendar clock held at ``when`` (naive, UTC): the ingest's and the checks'."""
+    monkeypatch.setattr(clock, "_wall_s", lambda: ms(when) / 1000)
 
 
 def ms(when: datetime) -> int:

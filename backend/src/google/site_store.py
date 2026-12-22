@@ -51,7 +51,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import src.constants as constants
-from src import settings
+from src import clock, settings
 from src.google.team_parts import build_r2_index, index_entry_count, zjson
 
 R2_VARS = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")
@@ -460,7 +460,15 @@ def live_key(path: str) -> str:
 
 
 def _now_ms() -> int:
-    return int(datetime.now(timezone.utc).timestamp() * 1000)
+    """The live set's clock: the calendar clock in ms (which events are unsettled)."""
+    return clock.now_ms()
+
+
+def _wall_ms() -> int:
+    """The 15-minute bound's clock: the wall clock in ms. ``behind_since`` and
+    ``LIVE_BEHIND_MS`` count how long the copies have differed, in wall time, whatever
+    the calendar clock reads."""
+    return int(clock.wall_now().timestamp() * 1000)
 
 
 def _season_live_paths(curr_year: int) -> List[str]:
@@ -664,7 +672,7 @@ def sync_live_copies(
         except Exception as e:
             failed.append(f"delete of {len(to_delete)} live copies: {type(e).__name__}: {e}")
 
-    behind_since = (was_behind or now_ms) if failed else None
+    behind_since = (was_behind or _wall_ms()) if failed else None
     if copies != (stored.copies if stored else {}) or behind_since != was_behind:
         touched = [p for p in to_copy if copies.get(p) == desired[p]] + [
             p for p in to_delete if p not in copies
@@ -694,7 +702,7 @@ def live_copies_failed(e: BaseException) -> None:
     from src import failures  # failures reads the private bucket through this module
 
     print(f"LIVE COPIES FAILED: {type(e).__name__}: {e}")
-    if isinstance(e, LiveCopiesBehind) and _now_ms() - e.since_ms < LIVE_BEHIND_MS:
+    if isinstance(e, LiveCopiesBehind) and _wall_ms() - e.since_ms < LIVE_BEHIND_MS:
         print(f"LIVE COPIES behind since {e.since_ms}; repaired at the next tick")
         return
     failures.current().fail("live-copy-behind", "live")

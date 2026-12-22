@@ -1,6 +1,6 @@
 import time
 import traceback
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
@@ -8,7 +8,7 @@ from fastapi import APIRouter, BackgroundTasks
 from fastapi.responses import JSONResponse
 
 import src.constants as constants
-from src import failures
+from src import clock, failures
 from src.data import avatars
 from src.data import main as data_main
 from src.data import sweep
@@ -409,7 +409,7 @@ def _probe_due_now() -> bool:
     return probe_due(
         _live_windows(),
         _last_probe_mono,
-        datetime.now(timezone.utc),
+        clock.now(),
         time.monotonic(),
     )
 
@@ -539,9 +539,10 @@ def _pay_live_debts_after_cycles() -> None:
 
 
 # The clock the daily jobs' minutes are read against (UTC, as Cloud Scheduler runs them:
-# deploy.sh step_scheduler's --time-zone=Etc/UTC); tests set it.
+# deploy.sh step_scheduler's --time-zone=Etc/UTC): the calendar clock, which in the
+# match-day rehearsal is the conductor's rehearsal clock; tests set it.
 def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return clock.now()
 
 
 def daily_job_minutes() -> set:

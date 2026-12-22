@@ -3,7 +3,7 @@
 Pure rules over recorded TBA answers (tests/data/tba) and fixed predictions.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
@@ -15,18 +15,24 @@ from src.types.enums import EventStatus, EventType, MatchStatus
 from tests.fake_tba import FakeTBA, load, rec
 
 
-class _Later(datetime):
-    """Well after every recorded event, so no recorded result is deferred
-    for a missing breakdown."""
+class _Later:
+    """The match reader's calendar clock: well after every recorded event, so no recorded
+    result is deferred for a missing breakdown."""
+
+    AT = datetime(2027, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
 
     @classmethod
-    def now(cls, tz=None):
-        return datetime(2027, 6, 1, 12, 0, 0)
+    def now(cls):
+        return cls.AT
+
+    @classmethod
+    def naive(cls):
+        return cls.AT.replace(tzinfo=None)
 
 
 @pytest.fixture
 def fake(monkeypatch, tmp_path):
-    monkeypatch.setattr(read_tba, "datetime", _Later)
+    monkeypatch.setattr(read_tba, "clock", _Later)
     return FakeTBA.install(monkeypatch, tmp_path)
 
 
