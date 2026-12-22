@@ -213,6 +213,67 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## The ship of PR 142 on Mon 2026-12-21
+
+**Shipped alone**, the tenth ship of the build. PR #142 (`soc/rehearsal-ship-1`, head
+`82e2a260`): the match-day rehearsal's first ship, every calendar reading of the pipeline
+moved onto one clock module (`backend/src/clock.py`) and three new settings (`CLOCK_PLAN`,
+`TBA_URL`, `CURRENT_SEASON`) that production does not set
+([the design](../specs/2026-12-21-match-day-rehearsal-design.md)). Its purpose for
+production is to change nothing. The branch already contained `origin/cph-staging`
+(`87e5f782`); merged with a merge commit at `50872aeb` 17:21 PT, the branch kept (#143 and
+#144 are stacked on it). `ship.env` unchanged.
+
+**Pre-deploy checklist** (DEPLOY.md §2):
+
+- On the deploy branch: the primary checkout on `cph-staging` at `50872aeb` after the pull.
+- Suites: `make test` on the PR's head in a detached worktree, 17:14 to 17:20 PT, 357 s in
+  all, the machine quiet (load 1.5 on 8 CPUs): `test-backend` 1810 passed (87 s);
+  `test-frontend` passed, lint clean (6 s); `test-deploy` 504 + 6 + 3 OK (33 s);
+  `test-api-worker` 45 files, 375 tests passed (30 s); `test-pages` 100 tests, 100 pass
+  (201 s with its export; slowest the team page's robot photo test at three widths, 20.3 s
+  each). `requests.test.mjs` passed with the rest.
+- Frontend exports: done inside the ship (`export-site`).
+- Reviewed: reviewed twice before this ship (the PR).
+- Sentry use: `make sentry-usage` 17:20 PT: the mirror 82 of 5,000, the organisation 98.
+- Shipped: `make ship` 17:21:42 to 17:31 PT, log
+  `ship-logs/20261222T012142Z-50872aebc2aa.log`: `settings-check: ok (7 settings)`;
+  `proxy-secrets` all three Workers; both proxies uploaded; `legacy-forward-check: ok`;
+  `api-routes: … names statbotics-proxy (unchanged)`; `files-check: ok` (134 files, 402
+  reads in 14 s); `ship: live in 392 s` with `ship: finding: over 5 minutes to live`;
+  `api-worker-check: ok` (the test address serves `50872aebc2aa` after 0 s; both API
+  addresses answered by the server); `commit: 50872aebc2aa on the server after 5 s and the
+  pages after 0 s`; `SHIP CHECK PASSED`; `check-prepared: ok (10515 files)` (1425 reads in
+  28 s, none retried); `failure-check: ok` with one standing line, `job-tba-sweep failed
+  health-check-failed 2010 since 2026-12-18T05:31:37Z`; last line `ship: ok`.
+- Route on the static site: `make site-route-show` prints
+  `statbotics.popcornpenguins.com/* -> statbotics-site`.
+
+**In production**, Mon 2026-12-21:
+
+- `make smoke` 17:31 PT: `OK: 10/10 checks passed`. `make verify-web`: the site, both API
+  addresses 200, the legacy site 301 to the primary. `/info` names `50872aebc2aa9af4…`,
+  `TRAILING_YEAR` 2026 and `TRAILING_WINDOW_OPEN` true, as before the ship.
+- The service's settings: 24 names, none of them `CLOCK_PLAN`, `TBA_URL` or
+  `CURRENT_SEASON` (names read only).
+- The run lines: the ticks of the new release at 17:30, 17:35 and 17:40 PT finished `ok`,
+  `row_store_owed` 0, no note or failure kind. 17:30 probed twice and found nothing
+  changed (10 s), 17:35 and 17:40 idle, nothing probed: the same pattern and messages as
+  the previous release, whose first tick after its roll (16:30) probed twice and whose
+  later ticks (16:35 to 17:25) were idle. No calendar reading differs from before the ship.
+- `make failure-check` 17:32 PT: only the standing `job-tba-sweep failed
+  health-check-failed 2010 since 2026-12-18T05:31:37Z`, which the daily sweep turns into
+  `health-check-noted`.
+- `make sentry-open` 17:32 PT: 1 open, STATBOTICS-SERVER-A (the uptime monitor's downtime,
+  last Thu 12-17 06:44 PT); nothing new.
+- `make copy-differences HOURS=1` 17:32 PT: 309 copies (legacy) and 81 (primary) compared,
+  all equal; no `copy-difference` line.
+- `make api-latency HOURS=1` 17:33 PT: the server's public API 1,069 requests, 5xx 0.0%,
+  429 0.0%; the API Worker's public API 408, 5xx 0.0%. `failure_check` 96.2% 5xx: its 503
+  for the standing 2010 failure. The server's slowest answer, 22.5 s, was the new
+  instance's first answers at the roll (the 17:30 PT latency line: the loop stalled
+  24.9 s), a little above the 16 to 20 s measured at the ships of Tue 12-15.
+
 ## The ship of PRs 140 and 141 on Mon 2026-12-21
 
 **Merged and shipped together**, the ninth ship of the build. PR #140 (`soc/send-budget`:
