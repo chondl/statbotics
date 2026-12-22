@@ -1871,13 +1871,23 @@ only deployment outside `make ship`, and it changes nothing production serves:
 - It builds nothing. Every part runs the image digest of the live revision of
   `statbotics-api`, the image `make ship` built and rolled.
 - It creates and changes only the rehearsal's own services and jobs. Each `deploy.sh`
-  step of the rehearsal refuses any name that does not start with `statbotics-matchday`
-  or `matchday-`, and the services step refuses a specification naming any service but
-  the stand-in and the rehearsal pipeline.
+  step of the rehearsal (`matchday-buckets`, `-accounts`, `-secrets`, `-services`, `-jobs`,
+  `-scale-down`) refuses any name that does not start with `statbotics-matchday` or
+  `matchday-`, and the services step refuses a specification naming any service but the
+  stand-in and the rehearsal pipeline. `make matchday-token` (`row_store_token.py`, before it
+  runs the step `matchday-token-secret`) allows only the rehearsal token's own names:
+  `matchday.env`'s `MATCHDAY_ROW_STORE_TOKEN_SECRET` and `MATCHDAY_ACCOUNT`, and the Worker
+  `statbotics-api-worker-matchday`; `make row-store-token` refuses those.
 - The parts hold no production credential. They run as the account
   `statbotics-matchday`, which may write only the rehearsal bucket and `runs/` of the
   inputs bucket, read only the secrets named `matchday-*`, and reach R2 only through a
-  key limited to the two rehearsal R2 buckets.
+  key limited to the two rehearsal R2 buckets. Two reaches remain that the isolation check
+  does not ask, neither of which lets the rehearsal change production (the design, "How
+  isolation is proven"): production's Google bucket is readable by anyone until the old blob
+  addresses are retired (§11, `blobs-retire`), so the rehearsal's accounts can read it too;
+  and production's compute account, an editor of the project, may write the rehearsal's
+  Google bucket, as project editors own every bucket of the project, a reach from production
+  into the rehearsal that nothing of production reads back.
 - Before anything is deployed, `make matchday-isolation` asks, with the rehearsal's
   credentials, for every forbidden write without making one, and the run stops unless
   each is refused (below).
@@ -1917,12 +1927,19 @@ environment variables.
 
 ### The isolation check
 
-`make matchday-isolation` prints a line per check and fails unless every one passes:
+`make matchday-isolation` prints a line per check and its result: `ok` only when every check
+ran and passed; `failed (…)` naming each that did not pass; `incomplete (not run: …)` when
+a check could not run, which fails the command too. A check that cannot run prints `NOT RUN`
+with its reason; a connection that fails or times out stops the check with its error. Run straight after `matchday-accounts`, its Google line may say `NOT RUN`
+(`iam.serviceAccounts.getAccessToken` denied) until the operator's new token role takes
+effect at Google, a few minutes later; until the owner's R2 key is stored, its two R2 lines
+say `NOT RUN` naming the absent secret.
 
 - Google: as `statbotics-matchday`, `testIamPermissions` for creating objects in
   `statbotics-staging-site` grants nothing.
-- R2: a put to `statbotics-site` with the rehearsal key and an `If-Match` no object has
-  answers 403. A 412 means the key could write there; only the condition stopped it.
+- R2: a put to each of production's R2 buckets, `statbotics-site` and `statbotics-private`
+  (the failure record), with the rehearsal key and an `If-Match` no object has answers 403.
+  A 412 means the key could write there; only the condition stopped it.
 - The row store: the rehearsal Worker's token at the test address answers 401.
 - The custom domain `MATCHDAY_ADDRESS` names `statbotics-api-worker-matchday`, and the
   row store's meta read there answers 200.

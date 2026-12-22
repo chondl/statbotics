@@ -18,6 +18,7 @@ self-calls, the cycles, the publish step, the fill, the setup job) agree with ea
 through a whole match day and start the same way twice.
 """
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timedelta
@@ -346,6 +347,169 @@ def test_every_day_cycle_ends_ok_and_the_errors_sent_are_the_known_ones(run):
     assert run["sentry_events"] == morning + [
         "log warn: cycle-current: tba-unavailable 2026arli", "log warn: cycle-current: tba-unavailable 2026arli",
         "log warn: cycle-current: tba-unavailable 2026txwac"] + morning
+
+
+def test_the_row_store_keeps_seasons_the_day_does_not_touch_as_digests(run):
+    """The fake row store of the run keeps whole only the rows of the day's season and the
+    teams; the past season's rows (the synthesized one's team years) are kept as digests,
+    which answer the fill's check and the second run's comparison the same."""
+    held = run["row_store_rows"]
+    assert held["digested"] > 0 and held["whole"] > 0
+    assert set(held["digested_seasons"]) == {2025}
+    # Every tick records the process's memory and the names the fakes keep, so a whole day's
+    # record says where its memory went.
+    assert [(t["rss_mb"], t["rss_peak_mb"], t["names_held"]) for t in run["ticks"]
+            if not (t["rss_mb"] > 0 and t["rss_peak_mb"] > 0 and t["names_held"] > 0)] == []
+    assert run["memory"]["rss_peak_mb"] >= max(t["rss_peak_mb"] for t in run["ticks"])
+
+
+def _row(table: str, key: str, year: Any, body: str) -> Dict[str, Any]:
+    from src.row_store.schema import schema
+
+    s = schema()
+    stored = s["tables"][table]["stored"] + s["extra"].get(table, [])
+    cols: Dict[str, Any] = {name: None for name, _ in stored}
+    if "year" in cols:
+        cols["year"] = year
+    return {"k": key, "ord": "1", "cols": cols, "h": f"hash-of-{key}", "body": body}
+
+
+def _publish(store: Any, table: str, rows: List[Dict[str, Any]]) -> None:
+    from src.row_store.schema import schema
+
+    auth = {"Authorization": "Bearer t"}
+    begin = {"schema": schema()["version"], "source": "test", "curr_year": 2026, "upcoming_seasons": [2026],
+             "breakdown_seasons": [2026], "probe_year": 2026}
+    status, opened = store.handle("POST", "/_row-store/main/publish", auth, json.dumps(begin))
+    assert status == 200, opened
+    n = opened["publish"]
+    status, answer = store.handle("POST", f"/_row-store/main/publish/{n}/rows", auth,
+                                  json.dumps({"table": table, "upserts": rows, "deletes": []}))
+    assert status == 200, answer
+    assert store.handle("POST", f"/_row-store/main/publish/{n}/commit", auth, None)[0] == 200
+
+
+def test_fake_row_store_keeps_rows_outside_keep_whole_as_digests_answering_the_same():
+    """A row `keep_whole` declines is held as its key, hash, year and a digest of its content:
+    the keys and check answers equal a store holding every row whole, and two different
+    contents give two different digests."""
+    from tests.fake_row_store import FakeRowStore
+
+    rows = [_row("team_years", f"{y}_{n}", y, f"body {y} {n}") for y in (2025, 2026) for n in (1, 2)]
+    whole, digested = FakeRowStore("t"), FakeRowStore("t", keep_whole=lambda table, cols: cols["year"] == 2026)
+    for store in (whole, digested):
+        _publish(store, "team_years", rows)
+    auth = {"Authorization": "Bearer t"}
+    for year in (2025, 2026):
+        for what in ("keys", "check"):
+            path = f"/_row-store/main/{what}?table=team_years&year={year}"
+            assert digested.handle("GET", path, auth, None) == whole.handle("GET", path, auth, None)
+    held = digested.stores["main"].rows["team_years"]
+    assert held["2026_1"] == whole.stores["main"].rows["team_years"]["2026_1"]
+    assert "body 2025 1" not in json.dumps(held["2025_1"]) and held["2025_1"]["cols"] == {"year": 2025}
+    other = FakeRowStore("t", keep_whole=lambda table, cols: False)
+    _publish(other, "team_years", [dict(rows[0], body="another body")])
+    assert other.stores["main"].rows["team_years"]["2025_1"] != held["2025_1"]
+
+
+def _record(failures: List[Dict[str, Any]], notes: List[Dict[str, Any]]) -> bytes:
+    def entry(kind: str, subject: Any, count: int = 1) -> Dict[str, Any]:
+        return {"count": count, "first": "2027-01-05T15:30:00Z", "kind": kind, "last": "2027-01-05T15:31:00Z",
+                "subject": subject}
+    return json.dumps({"schema": 1, "source": "cycle-current", "failures": [entry(*f) for f in failures],
+                       "notes": [entry(*n) for n in notes]}).encode()
+
+
+def test_the_comparison_leaves_out_only_what_no_two_runs_share_in_the_failure_record():
+    """A morning's failure record compared between two runs leaves out the notes measured
+    from this process (`memory-high`, `run-slow`) and the morning's `row-store-differs`
+    (its check reading the row store the previous run left, before the fill); any other
+    entry, or another subject of a kept kind, still differs."""
+    first = _record([("row-store-differs", "row_store/matches/2026")], [("snapshot-absent", "2026")])
+    second = _record([("row-store-differs", "row_store/matches/2026", 2),
+                      ("row-store-differs", "row_store/team_events/2026", 2)],
+                     [("snapshot-absent", "2026"), ("memory-high", None, 5), ("run-slow", None)])
+
+    def same(a: bytes, b: bytes) -> bool:
+        return (contained.comparable("private", "failures/cycle-current.json", a, 1)
+                == contained.comparable("private", "failures/cycle-current.json", b, 1))
+
+    assert same(first, second)
+    assert not same(first, _record([("write-failed", "v2/events/2026")], [("snapshot-absent", "2026")]))
+    assert not same(first, _record([], [("snapshot-absent", "2025")]))
+
+
+def test_the_state_comparison_catches_a_leak_while_it_leaves_out_the_expected_kinds():
+    """Two mornings' stored states, as `Rig.state` makes them, that differ in the three kinds
+    left out (the second morning's `memory-high` and `run-slow` notes and its pre-fill
+    `row-store-differs` on another table) and in four leaks: an object of the earlier run
+    left in the rehearsal bucket, one left in the private bucket, a row left in the row
+    store, and the fill's own `row-store-differs` (the fill ended unequal). Exactly the four
+    leaks are differences."""
+    def state(cycle: bytes, fill: bytes, extra_object: bool, extra_row: bool) -> Dict[str, Any]:
+        private = {"failures/cycle-current.json": cycle, "failures/job-row-store-fill.json": fill}
+        rehearsal = {"manifest.json": b"{}"}
+        if extra_object:
+            rehearsal["v2/events/2026.bbbbbbbbbbbb"] = b"an earlier run's"
+            private["failures/stray.json"] = b"{}"
+        rows = {"2026zzzz_qm1": b"{}"} if extra_row else {}
+        return {"rehearsal": {n: contained.comparable("rehearsal", n, d, 1) for n, d in rehearsal.items()},
+                "site": {}, "private": {n: contained.comparable("private", n, d, 1) for n, d in private.items()},
+                "row_store": {"matches": rows}}
+
+    quiet_fill = _record([], [])
+    first = state(_record([("row-store-differs", "row_store/matches/2026")], []), quiet_fill, False, False)
+    second_cycle = _record([("row-store-differs", "row_store/matches/2026", 2),
+                            ("row-store-differs", "row_store/team_events/2026", 2)],
+                           [("memory-high", None, 5), ("run-slow", None)])
+    assert contained.differences(first, state(second_cycle, _record([], [("memory-high", None)]), False, False)) == []
+    leaked = state(second_cycle, _record([("row-store-differs", "row_store/matches/2026")], []), True, True)
+    assert sorted(contained.differences(first, leaked)) == [
+        "private failures/job-row-store-fill.json: differs", "private failures/stray.json: only second",
+        "rehearsal v2/events/2026.bbbbbbbbbbbb: only second", "row_store matches 2026zzzz_qm1: only second"]
+
+
+def test_objects_on_disk_behave_as_a_dict_one_file_a_content(tmp_path):
+    """The fake buckets' objects are kept in files (`contained.OnDisk`): a dict's answers,
+    one file for equal contents, and a written name in the fake Google bucket drops its
+    generation as the in-memory objects do. A file goes when no name holds its content any
+    more, so a replaced or deleted object leaves nothing on disk."""
+    files = contained.ObjectFiles(tmp_path)
+    held = contained.OnDisk(files)
+    held["a"], held["b"], held["c"] = b"same", b"same", bytearray(b"other")
+    assert held["a"] == b"same" and held.get("c") == b"other" and held.get("z") is None
+    assert sorted(held) == ["a", "b", "c"] and len(held) == 3 and "b" in held
+    assert len(list(tmp_path.iterdir())) == 2 and files.bytes == 9
+    assert held.pop("a") == b"same" and "a" not in held and held["b"] == b"same"
+    assert len(list(tmp_path.iterdir())) == 2
+    del held["b"]
+    held["c"] = b"third"
+    assert len(list(tmp_path.iterdir())) == 1 and files.bytes == 5 and files.peak == 10
+    del held["c"]
+    bucket = contained._asked_bucket("b", files)
+    first = bucket.put("x", b"one")
+    assert bucket.blob("x").download_as_bytes() == b"one"
+    second = bucket.put("x", b"two")
+    assert second > first and bucket.objects["x"] == b"two" and bucket.blob("x", second).download_as_bytes() == b"two"
+    # Without object versioning: the generation replaced is no longer readable, nor kept.
+    with pytest.raises(Exception, match="No such object"):
+        bucket.blob("x", first).download_as_bytes()
+    assert [p.read_bytes() for p in tmp_path.iterdir()] == [b"two"]
+    bucket.blob("x").delete()
+    assert list(tmp_path.iterdir()) == [] and files.bytes == 0
+
+
+def test_a_killed_run_s_objects_folder_is_removed_by_the_next_run(tmp_path, monkeypatch):
+    """Each run's objects are under `OBJECTS_ROOT`, in a folder named by its process id; a
+    run removes the folders of processes that are gone, and leaves any other."""
+    monkeypatch.setattr(contained, "OBJECTS_ROOT", tmp_path)
+    gone, other, alive = tmp_path / "999999999", tmp_path / "not-a-run", tmp_path / "1"
+    for folder in (gone, other, alive):
+        (folder / "f").parent.mkdir()
+        (folder / "f").write_bytes(b"x")
+    mine = contained.objects_folder()
+    assert mine == tmp_path / str(os.getpid()) and mine.is_dir() and not list(mine.iterdir())
+    assert not gone.exists() and other.exists() and alive.exists()
 
 
 def test_the_whole_day_s_volume_bounds_fail_the_command(run):

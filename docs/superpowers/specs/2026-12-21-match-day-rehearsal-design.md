@@ -472,17 +472,34 @@ buckets and the fake row store equal those after a first setup.
   `TBA_URL` or `CURRENT_SEASON`;
   `matchday.env` names no production bucket, address, account or secret.
 - **By construction**: the rehearsal pipeline, the stand-in and the conductor hold no
-  production credential. Their account reads and writes only the rehearsal bucket, reads
-  the inputs bucket, writes `runs/` in it, and reads the secrets named `matchday-*`; the R2
-  key reaches only the two rehearsal R2 buckets; the row store token opens only the
-  rehearsal Worker's store.
+  production credential. Their account writes only the rehearsal bucket and `runs/` of the
+  inputs bucket, reads the rehearsal bucket, the inputs bucket and the secrets named
+  `matchday-*`; the R2 key reaches only the two rehearsal R2 buckets; the row store token
+  opens only the rehearsal Worker's store.
+- **Two reaches that cross, and why neither harms production.** The rehearsal's accounts can
+  read production's Google bucket: it is readable by anyone until the old blob addresses are
+  retired (DEPLOY.md §11, `blobs-retire`). A read changes nothing production holds and shows
+  nothing anyone could not read already (the failure record, the evidence and every secret
+  are elsewhere); the rehearsal's parts read their own bucket, which the read-back checks
+  (`GCS_BUCKET`). Production's compute account, an editor of the project, can write the
+  rehearsal's Google bucket, as project editors own every bucket of the project. That reach
+  runs from production to the rehearsal, never the other way: nothing of production reads the
+  rehearsal bucket, so a write there could only spoil a rehearsal's own run, which its
+  comparison and the empty state at each run's start would show. Neither is asked by the
+  isolation check, which asks only what the rehearsal's credentials could change in
+  production.
 - **At every run** (`make matchday-isolation`, the first step of `make matchday`, run by the
   rig as the account `statbotics-matchday`, through a token minted for that account, and
   with the rehearsal's R2 key and row store token): with the rehearsal's credentials it asks for
-  each forbidden write without making one, and stops the command unless each is refused:
-  `testIamPermissions` for `storage.objects.create` on production's bucket (none granted);
-  a conditional put to `statbotics-site` with an `If-Match` no object has (403, not 412);
-  `GET /_row-store/main/meta` at the test address with the rehearsal token (401). Then it
+  each forbidden write in every production place without making one, and stops the command
+  unless each is refused: `testIamPermissions` for `storage.objects.create` on production's
+  bucket (none granted); a conditional put with an `If-Match` no object has to each of
+  production's R2 buckets, `statbotics-site` and `statbotics-private` (the failure record)
+  (403, not 412); `GET /_row-store/main/meta` at the test address with the rehearsal token
+  (401). A check that cannot run (the R2 key not yet stored, a token not minted, a read
+  answered with an error status) prints `NOT RUN` with its reason and makes the result
+  `incomplete`, which stops the command as a failure does: only every check run and passed is
+  `ok`; a connection that fails or times out stops the check with its error. Then it
   reads back every deployed part's settings (the plan's hash, `CURRENT_SEASON`, `TBA_URL`,
   `ROW_STORE_URL`, the three buckets, the Sentry project of each DSN) and the rehearsal
   Worker's variables, and stops on any difference from the run's configuration.
@@ -596,6 +613,22 @@ it judges no timing.
 - `tests/fake_gcs.py` for Google's storage (a fake production bucket, the rehearsal bucket),
   `site_store.FAKE` and `PRIVATE_FAKE` for R2, `tests/fake_row_store.py` for the row store;
   the conftest already refuses any outside reach.
+- So that the whole day fits one machine's memory, both fake buckets keep their objects in
+  files and are without object versioning,
+  as production's and the rehearsal's real buckets are: a generation replaced is no longer
+  readable, so a day's snapshots and tables are not all kept. The fake row store keeps whole
+  only the rows of the day's season and the teams; every other season's row is kept as its
+  key, hash, year and a digest of its content, which answer the fill's check, the comparison
+  and the second run's state the same. Every row of 25 seasons held whole took the process
+  past 11 GB during the first fill. A file goes when no object holds its content any more;
+  each run's files are in `~/.cache/statbotics-matchday/contained-objects/<process id>/`, and
+  a run removes the folders of runs whose process is gone.
+- The second run's state is compared with the first's object for object and row for row,
+  and in every entry of the failure record but three kinds: `memory-high` and `run-slow`,
+  measured from the one process and never from stored state, and the `row-store-differs`
+  the morning's cycles record before the fill, which names what the previous run left in the
+  row store (in the fill's own record it is compared: there it means the fill ended
+  unequal). Each fill must end equal or the run stops.
 - The rehearsal clock moved by the test: the plan's `start_wall` is set against a test wall
   clock that the harness advances five minutes a tick, and a stand-in wait advances it too.
 - A score is visible when the fake row store's committed match row holds it; the contained
@@ -611,7 +644,11 @@ with its real-pace stretch cut to one hour and every other stretch at rate 6, so
 the cycles carry every stage: the starting data from a fake production bucket left as an
 earlier run would leave it, the morning, a stretch at rate 1, a clump, a slow stretch with
 one unanswered read, a correction and the end, then the comparison. `make matchday-local`
-runs the day's own plan. An error raised after an answer started (a background task's, a
+runs the day's own plan, without the second run: the empty state is shown by the suite
+test's second run, through the same setup, morning and fill code after a real day (the
+copy that skips what is already there, the emptying of a day's objects, the fill's deletes
+of a day's rows); the whole day's second run adds only scale, and doubled the run's time
+spent outside the day and its peak memory. An error raised after an answer started (a background task's, a
 self-call the rehearsal refused) stops the run naming it, and every day cycle must end `ok`.
 Separate tests then assert: contained rules 3 and 4; a tick with no appearance since the
 last sends no row; the stand-in calls of each tick equal one `events/2026` read

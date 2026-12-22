@@ -16,7 +16,7 @@ plan's coordinator step 4 moves entries from BELIEVED to SEEN, with its date):
 import hashlib
 import hmac
 import json
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlsplit
 
 import requests
@@ -85,11 +85,29 @@ class _Store:
 
 
 class FakeRowStore:
-    def __init__(self, token: str):
+    """`keep_whole(table, cols)`, when given, says which upserted rows are held whole; any
+    other row is held as its key, `ord`, hash, year and a digest of its content (`body`
+    `sha256:…` over its `ord`, columns and body), which answers every call of the protocol
+    as the whole row does (the keys and check read only keys, hashes and years). The
+    contained rehearsal keeps the seasons its day does not touch so: every row of 25 seasons
+    held whole did not fit its machine's memory."""
+
+    def __init__(self, token: str, keep_whole: Optional[Callable[[str, Dict[str, Any]], bool]] = None):
         self.token = token
         self.stores = {name: _Store() for name in STORES}
         self.schema = schema()
         self.calls: List[Tuple[str, str]] = []
+        self.keep_whole = keep_whole
+        self._year_cols: Dict[Any, Dict[str, Any]] = {}
+
+    def _held(self, table: str, row: Dict[str, Any]) -> Dict[str, Any]:
+        if self.keep_whole is None or self.keep_whole(table, row["cols"]):
+            return {"ord": row["ord"], "cols": dict(row["cols"]), "h": row["h"], "body": row["body"]}
+        content = json.dumps([row["ord"], row["cols"], row["body"]], sort_keys=True).encode()
+        year = row["cols"]["year"]
+        # One columns object per year, shared by every digested row of it (nothing changes it).
+        cols = self._year_cols.setdefault(year, {"year": year})
+        return {"ord": row["ord"], "cols": cols, "h": row["h"], "body": "sha256:" + hashlib.sha256(content).hexdigest()}
 
     # --- one call ---------------------------------------------------------------
 
@@ -197,7 +215,7 @@ class FakeRowStore:
             raise _Refused(409, f"publish {n} is not open")
         rows = store.rows.setdefault(table, {})
         for row in upserts:
-            rows[row["k"]] = {"ord": row["ord"], "cols": dict(row["cols"]), "h": row["h"], "body": row["body"]}
+            rows[row["k"]] = self._held(table, row)
         deleted = 0
         for k in deletes:
             if rows.pop(k, None) is not None:

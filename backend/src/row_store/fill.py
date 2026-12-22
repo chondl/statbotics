@@ -105,7 +105,14 @@ def fill(year: Optional[int], store: str, check_only: bool) -> bool:
     newest = rs.newest_season()
     seasons: List[int] = years if year is None else [year]
     client = RowStoreClient(settings.required("ROW_STORE_URL"), settings.required("ROW_STORE_TOKEN"), store)
-    results = [fill_season(y, newest, client, store, check_only) for y in seasons]
+    results = []
+    for y in seasons:
+        results.append(fill_season(y, newest, client, store, check_only))
+        if not sd.is_live_entry(str(y)):
+            # As a publish of a season that is not live (`send.publish_rows`): what the step
+            # holds of it goes, so the fill holds one past season at a time, not all 25.
+            rs.forget_season(y)
+            record.release_season(store, y)
     return all(results)
 
 

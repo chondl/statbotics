@@ -446,7 +446,7 @@ def step_isolation(cmd):
     for line in lines:
         cmd.say(line)
     if not ok:
-        raise Stop("a forbidden write was not refused or a check differs (lines above)")
+        raise Stop("a forbidden write was not refused, a check differs or a check could not run (lines above)")
 
 
 def z(t):
