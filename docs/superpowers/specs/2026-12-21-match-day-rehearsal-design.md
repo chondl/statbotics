@@ -195,8 +195,9 @@ afresh could see the score. The edge age (below) can delay what a given read see
   with TBA's body. A path the recording does not hold is answered 422 `{"stand_in": "not
   recorded", "path": …}` and kept in the list `GET /_stand-in/unrecorded`: TBA's "no such
   thing" is only a recorded 404. The pipeline reads a 422 as unreadable (the failure
-  `tba-unreadable`, its evidence kept), and the conductor reads the list after every tick
-  and stops the run naming the path.
+  `tba-unreadable`, its evidence kept), and the conductor reads the list after every tick,
+  the morning's included, and stops naming the path: the run's start deploys the stand-in
+  again, which forgets the list, so the morning's paths are read before it.
 - `ETag: W/"<first 40 hex of SHA-256 of the body>"`; `If-None-Match` equal to it is 304
   with no body. For `event/{key}/teams/simple` the ETag is the first one the stand-in served
   for the path, whatever the body.
@@ -521,7 +522,7 @@ holding at most one minute's lines and written whole; a reader joins them in ord
 |---|---|---|
 | `run.json` (one object) | run | day, window, release, pipeline (`google`, in phase 4 `cloudflare`), pipeline host, plan, disturbances, traffic file, multiplier, recorded requests left out as naming a later season, real-pace hours, daily jobs not sent, why the run stopped |
 | `ticks` | tick or daily job sent | `wall`, `rehearsal`, `route`, `http`, `status`, `reason`, `seconds` |
-| `requests` | request | `wall` (when it was due, its planned time), `kind`, `client`, `size` (`ordinary`, `bulk`), `path`, `status` (null when no whole answer came), `seconds` (from when it was due to its answer, so a load that fell behind shows as slowness), `cached` (no row store headers), `queued`, `late_s` (how long after it was due it was sent), `error` (the transport error's class when no answer came) |
+| `requests` | request | `wall` (when it was due, its planned time), `kind`, `client`, `size` (`ordinary`, `bulk`), `path`, `status` (null when no whole answer came), `seconds` (from when it was due to its answer, so a load that fell behind shows as slowness), `cached` (no row store headers), `queued`, `late_s` (how long after it was due it was sent), `loop_late_s` (how much of that the conductor's own loop was held; the rest it waited for a free thread), `error` (the transport error's class when no answer came) |
 | `scores` | appearance | `match`, `correction`, `appeared_wall`, `appeared_rehearsal`, `visible_wall` or null, `polls` |
 | `publishes` | publish seen at the row store | `publish`, `opened_seen_wall` (the first poll with `writing` equal to it; for a publish opened and committed between two polls, never seen writing, the poll before, the last moment it was known not open), `committed_at` (null for one seen open and passed over), from `/_row-store/main/meta` every 5 s |
 
@@ -555,8 +556,11 @@ saw it: cycles' publishes and ticks' payments alike.
 - **A rule with too little evidence fails, and says why**: fewer than 200 answers of a size
   in send windows, a tick without its finish line, a watch ended at 30 minutes, a run line
   Sentry did not keep, a comparison that did not run, and a load that fell behind its
-  schedule (a judged request sent over 1 s after it was due: latency is timed from when each
-  request was due, and the bursts have a lane of their own). Nothing is judged from what is
+  schedule (a judged request in a send window sent over 1 s after it was due, the line
+  saying how many waited for the conductor's own loop and how many for a free thread:
+  latency is timed from when each request was due, the observations are written from a
+  thread of their own so their uploads never hold the loop, and the bursts have a lane of
+  their own). Nothing is judged from what is
   missing. A run that stopped before its plan's end has no verdict.
 - Each verdict is also printed per kind of hour (calm, clump, slow). Times are printed in
   Pacific time, rehearsal times as `Sat 03-21 08:00 PT`, wall times with weekday and date.
@@ -651,7 +655,7 @@ file, the disturbances' defaults; no secret), which the image holds too:
    addresses), then creates the jobs: the conductor's, the setup's and the fill's, each
    given its arguments at each execution. Every setting is read back.
 5. The starting data and the empty state, the clock held.
-6. Sets `start_wall` 10 minutes ahead, names the run by it, deploys the three parts again
+6. Sets `start_wall` 30 minutes ahead (two service and three job deploys and a read-back fit in it three times over), names the run by it, deploys the three parts again
    with that plan (settings only) and reads them back.
 7. Runs the conductor's job until the plan ends: three ticks past the last appearance, the
    15 minutes in which a live season's owed rows must be paid. The command refuses the day

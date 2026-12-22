@@ -1,7 +1,7 @@
 """The conductor of the match-day rehearsal (the design, "How it is started", "The client
 load", "The observations" and "How it fails").
 
-  python -m matchday.conductor morning --pipeline-url URL
+  python -m matchday.conductor morning --pipeline-url URL --stand-in URL
   python -m matchday.conductor run --run RUN --day 2026-03-21 --address HOST --pipeline google \\
       --pipeline-url URL --stand-in URL --recording gs://…/recordings/2026/ --inputs BUCKET \\
       --traffic OBJECT --multiplier 5 --release COMMIT
@@ -333,6 +333,10 @@ class Conductor:
         self.lanes = lanes if lanes is not None else make_lanes(self.results, self.wake, threads)
         self.sources = sources if sources is not None else read_sources()
         self.writers = {name: obs.PartWriter(bucket, cfg.run, name, clock.now_s) for name in obs.FILES}
+        # The observations are written from a thread of their own, so a slow upload never holds
+        # the loop that sends the due requests; a write that fails is raised in the loop.
+        self.recorder = ThreadPoolExecutor(max_workers=1) if threads else None
+        self.writes: List[Future] = []
         self.heap: List[Tuple[float, int, Callable[[], None]]] = []
         self.seq = 0
         self.stopped: Optional[str] = None
@@ -419,6 +423,7 @@ class Conductor:
 
     def loop(self) -> None:
         while True:
+            self.reap()
             self.drain()
             if self.stopped:
                 return
@@ -447,13 +452,35 @@ class Conductor:
             lane.shutdown()
         self.drain(handle=not self.stopped)
         for p in self.publishes.end():
-            self.writers["publishes"].add(p)
+            self.record("publishes", p)
         self.flush()
+        if self.recorder is not None:
+            self.recorder.shutdown(wait=True)
+        self.reap(wait=True)
         obs.write_run(self.bucket, self.info())
+
+    def _write(self, fn: Callable[[], None]) -> None:
+        if self.recorder is None:
+            fn()
+        else:
+            self.writes.append(self.recorder.submit(fn))
+
+    def record(self, file: str, line: Any) -> None:
+        self._write(lambda: self.writers[file].add(line))
 
     def flush(self) -> None:
         for w in self.writers.values():
-            w.flush()
+            self._write(w.flush)
+
+    def reap(self, wait: bool = False) -> None:
+        """The writes done so far, each one's error raised here, in the loop."""
+        keep = []
+        for f in self.writes:
+            if wait or f.done():
+                f.result()
+            else:
+                keep.append(f)
+        self.writes = keep
 
     def stop(self, reason: str) -> None:
         if self.stopped is None:
@@ -492,7 +519,7 @@ class Conductor:
     def on_tick(self, _: Any, result: Tuple[float, Answer, Answer]) -> None:
         sent, ans, unrecorded = result
         status, reason = gate_fields(ans)
-        self.writers["ticks"].add(obs.Tick(wall=iso(sent), rehearsal=self.rehearsal_iso(sent), route=TICK_ROUTE,
+        self.record("ticks", obs.Tick(wall=iso(sent), rehearsal=self.rehearsal_iso(sent), route=TICK_ROUTE,
                                            http=ans.status, status=status, reason=reason, seconds=ans.seconds))
         # A tick no answer came to is the gate failing as much as a 5xx is.
         if ans.status is None or ans.status >= 500:
@@ -524,7 +551,7 @@ class Conductor:
     def on_daily(self, job: DailyJob, result: Tuple[float, Answer]) -> None:
         sent, ans = result
         status, reason = gate_fields(ans)
-        self.writers["ticks"].add(obs.Tick(wall=iso(sent), rehearsal=self.rehearsal_iso(sent), route=job.route,
+        self.record("ticks", obs.Tick(wall=iso(sent), rehearsal=self.rehearsal_iso(sent), route=job.route,
                                            http=ans.status, status=status, reason=reason, seconds=ans.seconds))
 
     # -- the meta reads
@@ -547,7 +574,7 @@ class Conductor:
                       f" (its meta read answered {ans.status})")
             return
         for p in self.publishes.see(iso(sent), json.loads(ans.body)):
-            self.writers["publishes"].add(p)
+            self.record("publishes", p)
 
     # -- the load
 
@@ -556,37 +583,40 @@ class Conductor:
         headers = {"user-agent": user_agent(s.kind, s.client)}
         key = (s.kind, s.client)
 
-        def call() -> Tuple[float, Answer, bool]:
+        # When the loop handed it to a thread: past its due time only if the loop was held.
+        dispatched = self.clock.now_s()
+
+        def call() -> Tuple[float, Answer, bool, float]:
             queued = self.clients.enter(key)
             sent = self.clock.now_s()
             try:
                 ans = self.http(s.method, url, headers, LOAD_TIMEOUT_S)
             finally:
                 self.clients.leave(key)
-            return sent, ans, queued
+            return sent, ans, queued, dispatched
 
         # The bursts have a lane of their own, so their pages, which the limits hold, never
         # take the threads the other clients' requests need.
         self.submit("burst" if s.kind == "burst" else "load", _Tag("load", (s, watch)), call)
 
-    def on_load(self, data: Tuple[Send, Optional[Watch]], result: Tuple[float, Answer, bool]) -> None:
+    def on_load(self, data: Tuple[Send, Optional[Watch]], result: Tuple[float, Answer, bool, float]) -> None:
         s, watch = data
-        sent, ans, queued = result
+        sent, ans, queued, dispatched = result
         # Timed from when the request was due, not from when a thread took it: a generator that
         # fell behind its schedule shows as slowness, never as a thinner sample (the report
         # also flags a run whose requests left late, `late_s`).
         due = s.at_s
         answered = sent + ans.seconds
         cached = ans.status is not None and ans.status < 400 and ROW_STORE_HEADER not in ans.headers
-        self.writers["requests"].add(obs.Request(wall=iso(due), kind=s.kind, client=s.client, size=size_of(s.path),
-                                                 path=s.path, status=ans.status, seconds=answered - due,
-                                                 cached=cached, queued=queued, late_s=max(0.0, sent - due),
-                                                 error=ans.error))
+        self.record("requests", obs.Request(wall=iso(due), kind=s.kind, client=s.client, size=size_of(s.path),
+                                            path=s.path, status=ans.status, seconds=answered - due, cached=cached,
+                                            queued=queued, late_s=max(0.0, sent - due),
+                                            loop_late_s=max(0.0, dispatched - due), error=ans.error))
         if watch is None or self.stopped:
             return
         nxt = watch.answered(sent, answered, ans.status, ans.body)
         if nxt is None:
-            self.writers["scores"].add(watch.score(iso(watch.appearance.at.timestamp())))
+            self.record("scores", watch.score(iso(watch.appearance.at.timestamp())))
         else:
             self.at(nxt, lambda: self.poll(watch, nxt))
 
@@ -605,9 +635,11 @@ def make_lanes(results: "Queue[Tuple[Any, Future]]", wake: threading.Event, thre
 # --- the morning ------------------------------------------------------------------------
 
 
-def morning(pipeline: str, *, http: Http, clock: Any, sources: Optional[Sequence[Mapping[str, Any]]] = None) -> int:
+def morning(pipeline: str, stand_in: str, *, http: Http, clock: Any,
+            sources: Optional[Sequence[Mapping[str, Any]]] = None) -> int:
     """Ticks every 60 s until one answers `skipped` with no cycle running; 1 when three ticks
-    running answer 5xx."""
+    running answer 5xx, or when the stand-in was asked a path it has not recorded (read after
+    every tick: the stand-in is deployed again at the run's start, which forgets its list)."""
     sources = sources if sources is not None else read_sources()
     timeout = float(next(s["deadline_s"] for s in sources if s["name"] == "tick"))
     headers = {"user-agent": user_agent("tick", CONDUCTOR)}
@@ -619,6 +651,15 @@ def morning(pipeline: str, *, http: Http, clock: Any, sources: Optional[Sequence
         status, reason = gate_fields(ans)
         print(f"conductor: morning tick {iso(sent)} http={ans.status} status={status} reason={reason}"
               f" seconds={ans.seconds:.1f}", flush=True)
+        unrecorded = http("GET", f"{stand_in}{UNRECORDED_PATH}", headers, STAND_IN_TIMEOUT_S)
+        if unrecorded.status != 200:
+            print(f"conductor: stopped: the stand-in's list of unrecorded paths answered {unrecorded.status}", flush=True)
+            return 1
+        paths = json.loads(unrecorded.body)
+        if paths:
+            print(f"conductor: stopped: the stand-in was asked a path it has not recorded: {paths[0]}"
+                  f" ({len(paths)} in all)", flush=True)
+            return 1
         if status == "skipped" and reason != "pipeline-busy":
             return 0
         running_5xx = running_5xx + 1 if ans.status is None or ans.status >= 500 else 0
@@ -660,6 +701,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = ap.add_subparsers(dest="command", required=True)
     mo = sub.add_parser("morning", help="tick every 60 s until the morning's full cycle has ended")
     mo.add_argument("--pipeline-url", required=True)
+    mo.add_argument("--stand-in", required=True)
     ru = sub.add_parser("run", help="conduct the day")
     for name in ("--run", "--day", "--address", "--pipeline-url", "--stand-in", "--recording", "--inputs",
                  "--traffic", "--release"):
@@ -668,7 +710,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ru.add_argument("--multiplier", type=int, required=True)
     a = ap.parse_args(argv)
     if a.command == "morning":
-        return morning(a.pipeline_url.rstrip("/"), http=RequestsHttp(), clock=RealClock())
+        return morning(a.pipeline_url.rstrip("/"), a.stand_in.rstrip("/"), http=RequestsHttp(), clock=RealClock())
 
     from google.cloud import storage
 

@@ -315,18 +315,18 @@ def rule_2(requests: List[obs.Request], publishes: List[obs.Publish], hours: Hou
     closed = [(s, e) for s, e, _ in windows if e is not None]
     chosen: Dict[str, List[obs.Request]] = {"ordinary": [], "bulk": []}
     unanswered: Dict[str, int] = {"refused 429": 0, "5xx": 0, "no answer": 0}
-    behind: List[float] = []
+    behind: List[obs.Request] = []
     for r in requests:
         if r.kind not in RULE_2_KINDS:
             continue
         sent = utc(r.wall)  # when it was due: `seconds` runs from then
         if not hours.judged(hours.rehearsal(sent), kinds):
             continue
-        if r.late_s > GENERATOR_LATE_S:
-            behind.append(r.late_s)
         done = sent + timedelta(seconds=r.seconds)
         if not any(s <= done and sent <= e for s, e in closed):
             continue
+        if r.late_s > GENERATOR_LATE_S:
+            behind.append(r)
         # A request of a client the rule judges that got no answer (refused by the limits,
         # an error, none at all) is outside the targets whatever its time: it fails the rule,
         # counted by cause, and is not timed into the percentile.
@@ -345,8 +345,12 @@ def rule_2(requests: List[obs.Request], publishes: List[obs.Publish], hours: Hou
         # The load did not keep its schedule: latency is timed from when each request was due,
         # so the lateness is in the figures, but a rule judged on a load that fell behind does
         # not show what the planned load would have met.
-        v.short.append(f"the load fell behind its schedule: {len(behind)} judged requests sent over "
-                       f"{GENERATOR_LATE_S:g} s late (latest {max(behind):.1f} s)")
+        # What held them: the conductor's own loop (it handed the request to a thread late), or
+        # every thread of its lane busy with earlier requests.
+        loop = sum(1 for r in behind if r.loop_late_s > GENERATOR_LATE_S)
+        v.short.append(f"the load fell behind its schedule: {len(behind)} judged requests in send windows sent over "
+                       f"{GENERATOR_LATE_S:g} s late (latest {max(r.late_s for r in behind):.1f} s): "
+                       f"{loop} held by the conductor's own loop, {len(behind) - loop} waiting for a free thread")
     parts = []
     for size, target in (("ordinary", ORDINARY_TARGET_S), ("bulk", BULK_TARGET_S)):
         rows = chosen[size]

@@ -128,8 +128,17 @@ def test_ticks_and_daily_jobs():
     answers = iter([{"status": "backgrounded", "reason": "snapshot-absent"},
                     {"status": "skipped", "reason": "pipeline-busy"}, {"status": "skipped"}])
     servers.gate = lambda t: next(answers)
-    assert cd.morning(PIPELINE, http=servers, clock=clock) == 0
-    assert [x[0] - wall("2027-01-05T15:00:00Z") for x in servers.sent] == [0, 60, 120]
+    assert cd.morning(PIPELINE, STAND_IN, http=servers, clock=clock) == 0
+    gate = [x for x in servers.sent if x[2].startswith(PIPELINE)]
+    assert [x[0] - wall("2027-01-05T15:00:00Z") for x in gate] == [0, 60, 120]
+    # The stand-in's list of unrecorded paths is read after every morning tick: a path the
+    # morning asked and the recording lacks stops it, before a redeploy could forget it.
+    assert sum(1 for x in servers.sent if x[2] == f"{STAND_IN}/_stand-in/unrecorded") == 3
+    clock = Clock(wall("2027-01-05T15:00:00Z"))
+    servers = Servers(clock)
+    servers.gate = lambda t: {"status": "backgrounded", "reason": "snapshot-absent"}
+    servers.unrecorded = lambda t: ["district/2026zz/teams"]
+    assert cd.morning(PIPELINE, STAND_IN, http=servers, clock=clock) == 1
 
 
 def test_stops_and_says_why():

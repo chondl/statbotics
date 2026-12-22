@@ -349,7 +349,7 @@ def test_every_day_cycle_ends_ok_and_the_errors_sent_are_the_known_ones(run):
 
 
 def test_the_whole_day_s_volume_bounds_fail_the_command(run):
-    """`make matchday-local` fails when a volume figure is outside its bound: the slice's 66 rows
+    """`make matchday-local` fails when a volume figure is outside its bound: the slice's 44 rows
     a scored match is outside the whole day's, so judged as a day it does not hold."""
     rec = Recording.open(f"{SLICE}/")
     _, failed = contained.summary(run, rec, volume=True)

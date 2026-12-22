@@ -45,7 +45,8 @@ class Request:
 
     `wall` is when the request was due (its planned time) and `seconds` runs from then to its
     answer, so a load generator that fell behind shows as slowness; `late_s` is how long after
-    it was due it was sent. `error` names the class of the transport error when no answer
+    it was due it was sent, and `loop_late_s` how much of that the conductor's own loop was
+    held before handing it to a thread (the rest it waited for a free thread). `error` names the class of the transport error when no answer
     came (a time-out, a failed connection, a body cut off), else None."""
 
     wall: str
@@ -58,6 +59,7 @@ class Request:
     cached: bool
     queued: bool
     late_s: float
+    loop_late_s: float
     error: Optional[str]
 
 

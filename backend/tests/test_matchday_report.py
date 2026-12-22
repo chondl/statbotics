@@ -73,7 +73,8 @@ def publish(i: int, m: float, send_s: float = 20.0) -> obs.Publish:
 
 def request(at: datetime, size: str, seconds: float, **kw: Any) -> obs.Request:
     r = obs.Request(wall=iso(at), kind="recorded", client="3f9c0a1b2d4e", size=size, path="/v3/matches",
-                    status=200, seconds=seconds, cached=False, queued=False, late_s=0.0, error=None)
+                    status=200, seconds=seconds, cached=False, queued=False, late_s=0.0, loop_late_s=0.0,
+                    error=None)
     return replace(r, **kw)
 
 
@@ -203,10 +204,12 @@ def test_rule_2():
     assert "no answer 2" in out_line(none, "limits: ")
     # A load that fell behind its schedule is too little evidence, saying so; its lateness is
     # inside `seconds`, which runs from when each request was due.
-    behind = with_slow("ordinary", 0.5, 1, late_s=4.0)
+    behind = with_slow("ordinary", 0.5, 2, late_s=4.0, loop_late_s=3.5)
     assert behind.verdicts[2].state == "fail"
-    assert "the load fell behind its schedule: 1 judged requests sent over 1 s late (latest 4.0 s)" in \
-        behind.verdicts[2].short
+    assert ("the load fell behind its schedule: 2 judged requests in send windows sent over 1 s late (latest 4.0 s):"
+            " 2 held by the conductor's own loop, 0 waiting for a free thread") in behind.verdicts[2].short
+    threads = with_slow("ordinary", 0.5, 1, late_s=4.0)
+    assert "0 held by the conductor's own loop, 1 waiting for a free thread" in threads.verdicts[2].short[0]
     assert with_slow("ordinary", 0.5, 3, late_s=0.5).verdicts[2].state == "pass"
 
     # An answer outside every send window is not judged; a tick payment's window counts as any.

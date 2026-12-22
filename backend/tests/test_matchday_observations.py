@@ -37,7 +37,7 @@ def test_round_trip():
     reqs = obs.PartWriter(bucket, RUN, "requests", wall)
     r = obs.Request(wall="2027-01-05T17:00:00Z", kind="recorded", client="3f9c0a1b2d4e", size="bulk",
                     path="/v3/matches?year=2026", status=None, seconds=30.0, cached=False, queued=True,
-                    late_s=0.25, error="ReadTimeout")
+                    late_s=0.25, loop_late_s=0.1, error="ReadTimeout")
     reqs.add(r)
     reqs.flush()
     assert obs.read_file(bucket, RUN, "requests") == [r]

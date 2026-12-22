@@ -28,7 +28,7 @@ Its steps, in order; the first that fails stops the command with
    configuration, and the rehearsal Worker's `SERVER_ORIGIN` with the pipeline's address.
 6. `starting data`: the setup job (empty and past seasons), the conductor's morning (a tick a
    minute until the full cycle is done), the row store fill, whose check must be equal.
-7. `start`: `start_wall` 10 minutes ahead, the run named by it, the three parts deployed again
+7. `start`: `start_wall` 30 minutes ahead, the run named by it, the three parts deployed again
    with that plan (settings only) and read back.
 8. `day`: the conductor's job until the plan ends; refused if the start has passed.
 9. `comparison`: the row store fill's check over every season (`python -m matchday.compare`, as
@@ -59,10 +59,13 @@ DEPLOY_SH = os.path.join(HERE, "deploy.sh")
 LOCAL_ROOT = os.path.join(os.path.expanduser("~"), ".cache", "statbotics-matchday")
 
 # The plan is held (its start a day ahead) while the parts are deployed and the starting data is
-# made; the step `start` then sets the start this far ahead, time for the three parts' new
-# revisions and the read-back.
+# made; the step `start` then sets the start this far ahead. In it come two service deploys
+# (each a revision that must start and pass Cloud Run's health check, a few minutes at worst for
+# the stand-in, which opens the whole recording before it listens), three job deploys and the
+# read-back of every part: about 10 minutes when each takes its slow case, so 30 minutes leaves
+# it three times over. Not measured yet: the first run's `start` line gives the real time.
 HELD_FOR = timedelta(hours=24)
-START_AHEAD = timedelta(minutes=10)
+START_AHEAD = timedelta(minutes=30)
 PIPELINES = ("google",)
 
 # The settings the design's table gives the rehearsal pipeline in place of production's
@@ -283,7 +286,7 @@ def setup_args(s, cfg):
 
 
 def conductor_morning_args(cfg):
-    return ["morning", "--pipeline-url", cfg["pipeline_url"]]
+    return ["morning", "--pipeline-url", cfg["pipeline_url"], "--stand-in", cfg["stand_in_url"]]
 
 
 def conductor_day_args(s, cfg):
