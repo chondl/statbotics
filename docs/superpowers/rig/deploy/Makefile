@@ -340,15 +340,15 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # API_ADDRESSES_SERVED_BY), then the two-step upload: upload-files
 # (step one: the live build's pages with every build's files), files-check (the
 # new build's files asked at the site until served, bounded) and upload-pages
-# (step two: the new pages, then `shipped`), then deploy-matchday-worker (the
-# match-day rehearsal's Worker, last, so a fault of its own leaves production whole;
-# its names are checked before anything is built). Both halves are built before
+# (step two: the new pages, then `shipped`). Both halves are built before
 # anything in production changes. Then `ship: live in N s`, a finding over 5
 # minutes, and `failure_check.py --init` (_started.json, only if absent).
 # Second part, each run even when an earlier one failed: api-worker-check (the
 # test address serves the commit; the primary API address's route names the routing switch),
 # ship-check (with the commit), check-prepared, failure-check (with the ship's
-# start as `since`).
+# start as `since`), then deploy-matchday-worker (the match-day rehearsal's Worker, last,
+# so production is whole and verified before it is tried, and a fault of its own is reported
+# as this step's failure; its names are checked before anything is built).
 # The last line is `ship: ok` or `ship: failed (<names>)`; the exit status is
 # non-zero exactly when it is `failed`.
 #
@@ -394,7 +394,6 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  first upload-files bash -c '$(UPLOAD_FILES_CMD)'; \
 	  first files-check $(FILES_CHECK_CMD); \
 	  first upload-pages bash -c '$(UPLOAD_PAGES_CMD)'; \
-	  first deploy-matchday-worker bash -c '$(DEPLOY_MATCHDAY_WORKER_CMD)'; \
 	  if [ -n "$$failed" ]; then echo "ship: failed ($${failed# })"; exit 1; fi; \
 	  live=$$(( $$(date -u +%s) - start )); \
 	  echo "ship: live in $$live s"; \
@@ -404,6 +403,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  step ship-check $(SHIP_CHECK_CMD) --commit $(RELEASE); \
 	  step check-prepared $(CHECK_PREPARED_CMD); \
 	  step failure-check $(FAILURE_CHECK) --url $(API_URL) --since $$start_iso; \
+	  step deploy-matchday-worker bash -c '$(DEPLOY_MATCHDAY_WORKER_CMD)'; \
 	  if [ -n "$$failed" ]; then echo "ship: failed ($${failed# })"; exit 1; fi; \
 	  echo "ship: ok"; \
 	} 2>&1 | tee $$log
