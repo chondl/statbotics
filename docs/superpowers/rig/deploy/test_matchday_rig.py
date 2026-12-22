@@ -211,7 +211,10 @@ class World:
     def __init__(self):
         s = settings()
         self.google_granted = []
+        self.google_status = 200
+        self.may_impersonate = True
         self.r2_status = 403
+        self.r2_private_status = 403
         self.test_meta = 401
         self.matchday_meta = 200
         self.domains = [{"hostname": s["MATCHDAY_ADDRESS"], "service": s["MATCHDAY_WORKER"]}]
@@ -228,6 +231,8 @@ class World:
     def call(self, argv, env=None):
         args = argv[2:]
         if args[:2] == ["auth", "print-access-token"]:
+            if not self.may_impersonate:
+                return 1, "", "PERMISSION_DENIED: iam.serviceAccounts.getAccessToken"
             return 0, "IMPERSONATED\n", ""
         if args[:3] == ["secrets", "versions", "access"]:
             name = args[4].split("=", 1)[1]
@@ -249,11 +254,13 @@ class World:
             body = {"kind": "storage#testIamPermissionsResponse"}
             if self.google_granted:
                 body["permissions"] = self.google_granted
-            return self.answer(req, 200, body)
+            return self.answer(req, self.google_status, body)
         if url.netloc == "r2.invalid":
             assert req.get_method() == "PUT" and headers["if-match"] == iso.NO_SUCH_ETAG
             assert headers["authorization"].startswith("AWS4-HMAC-SHA256 Credential=KEYID/")
-            return self.answer(req, self.r2_status, {})
+            bucket = url.path.split("/")[1]
+            status = {"statbotics-site": self.r2_status, "statbotics-private": self.r2_private_status}[bucket]
+            return self.answer(req, status, {})
         if url.path == "/_row-store/main/meta":
             assert headers["authorization"] == "Bearer ROWTOKEN"
             status = self.test_meta if url.netloc == settings()["TEST_ADDRESS"] else self.matchday_meta
@@ -324,19 +331,30 @@ class IsolationTest(unittest.TestCase):
         self.assertEqual(lines[-1], "matchday-isolation: ok")
         self.assertIn("google create on statbotics-staging-site: refused", lines)
         self.assertIn("R2 put to statbotics-site: refused", lines)
+        self.assertIn("R2 put to statbotics-private: refused", lines)
         self.assertIn("row store at api-test-statbotics.popcornpenguins.com: refused", lines)
         # No secret value is printed.
         for value in ("KEYID", "SECRET", "ROWTOKEN", "IMPERSONATED", "CFTOKEN"):
             self.assertNotIn(value, "\n".join(lines))
         # The probe never writes: the put is conditional on an entity tag no object has.
-        [put] = [r for r in world.requests if r[0] == "PUT"]
-        self.assertEqual(put[2]["if-match"], iso.NO_SUCH_ETAG)
+        puts = [r for r in world.requests if r[0] == "PUT"]
+        self.assertEqual([urllib.parse.urlsplit(p[1]).path.split("/")[1] for p in puts],
+                         ["statbotics-site", "statbotics-private"])
+        self.assertEqual({p[2]["if-match"] for p in puts}, {iso.NO_SUCH_ETAG})
+
+    def test_every_production_place_is_production_s(self):
+        # The R2 buckets the check asks are production's: the private one as ship.env names it.
+        ship = iso.read_env(HERE / "ship.env")
+        self.assertEqual(iso.PRODUCTION_R2_PRIVATE_BUCKET, ship["R2_PRIVATE_BUCKET"])
+        self.assertIn(iso.PRODUCTION_R2_BUCKET, PRODUCTION_NAMES)
+        self.assertIn(iso.PRODUCTION_R2_PRIVATE_BUCKET, PRODUCTION_NAMES)
 
     def test_isolation_check_stops(self):
         cases = {
             "google create on statbotics-staging-site": lambda w: setattr(w, "google_granted",
                                                                           ["storage.objects.create"]),
             "R2 put to statbotics-site": lambda w: setattr(w, "r2_status", 412),
+            "R2 put to statbotics-private": lambda w: setattr(w, "r2_private_status", 200),
             "row store at api-test-statbotics.popcornpenguins.com": lambda w: setattr(w, "test_meta", 200),
             "custom domain api-matchday-statbotics.popcornpenguins.com": lambda w: setattr(
                 w, "domains", [{"hostname": "api-matchday-statbotics.popcornpenguins.com",
@@ -362,15 +380,43 @@ class IsolationTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("COPY_TOKEN held", "\n".join(lines))
 
-    def test_without_the_owner_s_r2_key_it_stops_naming_the_variables(self):
+    def test_without_the_owner_s_r2_key_it_is_incomplete_naming_the_variables(self):
         world = World()
         del world.secrets["matchday-r2-access-key-id"]
         lines, ok = self.check(world)
         self.assertFalse(ok)
         text = "\n".join(lines)
-        self.assertIn("R2 put to statbotics-site: NOT ASKED", text)
+        self.assertIn("R2 put to statbotics-site: NOT RUN", text)
+        self.assertIn("R2 put to statbotics-private: NOT RUN", text)
         self.assertIn("MATCHDAY_R2_ACCESS_KEY_ID", text)
         self.assertIn("MATCHDAY_R2_SECRET_ACCESS_KEY", text)
+        self.assertEqual(lines[-1], "matchday-isolation: incomplete (not run: R2 put to statbotics-site;"
+                                    " R2 put to statbotics-private)")
+        self.assertEqual([r for r in world.requests if "r2.invalid" in r[1]], [])
+
+    def test_a_check_that_cannot_run_is_never_ok(self):
+        cases = {
+            "google create on statbotics-staging-site": lambda w: setattr(w, "may_impersonate", False),
+            "google create on statbotics-staging-site ": lambda w: setattr(w, "google_status", 403),
+            "row store at api-test-statbotics.popcornpenguins.com": lambda w: w.secrets.pop("matchday-row-store-token"),
+        }
+        for check, spoil in cases.items():
+            with self.subTest(check):
+                world = World()
+                spoil(world)
+                lines, ok = self.check(world)
+                self.assertFalse(ok)
+                self.assertIn(f"{check.strip()}: NOT RUN", "\n".join(lines))
+                self.assertTrue(lines[-1].startswith("matchday-isolation: incomplete (not run: "), lines[-1])
+                self.assertIn(check.strip(), lines[-1])
+        # A failure and a check not run: failed, naming both.
+        world = World()
+        world.test_meta = 200
+        del world.secrets["matchday-r2-access-key-id"]
+        lines, ok = self.check(world)
+        self.assertFalse(ok)
+        self.assertEqual(lines[-1], "matchday-isolation: failed (row store at api-test-statbotics.popcornpenguins.com);"
+                                    " not run: R2 put to statbotics-site; R2 put to statbotics-private")
 
     def test_a_setting_read_back_that_differs_stops_it(self):
         s, cfg = settings(), config()

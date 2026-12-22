@@ -72,9 +72,11 @@ class Configuration(unittest.TestCase):
         # The production names the check and the token script compare with are the rig's.
         self.assertEqual(sorted(printed(v) for v in ("API_DOMAIN", "LEGACY_API_DOMAIN", "TEST_ADDRESS", "ROUTE_TEST_DOMAIN")),
                          sorted(PRODUCTION_ADDRESSES))
-        self.assertEqual(rst.PRODUCTION_WORKER, SHIP["API_WORKER"])
-        self.assertEqual(rst.PRODUCTION_WORKER, PRODUCTION["name"])
-        self.assertEqual(rst.PRODUCTION_SECRET, printed("ROW_STORE_TOKEN_SECRET"))
+        # The token script's one rehearsal Worker is the ship's, and production's names are not its.
+        self.assertEqual(rst.REHEARSAL_WORKER, mw.REHEARSAL_WORKER)
+        self.assertNotEqual(rst.REHEARSAL_WORKER, SHIP["API_WORKER"])
+        self.assertNotEqual(rst.REHEARSAL_WORKER, PRODUCTION["name"])
+        self.assertFalse(printed("ROW_STORE_TOKEN_SECRET").startswith("matchday-"))
         self.assertEqual(MATCHDAY["MATCHDAY_ROW_STORE_TOKEN_SECRET"], "matchday-row-store-token")
 
     def test_generated_configuration(self):
@@ -273,6 +275,19 @@ class ShipTarget(test_ship_target.MakeCase):
                 self.assertLess(out.index(f"== {verified}"), out.index("== deploy-matchday-worker"), verified)
             self.answers.pop(0)
 
+    def test_matchday_fetch_gives_google_the_project(self):
+        rc, out, err = self.make("matchday-fetch", "DAY=2026-03-21", "MATCHDAY_PY=probe")
+        self.assertEqual(rc, 0, out + err)
+        [args] = [c["args"] for c in fakes.read_log(self.log) if c["cmd"] == "probe"]
+        self.assertEqual(args[0], "matchday.fetch")
+        pairs = dict(zip(args[1::2], args[2::2]))
+        self.assertEqual(pairs["--project"], "statbotics-staging")
+        open(self.log, "w").close()
+        rc, out, err = self.make("matchday-fetch", "DAY=2026-03-21", "MATCHDAY_PY=probe", "PROJECT_ID=")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("PROJECT_ID", out + err)
+        self.assertFalse([c for c in fakes.read_log(self.log) if c["cmd"] == "probe"])
+
     def test_matchday_token_gives_the_script_the_rehearsal_s_names_and_account(self):
         rc, out, err = self.make("matchday-token", "ROW_STORE_TOKEN_PY=probe")
         self.assertEqual(rc, 0, out + err)
@@ -388,11 +403,12 @@ class DeployStep(unittest.TestCase):
         self.assertEqual(fakes.read_log(self.log), [])
 
 
-def token(runner, *extra, secret="matchday-row-store-token", worker="statbotics-api-worker-matchday", exists=True):
+def token(runner, *extra, secret="matchday-row-store-token", worker="statbotics-api-worker-matchday",
+          account="statbotics-matchday", exists=True):
     def transport(url, method, timeout_s, headers):
         result = [{"id": "statbotics-api-worker"}] + ([{"id": "statbotics-api-worker-matchday"}] if exists else [])
         return 200, {"content-type": "application/json"}, json.dumps({"success": True, "result": result}).encode()
-    argv = ["--project", "statbotics-staging", "--secret", secret, "--worker", worker, "--account", "statbotics-matchday",
+    argv = ["--project", "statbotics-staging", "--secret", secret, "--worker", worker, "--account", account,
             "--wrangler", "yarn --cwd /checkout/api-worker -s wrangler", "--api", "https://cf.test/client/v4", *extra]
     out = io.StringIO()
     with redirect_stdout(out):
@@ -433,13 +449,19 @@ class Token(unittest.TestCase):
         self.assertEqual(r.calls[0]["env"]["ROTATE"], "1")
         self.assertRegex(out.splitlines()[1], "rehearsal pipeline reads it")
 
-    def test_production_s_secret_or_worker_is_refused_before_anything_runs(self):
-        for kwargs in ({"secret": "row-store-token"}, {"worker": "statbotics-api-worker"}):
-            r = Runner()
-            rc, out = token(r, **kwargs)
-            self.assertEqual(rc, 1, kwargs)
-            self.assertIn("never uses production's", out)
-            self.assertEqual(r.calls, [])
+    def test_only_the_rehearsal_s_own_names_are_allowed_before_anything_runs(self):
+        # The same allow rule as deploy.sh's matchday steps: a name outside the rehearsal's own
+        # is refused, production's and any other alike.
+        for kwargs in ({"secret": "row-store-token"}, {"secret": "copy-token"}, {"secret": "tba-auth-key"},
+                       {"secret": "other-matchday-token"}, {"worker": "statbotics-api-worker"},
+                       {"worker": "statbotics-proxy"}, {"worker": "statbotics-api-worker-matchday2"},
+                       {"account": "statbotics-api"}, {"account": "matchday"}):
+            with self.subTest(**kwargs):
+                r = Runner()
+                rc, out = token(r, **kwargs)
+                self.assertEqual(rc, 1, kwargs)
+                self.assertIn("is not a name of the match-day rehearsal; refused", out)
+                self.assertEqual(r.calls, [])
 
     def test_with_no_rehearsal_worker_it_leaves_the_worker_alone(self):
         r = Runner(state="exists")

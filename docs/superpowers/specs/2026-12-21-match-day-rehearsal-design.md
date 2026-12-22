@@ -472,17 +472,33 @@ buckets and the fake row store equal those after a first setup.
   `TBA_URL` or `CURRENT_SEASON`;
   `matchday.env` names no production bucket, address, account or secret.
 - **By construction**: the rehearsal pipeline, the stand-in and the conductor hold no
-  production credential. Their account reads and writes only the rehearsal bucket, reads
-  the inputs bucket, writes `runs/` in it, and reads the secrets named `matchday-*`; the R2
-  key reaches only the two rehearsal R2 buckets; the row store token opens only the
-  rehearsal Worker's store.
+  production credential. Their account writes only the rehearsal bucket and `runs/` of the
+  inputs bucket, reads the rehearsal bucket, the inputs bucket and the secrets named
+  `matchday-*`; the R2 key reaches only the two rehearsal R2 buckets; the row store token
+  opens only the rehearsal Worker's store.
+- **Two reaches that cross, and why neither harms production.** The rehearsal's accounts can
+  read production's Google bucket: it is readable by anyone until the old blob addresses are
+  retired (DEPLOY.md §11, `blobs-retire`). A read changes nothing production holds and shows
+  nothing anyone could not read already (the failure record, the evidence and every secret
+  are elsewhere); the rehearsal's parts read their own bucket, which the read-back checks
+  (`GCS_BUCKET`). Production's compute account, an editor of the project, can write the
+  rehearsal's Google bucket, as project editors own every bucket of the project. That reach
+  runs from production to the rehearsal, never the other way: nothing of production reads the
+  rehearsal bucket, so a write there could only spoil a rehearsal's own run, which its
+  comparison and the empty state at each run's start would show. Neither is asked by the
+  isolation check, which asks only what the rehearsal's credentials could change in
+  production.
 - **At every run** (`make matchday-isolation`, the first step of `make matchday`, run by the
   rig as the account `statbotics-matchday`, through a token minted for that account, and
   with the rehearsal's R2 key and row store token): with the rehearsal's credentials it asks for
-  each forbidden write without making one, and stops the command unless each is refused:
-  `testIamPermissions` for `storage.objects.create` on production's bucket (none granted);
-  a conditional put to `statbotics-site` with an `If-Match` no object has (403, not 412);
-  `GET /_row-store/main/meta` at the test address with the rehearsal token (401). Then it
+  each forbidden write in every production place without making one, and stops the command
+  unless each is refused: `testIamPermissions` for `storage.objects.create` on production's
+  bucket (none granted); a conditional put with an `If-Match` no object has to each of
+  production's R2 buckets, `statbotics-site` and `statbotics-private` (the failure record)
+  (403, not 412); `GET /_row-store/main/meta` at the test address with the rehearsal token
+  (401). A check that cannot run (the R2 key not yet stored, a token not minted, a service
+  that did not answer) prints `NOT RUN` with its reason and makes the result `incomplete`,
+  which stops the command as a failure does: only every check run and passed is `ok`. Then it
   reads back every deployed part's settings (the plan's hash, `CURRENT_SEASON`, `TBA_URL`,
   `ROW_STORE_URL`, the three buckets, the Sentry project of each DSN) and the rehearsal
   Worker's variables, and stops on any difference from the run's configuration.
@@ -596,6 +612,14 @@ it judges no timing.
 - `tests/fake_gcs.py` for Google's storage (a fake production bucket, the rehearsal bucket),
   `site_store.FAKE` and `PRIVATE_FAKE` for R2, `tests/fake_row_store.py` for the row store;
   the conftest already refuses any outside reach.
+- The whole day fits one machine's memory. Both fake buckets are without object versioning,
+  as production's and the rehearsal's real buckets are: a generation replaced is no longer
+  readable, so a day's snapshots and tables are not all kept. The fake row store keeps whole
+  only the rows of the day's season and the teams; every other season's row is kept as its
+  key, hash, year and a digest of its content, which answer the fill's check, the comparison
+  and the second run's state the same. Every row of 25 seasons held whole took the process
+  past 11 GB during the fill. The pipeline's own full cycle of the morning sets the run's
+  peak, about 5 GB, as it does in production (the service needs more than 4 GiB for it).
 - The rehearsal clock moved by the test: the plan's `start_wall` is set against a test wall
   clock that the harness advances five minutes a tick, and a stand-in wait advances it too.
 - A score is visible when the fake row store's committed match row holds it; the contained

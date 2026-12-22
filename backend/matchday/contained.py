@@ -27,7 +27,11 @@ The parts, as in production but each in this process:
   rehearsal bucket (`setup.NAMES["rehearsal"]`); **R2**: `site_store.FAKE` and
   `PRIVATE_FAKE`, named as the rehearsal's R2 buckets; **the row store**:
   `tests/fake_row_store.py`, whose every publish is recorded (`ObservedRowStore`). Nothing
-  here reaches outside the process.
+  here reaches outside the process. So that the whole day fits one machine's memory, both
+  buckets keep no replaced generation (as the real buckets, without object versioning), and
+  the row store keeps whole only the day's season and the teams, every other season's rows
+  as digests (`FakeRowStore`'s `keep_whole`); 25 seasons' rows held whole took the process
+  past 11 GB during the fill.
 - **The clock**: the plan from `matchday.plan.make_plan`, set as `CLOCK_PLAN`, with
   `CURRENT_SEASON` the recording's season; the harness moves the wall clock through
   `clock._wall_s`, five minutes a tick (one minute a tick in the morning, as the conductor).
@@ -70,6 +74,7 @@ import argparse
 import asyncio
 import contextlib
 import gzip
+import hashlib
 import io
 import json
 import math
@@ -86,7 +91,8 @@ import traceback
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from collections.abc import MutableMapping
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 import requests
@@ -271,8 +277,55 @@ class StandInTransport(BaseAdapter):
 # --------------------------------------------------------------------------- the buckets
 
 
-def _asked_bucket(name: str) -> Any:
-    """A fake bucket that keeps every name read and found absent (`misses`)."""
+class OnDisk(MutableMapping):
+    """Bytes by key, as a dict holds them, each kept in a file of `folder` named by the
+    digest of its content (one file for equal contents): the fake buckets' objects, so a
+    whole day's writes are not all held in memory."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self._digests: Dict[Any, str] = {}
+
+    def __setitem__(self, key: Any, data: bytes) -> None:
+        data = bytes(data)
+        digest = hashlib.sha256(data).hexdigest()
+        file = self.folder / digest
+        if not file.exists():
+            file.write_bytes(data)
+        self._digests[key] = digest
+
+    def __getitem__(self, key: Any) -> bytes:
+        return (self.folder / self._digests[key]).read_bytes()
+
+    def __delitem__(self, key: Any) -> None:
+        del self._digests[key]
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._digests
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self._digests)
+
+    def __len__(self) -> int:
+        return len(self._digests)
+
+
+class _OnDiskObjects(OnDisk):
+    """`tests/fake_gcs.py`'s live objects on disk: writing a name drops its generation, as
+    there (`_Objects`)."""
+
+    def __init__(self, folder: Path, generations: Dict[str, int]) -> None:
+        super().__init__(folder)
+        self._generations = generations
+
+    def __setitem__(self, key: Any, data: bytes) -> None:
+        self._generations.pop(key, None)
+        super().__setitem__(key, data)
+
+
+def _asked_bucket(name: str, store: Path) -> Any:
+    """A fake bucket that keeps every name read and found absent (`misses`), its objects in
+    files under `store` (`OnDisk`)."""
     from tests.fake_gcs import FakeBlob, FakeBucket
 
     class AskedBlob(FakeBlob):
@@ -293,6 +346,11 @@ def _asked_bucket(name: str) -> Any:
                 self.bucket.misses.append(self.name)
             super().reload()
 
+        def delete(self) -> None:
+            live = self.bucket.generation_of(self.name)
+            super().delete()
+            self.bucket.history.pop((self.name, live), None)
+
         def exists(self) -> bool:
             found = super().exists()
             if not found:
@@ -300,10 +358,23 @@ def _asked_bucket(name: str) -> Any:
             return found
 
     class AskedBucket(FakeBucket):
+        """Without object versioning, as production's bucket and the rehearsal's are: a
+        generation replaced is no longer readable (`FakeBucket` keeps every generation, which
+        over a whole day held every snapshot and table the pipeline wrote)."""
+
         def __init__(self) -> None:
             super().__init__()
             self.name = name
             self.misses: List[str] = []
+            self.objects = _OnDiskObjects(store, self.generations)
+            self.history = OnDisk(store)  # type: ignore[assignment]
+
+        def put(self, blob_name: str, data: bytes, **metadata: Optional[str]) -> int:
+            replaced = self.generations.get(blob_name)
+            g = super().put(blob_name, data, **metadata)
+            if replaced is not None:
+                self.history.pop((blob_name, replaced), None)
+            return g
 
         def blob(self, blob_name: str, generation: Optional[int] = None) -> Any:
             return AskedBlob(self, blob_name, generation)
@@ -321,10 +392,10 @@ def _asked_bucket(name: str) -> Any:
     return AskedBucket()
 
 
-def load_production(folder: Path) -> Any:
+def load_production(folder: Path, store: Path) -> Any:
     """Production's bucket as `make matchday-fetch` copied it: every file of `folder`,
-    named by its path under it."""
-    bucket = _asked_bucket(PRODUCTION_BUCKET)
+    named by its path under it (its objects kept under `store`)."""
+    bucket = _asked_bucket(PRODUCTION_BUCKET, store)
     files = sorted(p for p in folder.rglob("*") if p.is_file())
     if not any(p.relative_to(folder).as_posix() == "manifest.json" for p in files):
         raise Stopped(f"{folder} holds no manifest.json: run make matchday-fetch first")
@@ -359,7 +430,7 @@ def synthesize_production(rec: Recording, rig: "Rig") -> Any:
                                   rookie_year=t.rookie_year, count=1, norm_epa=_norm_epa(n))
         for n, t in sorted(teams.items())
     }
-    production = _asked_bucket(PRODUCTION_BUCKET)
+    production = _asked_bucket(PRODUCTION_BUCKET, rig.store)
     with rig.buckets_as(production):
         parquet.write_parquet(season, (Year(year=season), team_years, {}, {}, {}, {}), list(teams.values()))
     return production
@@ -406,7 +477,11 @@ def _observed_row_store(rig: "Rig") -> Any:
         its commit and the scores of the season's committed match rows."""
 
         def __init__(self) -> None:
-            super().__init__(ROW_STORE_TOKEN)
+            # Whole: the day's season and the teams, which the day changes and whose rows the
+            # record reads (`committed_scores`, `final_ranks`); every other season as digests
+            # (`FakeRowStore`'s `keep_whole`), which answer the protocol the same.
+            season = rig.rec.manifest.season
+            super().__init__(ROW_STORE_TOKEN, keep_whole=lambda table, cols: "year" not in cols or cols["year"] == season)
             self.publishes: List[Dict[str, Any]] = []
             self.opening: Optional[Dict[str, Any]] = None
 
@@ -491,7 +566,7 @@ def fast_plan(plan: Any) -> Any:
 class Rig:
     """The run's parts and its record."""
 
-    def __init__(self, opts: Options, rec: Recording, cache_dir: str) -> None:
+    def __init__(self, opts: Options, rec: Recording, cache_dir: str, store: Path) -> None:
         global RIG
         import main as pipeline_main
         import src.tba.main as tba_main
@@ -506,6 +581,7 @@ class Rig:
         self.opts = opts
         self.rec = rec
         self.cache_dir = cache_dir
+        self.store = store
         self.lock = threading.Lock()
         self.wall = MORNING_WALL.timestamp()
         clock._wall_s = lambda: self.wall
@@ -532,9 +608,11 @@ class Rig:
         failures.MIN_WRITE_GAP_S = 0
         rc._sleep = lambda s: None
 
-        self.rehearsal = _asked_bucket(setup.NAMES["rehearsal"])
+        self.rehearsal = _asked_bucket(setup.NAMES["rehearsal"], store)
         site_store.FAKE.bucket = setup.NAMES["site"]
         site_store.PRIVATE_FAKE.bucket = setup.NAMES["private"]
+        site_store.FAKE.objects = OnDisk(store)  # type: ignore[assignment]
+        site_store.PRIVATE_FAKE.objects = OnDisk(store)  # type: ignore[assignment]
         self.row_store = _observed_row_store(self)
 
         def row_store_session() -> requests.Session:
@@ -729,6 +807,15 @@ class Rig:
             "row_store": {t: {k: json.dumps(r, sort_keys=True).encode() for k, r in rows.items()}
                           for t, rows in self.row_store.stores["main"].rows.items()},
         }
+
+
+def _held_rows(rig: Rig) -> Dict[str, Any]:
+    """How the fake row store holds its rows at the end: whole, or as digests and of which
+    seasons."""
+    rows = [r for table in rig.row_store.stores["main"].rows.values() for r in table.values()]
+    digested = [r for r in rows if r["body"].startswith("sha256:")]
+    return {"whole": len(rows) - len(digested), "digested": len(digested),
+            "digested_seasons": sorted({r["cols"]["year"] for r in digested})}
 
 
 def _appearances(rig: Rig) -> List[Any]:
@@ -967,24 +1054,26 @@ def run(opts: Options) -> Dict[str, Any]:
     started = time.monotonic()
     rec = Recording.open(opts.recording)
     cache_dir = tempfile.mkdtemp(prefix="matchday-tba-cache-")
+    store = Path(tempfile.mkdtemp(prefix="matchday-objects-"))
     try:
         # matchday.env's name (`setup.NAMES`, which imports `src.constants`: not yet).
         apply_settings(rec.manifest.season, env_values()["MATCHDAY_GCS_BUCKET"], cache_dir)
-        return _run(opts, rec, cache_dir, started)
+        return _run(opts, rec, cache_dir, store, started)
     finally:
         shutil.rmtree(cache_dir, ignore_errors=True)
+        shutil.rmtree(store, ignore_errors=True)
 
 
-def _run(opts: Options, rec: Recording, cache_dir: str, started: float) -> Dict[str, Any]:
+def _run(opts: Options, rec: Recording, cache_dir: str, store: Path, started: float) -> Dict[str, Any]:
     from matchday.stand_in import timeline
     from src import clock
     from src.google import site_store
 
-    rig = Rig(opts, rec, cache_dir)
+    rig = Rig(opts, rec, cache_dir, store)
     if opts.production is None:
         production = synthesize_production(rec, rig)
     else:
-        production = load_production(Path(opts.production))
+        production = load_production(Path(opts.production), store)
     leave_earlier_run(rig.rehearsal, site_store.FAKE, site_store.PRIVATE_FAKE, rig.row_store,
                       rec.manifest.season)
     copied = rig.setup(production)
@@ -1047,6 +1136,7 @@ def _run(opts: Options, rec: Recording, cache_dir: str, started: float) -> Dict[
         "final_ranks": final_ranks,
         "day_matches": len(timeline.day_matches(rec, opts.day)),
         "second_run": second,
+        "row_store_rows": _held_rows(rig),
         "sentry_errors": len(rig.sentry_events),
         "sentry_events": [_event_text(ev) for ev in rig.sentry_events],
         "seconds": round(time.monotonic() - started, 1),

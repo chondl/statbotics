@@ -348,6 +348,84 @@ def test_every_day_cycle_ends_ok_and_the_errors_sent_are_the_known_ones(run):
         "log warn: cycle-current: tba-unavailable 2026txwac"] + morning
 
 
+def test_the_row_store_keeps_seasons_the_day_does_not_touch_as_digests(run):
+    """The fake row store of the run keeps whole only the rows of the day's season and the
+    teams; the past season's rows (the synthesized one's team years) are kept as digests,
+    which answer the fill's check and the second run's comparison the same."""
+    held = run["row_store_rows"]
+    assert held["digested"] > 0 and held["whole"] > 0
+    assert set(held["digested_seasons"]) == {2025}
+
+
+def _row(table: str, key: str, year: Any, body: str) -> Dict[str, Any]:
+    from src.row_store.schema import schema
+
+    s = schema()
+    stored = s["tables"][table]["stored"] + s["extra"].get(table, [])
+    cols: Dict[str, Any] = {name: None for name, _ in stored}
+    if "year" in cols:
+        cols["year"] = year
+    return {"k": key, "ord": "1", "cols": cols, "h": f"hash-of-{key}", "body": body}
+
+
+def _publish(store: Any, table: str, rows: List[Dict[str, Any]]) -> None:
+    from src.row_store.schema import schema
+
+    auth = {"Authorization": "Bearer t"}
+    begin = {"schema": schema()["version"], "source": "test", "curr_year": 2026, "upcoming_seasons": [2026],
+             "breakdown_seasons": [2026], "probe_year": 2026}
+    status, opened = store.handle("POST", "/_row-store/main/publish", auth, json.dumps(begin))
+    assert status == 200, opened
+    n = opened["publish"]
+    status, answer = store.handle("POST", f"/_row-store/main/publish/{n}/rows", auth,
+                                  json.dumps({"table": table, "upserts": rows, "deletes": []}))
+    assert status == 200, answer
+    assert store.handle("POST", f"/_row-store/main/publish/{n}/commit", auth, None)[0] == 200
+
+
+def test_fake_row_store_keeps_rows_outside_keep_whole_as_digests_answering_the_same():
+    """A row `keep_whole` declines is held as its key, hash, year and a digest of its content:
+    the keys and check answers equal a store holding every row whole, and two different
+    contents give two different digests."""
+    from tests.fake_row_store import FakeRowStore
+
+    rows = [_row("team_years", f"{y}_{n}", y, f"body {y} {n}") for y in (2025, 2026) for n in (1, 2)]
+    whole, digested = FakeRowStore("t"), FakeRowStore("t", keep_whole=lambda table, cols: cols["year"] == 2026)
+    for store in (whole, digested):
+        _publish(store, "team_years", rows)
+    auth = {"Authorization": "Bearer t"}
+    for year in (2025, 2026):
+        for what in ("keys", "check"):
+            path = f"/_row-store/main/{what}?table=team_years&year={year}"
+            assert digested.handle("GET", path, auth, None) == whole.handle("GET", path, auth, None)
+    held = digested.stores["main"].rows["team_years"]
+    assert held["2026_1"] == whole.stores["main"].rows["team_years"]["2026_1"]
+    assert "body 2025 1" not in json.dumps(held["2025_1"]) and held["2025_1"]["cols"] == {"year": 2025}
+    other = FakeRowStore("t", keep_whole=lambda table, cols: False)
+    _publish(other, "team_years", [dict(rows[0], body="another body")])
+    assert other.stores["main"].rows["team_years"]["2025_1"] != held["2025_1"]
+
+
+def test_objects_on_disk_behave_as_a_dict_one_file_a_content(tmp_path):
+    """The fake buckets' objects are kept in files (`contained.OnDisk`): a dict's answers,
+    one file for equal contents, and a written name in the fake Google bucket drops its
+    generation as the in-memory objects do."""
+    held = contained.OnDisk(tmp_path)
+    held["a"], held["b"], held["c"] = b"same", b"same", bytearray(b"other")
+    assert held["a"] == b"same" and held.get("c") == b"other" and held.get("z") is None
+    assert sorted(held) == ["a", "b", "c"] and len(held) == 3 and "b" in held
+    assert len(list(tmp_path.iterdir())) == 2
+    assert held.pop("a") == b"same" and "a" not in held and held["b"] == b"same"
+    bucket = contained._asked_bucket("b", tmp_path)
+    first = bucket.put("x", b"one")
+    assert bucket.blob("x").download_as_bytes() == b"one"
+    second = bucket.put("x", b"two")
+    assert second > first and bucket.objects["x"] == b"two" and bucket.blob("x", second).download_as_bytes() == b"two"
+    # Without object versioning: the generation replaced is no longer readable.
+    with pytest.raises(Exception, match="No such object"):
+        bucket.blob("x", first).download_as_bytes()
+
+
 def test_the_whole_day_s_volume_bounds_fail_the_command(run):
     """`make matchday-local` fails when a volume figure is outside its bound: the slice's 44 rows
     a scored match is outside the whole day's, so judged as a day it does not hold."""

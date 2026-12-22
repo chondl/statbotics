@@ -39,7 +39,9 @@ matchday-record: ## Record TBA's answers for every path a cycle of SEASON asks i
 
 matchday-fetch: ## Copy the recording and production's past seasons' tables into a local folder, read-only (unit H). Usage: make matchday-fetch DAY=<day>
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
-	$(MATCHDAY_PY) matchday.fetch --day $(DAY) --recordings $(MATCHDAY_INPUTS)/$(MATCHDAY_RECORDINGS_PREFIX)/ \
+	@test -n "$(PROJECT_ID)" || { echo "ERROR: PROJECT_ID is not set (the Google project the buckets are read in)" >&2; exit 1; }
+	$(MATCHDAY_PY) matchday.fetch --day $(DAY) --project $(PROJECT_ID) \
+	  --recordings $(MATCHDAY_INPUTS)/$(MATCHDAY_RECORDINGS_PREFIX)/ \
 	  --production gs://$(BUCKET_NAME) --into $(MATCHDAY_LOCAL)/$(DAY)
 
 matchday-local: ## The whole day contained, from matchday-fetch's folder: the volume figures against their bounds, no timing judged (unit H). Usage: make matchday-local DAY=<day>

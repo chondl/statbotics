@@ -5,7 +5,8 @@ reads for the seasons before it (`setup.copy_list`: their tables, the records' s
 and marker) with production's `manifest.json`. Read only: it lists and downloads, and
 writes nothing to either bucket.
 
-  python -m matchday.fetch --day DAY --recordings gs://INPUTS/recordings/ --production gs://BUCKET [--into DIR]
+  python -m matchday.fetch --day DAY --project PROJECT --recordings gs://INPUTS/recordings/ \
+      --production gs://BUCKET [--into DIR]
 
 The folder (`--into`, default `~/.cache/statbotics-matchday/DAY`) then holds `recording/`
 (the recording's own form) and `production/` (each object as a file named by its object
@@ -71,6 +72,7 @@ def fetch(day: date, recordings: str, inputs: Any, production: Any, into: Path) 
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m matchday.fetch", description=__doc__.splitlines()[0])
     ap.add_argument("--day", required=True, type=date.fromisoformat)
+    ap.add_argument("--project", required=True, help="the Google project the buckets are read in (the rig's PROJECT_ID)")
     ap.add_argument("--recordings", required=True, help="gs://INPUTS/recordings/, the recordings by season")
     ap.add_argument("--production", required=True, help="gs://BUCKET, production's Google bucket, read only")
     ap.add_argument("--into", help="the local folder (default: ~/.cache/statbotics-matchday/DAY)")
@@ -80,7 +82,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     os.environ["PROD"] = "False"
     from google.cloud import storage
 
-    client = storage.Client()
+    client = storage.Client(project=a.project)
     inputs_name, _ = _gs(a.recordings)
     production_name, _ = _gs(a.production)
     into = Path(a.into) if a.into else LOCAL_ROOT / a.day.isoformat()

@@ -48,8 +48,11 @@ address"), the same script given `--account`, the one Google account granted the
   row_store_token.py --project P --secret matchday-row-store-token \\
       --worker statbotics-api-worker-matchday --account statbotics-matchday --wrangler "…" [--rotate]
 
-It refuses production's secret and production's API Worker by name, so the rehearsal's token
-can never be put into production's Worker nor production's token into the rehearsal's. Google's
+It allows only the rehearsal's own names, as the other rehearsal steps do (deploy.sh's
+`matchday_name`): a secret named `matchday-…`, an account `statbotics-matchday` or
+`statbotics-matchday-…`, and the Worker `statbotics-api-worker-matchday`; any other name is
+refused before anything runs, so the rehearsal's token can never be put into production's Worker
+nor production's token into the rehearsal's. Google's
 half is `deploy.sh matchday-token-secret`: made or rotated as above, granted to the account
 `--account` alone (never the compute account), the secret's policy read back naming no other
 member. Then, as above, the value is put into `--worker` as ROW_STORE_TOKEN when that Worker
@@ -76,10 +79,19 @@ COPY_SECRET = "COPY_TOKEN"
 DEPLOY_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "deploy.sh")
 SECRET_LINE = re.compile(r"^row-store-secret: (created|exists|rotated), granted$", re.M)
 COPY_LINE = re.compile(r"^copy-secret: (created|exists|rotated)$", re.M)
-# Production's row store secret and API Worker (the Makefile's ROW_STORE_TOKEN_SECRET and
-# ship.env's API_WORKER; test_matchday_worker.py holds them equal), which `--account` refuses.
-PRODUCTION_SECRET = "row-store-token"
-PRODUCTION_WORKER = "statbotics-api-worker"
+# The rehearsal's own names, the only ones `--account` allows (deploy.sh's `matchday_name` for
+# the secret and the account; the ship's one rehearsal script name for the Worker).
+REHEARSAL_WORKER = "statbotics-api-worker-matchday"
+
+
+def rehearsal_name(kind, name):
+    """`name` when it is the rehearsal's own `kind` of name; exits naming it otherwise."""
+    own = {"secret": name.startswith("matchday-"),
+           "account": name == "statbotics-matchday" or name.startswith("statbotics-matchday-"),
+           "worker": name == REHEARSAL_WORKER}[kind]
+    if not own:
+        sys.exit(f"row-store-token: the {kind} '{name}' is not a name of the match-day rehearsal; refused")
+    return name
 
 
 def need(environ, name):
@@ -181,9 +193,9 @@ def main(argv=None, *, run=subprocess.run, transport=urlopen_transport, environ=
     if a.account is not None:
         if a.proxy:
             sys.exit("row-store-token: --account and --proxy name two different tokens; give one")
-        if a.secret == PRODUCTION_SECRET or a.worker == PRODUCTION_WORKER:
-            sys.exit(f"row-store-token: --account is the rehearsal's token; it never uses production's "
-                     f"secret {PRODUCTION_SECRET} or production's Worker {PRODUCTION_WORKER}")
+        rehearsal_name("secret", a.secret)
+        rehearsal_name("worker", a.worker)
+        rehearsal_name("account", a.account)
     token, account = need(environ, TOKEN_VAR), need(environ, ACCOUNT_VAR)
     if a.proxy:
         need(environ, LEGACY_TOKEN_VAR)

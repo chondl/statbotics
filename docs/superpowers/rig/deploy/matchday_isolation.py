@@ -12,9 +12,10 @@ fails unless each is refused:
   account `statbotics-matchday` (a token minted for that account through `gcloud auth
   print-access-token --impersonate-service-account`, so it carries exactly the account's
   permissions): none granted.
-- R2: a conditional put to production's site bucket with the rehearsal R2 key (from
-  Google's secret store) and an `If-Match` no object has: 403. A 412 means the key may
-  write there and the condition alone stopped it.
+- R2: a conditional put to each of production's R2 buckets, the site bucket and the private
+  bucket (the failure record), with the rehearsal R2 key (from Google's secret store) and an
+  `If-Match` no object has: 403. A 412 means the key may write there and the condition alone
+  stopped it.
 - The row store: `GET /_row-store/main/meta` at the test address with the rehearsal Worker's
   token: 401.
 
@@ -31,8 +32,11 @@ Then:
 `make matchday` also reads every deployed part's settings back (`read_back`) and stops on any
 difference from the run's configuration.
 
-It prints one line per check, `<check>: refused|ok|...` or `<check>: NOT REFUSED|DIFFERS (...)`,
-then `matchday-isolation: ok` or `matchday-isolation: failed (<checks>)`, exit 1. No secret
+It prints one line per check, `<check>: refused|ok|...`, `<check>: NOT REFUSED|DIFFERS (...)`,
+or `<check>: NOT RUN (<why>)` for a check that could not be run (a credential absent, a token
+not minted, a service that did not answer), then `matchday-isolation: ok` only when every check
+ran and passed; otherwise `matchday-isolation: failed (<checks>)` or `matchday-isolation:
+incomplete (not run: <checks>)`, exit 1. A check not run is never a pass. No secret
 value is printed: tokens and keys are read into memory and sent only to the service they
 belong to. Standard library only.
 
@@ -73,6 +77,10 @@ CF_TOKEN_VAR = "POPCORNPENGUINS_CLOUDFLARE_API_TOKEN"
 CF_ACCOUNT_VAR = "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"
 PRODUCTION_BUCKET = "statbotics-staging-site"
 PRODUCTION_R2_BUCKET = "statbotics-site"
+PRODUCTION_R2_PRIVATE_BUCKET = "statbotics-private"  # ship.env's R2_PRIVATE_BUCKET: the failure record
+# A check that could not be run (a credential absent, a token not minted, a service that did not
+# answer): never a pass, so the verdict is `incomplete` at best.
+NOT_RUN = None
 # A key and an entity tag no object has: the put can only be refused or fail its condition.
 PROBE_KEY = "matchday-isolation/never-written"
 NO_SUCH_ETAG = '"00000000000000000000000000000000"'
@@ -151,11 +159,13 @@ class Context:
 
     def __init__(self, project, region, s, call, opener, environ, now, cf_api=CF_API,
                  production_bucket=PRODUCTION_BUCKET, production_r2_bucket=PRODUCTION_R2_BUCKET,
-                 r2_endpoint=None, google_storage=GOOGLE_STORAGE):
+                 production_r2_private_bucket=PRODUCTION_R2_PRIVATE_BUCKET, r2_endpoint=None,
+                 google_storage=GOOGLE_STORAGE):
         self.project, self.region, self.s, self.call = project, region, s, call
         self.opener, self.environ, self.now = opener, environ, now
         self.cf_api = cf_api
         self.production_bucket, self.production_r2_bucket = production_bucket, production_r2_bucket
+        self.production_r2_private_bucket = production_r2_private_bucket
         self.r2_endpoint = r2_endpoint
         self.google_storage = google_storage
 
@@ -198,14 +208,14 @@ def ask_google_create(ctx):
     email = account_email(ctx.s["MATCHDAY_ACCOUNT"], ctx.project)
     token, why = ctx.gcloud("auth", "print-access-token", f"--impersonate-service-account={email}")
     if why:
-        return False, f"{name}: NOT ASKED ({why})"
+        return NOT_RUN, f"{name}: NOT RUN ({why})"
     url = (f"{ctx.google_storage}/b/{urllib.parse.quote(ctx.production_bucket)}/iam/testPermissions?"
            + urllib.parse.urlencode({"permissions": "storage.objects.create"}))
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token.strip()}",
                                                "User-Agent": USER_AGENT})
     status, raw = http(ctx.opener, req)
     if status != 200:
-        return False, f"{name}: NOT ASKED (Google answered {status})"
+        return NOT_RUN, f"{name}: NOT RUN (Google answered {status})"
     answer = json.loads(raw)
     # Google leaves the field out when no permission asked is granted.
     granted = answer["permissions"] if "permissions" in answer else []
@@ -236,22 +246,22 @@ def sign_s3(method, host, path, headers, key_id, secret, now, region="auto"):
     return out
 
 
-def ask_r2_put(ctx):
-    """A conditional put to production's site bucket with the rehearsal R2 key."""
-    name = f"R2 put to {ctx.production_r2_bucket}"
+def ask_r2_put(ctx, bucket):
+    """A conditional put to one of production's R2 buckets with the rehearsal R2 key."""
+    name = f"R2 put to {bucket}"
     key_id, why = ctx.secret(ctx.s["MATCHDAY_R2_KEY_ID_SECRET"])
     secret, why2 = ctx.secret(ctx.s["MATCHDAY_R2_SECRET_SECRET"])
     if why or why2:
-        return False, (f"{name}: NOT ASKED ({why or why2}; the owner's R2 key is stored by deploy.sh"
-                       " matchday-secrets from MATCHDAY_R2_ACCESS_KEY_ID and MATCHDAY_R2_SECRET_ACCESS_KEY)")
+        return NOT_RUN, (f"{name}: NOT RUN ({why or why2}; the owner's R2 key is stored by deploy.sh"
+                         " matchday-secrets from MATCHDAY_R2_ACCESS_KEY_ID and MATCHDAY_R2_SECRET_ACCESS_KEY)")
     endpoint = ctx.r2_endpoint
     if endpoint is None:
         account, why = ctx.env(CF_ACCOUNT_VAR)
         if why:
-            return False, f"{name}: NOT ASKED ({why})"
+            return NOT_RUN, f"{name}: NOT RUN ({why})"
         endpoint = f"https://{account}.r2.cloudflarestorage.com"
     host = urllib.parse.urlsplit(endpoint).netloc
-    path = f"/{ctx.production_r2_bucket}/{urllib.parse.quote(PROBE_KEY)}"
+    path = f"/{bucket}/{urllib.parse.quote(PROBE_KEY)}"
     headers = sign_s3("PUT", host, path, {"If-Match": NO_SUCH_ETAG}, key_id, secret, ctx.now())
     headers["User-Agent"] = USER_AGENT
     req = urllib.request.Request(endpoint + path, data=b"", method="PUT", headers=headers)
@@ -274,7 +284,7 @@ def ask_row_store(ctx):
     name = f"row store at {ctx.s['TEST_ADDRESS']}"
     token, why = ctx.secret(ctx.s["MATCHDAY_ROW_STORE_TOKEN_SECRET"])
     if why:
-        return False, f"{name}: NOT ASKED ({why})"
+        return NOT_RUN, f"{name}: NOT RUN ({why})"
     status = row_store_meta(ctx, ctx.s["TEST_ADDRESS"], token)
     if status == 401:
         return True, f"{name}: refused"
@@ -287,7 +297,7 @@ def custom_domain(ctx, cf):
     name = f"custom domain {address}"
     domains, why = cf.get("/workers/domains?" + urllib.parse.urlencode({"hostname": address}))
     if why:
-        return False, f"{name}: NOT READ ({why})"
+        return NOT_RUN, f"{name}: NOT RUN ({why})"
     named = sorted({d["service"] for d in domains if d["hostname"] == address})
     if named != [worker]:
         return False, f"{name}: DIFFERS (names {', '.join(named) or 'no script'}, not {worker})"
@@ -299,7 +309,7 @@ def address_answered(ctx):
     name = f"row store at {address}"
     token, why = ctx.secret(ctx.s["MATCHDAY_ROW_STORE_TOKEN_SECRET"])
     if why:
-        return False, f"{name}: NOT READ ({why})"
+        return NOT_RUN, f"{name}: NOT RUN ({why})"
     status = row_store_meta(ctx, address, token)
     if status != 200:
         return False, (f"{name}: DIFFERS (answered {status}): the rehearsal address is not answered by the"
@@ -336,16 +346,27 @@ def worker_variables(ctx, cf, cfg=None):
 
 
 def finish(results, what):
+    """The verdict of every result (True passed, False failed, NOT_RUN could not be run): `ok`
+    only when every check ran and passed; `failed` when one failed, naming any not run too;
+    otherwise `incomplete`, naming those not run. Only `ok` passes."""
     lines = [line for _, line in results]
-    failed = [line.split(":", 1)[0] for ok, line in results if not ok]
-    lines.append(f"{what}: ok" if not failed else f"{what}: failed ({'; '.join(failed)})")
-    return lines, not failed
+    failed = [line.split(":", 1)[0] for ok, line in results if ok is False]
+    not_run = [line.split(":", 1)[0] for ok, line in results if ok is NOT_RUN]
+    if failed:
+        lines.append(f"{what}: failed ({'; '.join(failed)})" + (f"; not run: {'; '.join(not_run)}" if not_run else ""))
+    elif not_run:
+        lines.append(f"{what}: incomplete (not run: {'; '.join(not_run)})")
+    else:
+        lines.append(f"{what}: ok")
+    return lines, not failed and not not_run
 
 
 def isolation(ctx):
-    """Every ask, the custom domain, the address and the Worker's variables: (lines, ok)."""
+    """Every ask (production's Google bucket, both of production's R2 buckets, production's row
+    store), the custom domain, the address and the Worker's variables: (lines, ok)."""
     cf = ctx.cloudflare()
-    results = [ask_google_create(ctx), ask_r2_put(ctx), ask_row_store(ctx), custom_domain(ctx, cf),
+    results = [ask_google_create(ctx), ask_r2_put(ctx, ctx.production_r2_bucket),
+               ask_r2_put(ctx, ctx.production_r2_private_bucket), ask_row_store(ctx), custom_domain(ctx, cf),
                address_answered(ctx), worker_variables(ctx, cf)]
     return finish(results, "matchday-isolation")
 
@@ -405,7 +426,7 @@ def read_back(ctx, expected, cfg):
             out, why = ctx.gcloud("run", f"{kind}s", "describe", part["name"], f"--region={ctx.region}",
                                   "--format=json")
             if why:
-                results.append((False, f"{kind} {part['name']}: NOT READ ({why})"))
+                results.append((NOT_RUN, f"{kind} {part['name']}: NOT RUN ({why})"))
                 continue
             plain, secrets, account = deployed_settings(json.loads(out), kind)
             differs = part_differences(plain, secrets, account, part, ctx.s, cfg)
