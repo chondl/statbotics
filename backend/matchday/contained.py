@@ -31,7 +31,7 @@ The parts, as in production but each in this process:
   buckets keep no replaced generation (as the real buckets, without object versioning), and
   the row store keeps whole only the day's season and the teams, every other season's rows
   as digests (`FakeRowStore`'s `keep_whole`); 25 seasons' rows held whole took the process
-  past 11 GB during the fill.
+  past 11 GB during the first fill.
 - **The clock**: the plan from `matchday.plan.make_plan`, set as `CLOCK_PLAN`, with
   `CURRENT_SEASON` the recording's season; the harness moves the wall clock through
   `clock._wall_s`, five minutes a tick (one minute a tick in the morning, as the conductor).

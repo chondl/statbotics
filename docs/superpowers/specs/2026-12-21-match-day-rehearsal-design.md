@@ -612,14 +612,14 @@ it judges no timing.
 - `tests/fake_gcs.py` for Google's storage (a fake production bucket, the rehearsal bucket),
   `site_store.FAKE` and `PRIVATE_FAKE` for R2, `tests/fake_row_store.py` for the row store;
   the conftest already refuses any outside reach.
-- The whole day fits one machine's memory. Both fake buckets are without object versioning,
+- So that the whole day fits one machine's memory, both fake buckets keep their objects in
+  files and are without object versioning,
   as production's and the rehearsal's real buckets are: a generation replaced is no longer
   readable, so a day's snapshots and tables are not all kept. The fake row store keeps whole
   only the rows of the day's season and the teams; every other season's row is kept as its
   key, hash, year and a digest of its content, which answer the fill's check, the comparison
   and the second run's state the same. Every row of 25 seasons held whole took the process
-  past 11 GB during the fill. The pipeline's own full cycle of the morning sets the run's
-  peak, about 5 GB, as it does in production (the service needs more than 4 GiB for it).
+  past 11 GB during the first fill.
 - The rehearsal clock moved by the test: the plan's `start_wall` is set against a test wall
   clock that the harness advances five minutes a tick, and a stand-in wait advances it too.
 - A score is visible when the fake row store's committed match row holds it; the contained
