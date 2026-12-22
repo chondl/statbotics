@@ -1817,7 +1817,7 @@ class LogTests(Base):
             # Not the server's public requests: a pipeline family, and the API Worker's lines.
             self.line(ts, "failure_check", "server", {"b_0_1": 1000 if hour == 3 else 0}, 0.09)
             self.worker(ts, "team", {"b_0_1": 5000 if hour == 3 else 0}, 0.09)
-        code, out = self.quiet("--days", "2", "--hours", "6")
+        code, out = self.quiet("--days", "2", "--window", "01-07")
         self.assertEqual(code, 0, out)
         lines = out.splitlines()
         self.assertEqual(lines[0], "The server's public API requests per Pacific hour, a day on average over the"
@@ -1825,9 +1825,8 @@ class LogTests(Base):
         hours = {r[0]: r[1] for r in (line.split() for line in lines[1:25])}
         self.assertEqual(len(hours), 24)
         self.assertEqual((hours["00:00"], hours["03:00"], hours["07:00"]), ("100", "10", "100"))
-        # The rival window, 07:00 to 13:00, has one whole instance in the two days read.
-        self.assertEqual(lines[-1], "quiet-hours: 01:00 to 07:00 PT; not known whether sharp: fewer than 2 whole"
-                                    " days of both windows read")
+        self.assertEqual(lines[-2:], ["quiet-hours: the quietest 6 hours: 01:00 to 07:00 PT",
+                                      "quiet-hours: the window 01:00 to 07:00 PT is the quietest; it holds"])
         [q, *_] = self.fake.stats_queries
         self.assertEqual(q["query"], ["event:summary part:server family:[" + ",".join(ss.PUBLIC) + "]"])
         self.assertEqual(q["statsPeriod"], ["2880m"])
@@ -1837,15 +1836,26 @@ class LogTests(Base):
             t = datetime.fromtimestamp(NOW.timestamp() - 24 * 3600 + i * 3600, timezone.utc)
             hour = t.astimezone(ss.PACIFIC).hour
             self.line(t.isoformat(), "match", "server", {"b_0_1": 1 if hour in (22, 23, 0, 1) else 50}, 0.09)
-        code, out = self.quiet("--days", "1", "--hours", "4")
+        code, out = self.quiet("--days", "1", "--window", "22-02")
         self.assertEqual(code, 0, out)
-        # One day read holds one whole instance of each window: no day-to-day noise to judge by.
-        self.assertEqual(out.splitlines()[-1], "quiet-hours: 22:00 to 02:00 PT; not known whether sharp:"
-                                               " fewer than 2 whole days of both windows read")
+        self.assertEqual(out.splitlines()[-2:], ["quiet-hours: the quietest 4 hours: 22:00 to 02:00 PT",
+                                                 "quiet-hours: the window 22:00 to 02:00 PT is the quietest; it holds"])
+        # Another window of one day read holds one whole instance of each: no day-to-day noise
+        # to judge it by, so it is not known to hold.
+        code, out = self.quiet("--days", "1", "--window", "10-14")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out.splitlines()[-1], "quiet-hours: the window 10:00 to 14:00 PT cannot be judged against"
+                                               " 22:00 to 02:00 PT: fewer than 2 whole days of both windows read")
 
     def test_quiet_hours_with_no_server_line_fails(self):
-        code, out = self.quiet("--days", "7", "--hours", "6")
+        code, out = self.quiet("--days", "7", "--window", "11-17")
         self.assertEqual((code, out), (1, "quiet-hours: no summary lines of the server in the last 7 days\n"))
+
+    def test_quiet_hours_needs_a_window_of_hours(self):
+        for args in ((), ("--window", "11"), ("--window", "11-11"), ("--window", "25-03")):
+            with self.assertRaises(SystemExit) as e:
+                self.quiet("--days", "7", *args)
+            self.assertIn("--window", str(e.exception.code))
 
     def quiet(self, *args):
         return self.run_logs("quiet-hours", *args, "--project", "a-project", "--service", "statbotics-api",
@@ -1868,36 +1878,53 @@ class LogTests(Base):
         # Not public requests, so not in the server's public lines: never subtracted.
         self.request(NOW.replace(hour=11).isoformat(), "/v3/data/failures", "statbotics-rig/failure-check")
         self.request(NOW.replace(hour=11).isoformat(), "/info", "statbotics-rig/ship-check")
-        code, out = self.quiet("--days", "2", "--hours", "6")
+        code, out = self.quiet("--days", "2", "--window", "01-07")
         self.assertEqual(code, 0, out)
         lines = out.splitlines()
         hours = {r[0]: r[1] for r in (line.split() for line in lines[1:25])}
         self.assertEqual((hours["03:00"], hours["14:00"]), ("10", "50"))
-        self.assertEqual(lines[-1], "quiet-hours: 01:00 to 07:00 PT")
+        self.assertEqual(lines[-1], "quiet-hours: the window 01:00 to 07:00 PT is the quietest; it holds")
         [cmd] = self.gcloud_calls
         self.assertEqual(cmd[:6], ["gcloud", "--project", "a-project", "logging", "read", cmd[5]])
         self.assertIn('resource.labels.service_name="statbotics-api"', cmd[5])
         self.assertIn('httpRequest.userAgent=~"^(statbotics-synthetic-test/|statbotics-rig)"', cmd[5])
         self.assertIn('timestamp>="2026-12-13T20:00:00Z"', cmd[5])
 
-    def test_quiet_hours_say_when_the_choice_is_within_the_day_to_day_noise(self):
+    def test_a_stated_window_within_the_day_to_day_noise_of_the_quietest_holds(self):
         # Two-hour windows: 01:00 to 03:00 PT holds 20 requests on Mon 12-14 and 30 on Tue 12-15
         # (25 a day); 13:00 to 15:00 holds 26 every day. The quietest wins by 1 request a day,
-        # while the daily differences of the two (-4 and 6) spread by 7.
+        # while the daily differences of the two (-4 and 6) spread by 7: which one is quietest
+        # changes from day to day, as 11:00 to 17:00 and 21:00 to 03:00 PT did on Sun 2026-12-20
+        # and Mon 12-21, so the stated window holds.
         for i in range(48):
             t = datetime.fromtimestamp(NOW.timestamp() - 48 * 3600 + i * 3600, timezone.utc)
             p = t.astimezone(ss.PACIFIC)
             n = (10 if p.day == 14 else 15) if p.hour in (1, 2) else 13 if p.hour in (13, 14) else 100
             self.line(t.isoformat(), "match", "server", {"b_0_1": n}, 0.09)
-        code, out = self.quiet("--days", "2", "--hours", "2")
+        code, out = self.quiet("--days", "2", "--window", "13-15")
         self.assertEqual(code, 0, out)
-        self.assertEqual(out.splitlines()[-1], "quiet-hours: 01:00 to 03:00 PT; not sharp: 13:00 to 15:00 PT"
-                                               " has 1 request a day more, under the day-to-day noise of 7")
+        self.assertEqual(out.splitlines()[-2:], ["quiet-hours: the quietest 2 hours: 01:00 to 03:00 PT",
+                                                 "quiet-hours: the window 13:00 to 15:00 PT holds: 01:00 to 03:00 PT"
+                                                 " has 1 request a day fewer, within the day-to-day noise of 7"])
+
+    def test_a_stated_window_busier_than_the_quietest_by_more_than_the_noise_does_not_hold(self):
+        # 01:00 to 03:00 PT holds 20 requests each day; 13:00 to 15:00 holds 60 on Sun 12-13 and
+        # 50 on Mon 12-14: 35 a day more, the daily differences (30 and 40) spread by 7.
+        for i in range(48):
+            t = datetime.fromtimestamp(NOW.timestamp() - 48 * 3600 + i * 3600, timezone.utc)
+            p = t.astimezone(ss.PACIFIC)
+            n = 10 if p.hour in (1, 2) else (25 if p.day == 14 else 30) if p.hour in (13, 14) else 100
+            self.line(t.isoformat(), "match", "server", {"b_0_1": n}, 0.09)
+        code, out = self.quiet("--days", "2", "--window", "13-15")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out.splitlines()[-1], "quiet-hours: the window 13:00 to 15:00 PT does not hold: it has 35"
+                                               " requests a day more than 01:00 to 03:00 PT, over the day-to-day noise"
+                                               " of 7; a person moves SYNTHETIC_WINDOW in the rig's Makefile")
 
     def test_quiet_hours_fail_when_the_request_logs_cannot_be_read(self):
         self.line(NOW.isoformat(), "team", "server", {"b_0_1": 5}, 0.09)
         self.gcloud = lambda cmd, capture_output, text: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="denied")
-        code, out = self.quiet("--days", "1", "--hours", "6")
+        code, out = self.quiet("--days", "1", "--window", "11-17")
         self.assertEqual(code, 1)
         self.assertIn("quiet-hours: gcloud logging read failed (exit 1): denied", out)
 

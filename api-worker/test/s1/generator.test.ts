@@ -9,6 +9,8 @@ import fixtureCatalogue from "../../scripts/synthetic/fixture-catalogue.json";
 import { ROUTES } from "../../src/routes";
 import { generate, partCounts, type Catalogue, type RequestLine, type Schema } from "../../src/synthetic";
 import { isPipelinePath, SYNTHETIC_ROUTES } from "../../src/synthetic/routes";
+import { burstRole, CLIENT_IN_FLIGHT, OVER_LIMIT_CLIENT_AGENT, QUEUE_WAIT_MS, SECOND_CLIENT_AGENT } from "../../src/synthetic/generate";
+import { CAP_IN_FLIGHT, QUEUE_WAIT_MS as LIMITS_QUEUE_WAIT_MS } from "../../src/limits";
 import sampleCatalogue from "./sample-catalogue.json";
 
 const schema = schemaJson as unknown as Schema;
@@ -35,7 +37,7 @@ const DOCUMENT: Record<string, number> = {
   entities: 60,
   http: 270,
   "http-legacy": 260,
-  bursts: 265,
+  bursts: 314,
   idle: 6,
   publish: 26,
 };
@@ -61,7 +63,7 @@ describe("the synthetic test's generator", () => {
       entities: 46,
       http: 268,
       "http-legacy": 264,
-      bursts: 265,
+      bursts: 314,
       idle: 6,
       publish: 26,
     });
@@ -171,8 +173,8 @@ describe("the synthetic test's generator", () => {
       bursts: new Set(["user-agent"]),
     };
     for (const l of production()) {
-      // A walk's page names its walk; a line of the publish part the status it must answer.
-      const keys = Object.keys(l).filter((k) => k !== "walk" && !(k === "status" && l.part === "publish"));
+      // A walk's page names its walk; a line of the publish or bursts part the status it must answer.
+      const keys = Object.keys(l).filter((k) => k !== "walk" && !(k === "status" && (l.part === "publish" || l.part === "bursts")));
       expect(keys.sort()).toEqual(["headers", "id", "method", "part", "path", "query", "sides"]);
       for (const [name] of l.headers) {
         expect(allowed[l.part]?.has(name), `${l.id} ${name}`).toBe(true);
@@ -201,8 +203,40 @@ describe("the synthetic test's generator", () => {
     const lettered = new Set(sample.teams.lettered.map((t) => `/v3/team/${t}`));
     expect(publish.filter((l) => lettered.has(l.path)).length).toBeGreaterThan(0);
     for (const l of publish) expect(l.status, l.id).toBe(lettered.has(l.path) ? 404 : 200);
-    // No line of another part states one.
-    expect(production().filter((l) => l.part !== "publish").every((l) => l.status === undefined)).toBe(true);
+    // No line of another part states one, but the bursts part's (below).
+    expect(production().filter((l) => l.part !== "publish" && l.part !== "bursts").every((l) => l.status === undefined)).toBe(true);
+  });
+
+  it("the bursts part: five bursts of the bursting client's 33 bulk pages and the second client's 20 lookups, then the over-limit burst of the over-limit client's 9 whole-table sorts and 20 bulk pages", () => {
+    const lines = production();
+    const bursts = lines.filter((l) => l.part === "bursts");
+    const lettered = new Set(sample.teams.lettered.map((t) => `/v3/team/${t}`));
+    const agent = (l: RequestLine) => l.headers.find(([k]) => k === "user-agent")?.[1];
+    bursts.forEach((l, i) => {
+      const { burst, client } = burstRole(i);
+      expect(burst, l.id).toBe(i < 5 * 53 ? Math.floor(i / 53) : 5);
+      if (client === "bursting") {
+        // The runner's own user agent; each page states 200.
+        expect([agent(l), l.status, /(^|&)limit=1000(&|$)/.test(l.query)], l.id).toEqual([undefined, 200, true]);
+      } else if (client === "second") {
+        expect([agent(l), l.status], l.id).toEqual([SECOND_CLIENT_AGENT, lettered.has(l.path) ? 404 : 200]);
+      } else {
+        // Judged by the over-limit rule (200 or 429), so no status stated.
+        expect([agent(l), l.status], l.id).toEqual([OVER_LIMIT_CLIENT_AGENT, undefined]);
+      }
+    });
+    const over = bursts.filter((_, i) => burstRole(i).client === "over-limit");
+    expect(over.filter((l) => /limit=100&/.test(l.query) && !/year=/.test(l.query)).length).toBe(9);
+    expect(over.filter((l) => /limit=1000&/.test(l.query)).length).toBe(20);
+    // No request of the over-limit burst is asked by another line, so the cache holds none.
+    const others = new Set(lines.filter((l) => !over.includes(l)).map((l) => `${l.path}?${l.query}`));
+    expect(over.some((l) => others.has(`${l.path}?${l.query}`))).toBe(false);
+    expect(() => burstRole(bursts.length)).toThrow(/no line/);
+  });
+
+  it("the limits the bursts part is built around are the API Worker's", () => {
+    expect(CLIENT_IN_FLIGHT).toBe(CAP_IN_FLIGHT);
+    expect(QUEUE_WAIT_MS).toBe(LIMITS_QUEUE_WAIT_MS);
   });
 
   it("isPipelinePath sees a pipeline path however it is written", () => {

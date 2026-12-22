@@ -4,9 +4,10 @@
 // legacy slice's headers, and the summary line, the run file and the exit status.
 import { describe, expect, it } from "vitest";
 import schemaJson from "../../../backend/src/row_store/schema.json";
-import { MIN_PAUSE_MS, run, slowness, slownessKey, summarise, type RunLine, type RunnerIo } from "../../scripts/synthetic-test";
+import { judgeBursts, MIN_PAUSE_MS, run, slowness, slownessKey, summarise, type RunLine, type RunnerIo } from "../../scripts/synthetic-test";
 import productionCatalogue from "../../scripts/synthetic/catalogue.json";
 import { generate, type Catalogue, type Schema } from "../../src/synthetic";
+import { burstRole } from "../../src/synthetic/generate";
 import { isPipelinePath } from "../../src/synthetic/routes";
 import sampleCatalogue from "./sample-catalogue.json";
 
@@ -327,11 +328,8 @@ describe("the synthetic test's runner", () => {
     expect(http.out.join("\n")).not.toContain("pipeline paths sent to the server");
 
     const bursts = standIns();
-    expect(await run([...ARGS, "--part", "bursts"], bursts.io)).toBe(0);
+    await run([...ARGS, "--part", "bursts"], bursts.io);
     expect(bursts.calls.every((c) => c.side === "worker")).toBe(true);
-    expect(bursts.calls.filter((c) => c.path === "/v3/matches").length).toBe(165);
-    expect(bursts.calls.filter((c) => c.headers["user-agent"] === "statbotics-synthetic-test/1 second-client").length).toBe(100);
-    expect(bursts.out.at(-1)).toContain("bursts 5/5 within");
 
     const idle = standIns();
     const start = idle.now();
@@ -341,6 +339,104 @@ describe("the synthetic test's runner", () => {
     expect(asked[2].at - asked[1].end).toBeGreaterThanOrEqual(10 * 60_000);
     expect(asked[4].at - asked[3].end).toBeGreaterThanOrEqual(10 * 60_000);
     expect(idle.now() - start).toBeGreaterThanOrEqual(20 * 60_000);
+  });
+
+  it("the bursts part: the bursting client within its limit of 4 in flight, the over-limit client all at once, the second client one at a time", async () => {
+    const s = standIns({ handler: notFound });
+    // The stand-ins answer at once; here each request stays in flight a turn of the event
+    // loop, so the requests sent together are seen together.
+    const inFlight = new Map<string, number>();
+    const most = new Map<string, number>();
+    const answer = s.io.fetch;
+    s.io.fetch = async (input, init) => {
+      const agent = new Headers(init?.headers).get("user-agent") as string;
+      inFlight.set(agent, (inFlight.get(agent) ?? 0) + 1);
+      most.set(agent, Math.max(most.get(agent) ?? 0, inFlight.get(agent) as number));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      try {
+        return await answer(input, init);
+      } finally {
+        inFlight.set(agent, (inFlight.get(agent) as number) - 1);
+      }
+    };
+    expect(await run([...ARGS, "--part", "bursts"], s.io)).toBe(1);
+    const by = (agent: string) => s.calls.filter((c) => c.headers["user-agent"] === agent);
+    expect(by("statbotics-synthetic-test/1").filter((c) => c.path === "/v3/matches").length).toBe(165);
+    expect(by("statbotics-synthetic-test/1 over-limit-client").length).toBe(29);
+    expect(by("statbotics-synthetic-test/1 second-client").length).toBe(120);
+    expect(most.get("statbotics-synthetic-test/1")).toBe(4);
+    expect(most.get("statbotics-synthetic-test/1 over-limit-client")).toBe(29);
+    expect(most.get("statbotics-synthetic-test/1 second-client")).toBe(1);
+    // Every answer its stated status at once: the five bursts are within; the over-limit client was refused
+    // nothing, which fails the part.
+    expect(s.out.join("\n")).toContain("synthetic-test: not passed: the over-limit burst: no request of the over-limit client was refused");
+    expect(s.out.filter((l) => l.startsWith("synthetic-test: bursts: ")).length).toBe(6);
+    expect(s.out.at(-1)).toContain("bursts 5/5 within, over-limit 0 refused after the wait;");
+  });
+
+  describe("the bursts part's verdict", () => {
+    const burstLines = generate("production", sampleCatalogue as unknown as Catalogue, schemaJson as unknown as Schema).filter((l) => l.part === "bursts");
+    const stated = new Map(burstLines.filter((l) => l.status !== undefined).map((l) => [l.id, l.status as number]));
+    const answered = (id: string, status: number, ms: number): RunLine => ({
+      id, part: "bursts", method: "GET", path: "/v3/matches", query: "", sides: "worker", a: null,
+      b: { status, headers: [], sha256: "", headers_ms: ms, end_ms: ms }, class: "asked", bulk: false,
+    });
+    // As the bursts of Mon 2026-12-21 would read with the bursting client within its limit:
+    // its pages 1.2 s, the second client's lookups 0.3 s; the over-limit client's requests
+    // alternately answered after 12 s and refused after 30.4 s.
+    const good = (): RunLine[] =>
+      burstLines.map((l, i) => {
+        const { client } = burstRole(i);
+        if (client === "over-limit") return i % 2 === 1 ? answered(l.id, 429, 30_400) : answered(l.id, 200, 12_000);
+        return answered(l.id, l.status as number, client === "bursting" ? 1_200 : 300);
+      });
+    // The picked lines answered with `status` (null: their own) after `ms`.
+    const changed = (records: RunLine[], pick: (client: string, burst: number, i: number) => boolean, status: number | null, ms: number) =>
+      records.map((r, i) => (pick(burstRole(i).client, burstRole(i).burst, i) ? answered(r.id, status ?? r.b.status, ms) : r));
+    // The first line of a client in a burst (the over-limit client's is the over-limit burst, 5).
+    const firstOf = (client: string, burst = client === "over-limit" ? 5 : 0) => burstLines.findIndex((_, i) => burstRole(i).client === client && burstRole(i).burst === burst);
+
+    it("passes the bursts of a Worker that keeps every line, and reports each burst's times, the over-limit client's 200s not judged", () => {
+      const v = judgeBursts(good(), stated);
+      expect(v.failures).toEqual([]);
+      expect(v.within).toBe(5);
+      expect(v.refused).toBe(15);
+      expect(v.report.length).toBe(6);
+      expect(v.report[0]).toBe("bursts: burst 1: bursting client 33 pages within its limit of 4 in flight, 33 as stated, median 1.20 s, max 1.20 s, 0 over 5.00 s; second client 20 lookups, 99th 0.30 s, 0 refused");
+      expect(v.report[5]).toBe("bursts: the over-limit burst: over-limit client 29 requests at once, 14 × 200 (median 12.00 s, max 12.00 s, not judged), 15 × 429 after 30.40 s to 30.40 s; second client 20 lookups, 99th 0.30 s, 0 refused");
+    });
+
+    it("the bursting client: a page over 5 s fails its burst; a page refused, however fast, fails it", () => {
+      const slow = judgeBursts(changed(good(), (_c, _b, i) => i === firstOf("bursting"), 200, 5_200), stated);
+      expect([slow.within, slow.failures]).toEqual([4, ["burst 1: 1 of the bursting client's pages over 5.00 s, the slowest 5.20 s"]]);
+      const refused = judgeBursts(changed(good(), (_c, _b, i) => i === firstOf("bursting", 2), 429, 50), stated);
+      expect([refused.within, refused.failures]).toEqual([4, ["burst 3: the bursting client's bursts/106 answered 429, not 200 (refused within its limits)"]]);
+    });
+
+    it("the second client: a lookup refused, however fast, or lookups over 2 s at the 99th percentile fail the burst, the over-limit burst included", () => {
+      const refused = judgeBursts(changed(good(), (_c, _b, i) => i === firstOf("second", 1), 429, 40), stated);
+      expect([refused.within, refused.failures]).toEqual([4, [`burst 2: the second client's bursts/${firstOf("second", 1)} answered 429, not ${stated.get(`bursts/${firstOf("second", 1)}`)} (refused within its limits)`]]);
+      const slow = judgeBursts(changed(good(), (c, b) => c === "second" && b === 5, null, 2_500), stated);
+      expect([slow.within, slow.failures]).toEqual([5, ["the over-limit burst: the second client's lookups 99th 2.50 s, over 2.00 s"]]);
+    });
+
+    it("the over-limit client: a 429 after its wait is the expected refusal; one refused at once, none refused, or another status fails", () => {
+      const atOnce = judgeBursts(changed(good(), (_c, _b, i) => i === firstOf("over-limit"), 429, 200), stated);
+      expect(atOnce.failures).toEqual([`the over-limit burst: the over-limit client's bursts/${firstOf("over-limit")} was refused after 0.20 s, before its 30.00 s in the limits' queue`]);
+      expect(atOnce.refused).toBe(14);
+      // Every request answered, however slowly: not judged by its time, but nothing was refused.
+      const none = judgeBursts(changed(good(), (c) => c === "over-limit", 200, 40_000), stated);
+      expect([none.refused, none.failures]).toEqual([0, ["the over-limit burst: no request of the over-limit client was refused"]]);
+      const other = judgeBursts(changed(good(), (_c, _b, i) => i === firstOf("over-limit"), 503, 1_000), stated);
+      expect(other.failures).toEqual([`the over-limit burst: the over-limit client's bursts/${firstOf("over-limit")} answered 503, neither 200 nor 429`]);
+    });
+
+    it("an idle answer refused, however fast, is over its line", () => {
+      const lines = generate("production", sampleCatalogue as unknown as Catalogue, schemaJson as unknown as Schema);
+      const idle = lines.filter((l) => l.part === "idle").map((l, i) => ({ ...answered(l.id, i === 3 ? 429 : 200, 30), part: "idle" as const }));
+      expect(summarise(idle, lines, ["idle"]).failures).toEqual(["an idle answer over its line"]);
+      expect(summarise(idle.map((r) => ({ ...r, b: { ...r.b, status: 200 } })), lines, ["idle"]).failures).toEqual([]);
+    });
   });
 
   // Meta reads: two with no publish, three with publish 4 open, then 4 in force.
@@ -536,7 +632,7 @@ describe("the synthetic test's runner", () => {
     expect(s.out.some((l) => l.startsWith("worker-defect seasons/"))).toBe(true);
     expect(s.out.at(-1)).toBe(
       "synthetic-test: 162 lines, 161 equal, 0 equal under ties, 0 order undefined at the server, 0 server defect, " +
-        "0 unstable (0 publish, 0 server varies), 1 Worker defect; 1 asked again; legacy 0/0 equal; bursts 0/0 within; " +
+        "0 unstable (0 publish, 0 server varies), 1 Worker defect; 1 asked again; legacy 0/0 equal; bursts 0/0 within, over-limit 0 refused after the wait; " +
         "publishes 0 seen; stops 0; verdict fail",
     );
     // A pass exits 0.

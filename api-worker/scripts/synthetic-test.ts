@@ -44,7 +44,7 @@ import {
   type Schema,
 } from "../src/synthetic";
 import { bodyText, header, lineUrl } from "../src/synthetic/classify";
-import { BURST_LOOKUPS, BURST_PAGES, BURSTS, PUBLISH_LOOKUPS, PUBLISH_PAGES } from "../src/synthetic/generate";
+import { BURSTS, burstRole, CLIENT_IN_FLIGHT, PUBLISH_LOOKUPS, PUBLISH_PAGES, QUEUE_WAIT_MS } from "../src/synthetic/generate";
 import { isPipelinePath } from "../src/synthetic/routes";
 import { makeCatalogue } from "./synthetic/make-catalogue";
 
@@ -237,6 +237,11 @@ async function kept(o: Observed): Promise<Kept> {
   return k;
 }
 
+// A line's position in its part, from its id (`<part>/<position>`).
+function lineIndex(line: { id: string }): number {
+  return Number(line.id.split("/")[1]);
+}
+
 function isBulk(line: RequestLine): boolean {
   const url = lineUrl(line);
   return url.searchParams.getAll("limit").at(-1) === "1000";
@@ -324,7 +329,7 @@ class Runner {
 
   // The server is asked only here: never a pipeline path, and each answer paced.
   async askServer(origin: string, line: RequestLine): Promise<Observed> {
-    // The one guard of the pass condition's item 6: a pipeline path is refused here, before
+    // The one guard of the pass condition's item 7: a pipeline path is refused here, before
     // any request, so none can reach the server.
     if (isPipelinePath(line.path)) {
       throw new Error(`synthetic-test: ${line.id} ${line.path} is a pipeline path; it is never sent to the server`);
@@ -649,13 +654,20 @@ class Runner {
     await this.pause(Math.max(MIN_PAUSE_MS, PAUSE_FACTOR * l.endMs));
   }
 
+  // The bursts part (the synthetic test document, "The parts"): in each of the five bursts the
+  // bursting client's pages at most CLIENT_IN_FLIGHT at a time, its limit, so none waits in
+  // the limits' queue and each page's time is the Worker's; in the over-limit burst the
+  // over-limit client's requests all at once, past its limit. Beside each, the second
+  // client's lookups one at a time, so it is never past its limit.
   async bursts(lines: RequestLine[]): Promise<void> {
-    const per = BURST_PAGES + BURST_LOOKUPS;
-    for (let n = 0; n < BURSTS; n++) {
-      const burst = lines.slice(n * per, (n + 1) * per);
-      if (burst.length === 0) continue;
-      const pages = burst.slice(0, BURST_PAGES);
-      const lookups = burst.slice(BURST_PAGES);
+    const groups = new Map<number, RequestLine[]>();
+    for (const l of lines) {
+      const { burst } = burstRole(lineIndex(l));
+      groups.set(burst, [...(groups.get(burst) ?? []), l]);
+    }
+    for (const [n, burst] of groups) {
+      const heavy = burst.filter((l) => burstRole(lineIndex(l)).client !== "second");
+      const lookups = burst.filter((l) => burstRole(lineIndex(l)).client === "second");
       const second = (async () => {
         const out: Observed[] = [];
         for (const l of lookups) {
@@ -664,10 +676,26 @@ class Runner {
         }
         return out;
       })();
-      const [bulk, looked] = await Promise.all([Promise.all(pages.map((l) => this.ask(this.args.worker as string, l))), second]);
-      for (let i = 0; i < pages.length; i++) await this.recordWorkerOnly(pages[i], bulk[i]);
+      const sent = n < BURSTS ? this.withinLimit(heavy) : Promise.all(heavy.map((l) => this.ask(this.args.worker as string, l)));
+      const [answers, looked] = await Promise.all([sent, second]);
+      for (let i = 0; i < heavy.length; i++) await this.recordWorkerOnly(heavy[i], answers[i]);
       for (let i = 0; i < lookups.length; i++) await this.recordWorkerOnly(lookups[i], looked[i]);
     }
+  }
+
+  // Lines asked of the test address at most CLIENT_IN_FLIGHT at a time, the next sent as one
+  // is answered; the answers in the lines' order.
+  async withinLimit(lines: RequestLine[]): Promise<Observed[]> {
+    const out: Observed[] = new Array(lines.length);
+    let next = 0;
+    const one = async (): Promise<void> => {
+      while (next < lines.length) {
+        const i = next++;
+        out[i] = await this.ask(this.args.worker as string, lines[i]);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(CLIENT_IN_FLIGHT, lines.length) }, one));
+    return out;
   }
 
   async idle(lines: RequestLine[]): Promise<void> {
@@ -690,12 +718,85 @@ function isRunLine(r: RunLine | StopLine): r is RunLine {
   return "class" in r;
 }
 
+const seconds = (ms: number): string => `${(ms / 1000).toFixed(2)} s`;
+
+/**
+ * The bursts part judged (the synthetic test document, "The pass condition", item 5): its
+ * run lines, and the status each generated line states. In each of the five bursts the
+ * bursting client's pages, sent within its limit, each answer their stated status within
+ * BULK_MS; in every burst the second client's lookups answer their stated status (never 429)
+ * within ORDINARY_MS at the 99th percentile; in the over-limit burst every answer of the
+ * over-limit client is 200 or 429, at least one is 429, and each 429 came after QUEUE_WAIT_MS
+ * (it waited its turn in the limits' queue, then was refused), its 200s' times reported, not
+ * judged. A 429 of a client within its limits is never a success, however fast.
+ */
+export function judgeBursts(lines: readonly RunLine[], stated: ReadonlyMap<string, number>): { within: number; refused: number; failures: string[]; report: string[] } {
+  const failures: string[] = [];
+  const report: string[] = [];
+  const expected = (r: RunLine): number => {
+    const status = stated.get(r.id);
+    if (status === undefined) throw new Error(`synthetic-test: ${r.id} is no line of the bursts part that states its status`);
+    return status;
+  };
+  const byBurst = (n: number, client: string) => lines.filter((r) => burstRole(lineIndex(r)).burst === n && burstRole(lineIndex(r)).client === client);
+  // The second client's lookups of one burst: whether they hold, and their account.
+  const second = (n: number, name: string): { ok: boolean; text: string } => {
+    const looked = byBurst(n, "second");
+    const wrong = looked.filter((r) => r.b.status !== expected(r));
+    const p99 = looked.length === 0 ? Infinity : percentile(looked.map((r) => r.b.end_ms), 99);
+    const ok = looked.length > 0 && wrong.length === 0 && p99 <= ORDINARY_MS;
+    if (looked.length === 0) failures.push(`${name}: no lookup of the second client`);
+    for (const r of wrong) failures.push(`${name}: the second client's ${r.id} answered ${r.b.status}, not ${expected(r)}${r.b.status === 429 ? " (refused within its limits)" : ""}`);
+    if (looked.length > 0 && p99 > ORDINARY_MS) failures.push(`${name}: the second client's lookups 99th ${seconds(p99)}, over ${seconds(ORDINARY_MS)}`);
+    const refusedHere = looked.filter((r) => r.b.status === 429).length;
+    return { ok, text: `second client ${looked.length} lookups, 99th ${looked.length === 0 ? "-" : seconds(p99)}, ${refusedHere} refused` };
+  };
+  let within = 0;
+  for (let n = 0; n < BURSTS; n++) {
+    const name = `burst ${n + 1}`;
+    const pages = byBurst(n, "bursting");
+    if (pages.length === 0 && byBurst(n, "second").length === 0) continue;
+    const wrong = pages.filter((r) => r.b.status !== expected(r));
+    const slow = pages.filter((r) => r.b.end_ms > BULK_MS);
+    for (const r of wrong) failures.push(`${name}: the bursting client's ${r.id} answered ${r.b.status}, not ${expected(r)}${r.b.status === 429 ? " (refused within its limits)" : ""}`);
+    if (slow.length > 0) failures.push(`${name}: ${slow.length} of the bursting client's pages over ${seconds(BULK_MS)}, the slowest ${seconds(Math.max(...slow.map((r) => r.b.end_ms)))}`);
+    const s = second(n, name);
+    if (wrong.length === 0 && slow.length === 0 && s.ok) within += 1;
+    const ms = pages.map((r) => r.b.end_ms);
+    report.push(
+      `bursts: ${name}: bursting client ${pages.length} pages within its limit of ${CLIENT_IN_FLIGHT} in flight, ${pages.length - wrong.length} as stated, ` +
+        `median ${pages.length === 0 ? "-" : seconds(median(ms))}, max ${pages.length === 0 ? "-" : seconds(Math.max(...ms))}, ${slow.length} over ${seconds(BULK_MS)}; ${s.text}`,
+    );
+  }
+  const over = byBurst(BURSTS, "over-limit");
+  let refused = 0;
+  if (over.length > 0 || byBurst(BURSTS, "second").length > 0) {
+    const name = "the over-limit burst";
+    const other = over.filter((r) => r.b.status !== 200 && r.b.status !== 429);
+    const refusals = over.filter((r) => r.b.status === 429);
+    const atOnce = refusals.filter((r) => r.b.end_ms < QUEUE_WAIT_MS);
+    refused = refusals.length - atOnce.length;
+    for (const r of other) failures.push(`${name}: the over-limit client's ${r.id} answered ${r.b.status}, neither 200 nor 429`);
+    if (refusals.length === 0) failures.push(`${name}: no request of the over-limit client was refused`);
+    for (const r of atOnce) failures.push(`${name}: the over-limit client's ${r.id} was refused after ${seconds(r.b.end_ms)}, before its ${seconds(QUEUE_WAIT_MS)} in the limits' queue`);
+    const s = second(BURSTS, name);
+    const answered = over.filter((r) => r.b.status === 200).map((r) => r.b.end_ms);
+    const waits = refusals.map((r) => r.b.end_ms);
+    report.push(
+      `bursts: ${name}: over-limit client ${over.length} requests at once, ${answered.length} × 200 ` +
+        `(median ${answered.length === 0 ? "-" : seconds(median(answered))}, max ${answered.length === 0 ? "-" : seconds(Math.max(...answered))}, not judged), ` +
+        `${refusals.length} × 429${refusals.length === 0 ? "" : ` after ${seconds(Math.min(...waits))} to ${seconds(Math.max(...waits))}`}; ${s.text}`,
+    );
+  }
+  return { within, refused, failures, report };
+}
+
 // The verdict and the summary line (the synthetic test document, "The pass condition").
 export function summarise(
   records: readonly (RunLine | StopLine)[],
   lines: readonly RequestLine[],
   parts: readonly PartName[],
-): { line: string; pass: boolean; failures: string[] } {
+): { line: string; pass: boolean; failures: string[]; report: string[] } {
   const runLines = records.filter(isRunLine);
   // The last record of an id holds (a resumed walk writes its pages again).
   const byId = new Map<string, RunLine>();
@@ -715,22 +816,18 @@ export function summarise(
   if (legacyEqual !== legacy.length) failures.push(`${legacy.length - legacyEqual} lines of the legacy slice differ`);
 
   const both = [...byId.values()].filter((r) => r.sides === "both" && r.part !== "publish");
-  const within = (r: RunLine) => r.b.status !== 0 && r.b.end_ms <= (r.bulk ? BULK_MS : ORDINARY_MS);
+  // A refusal is never within a line, however fast: these clients are within their limits.
+  const within = (r: RunLine) => r.b.status !== 0 && r.b.status !== 429 && r.b.end_ms <= (r.bulk ? BULK_MS : ORDINARY_MS);
   const ordinary = both.filter((r) => !r.bulk).map((r) => r.b.end_ms);
   const bulk = both.filter((r) => r.bulk).map((r) => r.b.end_ms);
   if (ordinary.length > 0 && percentile(ordinary, 99) > ORDINARY_MS) failures.push(`ordinary p99 ${percentile(ordinary, 99)} ms`);
   if (bulk.length > 0 && percentile(bulk, 99) > BULK_MS) failures.push(`bulk p99 ${percentile(bulk, 99)} ms`);
 
-  let burstsWithin = 0;
-  const burstLines = [...byId.values()].filter((r) => r.part === "bursts");
-  const per = BURST_PAGES + BURST_LOOKUPS;
   const bursts = parts.includes("bursts") ? BURSTS : 0;
-  for (let n = 0; n < bursts; n++) {
-    const mine = burstLines.filter((r) => Math.floor(Number(r.id.split("/")[1]) / per) === n);
-    const pages = mine.filter((r) => r.bulk);
-    const second = mine.filter((r) => !r.bulk).map((r) => r.b.end_ms);
-    if (pages.length === BURST_PAGES && pages.every(within) && second.length > 0 && percentile(second, 99) <= ORDINARY_MS) burstsWithin += 1;
-  }
+  const burstStated = new Map(lines.filter((l) => l.part === "bursts" && l.status !== undefined).map((l) => [l.id, l.status as number]));
+  const judgedBursts = judgeBursts([...byId.values()].filter((r) => r.part === "bursts"), burstStated);
+  const burstsWithin = judgedBursts.within;
+  failures.push(...judgedBursts.failures);
   if (burstsWithin < bursts) failures.push(`${bursts - burstsWithin} bursts over their lines`);
   const idle = [...byId.values()].filter((r) => r.part === "idle");
   if (!idle.every(within)) failures.push("an idle answer over its line");
@@ -759,9 +856,9 @@ export function summarise(
     `${count("order_undefined")} order undefined at the server, ${count("server_defect")} server defect, ` +
     `${unstable.length} unstable (${unstable.filter((r) => r.evidence === "publish").length} publish, ` +
     `${unstable.filter((r) => r.evidence === "server_varies").length} server varies), ${count("worker_defect")} Worker defect; ` +
-    `${askedAgain} asked again; legacy ${legacyEqual}/${legacy.length} equal; bursts ${burstsWithin}/${bursts} within; ` +
-    `publishes ${publishes.size} seen; stops ${stops}; verdict ${pass ? "pass" : "fail"}`;
-  return { line, pass, failures };
+    `${askedAgain} asked again; legacy ${legacyEqual}/${legacy.length} equal; bursts ${burstsWithin}/${bursts} within, ` +
+    `over-limit ${judgedBursts.refused} refused after the wait; publishes ${publishes.size} seen; stops ${stops}; verdict ${pass ? "pass" : "fail"}`;
+  return { line, pass, failures, report: judgedBursts.report };
 }
 
 function utcStamp(ms: number): string {
@@ -871,6 +968,7 @@ export async function run(argv: string[], io: RunnerIo): Promise<number> {
   }
   const s = summarise(runner.all, lines, parts);
   io.print(`synthetic-test: sort value reads: ${runner.sortReads}; run file ${runFile}`);
+  for (const r of s.report) io.print(`synthetic-test: ${r}`);
   for (const f of s.failures) io.print(`synthetic-test: not passed: ${f}`);
   io.print(s.line);
   return s.pass ? 0 : 1;

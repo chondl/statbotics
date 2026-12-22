@@ -12,7 +12,7 @@
   sentry_setup.py limits-table [--hours N]          make limits-table [HOURS=N]
   sentry_setup.py cutover-report --at ISO [--before-hours N] [--after-hours N]
                   [--min-requests N] [--min-sample N]   make cutover-report AT=…
-  sentry_setup.py quiet-hours [--days N] [--hours N]   make quiet-hours [DAYS=N] [HOURS=N]
+  sentry_setup.py quiet-hours --window HH-HH [--days N]   make quiet-hours [DAYS=N]
   sentry_setup.py open --failure-check-url URL      make sentry-open
   sentry_setup.py archive-tests                     (inside make sentry-test)
 
@@ -96,8 +96,10 @@ named. Then each user agent of the client-limits lines with at least `--min-requ
 before, its requests an hour in like hours and after, and `fell to none` only where its like
 hours made at least FELL_MIN requests expected after; then the refused request forms after
 `--at` that no refused line of the bake holds. `quiet-hours` prints the server's public API requests per Pacific hour over
-`--days`, a day on average, and as its last line the quietest window of `--hours` consecutive
-hours, `quiet-hours: HH:00 to HH:00 PT`.
+`--days`, a day on average, then the quietest window as long as `--window` (the synthetic
+test's window, a stated setting), then whether `--window` holds: it holds unless it has more
+requests a day than the quietest window by more than the day-to-day noise, and then the
+command exits 1.
 
 Sentry's interface is `SENTRY_HOST`/api/0/, organisation `SENTRY_ORG`, both from the rig
 settings file. The token is `SENTRY_AUTH_TOKEN` from the environment; it is never printed
@@ -1988,19 +1990,32 @@ def own_requests(run, project: str, service: str, region: str, since: datetime) 
     return found
 
 
-def _sharpness(by_hour: dict[int, int], best: int, per_hour: list[int], hours: int, days: int,
-               start: int, end: int) -> str:
-    """The quiet line's tail: empty when the quietest window wins by more than the day-to-day
-    noise; else what it is not sure of. The rival is the quietest window sharing no hour with
-    the quietest; the noise is the sample standard deviation of the two windows' differences,
-    whole window against whole window, the latest of each paired with the latest of the other."""
+def parse_window(text: str) -> tuple[int, int]:
+    """The synthetic test's window `HH-HH` in Pacific hours, [start, end), across midnight
+    when end < start (as the runner's `--window`)."""
+    if text is None:
+        sys.exit("quiet-hours: --window HH-HH is needed (the synthetic test's window, SYNTHETIC_WINDOW)")
+    m = re.fullmatch(r"(\d{2})-(\d{2})", text)
+    if m is None or int(m.group(1)) > 23 or int(m.group(2)) > 24 or int(m.group(1)) % 24 == int(m.group(2)) % 24:
+        sys.exit(f"quiet-hours: --window {text} is not a window of hours HH-HH")
+    return int(m.group(1)), int(m.group(2)) % 24
+
+
+def _window_verdict(by_hour: dict[int, int], window: int, best: int, per_hour: list[int], hours: int,
+                    days: int, start: int, end: int) -> tuple[bool, str]:
+    """Whether the stated window holds, and the line that says why. It holds when it is the
+    quietest, or when the quietest has fewer requests a day by no more than the day-to-day
+    noise: the sample standard deviation of the two windows' daily differences, whole window
+    against whole window, the latest of each paired with the latest of the other. The
+    windows' order within the noise changes from day to day (Sun 2026-12-20 and Mon 12-21), so
+    only a difference over it says the stated window is busier."""
     def total(s):
         return sum(per_hour[(s + i) % 24] for i in range(hours))
-    taken = {(best + i) % 24 for i in range(hours)}
-    rivals = [s for s in range(24) if not taken & {(s + i) % 24 for i in range(hours)}]
-    if not rivals:
-        return ""
-    rival = min(rivals, key=lambda s: (total(s), s))
+
+    def name(s):
+        return f"{s:02d}:00 to {(s + hours) % 24:02d}:00 PT"
+    if total(window) <= total(best):
+        return True, f"quiet-hours: the window {name(window)} is the quietest; it holds"
 
     def instances(s):
         out = []
@@ -2011,28 +2026,32 @@ def _sharpness(by_hour: dict[int, int], best: int, per_hour: list[int], hours: i
             if span[0] >= start and span[-1] + 3600 <= end:
                 out.append(sum(by_hour.get(h, 0) for h in span))
         return out[::-1]
-    pairs = list(zip(instances(best), instances(rival)))
+    pairs = list(zip(instances(window), instances(best)))
     if len(pairs) < 2:
-        return "; not known whether sharp: fewer than 2 whole days of both windows read"
-    diffs = [r - b for b, r in pairs]
+        return False, (f"quiet-hours: the window {name(window)} cannot be judged against {name(best)}:"
+                       " fewer than 2 whole days of both windows read")
+    diffs = [w - b for w, b in pairs]
     mean = sum(diffs) / len(diffs)
     noise = (sum((d - mean) ** 2 for d in diffs) / (len(diffs) - 1)) ** 0.5
-    more = round((total(rival) - total(best)) / days)
-    if more >= noise:
-        return ""
-    return (f"; not sharp: {rival:02d}:00 to {(rival + hours) % 24:02d}:00 PT has {more:,}"
-            f" request{'' if more == 1 else 's'} a day more, under the day-to-day noise of {noise:,.0f}")
+    more = round((total(window) - total(best)) / days)
+    requests = f"{more:,} request{'' if more == 1 else 's'} a day"
+    if more <= noise:
+        return True, (f"quiet-hours: the window {name(window)} holds: {name(best)} has {requests} fewer,"
+                      f" within the day-to-day noise of {noise:,.0f}")
+    return False, (f"quiet-hours: the window {name(window)} does not hold: it has {requests} more than"
+                   f" {name(best)}, over the day-to-day noise of {noise:,.0f}; a person moves SYNTHETIC_WINDOW"
+                   " in the rig's Makefile")
 
 
-def quiet_hours(api: Sentry, mirror: Mirror, report: Report, days: int, hours: int, own, now: datetime) -> int:
+def quiet_hours(api: Sentry, mirror: Mirror, report: Report, days: int, window: tuple[int, int], own,
+                now: datetime) -> int:
     """The server's public API requests per Pacific hour over the last `days`, from its summary
     lines, the synthetic test's and the rig's own requests (`own`: `own_requests` for a start
-    time) left out, a day on average; then the quietest window of `hours` consecutive hours,
-    midnight crossed where it is quietest, as the last line
-    `quiet-hours: HH:00 to HH:00 PT[; …]`, its tail saying when the choice is within the
-    day-to-day noise."""
-    if not 1 <= hours <= 23:
-        sys.exit(f"quiet-hours: --hours {hours} is not a window of 1 to 23 hours")
+    time) left out, a day on average; then the quietest window as long as `window` (the
+    synthetic test's, a stated setting), midnight crossed where it is quietest; then, as the
+    last line, whether `window` holds (`_window_verdict`). Exits 1 when it does not."""
+    start_hour, end_hour = window
+    hours = (end_hour - start_hour) % 24
     query = "event:summary part:server family:[" + ",".join(PUBLIC) + "]"
     total = f"sum({_num('count')})"
     by_hour: dict[int, int] = {}
@@ -2071,10 +2090,11 @@ def quiet_hours(api: Sentry, mirror: Mirror, report: Report, days: int, hours: i
     for h in range(24):
         report.say(f"  {h:02d}:00 {per_hour[h] / days:>10,.0f}")
     best = min(range(24), key=lambda s: (sum(per_hour[(s + i) % 24] for i in range(hours)), s))
-    tail = _sharpness(by_hour, best, per_hour, hours, days, int(since.timestamp()) // 3600 * 3600,
-                      int(now.timestamp()))
-    report.say(f"quiet-hours: {best:02d}:00 to {(best + hours) % 24:02d}:00 PT{tail}")
-    return 0
+    report.say(f"quiet-hours: the quietest {hours} hours: {best:02d}:00 to {(best + hours) % 24:02d}:00 PT")
+    holds, line = _window_verdict(by_hour, start_hour, best, per_hour, hours, days,
+                                  int(since.timestamp()) // 3600 * 3600, int(now.timestamp()))
+    report.say(line)
+    return 0 if holds else 1
 
 
 # -- the issue list (docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md) --------
@@ -2232,7 +2252,8 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
                                         "open", "archive-tests"))
     ap.add_argument("--failure-check-url", help="the failure check at the server's run.app address")
     ap.add_argument("--minutes", type=int, default=60)
-    ap.add_argument("--hours", type=int, help="the period in hours (24); quiet-hours: the window's length (6)")
+    ap.add_argument("--hours", type=int, default=24, help="the period in hours (24)")
+    ap.add_argument("--window", help="quiet-hours: the synthetic test's window, HH-HH in Pacific hours")
     ap.add_argument("--days", type=int, help="api-latency: a period of whole days, in place of --hours;"
                                              " quiet-hours: the days read (7)")
     ap.add_argument("--at", help="cutover-report: the cutover's time, ISO 8601 with its zone")
@@ -2248,8 +2269,7 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
     ap.add_argument("--settings", default=SETTINGS, help=argparse.SUPPRESS)
     ap.add_argument("--matchday-settings", default=MATCHDAY_SETTINGS, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
-    if args.hours is None:
-        args.hours = 6 if args.command == "quiet-hours" else 24
+    window = parse_window(args.window) if args.command == "quiet-hours" else None
     at = None
     if args.command == "cutover-report":
         at = _parse_at(args.at)
@@ -2298,7 +2318,7 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return cutover_report(api, mirror, report, at, args.before_hours, args.after_hours, args.min_requests,
                               args.min_sample, now())
     if args.command == "quiet-hours":
-        return quiet_hours(api, mirror, report, args.days or 7, args.hours,
+        return quiet_hours(api, mirror, report, args.days or 7, window,
                            lambda since: own_requests(run, args.project, args.service, args.region, since), now())
     if args.command == "open":
         return open_issues(api, mirror, report, args.failure_check_url, now())

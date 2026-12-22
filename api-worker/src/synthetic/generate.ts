@@ -499,26 +499,70 @@ function httpLegacy(out: Lines, httpLines: RequestLine[]): void {
   }
 }
 
+// The limits on one client (api-worker/src/limits/index.ts, CAP_IN_FLIGHT and QUEUE_WAIT_MS;
+// test/s1/generator.test.ts holds them equal): at most 4 requests in flight, a request past
+// them queued for up to 30 s and then answered 429.
+export const CLIENT_IN_FLIGHT = 4;
+export const QUEUE_WAIT_MS = 30_000;
+
+// The bursts part (the synthetic test document, "The parts" and "Latency"): five bursts, each
+// 33 bulk pages of the bursting client (the runner's own user agent), sent at most
+// CLIENT_IN_FLIGHT at a time, and 20 lookups of the second client; then the over-limit burst,
+// 9 whole-table sorts and 20 bulk pages of the over-limit client sent at once, over its limit,
+// with 20 lookups of the second client.
 export const BURSTS = 5;
 export const BURST_PAGES = 33;
 export const BURST_LOOKUPS = 20;
-const SECOND_CLIENT: [string, string] = ["user-agent", "statbotics-synthetic-test/1 second-client"];
+export const OVER_LIMIT_SORTS = 9;
+export const OVER_LIMIT_PAGES = 20;
+export const SECOND_CLIENT_AGENT = "statbotics-synthetic-test/1 second-client";
+export const OVER_LIMIT_CLIENT_AGENT = "statbotics-synthetic-test/1 over-limit-client";
+
+export type BurstClient = "bursting" | "second" | "over-limit";
+/** A line of the bursts part by its position in the part: its burst (BURSTS for the over-limit burst) and its client. */
+export function burstRole(index: number): { burst: number; client: BurstClient } {
+  const per = BURST_PAGES + BURST_LOOKUPS;
+  if (index < BURSTS * per) return { burst: Math.floor(index / per), client: index % per < BURST_PAGES ? "bursting" : "second" };
+  const at = index - BURSTS * per;
+  if (at >= OVER_LIMIT_SORTS + OVER_LIMIT_PAGES + BURST_LOOKUPS) throw new Error(`synthetic: no line ${index} in the bursts part`);
+  return { burst: BURSTS, client: at < OVER_LIMIT_SORTS + OVER_LIMIT_PAGES ? "over-limit" : "second" };
+}
 
 function bursts(out: Lines, c: Catalogue, schema: Schema): void {
   const rows = c.bulk.matches;
   const sorts: [string, Sent][][] = [[], [["metric", "time"]], [["metric", "time"], ["ascending", "true"]], [["metric", "red_score"]], [["metric", "blue_score"]]];
   void schema;
+  const teams = teamList(c);
+  const lookups = (): void => {
+    for (let i = 0; i < BURST_LOOKUPS; i++) {
+      const t = teams[i % teams.length];
+      out.add("bursts", `/v3/team/${t}`, "", { sides: "worker", headers: [["user-agent", SECOND_CLIENT_AGENT]], status: c.teams.lettered.includes(t) ? 404 : 200 });
+    }
+  };
   for (let b = 0; b < BURSTS; b++) {
     for (let i = 0; i < BURST_PAGES; i++) {
       const offset = Math.floor((i * rows) / BURST_PAGES);
       const parts: [string, Sent][] = [["year", enc(c.seasons.previous)], ...sorts[b], ["limit", "1000"], ["offset", String(offset)]];
-      out.add("bursts", "/v3/matches", q(parts), { sides: "worker" });
+      out.add("bursts", "/v3/matches", q(parts), { sides: "worker", status: 200 });
     }
-    const teams = teamList(c);
-    for (let i = 0; i < BURST_LOOKUPS; i++) {
-      out.add("bursts", `/v3/team/${teams[i % teams.length]}`, "", { sides: "worker", headers: [SECOND_CLIENT] });
-    }
+    lookups();
   }
+  // The over-limit burst: whole-table sorts of the matches (each seconds long at the row
+  // store, so the requests queued behind them wait past QUEUE_WAIT_MS, as `make burst-measure
+  // SORTS=9 BULK=20` showed on Mon 2026-12-21: 17 and 20 refused after 30 s), at offsets no
+  // other part asks, and bulk pages in an order no other part asks, so the cache holds none.
+  const over: [string, string] = ["user-agent", OVER_LIMIT_CLIENT_AGENT];
+  const sortBy = ["time", "red_score", "blue_score"];
+  for (let i = 0; i < OVER_LIMIT_SORTS; i++) {
+    const parts: [string, Sent][] = [["metric", sortBy[i % sortBy.length]], ["ascending", i % 2 === 0 ? "true" : "false"], ["limit", "100"], ["offset", String(24_000 * (i + 1))]];
+    out.add("bursts", "/v3/matches", q(parts), { sides: "worker", headers: [over] });
+  }
+  for (let i = 0; i < OVER_LIMIT_PAGES; i++) {
+    const offset = Math.floor((i * rows) / OVER_LIMIT_PAGES);
+    const parts: [string, Sent][] = [["year", enc(c.seasons.previous)], ["metric", "key"], ["ascending", "false"], ["limit", "1000"], ["offset", String(offset)]];
+    out.add("bursts", "/v3/matches", q(parts), { sides: "worker", headers: [over] });
+  }
+  lookups();
 }
 
 function idle(out: Lines, c: Catalogue): void {
