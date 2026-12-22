@@ -213,6 +213,80 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## The ship of PRs 140 and 141 on Mon 2026-12-21
+
+**Merged and shipped together**, the ninth ship of the build. PR #140 (`soc/send-budget`:
+the sending step's options A and B from
+[the staying-current findings](2026-12-17-server-on-cloudflare-staying-current.md)) and PR
+#141 (`soc/limits-line`: the per-client limits line counts waits and refusals in the
+interval where the wait ended and keeps the client's details) were made one tree on
+`soc/send-budget` (`origin/cph-staging` already contained; `origin/soc/limits-line` merged
+with no conflict, at `3a81a893`). #141 merged at `f0ee90ac` 16:20:18 PT, #140 at `87e5f782`
+16:20:25 PT. `ship.env` changes only what #140 holds: `ROW_STORE_SEND_BUDGET_S_PROXY=15` and
+`ROW_STORE_SEND_BUDGET_S_API_WORKER=30`; `API_ADDRESSES_SERVED_BY=statbotics-proxy`,
+`LIMITS_ACT=1` and `COPY_REQUESTS=1` unchanged.
+
+**Pre-deploy checklist** (DEPLOY.md §2):
+
+- On the deploy branch: the primary checkout on `cph-staging` at `87e5f782` after the pull.
+- Suites: `make test` on the integrated tree, 16:14 to 16:20 PT, 350 s in all, the machine
+  quiet (load 1.1): `test-backend` 1753 passed (85 s); `test-frontend` passed (6 s);
+  `test-deploy` 503 + 6 + 3 OK (32 s), `test_test_runs_test_api_worker_and_prints_its_time`
+  among them once `api-worker/node_modules` was installed; `test-api-worker` 45 files, 375
+  tests passed (26 s); `test-pages` 100 tests, 100 pass (201 s with its export; slowest the
+  team page's robot photo test at three widths, 20.4 s each). `requests.test.mjs` passed with
+  the rest, so it was not run alone.
+- Frontend exports: done inside the ship (`export-site`).
+- Reviewed: both PRs independently reviewed and their findings fixed (the PRs' comments).
+- Sentry use: `make sentry-usage` 16:20 PT: the mirror 82 of 5,000, the organisation 96.
+- Shipped: `make ship` 16:20:36 to 16:31 PT, log
+  `ship-logs/20261222T002036Z-87e5f78239ef.log`: `settings-check: ok (7 settings)`;
+  `proxy-secrets` all three Workers; both proxies uploaded; `legacy-forward-check: ok`;
+  `api-routes: … names statbotics-proxy (unchanged)`; `files-check: ok` (402 reads in 14 s);
+  `ship: live in 461 s` with `ship: finding: over 5 minutes to live` (most of it
+  `legacy-forward-check`'s wait for its line in Sentry); `api-worker-check: ok` (the test
+  address serves `87e5f78239ef` after 0 s; both API addresses answered by the server);
+  `commit: 87e5f78239ef on the server after 3 s and the pages after 0 s`; `SHIP CHECK
+  PASSED`; `check-prepared: ok (10515 files)`; `failure-check: ok` with one standing line,
+  `job-tba-sweep failed health-check-failed 2010 since 2026-12-18T05:31:37Z`; last line
+  `ship: ok`.
+
+**In production**, Mon 2026-12-21:
+
+- `make smoke` 16:31 PT: `OK: 10/10 checks passed`. `make verify-web`: the site, both API
+  addresses 200, the legacy site 301 to the primary. `/info` names `87e5f78239ef093c…`.
+- The send budget: the service's `ROW_STORE_SEND_BUDGET_S` is 15, the proxy's value, set
+  by the roll.
+- The run lines: the ticks of the new release at 16:30, 16:35 and 16:40 PT finished `ok`
+  (one with 2 probes and nothing changed, two idle), `row_store_owed` 0, no failure kind;
+  no `row-store-failed`, no `row-store-differs`. No publish ran in that time, so the stop
+  rule has sent nothing yet and none of its lines has been seen. The first large publish on
+  it is the daily sweep at about 21:30 PT Mon 2026-12-21, after this record.
+- `make failure-check` 16:32 PT: `failing: job-tba-sweep failed health-check-failed 2010
+  since 2026-12-18T05:31:37Z`, the standing failure the known health failures list turns into
+  `health-check-noted` at the same sweep.
+- `make sentry-open` 16:32 PT: 1 open, STATBOTICS-SERVER-A (the uptime monitor's downtime,
+  last Thu 12-17 06:44 PT); nothing new.
+- `make copy-differences HOURS=1` 16:32 PT: 445 copies (legacy) and 172 (primary)
+  compared, all equal; no `copy-difference` line.
+- `make api-latency HOURS=1` 16:33 PT: the server's public API 1,210 requests, 5xx 0.0%,
+  429 0.0%; the API Worker's public API 625, 5xx 0.0%. `failure_check` 100% 5xx: its 503
+  for the standing 2010 failure.
+- The limits line (PR #141), test address only: `make burst-measure SORTS=9 BULK=20
+  LOOKUPS=0 CACHED=4`, started 16:34:55 PT so that the waits ended after 16:35. The burst
+  client had 29 requests in flight; 20 (19 bulk pages and 1 sort) were answered 429 after
+  30.3 to 31.6 s, 9 answered 200 in 28.7 to 36.3 s; the other client's 4 cached requests
+  200 in 0.23 to 0.36 s. The burst client's own lines (user agent
+  `statbotics-burst-measure` on both): 16:35 PT `29 requests in 5 min, at most 29 in flight
+  … 0 waited …; close` (the interval its requests entered in); 16:40 PT `0 requests in 5
+  min, at most 28 in flight …; 25 waited (at most 30 s), 20 refused; p99 36.123 s, max
+  36.264 s; refused` (the interval its waits ended in). Both agree with the burst tool's
+  answers: 4 answered without waiting, 25 waited, 5 of them answered and 20 refused. The
+  wording is "waited" and "refused", the user agent is kept, and the requests count in the
+  interval they entered in, as the interfaces document's 8.4 says. `make limits-table
+  HOURS=1` 16:42 PT leaves the rig's clients out, so it shows no client queued or refused;
+  the other clients during the two burst intervals: 167 answered, 99% 1.5 s, max 1.7 s.
+
 ## The ship of PR 139 on Mon 2026-12-21
 
 **Merged and shipped.** PR #139 (`soc/loose-ends`: the limits act, `make slow-requests`,
