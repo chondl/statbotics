@@ -24,6 +24,7 @@ export default defineConfig({
           RELEASE_COMMIT: "0".repeat(40),
           SENTRY_DSN: "",
           TEST_ADDRESS: "api-test-statbotics.popcornpenguins.com",
+          WORKER_NAME: "statbotics-api-worker",
           ROW_STORE_TOKEN: TEST_TOKEN,
           // Production acts (1); the suite's default stays 0 because several suites send
           // bursts from one client, which acting would queue on the real clock. The acting

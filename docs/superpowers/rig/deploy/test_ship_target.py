@@ -99,6 +99,8 @@ class MakeCase(unittest.TestCase):
             ["git", ["rev-parse", "HEAD"], COMMIT + "\n", 0],
             ["gcloud", ["--format=json"], service_json(SERVICE_SETTINGS), 0],
             ["gcloud", ["--format=value(status.url)"], RUN_APP + "\n", 0],
+            # The project's number, in the rehearsal Worker's SERVER_ORIGIN (test_matchday_worker.py).
+            ["gcloud", ["projects", "describe"], "123456789\n", 0],
             ["gcloud", ["secrets", "versions", "access", "latest", "--secret", "r2-secret-access-key"], R2_SECRET, 0],
             ["gcloud", ["secrets", "versions", "access", "latest", "--secret", "r2-access-key-id"], "planted-key-id", 0],
         ]
@@ -138,7 +140,8 @@ class MakeCase(unittest.TestCase):
             env.pop(name, None)
         args = ["make", "-s", "-C", HERE, target, f"DEPLOY_DIR={self.checkout}", f"BACKEND_DIR={BACKEND}",
                 f"SHIP_LOG_DIR={self.logs}", f"SENTRY_DSN_SERVER={self.services.dsn('1')}",
-                f"SENTRY_DSN_PAGES={self.services.dsn('2')}", f"CF_API={self.services.cf_api}",
+                f"SENTRY_DSN_PAGES={self.services.dsn('2')}", f"SENTRY_DSN_MATCHDAY={self.services.dsn('3')}",
+                f"CF_API={self.services.cf_api}",
                 f"API_URL={self.services.url}", "WRANGLER=wrangler", "SITE_STATIC=site_static",
                 "SHIP_CHECK_CMD=ship_check", "FILES_CHECK_CMD=files_check", "CHECK_PREPARED_CMD=check_prepared",
                 "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe",
@@ -485,7 +488,8 @@ class Ship(MakeCase):
                                  env_extra={"CLOUDFLARE_API_TOKEN": "legacy-token",
                                             "CLOUDFLARE_ACCOUNT_ID": "LEGACY_ACCOUNT"})
         self.assertEqual(rc, 0, out + err)
-        [deploy] = [c for c in self.api_worker_calls() if "deploy" in c["args"]]
+        # The rehearsal Worker's deploy, the one with --config, is test_matchday_worker.py's.
+        [deploy] = [c for c in self.api_worker_calls() if "deploy" in c["args"] and "--config" not in c["args"]]
         sha = lambda v: hashlib.sha256(v.encode()).hexdigest()
         self.assertEqual(deploy["env"], {"CLOUDFLARE_API_TOKEN": sha(CF_TOKEN),
                                          "CLOUDFLARE_ACCOUNT_ID": sha("ACCOUNT_ID")})
@@ -496,7 +500,8 @@ class Ship(MakeCase):
         # Phase 3's step 0: the probes' switches gone, the test address passed.
         self.assertEqual(given, [f"RELEASE_COMMIT:{COMMIT}", f"SENTRY_DSN:{self.services.dsn('1')}",
                                  "LIMITS_ACT:1", f"SERVER_ORIGIN:{RUN_APP}",
-                                 "TEST_ADDRESS:api-test-statbotics.popcornpenguins.com"])
+                                 "TEST_ADDRESS:api-test-statbotics.popcornpenguins.com",
+                                 "WORKER_NAME:statbotics-api-worker"])
         self.assertNotIn(CF_TOKEN, json.dumps(args))
 
     def test_deploy_api_worker_fails_when_the_server_s_own_address_cannot_be_read(self):
