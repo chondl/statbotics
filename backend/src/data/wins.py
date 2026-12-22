@@ -1,7 +1,7 @@
 from collections import defaultdict
-from datetime import datetime
 from typing import Dict, List, Tuple
 
+from src import clock
 from src.constants import CURR_YEAR
 from src.data.utils import objs_type
 from src.db.models import Event, Match, Team, TeamEvent, TeamYear
@@ -139,7 +139,7 @@ def process_year(objs: objs_type) -> objs_type:
         )
         event.qual_matches = len([m for m in curr_matches if not m.elim])
 
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = clock.naive().strftime("%Y-%m-%d")
 
     # Also handles team_year_obj next_event_{key, name, week, start_date}
     team_to_events: Dict[int, List[Event]] = defaultdict(list)

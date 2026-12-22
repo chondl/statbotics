@@ -14,6 +14,7 @@ import json
 import subprocess
 import sys
 
+REHEARSAL_ONLY = ("CLOCK_PLAN", "TBA_URL", "CURRENT_SEASON")
 
 def run(args, cwd=None):
     p = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
@@ -48,6 +49,16 @@ def main(argv=None):
         print(f"missing setting on the service: {n}")
     if missing:
         print(f"settings-check: the roll is refused; {a.service} lacks {len(missing)} setting(s) it must hold")
+        return 1
+    # The match-day rehearsal's settings, each valid when well formed and unset in production:
+    # one set on the production service would hold its clock, change its season or its TBA, and
+    # the roll only adds settings, so it would stay through every later ship.
+    rehearsal = sorted(set(REHEARSAL_ONLY) & held)
+    for n in rehearsal:
+        print(f"rehearsal setting on the production service: {n}")
+    if rehearsal:
+        print(f"settings-check: the roll is refused; {a.service} holds the match-day rehearsal's"
+              f" {', '.join(rehearsal)}, which production never sets")
         return 1
     print(f"settings-check: ok ({len(needed)} settings)")
     return 0

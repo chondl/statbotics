@@ -102,21 +102,13 @@ NOTEWORTHY = [
 UPCOMING_DEFAULTS = {"minutes": -1, "limit": 100, "metric": "predicted_time"}
 
 
-class _Clock(datetime):
-    """The run's clock: the live recording's moment (UTC)."""
+def _hold_clock(mp: Any) -> None:
+    """The calendar clock (src/clock.py) of the run and of the server's answers held at
+    the live recording's moment."""
+    from src import clock
 
-    @classmethod
-    def now(cls, tz: Any = None) -> datetime:  # type: ignore[override]
-        at = datetime.fromtimestamp(NOW_S, tz=timezone.utc)
-        return at if tz is not None else at.replace(tzinfo=None)
-
-
-class _ServerClock(datetime):
-    """The server's clock for its answers, aware so its timestamp is the run's."""
-
-    @classmethod
-    def now(cls, tz: Any = None) -> datetime:  # type: ignore[override]
-        return datetime.fromtimestamp(NOW_S, tz=tz or timezone.utc)
+    mp.delenv("CLOCK_PLAN", raising=False)
+    mp.setattr(clock, "_wall_s", lambda: float(NOW_S))
 
 
 def _window_at_the_clock(mp: Any) -> None:
@@ -133,7 +125,6 @@ def recorded_season() -> objs_type:
     """The 2026 season of the recorded events, through the pipeline's ingest, averages,
     records and EPA, as the existing tests over recorded events run it."""
     import src.data.tba as data_tba
-    import src.tba.read_tba as read_tba
     from src.data.avg import process_year as process_year_avg
     from src.data.epa.main import process_year as process_year_epa
     from src.data.utils import create_objs
@@ -142,8 +133,7 @@ def recorded_season() -> objs_type:
 
     keys = (*FULL, *SIMPLE, LIVE)
     with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as cache:
-        mp.setattr(read_tba, "datetime", _Clock)
-        mp.setattr(data_tba, "datetime", _Clock)
+        _hold_clock(mp)
         _window_at_the_clock(mp)
         fake = FakeTBA.install(mp, cache)
         fake.answer("events/2026", [e for e in load("events/2026") if e["key"] in keys])
@@ -231,7 +221,7 @@ def server_answers(objs: objs_type, base: str) -> Tuple[List[Dict[str, Any]], Li
         mp.setattr(constants, "CURR_YEAR", YEAR + 1)
         mp.setattr(duck, "_sync", lambda: base)
         mp.setattr(duck, "_con", None)
-        mp.setattr(duck, "datetime", _ServerClock)
+        _hold_clock(mp)
         mp.setattr(noteworthy, "upcoming_seasons", lambda: [YEAR])
         _window_at_the_clock(mp)
         client = TestClient(main.app)

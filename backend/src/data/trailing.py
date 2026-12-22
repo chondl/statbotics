@@ -32,11 +32,12 @@ Current-year-only (stay as they are):
   - src/db_duckdb/main.py:11,535,563,564
 """
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 from zoneinfo import ZoneInfo
 
 import src.constants as constants
+from src import clock
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
@@ -57,7 +58,7 @@ def _is_live_year_at(year: int, now: datetime) -> bool:
 
 
 def _now(now: Optional[datetime]) -> datetime:
-    return now if now is not None else datetime.now(timezone.utc)
+    return now if now is not None else clock.now()
 
 
 def trailing_window_open(now: Optional[datetime] = None) -> bool:

@@ -4,7 +4,7 @@ qualification match's post value."""
 
 import copy
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +12,7 @@ import pytest
 
 import src.data.tba as data_tba
 import src.tba.read_tba as read_tba
+from src import clock
 from src.data.avg import process_year as process_year_avg
 from src.data.epa.agg import process_year as process_year_agg
 from src.data.epa.calc import make_predictor
@@ -83,30 +84,32 @@ def test_epa_pre_elim_is_the_last_qualification_post_value():
     assert te.epa_pre_elim == 216.0
 
 
-class _Selection(datetime):
-    """Well after the recording, so its simple matches (no score breakdown)
-    are not held back as results still waiting for one."""
+class _Selection:
+    """The match reader's calendar clock: well after the recording, so its simple matches
+    (no score breakdown) are not held back as results still waiting for one."""
+
+    AT = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
 
     @classmethod
-    def now(cls, tz=None):
-        return datetime(2026, 12, 20, 12, 0)
-
-
-class _Recorded(datetime):
-    """The cycle's own clock: the recording's moment, before the event
-    settled (a settled event is Completed and has no Win Event)."""
+    def now(cls):
+        return cls.AT
 
     @classmethod
-    def now(cls, tz=None):
-        return datetime(2026, 12, 8, 2, 11)
+    def naive(cls):
+        return cls.AT.replace(tzinfo=None)
+
+
+# The cycle's own calendar clock: the recording's moment, before the event settled (a
+# settled event is Completed and has no Win Event).
+RECORDED = datetime(2026, 12, 8, 2, 11, tzinfo=timezone.utc)
 
 
 def test_win_event_published_after_selection(monkeypatch, tmp_path, trailing_open):
     """2026isios at 02:11 Tue 12-08 (recorded): every alliance formed, Round 1
     scheduled, nothing played. The whole cycle (ingest, averages, records,
     EPA) publishes Win Event and the Round 1 predictions."""
-    monkeypatch.setattr(read_tba, "datetime", _Selection)
-    monkeypatch.setattr(data_tba, "datetime", _Recorded)
+    monkeypatch.setattr(read_tba, "clock", _Selection)
+    monkeypatch.setattr(clock, "_wall_s", RECORDED.timestamp)
     fake = FakeTBA.install(monkeypatch, tmp_path)
     fake.answer("events/2026", [e for e in load("events/2026") if e["key"] == "2026isios"])
     matches = rec("2026isios", "matches-simple-20261208T021105")

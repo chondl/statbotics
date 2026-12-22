@@ -364,6 +364,17 @@ class Ship(MakeCase):
                           and "update" in c["args"]], [])
         self.assertFalse(self.calls("wrangler"))
 
+    def test_the_roll_is_refused_when_the_production_service_holds_a_rehearsal_setting(self):
+        for name in ("CLOCK_PLAN", "TBA_URL", "CURRENT_SEASON"):
+            with self.subTest(name):
+                open(self.log, "w").close()
+                self.answer("gcloud", ["--format=json"], service_json(SERVICE_SETTINGS + [name]))
+                rc, out, _ = self.make("ship")
+                self.assertNotEqual(rc, 0)
+                self.assertIn(f"rehearsal setting on the production service: {name}", out)
+                self.assertEqual(out.splitlines()[-1], "ship: failed (settings-check)")
+                self.assertFalse(self.calls("wrangler"))
+
     def test_files_check_asks_the_new_build_s_files_at_the_site(self):
         p = subprocess.run(["make", "-s", "-C", HERE, "--eval", "print-files-check: ; @echo $(FILES_CHECK_CMD)",
                             "print-files-check", f"DEPLOY_DIR={self.checkout}"], capture_output=True, text=True,

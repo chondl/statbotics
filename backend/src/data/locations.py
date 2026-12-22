@@ -12,12 +12,13 @@ table before 2012.
 """
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 import src.constants as constants
+from src import clock
 from src.data.invariants import InvariantResult
 from src.data.utils import objs_type
 from src.db.models import Team
@@ -137,7 +138,7 @@ def location_invariants(
         if ty.district == "ca" and ty.ca_half is None
     ]
 
-    today = today or datetime.now(timezone.utc).date()
+    today = today or clock.now().date()
     ahead = (today + timedelta(days=LISTED_AHEAD_DAYS)).isoformat()
     behind = (today - timedelta(days=LISTED_BEHIND_DAYS)).isoformat()
     no_place = [

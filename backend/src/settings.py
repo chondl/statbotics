@@ -16,16 +16,27 @@ Standard library only: the image's start command runs
 - ``SET_BY_ROLL`` are set by the roll's ``--update-env-vars`` and
   ``SET_BY_ROLL_SECRETS`` by its ``--update-secrets``; ``--list service``,
   what the live service must hold before a roll, leaves out both.
+- The match-day rehearsal's three settings, each unset in production, where
+  each is the value it replaces: ``CURRENT_SEASON`` (``current_season``),
+  ``TBA_URL`` (``tba_url``) and ``CLOCK_PLAN`` (``src/clock.py``). A value
+  that is set and malformed raises ``BadSetting`` naming the setting where it
+  is read, and ``--check`` refuses it before the server starts.
 """
 
 import os
 import re
 import sys
+from pathlib import Path
 from typing import Dict, Literal, Optional, Tuple
 
 
 class MissingSetting(Exception):
     """A required setting is unset; ``str(e)`` names it."""
+
+
+class BadSetting(Exception):
+    """A setting holds a value it cannot have (a malformed ``CLOCK_PLAN``, a
+    ``CURRENT_SEASON`` out of range); ``str(e)`` names the setting and what is wrong."""
 
 
 REQUIRED_SERVICE: Tuple[str, ...] = (
@@ -97,6 +108,12 @@ TUNABLE_DEFAULTS: Dict[str, str] = {
     # Rows a publish did not build, built after its check and compared with the record
     # (send.check_sample): about 50 ms of building on the 2026 season.
     "ROW_STORE_CHECK_SAMPLE": "50",
+    # The calendar clock's plan (src/clock.py; the match-day rehearsal's design, "The
+    # clock plan"): empty is the wall clock, as in production; a malformed plan is
+    # BadSetting, refused by --check.
+    "CLOCK_PLAN": "",
+    # The address every TBA read starts with (src/tba/main.py, read through tba_url()).
+    "TBA_URL": "https://www.thebluealliance.com/api/v3/",
 }
 # The tunables the roll sets from ship.env (`--list roll`), so changing one is
 # a one-line change to ship.env and a ship.
@@ -152,6 +169,68 @@ def tunable(name: str) -> str:
     return TUNABLE_DEFAULTS[name] if value is None else value
 
 
+FIRST_SEASON = 2002
+_SEASON = re.compile(r"[0-9]{4}")
+_TBA_URL = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]+)?/(.+/)?api/v3/")
+
+
+def _season_problem(code_value: int) -> Optional[str]:
+    value = os.environ.get("CURRENT_SEASON")
+    if value is None:
+        return None
+    if _SEASON.fullmatch(value) and FIRST_SEASON <= int(value) <= code_value:
+        return None
+    return f"CURRENT_SEASON: {value!r} is not a season from {FIRST_SEASON} to {code_value}"
+
+
+def current_season(code_value: int) -> int:
+    """The current season: the setting ``CURRENT_SEASON`` when it is set, else
+    ``code_value`` (the season ``constants.py`` names, which season prep edits). A set
+    value must be four digits from 2002 to ``code_value``; anything else (empty
+    included) raises ``BadSetting`` naming the setting."""
+    problem = _season_problem(code_value)
+    if problem is not None:
+        raise BadSetting(problem)
+    value = os.environ.get("CURRENT_SEASON")
+    return code_value if value is None else int(value)
+
+
+def _tba_url_problem() -> Optional[str]:
+    value = tunable("TBA_URL")
+    if _TBA_URL.fullmatch(value):
+        return None
+    return f"TBA_URL: {value!r} is not an http or https address ending in /api/v3/"
+
+
+def tba_url() -> str:
+    """The address every TBA read starts with: the tunable ``TBA_URL``. It must be an
+    http or https address of a host whose path ends ``/api/v3/``; anything else raises
+    ``BadSetting`` naming the setting."""
+    problem = _tba_url_problem()
+    if problem is not None:
+        raise BadSetting(problem)
+    return tunable("TBA_URL")
+
+
+def _check_plan() -> None:
+    """Parse ``CLOCK_PLAN`` when it is set: a malformed plan raises ``BadSetting``."""
+    from src import clock  # clock imports this module
+
+    text = tunable("CLOCK_PLAN")
+    if text:
+        clock.parse_plan(text)
+
+
+def _code_season() -> int:
+    """The season ``constants.py`` names, read from its source: importing it would
+    raise at the first bad setting instead of listing each."""
+    text = (Path(__file__).parent / "constants.py").read_text(encoding="utf-8")
+    match = re.search(r"^CURR_YEAR = ([0-9]{4})$", text, re.M)
+    if match is None:
+        raise AssertionError("src/constants.py holds no line CURR_YEAR = <season>")
+    return int(match.group(1))
+
+
 def _seconds(value: str) -> Optional[float]:
     """A number of seconds above 0 written in plain decimals (``15``, ``0.5``), or None."""
     if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", value):
@@ -194,9 +273,19 @@ def main(argv: Tuple[str, ...]) -> int:
         malformed = () if missing == ("PROD",) else _malformed(names)
         for name in missing:
             print(f"missing setting: {name}")
+        bad = [p for p in (_season_problem(_code_season()), _tba_url_problem()) if p]
         for name in malformed:
             print(f"malformed setting: {name}")
-        return 1 if missing or malformed else 0
+        for problem in bad:
+            print(f"bad setting: {problem}")
+        from src import clock  # clock imports this module
+
+        try:
+            _check_plan()
+        except clock.BadSetting as e:  # src.settings's class: this module runs as __main__
+            sys.stdout.flush()
+            sys.exit(f"bad setting: {e}")
+        return 1 if missing or malformed or bad else 0
     lists = ("service", "job", "roll", "roll-secrets")
     if len(argv) == 2 and argv[0] == "--list" and argv[1] in lists:
         if argv[1] == "service":

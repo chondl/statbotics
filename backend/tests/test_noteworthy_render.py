@@ -2,6 +2,7 @@
 3.6) keeps its shape and its six boards' rules (R4.3), now the Records
 page's match boards (src/site/records.py)."""
 
+from src import clock
 from src.db.models import Event, Match, Year
 from src.site.noteworthy import TOP, noteworthy_matches, render_noteworthy
 from src.types.enums import CompLevel, EventStatus, EventType, MatchStatus
@@ -113,7 +114,7 @@ def test_the_current_season_s_noteworthy_and_upcoming_files_come_from_the_cycle_
         rendered.update({p: plan.uploads[k] for p, k in plan.blob_updates.items()})
 
     monkeypatch.setattr(constants, "CURR_YEAR", y)
-    monkeypatch.setattr(storage.time, "time", lambda: now)
+    monkeypatch.setattr(clock, "_wall_s", lambda: now)
     monkeypatch.setattr(storage, "read_manifest", lambda: Manifest())
     monkeypatch.setattr(storage, "get_events_db", lambda: [])
     monkeypatch.setattr(storage, "get_team_years_db", lambda: [])

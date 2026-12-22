@@ -51,16 +51,6 @@ def request_lines() -> List[str]:
     return lines
 
 
-class _FixedClock(datetime):
-    """`datetime` with `now` held at CLOCK, for the modules whose answers read the time."""
-
-    @classmethod
-    def now(cls, tz=None):  # type: ignore[override]
-        if tz is None:
-            return CLOCK.astimezone().replace(tzinfo=None)
-        return CLOCK.astimezone(tz)
-
-
 class _CacheNeverHolds(datetime):
     """`datetime` for the routes' two-minute answer cache: each reading is a day after the
     last, so no entry is ever fresh and every answer is read from the tables (an entry
@@ -78,6 +68,7 @@ class _CacheNeverHolds(datetime):
 def server(monkeypatch):
     """The server's app reading the API fixture, at the fixed clock."""
     import main
+    from src import clock
     from src.data import trailing
     from src.db_duckdb import main as duck
     from src.utils import alru_cache
@@ -90,7 +81,9 @@ def server(monkeypatch):
     # server may give (equal under ties, interfaces 9.4).
     con = duckdb.connect(config={"threads": 1})
     monkeypatch.setattr(duck, "_con", con)
-    monkeypatch.setattr(duck, "datetime", _FixedClock)
+    # The answers read the calendar clock (the API's upcoming cut): held at CLOCK.
+    monkeypatch.delenv("CLOCK_PLAN", raising=False)
+    monkeypatch.setattr(clock, "_wall_s", CLOCK.timestamp)
     monkeypatch.setattr(alru_cache, "datetime", _CacheNeverHolds)
     # The trailing window as the code decides it at the clock (the suite's default holds
     # it closed whatever the time).

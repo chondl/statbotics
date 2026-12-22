@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple, Union, cast
 
 import src.tba.main as tba_main
+from src import clock
 from src.tba import cache as tba_cache
 from src.tba.breakdown import clean_breakdown, post_clean_breakdown
 from src.tba.clean_data import (
@@ -183,7 +184,7 @@ def _in_probe_window(start_date: str, end_date: str) -> bool:
         end = datetime.strptime(end_date, "%Y-%m-%d")
     except ValueError:
         return False
-    now = datetime.now()
+    now = clock.naive()
     return (
         start - timedelta(days=PROBE_WINDOW_BEFORE_DAYS)
         <= now
@@ -288,7 +289,7 @@ def _offseason_viable(event: Dict[str, Any], cache: bool, tier_probes: bool) -> 
     # counted and is a failure (F2.3).
     counted = _count_matches(matches_path, matches)
     end_date = datetime.strptime(event["end_date"], "%Y-%m-%d")
-    return not (counted == 0 and (datetime.now() - end_date).days >= 1)
+    return not (counted == 0 and (clock.naive() - end_date).days >= 1)
 
 
 def _timezone(key: str, event: Dict[str, Any]) -> Optional[str]:
@@ -469,7 +470,7 @@ def get_event_matches(
     if not isinstance(matches, list):
         raise _unreadable_answer(query_str, matches)
 
-    now_ts = int(datetime.now().timestamp())
+    now_ts = int(clock.now().timestamp())
     unreadable = False
     bases = untimed_bases(matches, event_time)
 
