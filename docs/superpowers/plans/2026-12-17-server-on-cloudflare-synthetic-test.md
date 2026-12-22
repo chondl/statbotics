@@ -53,6 +53,29 @@ Two parts:
 - **A walk** is the pages of one list request (`limit=100`, or `limit=1000` for a bulk walk)
   asked at offsets 0, 100, 200, … until a page holds fewer rows than its limit.
 - **A class** is one of the six outcomes of "How results are classified".
+- **The limits** are the API Worker's per-client limits (`api-worker/src/limits/index.ts`):
+  a client (its address and user agent) has at most 4 requests in flight; a request past
+  them waits in **the limits' queue** for up to 30 s and is then refused with a 429; past
+  600 requests a minute a request is refused at once. They act since Mon 2026-12-21 14:57
+  PT (`LIMITS_ACT=1`). The synthetic test's clients are not exempt.
+- **A burst** is one of the bursts part's seven: the five **page bursts**, **the app burst**
+  and **the over-limit burst**. A burst's **own clients** are the clients it is made of; the
+  second client asks beside every burst.
+- **The bursting client** (user agent `statbotics-synthetic-test/1`, the runner's own) is
+  the own client of each page burst: 33 bulk pages, at most 4 in flight, within its limits.
+- **The app clients** (`statbotics-synthetic-test/1 app-client-1` to `-4`) are the app
+  burst's own clients: four clients asking at once, each at most 4 in flight, within its
+  limits.
+- **The over-limit client** (`statbotics-synthetic-test/1 over-limit-client`) is the
+  over-limit burst's own client: its requests all at once, past its limit of 4 in flight.
+- **The second client** (`statbotics-synthetic-test/1 second-client`) asks one lookup at a
+  time beside every burst, from its start until its own clients have every answer: within
+  its limits, so it is never queued.
+- **A refusal** is an answer 429 from the limits.
+- **An answer from the row store** is one the row store made; at the test address it
+  carries the row store's timing headers (`x-row-store-rows-read`, interfaces 16.3), which
+  the API Worker's cache takes off every answer it gives. **An answer from the cache** has
+  none, and never reached the row store.
 
 ## The generator
 
@@ -66,7 +89,7 @@ export type RequestLine = {
   headers: [string, string][]; sides: "both" | "worker";
   walk?: { key: string; page: number; limit: number };
 };
-export function generate(profile: "production" | "fixture", catalogue: Catalogue, schema: Schema): RequestLine[];
+export function generate(profile: "production" | "fixture", catalogue: Catalogue, schema: Schema, run?: number): RequestLine[];
 export function classify(line: RequestLine, a: Observed, b: Observed, sortValueOf?: (key: string) => unknown): Classification;
 export function judgeWalk(lines: RequestLine[], a: Observed[], b: Observed[], sortValueOf?: (key: string) => unknown): Classification;
 export type Observed = { status: number; headers: [string, string][]; body: Uint8Array; headersMs: number; endMs: number };
@@ -77,7 +100,9 @@ export type Classification = { kind: "equal" | "ties" | "order_undefined" | "ser
 - **Deterministic.** Its inputs are the API Worker's route table (`ROUTES` in
   `api-worker/src/routes.ts`: each route's path and query parameters, their kinds and
   bounds), the row store's schema (`backend/src/row_store/schema.json`: every table's
-  columns, the `metric` values), and the profile. It enumerates in a fixed order (route
+  columns, the `metric` values), the profile, and for the bursts part alone the minute the
+  run started (`generate`'s `run`, which the runner reads from its run file's first line, so
+  a resume asks what its run asked). It enumerates in a fixed order (route
   table order, parameter order, value class order) and uses no randomness and no clock, so
   the same inputs give the same lines byte for byte. A line's id is its part and its
   position, so a run file's lines can be matched across runs. `ROUTES` is itself held to the
@@ -115,7 +140,7 @@ export type Classification = { kind: "equal" | "ties" | "order_undefined" | "ser
 | `entities` | list requests about the catalogue's edge entities (below): a team with no events, an event with no matches, offseason events, a season with no ranks, teams with letters in their keys, a championship division and Einstein, a replayed match | 46 |
 | `http` | below | 268 |
 | `http-legacy` | the legacy slice: the HTTP part's lines but the pipeline's paths, through the legacy API address as test-forwarded requests, against the test address asked directly | 264 |
-| `bursts` | five bursts of 33 bulk pages at once (`/v3/matches?year=2026&limit=1000&offset=…`, distinct offsets so the cache holds none), each with a second client (another user agent) asking one lookup every 100 ms during the burst; test address only | 265 |
+| `bursts` | five page bursts, each 33 bulk pages of the bursting client (`/v3/matches?year=2026&limit=1000&offset=…`) sent at most 4 in flight; the app burst, each of the four app clients' 1 bulk page of team years and 9 of a team's matches (`/v3/matches?team=…&year=2026&metric=time&limit=15`), each client at most 4 in flight; the over-limit burst, 9 whole-table sorts of the matches and 20 bulk pages of the over-limit client sent at once; beside each burst the second client's supply of a team's matches in a season (`/v3/matches?team=…&year=…`), 300 (400 beside the over-limit burst), asked one every 100 ms after each answer until the burst's own clients have every answer, the rest not asked. No request of the part is asked twice or by another part, and the offsets and teams move with the minute the run started, so no two runs ask the same; test address only | 2,434 |
 | `idle` | a lookup and a bulk page as the run's first requests, and again after each of two pauses of 10 minutes in which the run sends nothing; test address only | 6 |
 | `publish` | armed for the whole run: the runner reads `GET /_row-store/main/meta` every 2 s (the row store's token read from Google's secret store into its own process, as the rig's commands do), and while a publish is open sends 20 lookups and 5 bulk pages, each line stating the status its answer must have; 6 s after its commit it asks again of both sides a request it asked before the publish; the lookups and pages at the test address only | 26 a publish |
 
@@ -174,7 +199,7 @@ made again only when the season turns or an entity it names is gone. It holds:
 | | Lines |
 |---|---|
 | Asked of both sides (`lookups` to `http`) | 5,129 over the sample catalogue |
-| Asked of the test address only (`bursts`, `idle`, the HTTP part's pipeline paths, and `publish` for each publish seen) | about 300, and 26 a publish |
+| Asked of the test address only (`bursts`, `idle`, the HTTP part's pipeline paths, and `publish` for each publish seen) | 2,434 generated for the bursts, of which about 300 to 600 are asked, about 10 more, and 26 a publish |
 | Asked of the legacy API address and the test address (`http-legacy`) | about 260 |
 | Sort values read from the test address to judge ties | one read per differing metric page, at most 100 keys each |
 
@@ -189,28 +214,46 @@ holds the server at most a third of the time. At the server's median service tim
 0.13 s that is about 2.6 requests a second; a real client arriving meanwhile finds the server
 busy with a synthetic request about one time in three and waits at most that request's
 remaining time (0.13 s at the median, about 1.5 s for a sort across every season). Side B
-is asked at the same moment as side A. The `http-legacy` part asks no server, but is paced
-the same way after each answer of the legacy API address: the legacy zone has a rate
-limiting rule (`statbotics API: 60 req per 10s per IP`, on `/v3` paths of
-api-statbotics.iterativerefinement.com, counted per address and Cloudflare location, a
-10 s block), which Cloudflare answers itself with a 429 page (`retry-after`, no answer
-reaches the proxy Worker or the server). The unpaced slice of Sun 2026-12-20 sent about 70
-requests in 3 s and got 181 such 429s.
+is asked at the same moment as side A. The `http-legacy` part asks no server (its requests
+are forwarded to the test address), so no client of the server is at risk from it at any
+hour, but it is paced the same way after each answer of the legacy API address, so the
+runner's client stays well within the API Worker's own limits: two requests a line at the
+test address, about 340 a minute as paced, against 600. The legacy zone has no rate
+limiting rule since Mon 2026-12-21 12:16 PT, when it was deleted.
 
-**Hours.** Parts that ask the server run only inside the day's quietest six hours, which
-`make quiet-hours` reads from the server's API latency summary lines over the last 7 days
-(public requests per Pacific hour) and gives the runner as `--window`. The synthetic test's
-and the rig's own requests (user agents `statbotics-synthetic-test/` and `statbotics-rig`)
-are left out, counted from the server's request logs, which carry the user agent its summary
-lines do not: a run, a catalogue or a check cannot move the window it runs in. When the
-quietest window beats the quietest window sharing no hour with it by less than the
-day-to-day noise (the standard deviation of the two windows' daily differences), the line
-says so (`; not sharp: … has N requests a day more, under the day-to-day noise of M`): the
-choice between them is not sharp. A run fixes its window at its start and records it as its
-run file's first line; a resume keeps to the recorded window, whatever `--window` a later
-reading gives, so the window cannot move under a run. The runner refuses to start such a
-part outside the window, and pauses at the window's end, writing where. Parts that ask only
-the test address or the legacy API address run at any hour.
+**Hours.** Parts that ask the server run only inside **the window**, six Pacific hours in
+which real clients ask the server least, so that the run's requests, paced as above, fall
+outside their busy hours. The window is a stated setting, `SYNTHETIC_WINDOW` in the rig's
+Makefile (`11-17`: 11:00 to 17:00 PT), given to the runner as `--window`. Before each run
+`make quiet-hours` checks it against the last 7 days of the server's API latency summary
+lines (public requests per Pacific hour; the synthetic test's and the rig's own requests,
+user agents `statbotics-synthetic-test/` and `statbotics-rig`, left out, counted from the
+server's request logs, which carry the user agent its summary lines do not, so a run, a
+catalogue or a check cannot change the reading). **The rule**, over the daily differences
+(the window's requests less the quietest six hours', the latest whole day of each paired
+with the latest of the other; at least 2 whole days of both, or the window cannot be judged
+and does not hold): the window holds unless (a) their mean is over the noise of the mean
+(their sample standard deviation over the square root of their number), a difference that
+lasts; or (b) the latest whole day's difference is past the earlier days' mean by more than
+2 of their standard deviations (with at least 2 earlier days), a shift refused on the first
+whole day it shows, which chance gives about 1 day in 40. When it does not hold,
+`quiet-hours` exits 1 naming the quieter window, `make synthetic-test` starts nothing, and a
+person moves `SYNTHETIC_WINDOW`. The window is not chosen by the reading itself, because
+windows within the noise of each other trade places from night to night (on Sun 2026-12-20
+the quietest was 21:00 to 03:00 PT, 512 requests a day fewer than 11:00 to 17:00; on Mon
+12-21 the order was reversed; the daily differences' standard deviation about 2,288, the
+noise of their mean over 7 days about 865), and a run cannot be planned around a window that
+moves. The rule is relative only: `quiet-hours` prints the window's public requests an hour
+beside the most the run asks the server (about 9,360 an hour at the server's median answer),
+but on noisy days a busier window can hold, and the run's protection of real clients is then
+its pacing (a third of the server's time) and its stop rule. A run fixes its window at its
+start and records it as its run file's first line; a resume keeps to the recorded window,
+whatever `--window` says later, so the window cannot move under a run, and `make
+synthetic-test RESUME=…` checks that recorded window, not the setting. The runner refuses to
+start such a part outside the window, and pauses at the window's end, writing where. Parts
+that ask only the test address or the legacy API address run at any hour, as does `publish`
+(it asks the server one paced request a publish), and `make synthetic-test PART=` one of
+them checks no window.
 
 **The stop rule.** For each part, route (a path's first two segments) and size band the
 runner keeps a baseline, the median time of side A's first 20 such answers in that part;
@@ -338,11 +381,67 @@ covers (nothing else on the line may differ) and its evidence.
 Every answer of side B is timed at the runner, to its headers and to its last byte, and its
 Cloudflare location read from `cf-ray`. The lines are the owner's: a 99th percentile of 2 s
 for ordinary requests and 5 s for bulk pages (a list request with `limit=1000`), time to the
-last byte. They are judged over all side B answers of the parts asked of both sides, and
-separately for each burst (every bulk page of the 33, and the second client's lookups), for
-the `idle` part, and for each publish seen. The runner's own link is part of the time, as in
-the design's measurements; the run file keeps both times, so a slow link shows as a gap
-between the headers and the last byte.
+last byte. They are judged over all side B answers of the parts asked of both sides, for the
+`idle` part, for each publish seen, and in the bursts as below. The runner's own link is
+part of the time, as in the design's measurements; the run file keeps both times, so a slow
+link shows as a gap between the headers and the last byte. A refusal is never within a
+line, however fast: every client of these parts is within its limits.
+
+**The bursts and the limits.** The owner's requirements: a heavy client may be queued;
+queuing a misbehaving client must not slow other clients' requests; abuse is refused with a
+429 in the end; the heaviest burst may sit at the 5 s line, so long as burst latency is
+tracked. A page's time at the runner includes any wait in the limits' queue, and the API
+Worker does not tell its client that wait (its request line holds it as `queue_ms`; no
+answer carries it), so the runner cannot take the wait out of a page's time. The bursts are
+therefore built so that each figure judged has no wait in the limits' queue in it, and so
+that each answer judged reached the row store:
+
+- **the page bursts**: the bursting client sends its pages at most 4 in flight, its limit,
+  so its pages do not wait in the limits' queue and a page's time is the Worker's time for
+  it. A request leaves the queue once its answer is made, so a leave that reaches the queue
+  after the client's next request could hold that request briefly; such a wait stays in the
+  page's time and counts against it, never for it;
+- **the app burst**: one client is held to 4 in flight, but there is no limit across
+  clients, so the heaviest load on the row store from clients within their limits is
+  several clients at once. The app burst is the heaviest such burst the copied traffic
+  showed: `Scouty/0.1` from 4 client ids at once on Fri 2026-12-18 10:18 PT, 39 requests,
+  4 bulk pages of team years and about 30 of a team's matches in 2026 ([the burst
+  findings](2026-12-17-server-on-cloudflare-burst-findings.md), "The bursts"; no other burst
+  of the 62 hours read came from more than 4 ids). So 4 app clients, each with 1 bulk page
+  and 9 of a team's matches, each at most 4 in flight: 16 requests at the row store at once;
+- **the over-limit burst**: the over-limit client sends 9 whole-table sorts (each seconds
+  long at the row store) and 20 bulk pages at once, so the requests behind the sorts wait
+  past 30 s and are refused, as `make burst-measure SORTS=9 BULK=20` showed twice on Mon
+  2026-12-21 (17 and 20 refused after 30.3 to 31.6 s). Its answered requests' times hold
+  their waits and are reported, not judged;
+- **the second client**, beside every burst, asks one lookup at a time, 100 ms after each
+  answer, from the burst's start until its own clients have every answer, so it is measured
+  for the whole burst, the over-limit burst's 30 s of queuing included; it is never past its
+  limit and never queued. Its lookups are a team's matches in a season, each a request no
+  other line asks, so each is read from the row store and waits behind whatever the burst
+  has queued there: the figure for harm to other clients.
+- **The cache**: an answer is cached for a day under the publish number in force, so a
+  request asked twice, or by an earlier run under the same number, is answered from the
+  cache and shows nothing of the row store. The part asks nothing twice, and its offsets and
+  team numbers move with the minute the run started (a resume asks what its run asked). An
+  answer from the cache that still comes is judged by its time like any other (a cached
+  answer can itself wait on the publish number), and a burst whose answers from the row
+  store are too few, of each kind, does not hold: the times must show the row store's load.
+- **The second client's line**: it asks one lookup at a time, so a stall of any length is
+  one lookup, and a burst of 30 s holds 100 to 400 of them; a 99th percentile over those
+  would leave out the slowest one to four, so one stall of over 10 s could pass. Its
+  slowest lookup in each burst is therefore judged against the 2 s line, and the 99th
+  percentile printed beside it.
+- **What the bursts do not load**: the app burst is the heaviest burst of several clients
+  on record (at most 4 bulk pages and 12 ordinary requests at the row store at once, for a
+  second or two); load from more clients than the copied traffic showed is not tested.
+
+The runner prints one line per burst: its own clients' requests (count, how many of the
+stated status, how many from the row store, the pages' median and max and how many over
+5 s; the app burst's ordinary requests' 99th percentile; for the over-limit burst its 200s
+with their median and max, its 429s with their earliest and latest time), the second
+client's lookups (count, how many from the row store, maximum, 99th percentile, refusals,
+when the last ended against the burst's last answer), and whether the burst holds.
 
 ## The pass condition
 
@@ -354,9 +453,25 @@ A run passes when all of these hold:
 3. No header outside the allowed list differs in the HTTP part or the legacy slice, and
    every line of the legacy slice is equal to the test address's.
 4. The latency lines hold: side B's 99th percentile at most 2 s for ordinary requests and
-   5 s for bulk pages; in each burst every bulk page within 5 s and the second client's
-   lookups within 2 s at the 99th percentile; each `idle` answer within its line.
-5. At least one publish was seen opening and committing during the run (or in a run of
+   5 s for bulk pages; each `idle` answer within its line.
+5. All seven bursts hold (`judgeBursts` in the runner). Every answer of its stated status is
+   judged by its time, from the cache or not; a refusal of a client within its limits is a
+   failure, however fast.
+   - Each page burst: every one of the bursting client's 33 pages asked and answering 200;
+     at least 30 of them answers from the row store; each page within 5 s. The rule is
+     each page, not the 99th percentile: deliberately stricter than the owner's line, so
+     the heaviest burst sitting at the 5 s line is seen page by page.
+   - The app burst: every one of the app clients' 40 requests asked and answering 200; all
+     4 bulk pages and at least 33 of the 36 team's matches answers from the row store; each
+     bulk page within 5 s and the team's matches within 2 s at the 99th percentile.
+   - The over-limit burst: every request of the over-limit client asked, each answering 200
+     or a refusal, at least one a refusal, and each refusal after at least 30 s, its time in
+     the limits' queue (a refusal sooner fails); its answers' times not judged.
+   - In every burst, the second client: every lookup answering 200; at least 5 and at least
+     90% of them answers from the row store; every lookup within 2 s (its slowest judged,
+     the 99th percentile printed beside it); and its last lookup ending no more than 100 ms
+     before the burst's own clients' last answer.
+6. At least one publish was seen opening and committing during the run (or in a run of
    `PART=publish` alone on the same release), with every answer during it within its line
    and of the status its line states (404 for a lookup of one of the catalogue's two teams
    with letters in their keys, whose `/v3/team/{t}` answers 404 at both sides, the catalogue
@@ -364,15 +479,16 @@ A run passes when all of these hold:
    the commit answered as a fresh read does (equal to side A, or equal under ties). That
    request is classified as a line of any other part asked of both sides: with the row
    store's sort values, and asked again when it still differs.
-6. No line of the pipeline's paths was sent to side A: the runner refuses one before any
+7. No line of the pipeline's paths was sent to side A: the runner refuses one before any
    request (`askServer`), and the run stops there.
-7. The run finished every part, across stops and resumes, and no stop was left unexplained
+8. The run finished every part, across stops and resumes, and no stop was left unexplained
    in the progress file.
 
 ## The Makefile target and its output
 
 `make synthetic-test [PART=<part>] [RESUME=<run file>]` (the plan's unit D3 writes the line;
-interfaces 16.9) reads the window from `make quiet-hours`, then runs
+interfaces 16.9) checks the window `SYNTHETIC_WINDOW` with `make quiet-hours` (above,
+"Hours"), then runs
 
 ```
 node --import tsx api-worker/scripts/synthetic-test.ts --server <the server's own address> \
@@ -393,11 +509,15 @@ copy token for the legacy slice and the row store's token for the `publish` part
 from Google's secret store into the runner's process and sent in headers only. It writes one JSON line per
 request line to `docs/superpowers/rig/deploy/synthetic-runs/<UTC time>-<release 12>.jsonl`
 (ignored by git, as the ship logs are): the line, both sides' status, headers, body digest
-and times, and its class. It prints one line per Worker defect and server defect, then
+and times, and its class. It prints one line per Worker defect and server defect, one line
+per burst ("The bursts and the limits"), one line per item of the pass condition not met,
+then
 
 ```
-synthetic-test: N lines, E equal, T equal under ties, U order undefined at the server, S server defect, R unstable (R1 publish, R2 server varies), W Worker defect; A asked again; legacy L/L equal; bursts B/5 within; publishes P seen; stops K; verdict pass|fail
+synthetic-test: N lines, E equal, T equal under ties, U order undefined at the server, S server defect, R unstable (R1 publish, R2 server varies), W Worker defect; A asked again; legacy L/L equal; bursts B/7 hold; publishes P seen; stops K; verdict pass|fail
 ```
+
+where `B` counts the bursts that hold by item 5.
 
 and exits 1 when the verdict is `fail`. `make synthetic-catalogue` makes the catalogue
 (`--make-catalogue`).
@@ -409,7 +529,9 @@ In the suite, and fast (the plan's S1):
 - `api-worker/test/s1/generator.test.ts`: the production profile's lines are the same bytes on
   every run; their counts per part are this document's; every route and parameter of
   `ROUTES` appears with each value of its class; every column of `schema.json` appears as
-  `metric` three ways; the pipeline's paths are test-address lines only.
+  `metric` three ways; the pipeline's paths are test-address lines only; the bursts part's
+  lines by burst and client, with the statuses they state, none asked twice or by another
+  part, none asked by a run a minute later; its limits equal to the API Worker's.
 - `api-worker/test/s1/classify.test.ts`: hand-made vectors for each class, each server
   defect's signature and each kind of unstable evidence; a line with a listed server defect
   and another difference is a Worker defect; an unstable line without evidence is a Worker
@@ -436,7 +558,12 @@ In the suite, and fast (the plan's S1):
   through the legacy stand-in with the forward-test headers; the publish part's request
   asked again judged with the sort values and asked again; each publish answer held to its
   line's status, over the publish lines of the run of Sun 2026-12-20 too; a walk with no
-  `metric` asking both whole lists; the summary line, the run file and the exit status.
+  `metric` asking both whole lists; the summary line, the run file and the exit status;
+  the bursting client and each app client at most 4 in flight (the app clients 16
+  together), the over-limit client all at once, the second client one at a time; a resume
+  asking its run's bursts and not one written whole; each rule of item 5 of the pass
+  condition (`judgeBursts`) with passing and failing answers, a run of the part passing,
+  and a refused `idle` answer over its line.
 
 ## What it cannot show
 

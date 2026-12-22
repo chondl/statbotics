@@ -1136,10 +1136,16 @@ class Phase3Targets(MakeCase):
         self.assertEqual(pairs["--server-url"], RUN_APP)
         self.assertEqual(pairs["--base-url"], self.services.url)
 
-    def test_synthetic_test_reads_the_quiet_window_then_runs_the_runner_with_the_four_addresses(self):
+    def test_synthetic_test_checks_the_stated_window_then_runs_the_runner_in_it_with_the_four_addresses(self):
         fakes.fake_bin(self.bin, "node")
-        self.answer("sentry_setup", ["quiet-hours"], "hour lines\nquiet-hours: 01:00 to 07:00 PT\n")
-        for extra in ((), ("PART=http-legacy", "RESUME=/tmp/run.jsonl")):
+        # Whatever window quiet-hours names as the quietest, the run's window is the setting.
+        self.answer("sentry_setup", ["quiet-hours"], "hour lines\nquiet-hours: the quietest 6 hours: 19:00 to 01:00 PT\n"
+                    "quiet-hours: the window 11:00 to 17:00 PT holds: 19:00 to 01:00 PT has 90 requests a day"
+                    " fewer, within the day-to-day noise of 2,288\n")
+        run_file = os.path.join(self.tmp, "run.jsonl")
+        with open(run_file, "w") as f:
+            f.write('{"window": "11-17", "time": "2026-12-22T19:00:00.000Z"}\n')
+        for extra in ((), ("PART=http-legacy", f"RESUME={run_file}")):
             rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup", *extra)
             self.assertEqual(rc, 0, out + err)
             args = self.calls("node")[-1]["args"]
@@ -1150,38 +1156,53 @@ class Phase3Targets(MakeCase):
             self.assertEqual(pairs["--legacy"], "https://api-statbotics.iterativerefinement.com")
             self.assertEqual(pairs["--worker"], "https://api-test-statbotics.popcornpenguins.com")
             self.assertEqual(pairs["--catalogue"], f"{self.checkout}/api-worker/scripts/synthetic/catalogue.json")
-            self.assertEqual(pairs["--window"], "01-07")
+            self.assertEqual(pairs["--window"], "11-17")
             # The runner reads the tokens it sends from Google's secret store of this project
             # (settled at the phase 3 join).
             self.assertEqual(pairs["--project"], "statbotics-staging")
             if extra:
-                self.assertEqual((pairs["--part"], pairs["--resume"]), ("http-legacy", "/tmp/run.jsonl"))
+                self.assertEqual((pairs["--part"], pairs["--resume"]), ("http-legacy", run_file))
             else:
                 self.assertNotIn("--part", args)
                 self.assertNotIn("--resume", args)
-        self.assertEqual([c["args"] for c in self.calls("sentry_setup")][0],
-                         ["quiet-hours", "--days", "7", "--hours", "6"] + QUIET_LOGS)
+        # The legacy slice asks no server: no window was checked for it.
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")],
+                         [["quiet-hours", "--days", "7", "--window", "11-17"] + QUIET_LOGS])
         # The Worker's packages are installed first, so its pinned tsx is there.
         self.assertLess(self.index("yarn", "install"), self.index("node"))
 
-    def test_synthetic_test_takes_the_window_from_a_quiet_line_with_a_tail(self):
+    def test_a_resume_checks_and_runs_in_the_window_its_run_recorded(self):
+        # The setting moved to 21-03 after the run started in 11-17: the resume checks 11-17,
+        # the window its runner keeps to, and gives the runner the same.
         fakes.fake_bin(self.bin, "node")
-        self.answer("sentry_setup", ["quiet-hours"], "quiet-hours: 21:00 to 03:00 PT; not sharp: 12:00 to 18:00 PT"
-                    " has 28 requests a day more, under the day-to-day noise of 1,760\n", 0)
-        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup")
+        self.answer("sentry_setup", ["quiet-hours"], "quiet-hours: the window 11:00 to 17:00 PT holds\n")
+        run_file = os.path.join(self.tmp, "run.jsonl")
+        with open(run_file, "w") as f:
+            f.write('{"window": "11-17", "time": "2026-12-22T19:00:00.000Z"}\n{"stop": "synthetic-test"}\n')
+        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup", "SYNTHETIC_WINDOW=21-03", f"RESUME={run_file}")
         self.assertEqual(rc, 0, out + err)
-        self.assertEqual(self.pairs(self.calls("node")[-1]["args"])["--window"], "21-03")
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [["quiet-hours", "--days", "7", "--window", "11-17"] + QUIET_LOGS])
+        self.assertEqual(self.pairs(self.calls("node")[-1]["args"])["--window"], "11-17")
+        # A recorded window that does not hold stops the resume before the runner.
+        self.answer("sentry_setup", ["quiet-hours"], "quiet-hours: the window 11:00 to 17:00 PT does not hold\n", 1)
+        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup", "SYNTHETIC_WINDOW=21-03", f"RESUME={run_file}")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(len(self.calls("node")), 1)
+        # A run file that records no window stops it too.
+        with open(run_file, "w") as f:
+            f.write('{"stop": "synthetic-test"}\n')
+        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup", f"RESUME={run_file}")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(len(self.calls("node")), 1)
 
-    def test_synthetic_test_without_a_quiet_window_runs_nothing(self):
+    def test_synthetic_test_runs_nothing_when_the_stated_window_does_not_hold(self):
+        # quiet-hours exits 1 when another window is quieter by more than the day-to-day noise,
+        # or when it cannot read or judge the hours.
         fakes.fake_bin(self.bin, "node")
-        self.answer("sentry_setup", ["quiet-hours"], "quiet-hours: no summary lines\n", 1)
+        self.answer("sentry_setup", ["quiet-hours"], "quiet-hours: the window 11:00 to 17:00 PT does not hold\n", 1)
         rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup")
         self.assertNotEqual(rc, 0)
-        self.assertFalse(self.calls("node"))
-        self.answer("sentry_setup", ["quiet-hours"], "nothing like a window\n", 0)
-        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup")
-        self.assertNotEqual(rc, 0)
-        self.assertIn("no quiet window", out + err)
+        self.assertIn("does not hold", out + err)
         self.assertFalse(self.calls("node"))
 
     def test_synthetic_catalogue_runs_the_script_against_the_server_s_own_address(self):
@@ -1199,7 +1220,7 @@ class Phase3Targets(MakeCase):
         for target, extra in (("cutover-report", ("AT=2026-12-20T18:00:00Z",)),
                               ("cutover-report", ("AT=2026-12-20T18:00:00Z", "BEFORE_HOURS=48", "AFTER_HOURS=1",
                                                   "MIN_REQUESTS=10", "MIN_SAMPLE=20")),
-                              ("quiet-hours", ()), ("quiet-hours", ("DAYS=3", "HOURS=4"))):
+                              ("quiet-hours", ()), ("quiet-hours", ("DAYS=3",))):
             rc, out, err = self.make(target, "SENTRY_SETUP=sentry_setup", *extra)
             self.assertEqual(rc, 0, out + err)
         self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [
@@ -1207,8 +1228,8 @@ class Phase3Targets(MakeCase):
              "--min-requests", "100", "--min-sample", "100"],
             ["cutover-report", "--at", "2026-12-20T18:00:00Z", "--before-hours", "48", "--after-hours", "1",
              "--min-requests", "10", "--min-sample", "20"],
-            ["quiet-hours", "--days", "7", "--hours", "6"] + QUIET_LOGS,
-            ["quiet-hours", "--days", "3", "--hours", "4"] + QUIET_LOGS])
+            ["quiet-hours", "--days", "7", "--window", "11-17"] + QUIET_LOGS,
+            ["quiet-hours", "--days", "3", "--window", "11-17"] + QUIET_LOGS])
         rc, out, err = self.make("cutover-report", "SENTRY_SETUP=sentry_setup")
         self.assertNotEqual(rc, 0)
         self.assertIn("AT=", out + err)

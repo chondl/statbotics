@@ -1356,9 +1356,13 @@ Swagger UI and ReDoc from the address FastAPI's pages name, as the server's do.
   `MIN_REQUESTS` a day before `AT`, its requests a day after, and `fell to none` where it
   did; then the `refused` lines after `AT` whose family, status and keys no `refused` line
   of the bake holds. Lines with `synthetic` are left out of the latency blocks only.
-- **`make quiet-hours [DAYS=7] [HOURS=6]`** runs `sentry_setup.py quiet-hours --days …
-  --hours …`: the server's public requests per Pacific hour from its summary lines, and the
-  quietest window of `HOURS` consecutive hours, printed as `quiet-hours: HH:00 to HH:00 PT`.
+- **`make quiet-hours [DAYS=7]`** runs `sentry_setup.py quiet-hours --days …
+  --window $(SYNTHETIC_WINDOW)`: the server's public requests per Pacific hour from its
+  summary lines, the quietest window as long as `SYNTHETIC_WINDOW` (`quiet-hours: the
+  quietest 6 hours: HH:00 to HH:00 PT`), the window's public requests an hour beside the
+  most the run asks, then whether `SYNTHETIC_WINDOW` holds (`quiet-hours:
+  the window … holds` or `is the quietest; it holds`, exit 0; `does not hold` or `cannot be
+  judged`, exit 1), by the rule of the synthetic test document's "Hours".
 
 ### 16.8 The publish step from phase 3
 
@@ -1413,7 +1417,7 @@ Swagger UI and ReDoc from the address FastAPI's pages name, as the server's do.
 | `reprocess-curr-year`, `update-curr-year`, `tba-sweep`, `refresh-teams`, `update-icons` | the same paths at the server's own address (`SERVER_URL_READ`) | D3 |
 | `sentry-setup` | `--failure-check-url https://$(API_DOMAIN)/v3/data/failures` | D3 |
 | `api-worker-check` | `--address https://$(TEST_ADDRESS) --commit … --served-by $(API_ADDRESSES_SERVED_BY) --api-host $(API_DOMAIN) --legacy-host $(LEGACY_API_DOMAIN)` | D3 |
-| `make synthetic-test [PART=…] [RESUME=<run file>]` | `make quiet-hours`' window, then `node --import tsx api-worker/scripts/synthetic-test.ts --server <the server's own address, SERVER_URL_READ> --public https://$(API_DOMAIN) --legacy https://$(LEGACY_API_DOMAIN) --worker https://$(TEST_ADDRESS) --catalogue api-worker/scripts/synthetic/catalogue.json --window <HH-HH> [--part …] [--resume …]` | `Makefile` line D3, script S1 |
+| `make synthetic-test [PART=…] [RESUME=<run file>]` | `make quiet-hours`' check of `SYNTHETIC_WINDOW`, then `node --import tsx api-worker/scripts/synthetic-test.ts --server <the server's own address, SERVER_URL_READ> --public https://$(API_DOMAIN) --legacy https://$(LEGACY_API_DOMAIN) --worker https://$(TEST_ADDRESS) --catalogue api-worker/scripts/synthetic/catalogue.json --window $(SYNTHETIC_WINDOW) [--part …] [--resume …]` | `Makefile` line D3, script S1 |
 | `make synthetic-catalogue` | the same script with `--make-catalogue`, reading the server's own address, read-only | `Makefile` line D3, script S1 |
 | `make cutover-report` | 16.7 | `Makefile` line D3, reader L1 |
 | `make outside-callers SINCE=<ISO>` | `python3 deploy/outside_callers.py --since …`: `gcloud logging read` of the service's request logs, read-only, for `/v3/data/` and `/v3/site/update_curr_year` since `SINCE`; one line per remote network (Cloudflare's addresses, Google's, other) and user agent with its count, the pipeline's, Cloud Scheduler's and the rig's user agents marked; every request from Cloudflare's addresses named an outside caller | D3 |
@@ -1905,8 +1909,9 @@ and read-only requests to both API addresses and the test address afterwards (ke
 - **The synthetic test** leaves out the server's `age` when its `cf-cache-status` is `HIT`
   and the API Worker's side has none (`classify.ts`, `cacheAge`): the seconds Cloudflare's
   cache has held the server's answer at a cache-eligible path, which no answer the API
-  Worker makes carries. Its legacy slice is paced as side A is, under the legacy zone's
-  rate limiting rule (the synthetic test document, "Pacing").
+  Worker makes carries. Its legacy slice is paced as side A is, so the runner's client stays
+  within the API Worker's own limits (the synthetic test document, "Pacing"); the legacy
+  zone's rate limiting rule was deleted Mon 2026-12-21 12:16 PT.
 
 ### Settled for list reads in steps
 
