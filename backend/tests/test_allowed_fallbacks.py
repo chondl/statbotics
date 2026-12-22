@@ -48,7 +48,7 @@ RIG_PREFIX = "docs/superpowers/rig/"
 
 # Each status's count among this guard's entries. The coordinator sets these at
 # each merge from the units' reported counts; a unit never edits them.
-PINNED = {"kept": 29, "baseline": 14, "unfixed": 0}
+PINNED = {"kept": 30, "baseline": 14, "unfixed": 0}
 
 # Round 2's end state: no baseline entry left under these paths (details,
 # "The fallback guards: counts, shapes and rounds").

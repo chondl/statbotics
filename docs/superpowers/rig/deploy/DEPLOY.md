@@ -1878,10 +1878,20 @@ only deployment outside `make ship`, and it changes nothing production serves:
   runs the step `matchday-token-secret`) allows only the rehearsal token's own names:
   `matchday.env`'s `MATCHDAY_ROW_STORE_TOKEN_SECRET` and `MATCHDAY_ACCOUNT`, and the Worker
   `statbotics-api-worker-matchday`; `make row-store-token` refuses those.
-- The parts hold no production credential. They run as the account
-  `statbotics-matchday`, which may write only the rehearsal bucket and `runs/` of the
-  inputs bucket, read only the secrets named `matchday-*`, and reach R2 only through a
-  key limited to the two rehearsal R2 buckets. Two reaches remain that the isolation check
+- The parts run as the account `statbotics-matchday`, which may write only the rehearsal
+  bucket and `runs/` of the inputs bucket and read only the secrets named `matchday-*`.
+  Their R2 key is the account's (the owner's decision of Tue 2026-12-22: no new key): the
+  key derived from `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN`, the same production's pipeline
+  holds, held under the rehearsal's own names. It reaches every R2 bucket, production's
+  included, so isolation from production's R2 buckets rests on the pipeline's isolation
+  guards, not on the credential: a process given a rehearsal setting (`CLOCK_PLAN`,
+  `CURRENT_SEASON`, `TBA_URL`) does not start with any bucket, row store address or Sentry
+  project but the rehearsal's own (`settings.rehearsal_problems`, at `--check` and at the
+  import of `src.constants`), and `site_store.R2Mirror`, the one place an R2 bucket is
+  opened, refuses every bucket but `statbotics-matchday-site` and
+  `statbotics-matchday-private` (`settings.rehearsal_r2_bucket`). Their tests are
+  `backend/tests/test_rehearsal_guards.py`, `test_r2_openers.py` (no opener added
+  unguarded) and `test_matchday_isolation.py`. Two reaches remain that the isolation check
   does not ask, neither of which lets the rehearsal change production (the design, "How
   isolation is proven"): production's Google bucket is readable by anyone until the old blob
   addresses are retired (§11, `blobs-retire`), so the rehearsal's accounts can read it too;
@@ -1912,18 +1922,15 @@ Each step creates only what is absent and can be run again:
    first ship that carries the rehearsal Worker: `make ship` refuses an empty
    `SENTRY_DSN_MATCHDAY` before anything is built.
 4. `make matchday-token`: the rehearsal Worker's row store token.
-5. `./deploy.sh matchday-secrets`: the stand-in's key `matchday-tba-key` (a random value,
-   made once), then the R2 key pair `matchday-r2-access-key-id` and
-   `matchday-r2-secret-access-key`, read from the environment variables
-   `MATCHDAY_R2_ACCESS_KEY_ID` and `MATCHDAY_R2_SECRET_ACCESS_KEY`. Without them the step
-   stops naming them.
+5. `./deploy.sh matchday-secrets` (needs `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN`): the
+   stand-in's key `matchday-tba-key` (a random value, made once), then the R2 key pair
+   `matchday-r2-access-key-id` and `matchday-r2-secret-access-key`, derived from the token
+   (`r2_api.py --derived-key`: the token's id, from Cloudflare's token verify, and the
+   SHA-256 of its value) and piped into the secret store, a new version at each run, so a
+   rotated token reaches the rehearsal when the step is run again. No value is printed or
+   passed as an argument.
 
-The R2 key is made by a person: no token the rig holds may make tokens. In Cloudflare's
-dashboard (account "Popcorn Penguins"): R2, Manage API tokens, Create API token, with
-**Object Read & Write** on **specific buckets only**, `statbotics-matchday-site` and
-`statbotics-matchday-private`. Its two values go into the operator's secret store as
-`MATCHDAY_R2_ACCESS_KEY_ID` and `MATCHDAY_R2_SECRET_ACCESS_KEY`, and reach a new shell as
-environment variables.
+Every step runs with credentials the rig already holds; none needs the owner.
 
 ### The isolation check
 
@@ -1932,14 +1939,20 @@ ran and passed; `failed (…)` naming each that did not pass; `incomplete (not r
 a check could not run, which fails the command too. A check that cannot run prints `NOT RUN`
 with its reason; a connection that fails or times out stops the check with its error. Run straight after `matchday-accounts`, its Google line may say `NOT RUN`
 (`iam.serviceAccounts.getAccessToken` denied) until the operator's new token role takes
-effect at Google, a few minutes later; until the owner's R2 key is stored, its two R2 lines
-say `NOT RUN` naming the absent secret.
+effect at Google, a few minutes later.
 
 - Google: as `statbotics-matchday`, `testIamPermissions` for creating objects in
   `statbotics-staging-site` grants nothing.
-- R2: a put to each of production's R2 buckets, `statbotics-site` and `statbotics-private`
-  (the failure record), with the rehearsal key and an `If-Match` no object has answers 403.
-  A 412 means the key could write there; only the condition stopped it.
+- R2: the guards of the release live in production refuse production's names. The check
+  takes `backend/` of the live revision's `RELEASE_COMMIT` from git (`git archive`) and runs
+  its `python -m matchday.isolation` with production's GCS and R2 buckets, row store address
+  and server Sentry project (ship.env). In a process with no credential and every way out
+  replaced by a recorder, the settings guard refuses each name and every R2 opener
+  (`site_store`'s site and private buckets, the setup job's two) refuses `statbotics-site`
+  and `statbotics-private` before any network call, while the rehearsal's own buckets open.
+  Nothing is written anywhere. Before the verdict the check prints that R2 isolation rests
+  on these guards, not on the credential, which reaches every R2 bucket. A release without
+  the guards stops `make matchday` at its checks.
 - The row store: the rehearsal Worker's token at the test address answers 401.
 - The custom domain `MATCHDAY_ADDRESS` names `statbotics-api-worker-matchday`, and the
   row store's meta read there answers 200.

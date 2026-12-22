@@ -9,19 +9,24 @@ The fakes, and what they rest on:
 SEEN: the live revision's shape (`spec.containers[0].env` with `value` or
 `valueFrom.secretKeyRef`, `resources.limits`, `timeoutSeconds`, `containerConcurrency`, the
 autoscaling annotations): settings_check.py and the ship have read the service's description.
+SEEN Tue 2026-12-22: the R2 key derived from the rig's Cloudflare token is the key production's
+pipeline holds, and it writes the rehearsal's R2 buckets (matchday_isolation.py's docstring).
 BELIEVED (documentation, first checked by the first run of `make matchday-isolation`):
 `status.imageDigest` on a revision; a job's description nesting its container under
 `spec.template.spec.template.spec`; Google's `testIamPermissions` leaving `permissions` out
-when none is granted; R2 answering 403 before evaluating `If-Match`; Cloudflare's custom
-domain list and script settings shapes (matchday_isolation.py's docstring).
+when none is granted; Cloudflare's custom domain list and script settings shapes
+(matchday_isolation.py's docstring). The R2 guards' own lines are backend
+`python -m matchday.isolation`'s, which backend/tests/test_matchday_isolation.py runs for real.
 """
 import copy
+import hashlib
 import io
 import json
 import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import urllib.error
@@ -59,8 +64,23 @@ def settings():
     s.update({"MATCHDAY_ADDRESS": "api-matchday-statbotics.popcornpenguins.com",
               "MATCHDAY_WORKER": "statbotics-api-worker-matchday", "SENTRY_DSN_MATCHDAY": MATCHDAY_DSN,
               "LIMITS_ACT": "0", "TEST_ADDRESS": "api-test-statbotics.popcornpenguins.com",
-              "ROW_STORE_SEND_BUDGET_S_API_WORKER": "30"})
+              "ROW_STORE_SEND_BUDGET_S_API_WORKER": "30",
+              "ROW_STORE_URL": "https://api-test-statbotics.popcornpenguins.com",
+              "SENTRY_DSN_SERVER": "https://k@o1.ingest.us.sentry.io/4500000000000001"})
     return s
+
+
+def guard_lines(ctx_like=None, spoil=None):
+    """What a release's `python -m matchday.isolation` prints when every guard holds: one line
+    per check of iso.guard_checks, the rehearsal's own buckets opened, the verdict."""
+    ctx = ctx_like or SimpleNamespace(production_r2_bucket=iso.PRODUCTION_R2_BUCKET,
+                                      production_r2_private_bucket=iso.PRODUCTION_R2_PRIVATE_BUCKET)
+    lines = [f"{c}: refused before any network call" for c in iso.guard_checks(ctx)]
+    lines += [f"R2 opener {o} with statbotics-matchday-site: opened, no network call" for o in iso.R2_OPENERS]
+    if spoil:
+        lines[spoil] = lines[spoil].split(":")[0] + ": NOT REFUSED (opened)"
+        return "\n".join(lines + [f"matchday-r2-guards: failed ({lines[spoil].split(':')[0]})"]) + "\n", 1
+    return "\n".join(lines + ["matchday-r2-guards: ok"]) + "\n", 0
 
 
 def revision(extra_env=(), annotations=None):
@@ -121,8 +141,49 @@ class MatchdayEnvTest(unittest.TestCase):
             if key in ship:  # written by the rehearsal Worker's unit
                 self.assertNotIn(ship[key], PRODUCTION_NAMES, key)
 
+    def test_the_guard_s_row_store_and_sentry_project_are_ship_env_s(self):
+        # The pipeline's isolation guard reads matchday.env (the image holds it, not ship.env):
+        # its row store address and Sentry project must be the ones the rehearsal is deployed with.
+        s, ship = iso.read_env(MATCHDAY_ENV), iso.read_env(HERE / "ship.env")
+        self.assertEqual(s["MATCHDAY_ROW_STORE_URL"], "https://" + ship["MATCHDAY_ADDRESS"])
+        self.assertEqual(s["MATCHDAY_SENTRY_PROJECT_ID"], iso.dsn_project(ship["SENTRY_DSN_MATCHDAY"]))
+        self.assertNotEqual(s["MATCHDAY_ROW_STORE_URL"], ship["ROW_STORE_URL"])
+        for production in ("SENTRY_DSN_SERVER", "SENTRY_DSN_PAGES"):
+            self.assertNotEqual(s["MATCHDAY_SENTRY_PROJECT_ID"], iso.dsn_project(ship[production]))
+
 
 class ServicesTest(unittest.TestCase):
+    def test_every_part_holding_the_r2_key_is_a_rehearsal_process(self):
+        # The R2 key is the account's: a part holding it is kept from production's buckets by the
+        # pipeline's guards, which act in a process given a rehearsal setting. So each part given
+        # the R2 key is given one, and none is given a production secret.
+        s, cfg = settings(), config()
+        parts = mc.services_spec(revision(), s, cfg)["services"] + mc.jobs_spec(revision(), s, cfg)["jobs"]
+        holders = [p for p in parts if "R2_ACCESS_KEY_ID" in p["secrets"]]
+        self.assertEqual([p["name"] for p in holders],
+                         ["statbotics-matchday", "statbotics-matchday-setup", "statbotics-matchday-fill"])
+        for part in holders:
+            self.assertTrue({"CLOCK_PLAN", "CURRENT_SEASON", "TBA_URL"} & set(part["env"]), part["name"])
+            self.assertEqual(part["secrets"]["R2_ACCESS_KEY_ID"], "matchday-r2-access-key-id:latest")
+            self.assertEqual(part["secrets"]["R2_SECRET_ACCESS_KEY"], "matchday-r2-secret-access-key:latest")
+            for setting, own in (("GCS_BUCKET", "MATCHDAY_GCS_BUCKET"), ("R2_BUCKET", "MATCHDAY_R2_BUCKET"),
+                                 ("R2_PRIVATE_BUCKET", "MATCHDAY_R2_PRIVATE_BUCKET"),
+                                 ("ROW_STORE_URL", "MATCHDAY_ROW_STORE_URL")):
+                if setting in part["env"]:
+                    self.assertEqual(part["env"][setting], s[own], (part["name"], setting))
+
+    def test_the_release_must_hold_the_guards(self):
+        held = {(path, text) for path, text in mc.RELEASE_HOLDS}
+        for need in (("backend/src/settings.py", "def rehearsal_problems("),
+                     ("backend/src/constants.py", "settings.refuse_outside_the_rehearsal()"),
+                     ("backend/src/google/site_store.py", "settings.rehearsal_r2_bucket(bucket)"),
+                     ("backend/matchday/isolation.py", None)):
+            self.assertIn(need, held)
+        # Each text is in this checkout's file, so a release of this code holds it.
+        for path, text in mc.RELEASE_HOLDS:
+            if text is not None:
+                self.assertIn(text, (Path(mc.MAIN_DIR) / path).read_text(), path)
+
     def test_services_use_live_digest_flags_and_settings(self):
         s = settings()
         spec = mc.services_spec(revision(), s, config())
@@ -205,16 +266,19 @@ class ServicesTest(unittest.TestCase):
 
 # --------------------------------------------------------------------------- the isolation check
 class World:
-    """Google, R2, Cloudflare and the two row store addresses, answering as the state says.
-    `refused` is the healthy world: every forbidden write refused."""
+    """Google, Cloudflare, the two row store addresses, git and the release's guard module,
+    answering as the state says. The healthy world: every forbidden write refused."""
 
     def __init__(self):
         s = settings()
         self.google_granted = []
         self.google_status = 200
         self.may_impersonate = True
-        self.r2_status = 403
-        self.r2_private_status = 403
+        self.guards = guard_lines()  # (stdout, exit status) of the release's matchday.isolation
+        self.guards_err = ""
+        self.archive_status = 0
+        self.live_env = [{"name": "RELEASE_COMMIT", "value": "d" * 40}]
+        self.runs = []  # every git and uv command
         self.test_meta = 401
         self.matchday_meta = 200
         self.domains = [{"hostname": s["MATCHDAY_ADDRESS"], "service": s["MATCHDAY_WORKER"]}]
@@ -229,7 +293,28 @@ class World:
         self.requests = []
 
     def call(self, argv, env=None):
+        if argv[0] == "git":
+            self.runs.append(argv)
+            if self.archive_status:
+                return self.archive_status, "", "fatal: not a valid object name"
+            out = argv[argv.index("-o") + 1]
+            with tarfile.open(out, "w") as tar:
+                data = b"boto3==1\n"
+                info = tarfile.TarInfo("backend/requirements.txt")
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+            return 0, "", ""
+        if argv[0] == "uv":
+            self.runs.append(argv)
+            directory = argv[argv.index("--directory") + 1]
+            assert os.path.isfile(os.path.join(directory, "requirements.txt")), "the release's backend/ was extracted"
+            out, code = self.guards
+            return code, out, self.guards_err
         args = argv[2:]
+        if args[:3] == ["run", "services", "describe"] and "--format=value(status.latestReadyRevisionName)" in args:
+            return 0, "statbotics-api-00412-abc\n", ""
+        if args[:3] == ["run", "revisions", "describe"]:
+            return 0, json.dumps({"spec": {"containers": [{"env": self.live_env}]}}), ""
         if args[:2] == ["auth", "print-access-token"]:
             if not self.may_impersonate:
                 return 1, "", "PERMISSION_DENIED: iam.serviceAccounts.getAccessToken"
@@ -255,12 +340,6 @@ class World:
             if self.google_granted:
                 body["permissions"] = self.google_granted
             return self.answer(req, self.google_status, body)
-        if url.netloc == "r2.invalid":
-            assert req.get_method() == "PUT" and headers["if-match"] == iso.NO_SUCH_ETAG
-            assert headers["authorization"].startswith("AWS4-HMAC-SHA256 Credential=KEYID/")
-            bucket = url.path.split("/")[1]
-            status = {"statbotics-site": self.r2_status, "statbotics-private": self.r2_private_status}[bucket]
-            return self.answer(req, status, {})
         if url.path == "/_row-store/main/meta":
             assert headers["authorization"] == "Bearer ROWTOKEN"
             status = self.test_meta if url.netloc == settings()["TEST_ADDRESS"] else self.matchday_meta
@@ -278,10 +357,11 @@ class World:
             raise urllib.error.HTTPError(req.full_url, status, "fake", {}, io.BytesIO(raw))
         return SimpleNamespace(status=status, read=lambda: raw, __enter__=None)
 
-    def context(self, s=None):
+    def context(self, s=None, release="c" * 40):
         return iso.Context(PROJECT, "us-central1", s or settings(), self.call, _Opener(self), {
             iso.CF_TOKEN_VAR: "CFTOKEN", iso.CF_ACCOUNT_VAR: "acct"}, lambda: NOW,
-            cf_api="https://cf.invalid/client/v4", r2_endpoint="https://r2.invalid")
+            cf_api="https://cf.invalid/client/v4", production_service="statbotics-api", release=release,
+            main_dir="/checkout")
 
 
 class _Opener:
@@ -330,17 +410,78 @@ class IsolationTest(unittest.TestCase):
         self.assertTrue(ok, lines)
         self.assertEqual(lines[-1], "matchday-isolation: ok")
         self.assertIn("google create on statbotics-staging-site: refused", lines)
-        self.assertIn("R2 put to statbotics-site: refused", lines)
-        self.assertIn("R2 put to statbotics-private: refused", lines)
         self.assertIn("row store at api-test-statbotics.popcornpenguins.com: refused", lines)
+        # Every guard check of the release ran and refused, each line naming the release.
+        for check in iso.guard_checks(world.context()):
+            self.assertIn(f"{check}: refused before any network call (release cccccccccccc)", lines)
+        self.assertIn("R2 opener site_store's site bucket with statbotics-site: refused before any network call"
+                      " (release cccccccccccc)", lines)
+        # It says plainly what R2 isolation rests on, just before the verdict.
+        self.assertEqual(lines[-2], iso.R2_RESTS_ON)
+        self.assertIn("not on the credential", lines[-2])
+        # The guards are the release's: its backend/ from git, run with production's names.
+        git, uv = world.runs
+        self.assertEqual(git[:5] + git[7:], ["git", "-C", "/checkout", "archive", "--format=tar", "c" * 40,
+                                             "backend"])
+        self.assertEqual(uv[-11:], ["matchday.isolation", "--gcs-bucket", "statbotics-staging-site",
+                                    "--r2-bucket", "statbotics-site", "--r2-private-bucket", "statbotics-private",
+                                    "--row-store-url", "https://api-test-statbotics.popcornpenguins.com",
+                                    "--sentry-project", "4500000000000001"])
         # No secret value is printed.
-        for value in ("KEYID", "SECRET", "ROWTOKEN", "IMPERSONATED", "CFTOKEN"):
+        for value in ("ROWTOKEN", "IMPERSONATED", "CFTOKEN"):
             self.assertNotIn(value, "\n".join(lines))
-        # The probe never writes: the put is conditional on an entity tag no object has.
-        puts = [r for r in world.requests if r[0] == "PUT"]
-        self.assertEqual([urllib.parse.urlsplit(p[1]).path.split("/")[1] for p in puts],
-                         ["statbotics-site", "statbotics-private"])
-        self.assertEqual({p[2]["if-match"] for p in puts}, {iso.NO_SUCH_ETAG})
+        # Nothing is written anywhere: no request writes, none reaches R2, no R2 key is read.
+        self.assertEqual([r for r in world.requests if r[0] != "GET"], [])
+        self.assertEqual([r for r in world.requests if "r2" in urllib.parse.urlsplit(r[1]).netloc], [])
+
+    def test_the_r2_part_reads_no_stored_key(self):
+        world = World()
+        world.secrets = {"matchday-row-store-token": "ROWTOKEN"}
+        lines, ok = self.check(world)
+        self.assertTrue(ok, lines)
+
+    def test_without_the_command_s_release_the_live_revision_names_it(self):
+        world = World()
+        lines, ok = iso.isolation(world.context(release=None))
+        self.assertTrue(ok, lines)
+        self.assertIn("d" * 40, world.runs[0])
+        world = World()
+        world.live_env = []
+        lines, ok = iso.isolation(world.context(release=None))
+        self.assertFalse(ok)
+        self.assertIn("R2 guards: NOT RUN (the live revision of statbotics-api names no RELEASE_COMMIT)", lines)
+        self.assertEqual(world.runs, [])
+
+    def test_the_r2_part_is_never_ok_unless_every_guard_ran_and_refused(self):
+        def verdict(world):
+            lines, ok = self.check(world)
+            self.assertFalse(ok)
+            return lines[-1]
+        # A guard that does not refuse fails the check, naming it.
+        world = World()
+        world.guards = guard_lines(spoil=7)
+        self.assertEqual(verdict(world), "matchday-isolation: failed (R2 opener site_store's private bucket with"
+                                         " statbotics-site)")
+        # The module ended without a verdict (it could not start, say): not run.
+        world = World()
+        world.guards, world.guards_err = ("", 1), "No module named matchday.isolation"
+        self.assertEqual(verdict(world), "matchday-isolation: incomplete (not run: R2 guards)")
+        # A release whose module drove fewer checks: not run, naming what it left out.
+        world = World()
+        out, _ = guard_lines()
+        world.guards = ("\n".join(line for line in out.splitlines() if "ROW_STORE_URL" not in line) + "\n", 0)
+        lines, ok = self.check(world)
+        self.assertFalse(ok)
+        self.assertIn("did not drive: settings guard with ROW_STORE_URL production's", "\n".join(lines))
+        # An exit status that disagrees with the verdict: failed.
+        world = World()
+        world.guards = (guard_lines()[0], 1)
+        self.assertEqual(verdict(world), "matchday-isolation: failed (R2 guards)")
+        # The release cannot be taken from git: not run, and nothing runs.
+        world = World()
+        world.archive_status = 128
+        self.assertEqual(verdict(world), "matchday-isolation: incomplete (not run: R2 guards)")
+        self.assertEqual([r[0] for r in world.runs], ["git"])
 
     def test_every_production_place_is_production_s(self):
         # The R2 buckets the check asks are production's: the private one as ship.env names it.
@@ -353,8 +494,7 @@ class IsolationTest(unittest.TestCase):
         cases = {
             "google create on statbotics-staging-site": lambda w: setattr(w, "google_granted",
                                                                           ["storage.objects.create"]),
-            "R2 put to statbotics-site": lambda w: setattr(w, "r2_status", 412),
-            "R2 put to statbotics-private": lambda w: setattr(w, "r2_private_status", 200),
+            "settings guard with R2_BUCKET production's": lambda w: setattr(w, "guards", guard_lines(spoil=1)),
             "row store at api-test-statbotics.popcornpenguins.com": lambda w: setattr(w, "test_meta", 200),
             "custom domain api-matchday-statbotics.popcornpenguins.com": lambda w: setattr(
                 w, "domains", [{"hostname": "api-matchday-statbotics.popcornpenguins.com",
@@ -380,20 +520,6 @@ class IsolationTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("COPY_TOKEN held", "\n".join(lines))
 
-    def test_without_the_owner_s_r2_key_it_is_incomplete_naming_the_variables(self):
-        world = World()
-        del world.secrets["matchday-r2-access-key-id"]
-        lines, ok = self.check(world)
-        self.assertFalse(ok)
-        text = "\n".join(lines)
-        self.assertIn("R2 put to statbotics-site: NOT RUN", text)
-        self.assertIn("R2 put to statbotics-private: NOT RUN", text)
-        self.assertIn("MATCHDAY_R2_ACCESS_KEY_ID", text)
-        self.assertIn("MATCHDAY_R2_SECRET_ACCESS_KEY", text)
-        self.assertEqual(lines[-1], "matchday-isolation: incomplete (not run: R2 put to statbotics-site;"
-                                    " R2 put to statbotics-private)")
-        self.assertEqual([r for r in world.requests if "r2.invalid" in r[1]], [])
-
     def test_a_check_that_cannot_run_is_never_ok(self):
         cases = {
             "google create on statbotics-staging-site": lambda w: setattr(w, "may_impersonate", False),
@@ -412,11 +538,11 @@ class IsolationTest(unittest.TestCase):
         # A failure and a check not run: failed, naming both.
         world = World()
         world.test_meta = 200
-        del world.secrets["matchday-r2-access-key-id"]
+        world.archive_status = 128
         lines, ok = self.check(world)
         self.assertFalse(ok)
         self.assertEqual(lines[-1], "matchday-isolation: failed (row store at api-test-statbotics.popcornpenguins.com);"
-                                    " not run: R2 put to statbotics-site; R2 put to statbotics-private")
+                                    " not run: R2 guards")
 
     def test_a_setting_read_back_that_differs_stops_it(self):
         s, cfg = settings(), config()
@@ -465,14 +591,6 @@ class IsolationTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("SERVER_ORIGIN", "\n".join(lines))
 
-    def test_s3_signature_matches_aws_s_example(self):
-        # AWS's documented example for signature version 4 ("GET Object", examplebucket).
-        headers = iso.sign_s3("GET", "examplebucket.s3.amazonaws.com", "/test.txt", {"Range": "bytes=0-9"},
-                              "AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-                              datetime(2013, 5, 24, tzinfo=timezone.utc), region="us-east-1")
-        self.assertTrue(headers["authorization"].endswith(
-            "Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"), headers["authorization"])
-
 
 # --------------------------------------------------------------------------- the command
 class CommandTest(unittest.TestCase):
@@ -516,7 +634,7 @@ class CommandTest(unittest.TestCase):
         with self.assertRaisesRegex(mc.Stop, "phase 4"):
             mc.step_checks(cmd)
 
-    def test_without_the_owner_s_r2_key_the_checks_stop_naming_what_to_make(self):
+    def test_without_the_r2_key_stored_the_checks_stop_naming_the_rig_s_step(self):
         def call(argv, env):
             if "secrets" in argv:
                 return 0, "matchday-tba-key\nmatchday-row-store-token\n", ""
@@ -524,9 +642,10 @@ class CommandTest(unittest.TestCase):
         with self.assertRaises(mc.Stop) as stop:
             mc.step_checks(self.command([], call))
         text = str(stop.exception)
-        for name in ("MATCHDAY_R2_ACCESS_KEY_ID", "MATCHDAY_R2_SECRET_ACCESS_KEY", "statbotics-matchday-site",
-                     "statbotics-matchday-private", "deploy.sh matchday-secrets"):
+        for name in ("matchday-r2-access-key-id", "matchday-r2-secret-access-key", "deploy.sh matchday-secrets",
+                     "POPCORNPENGUINS_CLOUDFLARE_API_TOKEN"):
             self.assertIn(name, text)
+        self.assertNotIn("owner", text)
 
     def test_the_clock_is_held_through_the_starting_data_and_a_late_start_refused(self):
         # The plan step holds the clock (its start a day ahead): the starting data is made with
@@ -626,7 +745,8 @@ class DeployStepsTest(unittest.TestCase):
         self.assertEqual([c["args"] for c in self.calls("r2_api.py")],
                          [["--ensure-bucket", "statbotics-matchday-site"],
                           ["--ensure-bucket", "statbotics-matchday-private"]])
-        self.assertIn("limited to statbotics-matchday-site and statbotics-matchday-private", res.stdout)
+        self.assertIn("the rehearsal's R2 buckets are statbotics-matchday-site and statbotics-matchday-private",
+                      res.stdout)
         # A name that is not the rehearsal's is refused before anything is made.
         env_file = self.root / "matchday.env"
         env_file.write_text((MATCHDAY_ENV).read_text().replace(
@@ -660,30 +780,43 @@ class DeployStepsTest(unittest.TestCase):
         [token] = [c for c in self.calls() if c["args"][1:4] == ["iam", "service-accounts", "add-iam-policy-binding"]]
         self.assertIn("--member=user:operator@example.com", token["args"])
 
-    def test_secrets_stop_naming_the_owner_s_missing_variables_and_never_pass_a_value_as_an_argument(self):
-        res = self.deploy("matchday-secrets", [[["secrets", "list"], "", 0]])
+    def test_secrets_derive_the_r2_key_from_the_rig_s_token_and_never_pass_a_value_as_an_argument(self):
+        derived = [[["--derived-key", "id"], "planted-key-id-1", 0], [["--derived-key", "secret"], "planted-secret-2", 0]]
+        res = self.deploy("matchday-secrets", [[["secrets", "list"], "", 0], *derived])
         self.assertNotEqual(res.returncode, 0)
-        self.assertIn("$MATCHDAY_R2_ACCESS_KEY_ID $MATCHDAY_R2_SECRET_ACCESS_KEY not set", res.stderr)
-        self.assertIn("statbotics-matchday-site and statbotics-matchday-private", res.stderr)
+        self.assertIn("$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN is not set", res.stderr)
         self.assertIn("matchday-secrets: matchday-tba-key created, granted to statbotics-matchday", res.stdout)
         self.assertFalse([c for c in self.calls() if "matchday-r2-access-key-id" in " ".join(c["args"])])
-        # With both variables: stored from standard input, granted to both accounts.
+        self.assertEqual(self.calls("r2_api.py"), [])
+        # With the token: both halves derived (r2_api.py, which reads the token from the
+        # environment), stored from standard input, granted to both accounts.
         self.log.write_text("")
-        planted = {"MATCHDAY_R2_ACCESS_KEY_ID": "planted-key-id-1", "MATCHDAY_R2_SECRET_ACCESS_KEY": "planted-secret-2"}
-        res = self.deploy("matchday-secrets", [[["secrets", "list"], "matchday-tba-key\n", 0]], env=planted)
+        token = {"POPCORNPENGUINS_CLOUDFLARE_API_TOKEN": "planted-token-3"}
+        res = self.deploy("matchday-secrets", [[["secrets", "list"], "matchday-tba-key\n", 0], *derived], env=token)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("matchday-tba-key exists", res.stdout)
+        self.assertIn("derived from POPCORNPENGUINS_CLOUDFLARE_API_TOKEN", res.stdout)
+        self.assertEqual([c["args"] for c in self.calls("r2_api.py")], [["--derived-key", "id"],
+                                                                         ["--derived-key", "secret"]])
         stored = [c for c in self.calls() if c["args"][1:3] == ["secrets", "create"]]
         self.assertEqual([c["args"][3] for c in stored], ["matchday-r2-access-key-id", "matchday-r2-secret-access-key"])
-        self.assertTrue(all(c["stdin_sha"] for c in stored))
+        self.assertEqual([c["stdin_sha"] for c in stored],
+                         [hashlib.sha256(b"planted-key-id-1").hexdigest(), hashlib.sha256(b"planted-secret-2").hexdigest()])
         everything = self.log.read_text() + res.stdout + res.stderr
-        for value in planted.values():
+        for value in ("planted-key-id-1", "planted-secret-2", "planted-token-3"):
             self.assertNotIn(value, everything)
         granted = [(c["args"][3], c["args"][4]) for c in self.calls() if c["args"][1:3] == ["secrets",
                                                                                          "add-iam-policy-binding"]]
         for secret in ("matchday-r2-access-key-id", "matchday-r2-secret-access-key"):
             members = sorted(m.split(":")[1].split("@")[0] for s, m in granted if s == secret)
             self.assertEqual(members, ["statbotics-matchday", "statbotics-matchday-setup"])
+        # A half that comes back empty stores nothing.
+        self.log.write_text("")
+        res = self.deploy("matchday-secrets", [[["secrets", "list"], "matchday-tba-key\n", 0],
+                                               [["--derived-key", "id"], "", 0], derived[1]], env=token)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("empty half of the R2 key; nothing stored", res.stderr)
+        self.assertFalse([c for c in self.calls() if "matchday-r2-access-key-id" in " ".join(c["args"])])
 
     def spec_file(self, spec):
         path = self.root / "spec.json"

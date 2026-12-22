@@ -172,13 +172,19 @@ class FakeMirror:
 
 
 class R2Mirror:
-    """The S3 API of one R2 bucket."""
+    """The S3 API of one R2 bucket: the one place any process opens an R2 bucket
+    (``tests/test_r2_openers.py`` holds it). Its bucket is fixed when it is made.
+
+    In a process given the match-day rehearsal's settings, a bucket that is not one of the
+    rehearsal's two R2 buckets is refused here (``settings.rehearsal_r2_bucket``), before
+    the client is made: the rehearsal's R2 key reaches every bucket of the account, so this
+    refusal, not the key, keeps the rehearsal out of production's buckets."""
 
     def __init__(self, account_id: str, key_id: str, secret: str, bucket: str) -> None:
+        self._bucket = settings.rehearsal_r2_bucket(bucket)
         import boto3  # only the r2 mode needs it
         from botocore.config import Config
 
-        self.bucket = bucket
         self.client = boto3.client(
             "s3",
             endpoint_url=f"https://{account_id}.r2.cloudflarestorage.com",
@@ -201,6 +207,11 @@ class R2Mirror:
         from src.failures import figures
 
         figures.count_r2(self.client)
+
+    @property
+    def bucket(self) -> str:
+        """The bucket this client was made for; it cannot be changed after the guard."""
+        return self._bucket
 
     def put(
         self,

@@ -21,6 +21,17 @@ Standard library only: the image's start command runs
   ``TBA_URL`` (``tba_url``) and ``CLOCK_PLAN`` (``src/clock.py``). A value
   that is set and malformed raises ``BadSetting`` naming the setting where it
   is read, and ``--check`` refuses it before the server starts.
+- The rehearsal's isolation guards (the rehearsal's design, "How isolation is
+  proven"). A process given any of the three rehearsal settings is a rehearsal
+  process. Its R2 key reaches every R2 bucket of the account, so the
+  credential does not keep it from production's buckets; these do:
+  ``rehearsal_problems`` (in production mode, each bucket, the row store's
+  address and the Sentry project it is given must be the rehearsal's own, as
+  ``backend/matchday/matchday.env`` names them; ``--check`` and the import of
+  ``src.constants`` refuse otherwise) and ``rehearsal_r2_bucket`` (the one
+  place an R2 bucket is opened, ``site_store.R2Mirror``, refuses any bucket
+  but the rehearsal's two). With no rehearsal setting neither reads anything,
+  and production behaves as before.
 """
 
 import os
@@ -212,6 +223,110 @@ def tba_url() -> str:
     return tunable("TBA_URL")
 
 
+# --- The rehearsal's isolation guards ----------------------------------------------------
+# The settings that make a process a rehearsal process, each unset in production.
+REHEARSAL_SETTINGS: Tuple[str, ...] = ("CLOCK_PLAN", "CURRENT_SEASON", "TBA_URL")
+# The rehearsal's names, a data file the image holds with the rest of backend/ (read, never
+# imported: nothing in src imports the rehearsal's code).
+REHEARSAL_NAMES_FILE = Path(__file__).resolve().parent.parent / "matchday" / "matchday.env"
+# Each setting a rehearsal process may be given only as the rehearsal's own value, and the
+# name in matchday.env that holds that value. SENTRY_DSN is compared by its project (the
+# address's last part), so the DSN's key is never printed.
+REHEARSAL_OWN: Dict[str, str] = {
+    "GCS_BUCKET": "MATCHDAY_GCS_BUCKET",
+    "R2_BUCKET": "MATCHDAY_R2_BUCKET",
+    "R2_PRIVATE_BUCKET": "MATCHDAY_R2_PRIVATE_BUCKET",
+    "ROW_STORE_URL": "MATCHDAY_ROW_STORE_URL",
+    "SENTRY_DSN": "MATCHDAY_SENTRY_PROJECT_ID",
+}
+# Every bucket name the rehearsal owns starts so (deploy.sh's matchday_name applies the same
+# rule), so a wrong line in matchday.env cannot open a production bucket either.
+REHEARSAL_PREFIX = "statbotics-matchday"
+
+
+def rehearsal() -> bool:
+    """Whether this process was given any of the rehearsal's settings."""
+    return any(name in os.environ for name in REHEARSAL_SETTINGS)
+
+
+def _rehearsal_given() -> str:
+    return ", ".join(n for n in REHEARSAL_SETTINGS if n in os.environ)
+
+
+def rehearsal_names() -> Dict[str, str]:
+    """The ``NAME=value`` lines of ``matchday.env``, each value ``REHEARSAL_OWN`` reads
+    checked present, each bucket checked to be a ``statbotics-matchday`` name. A file or a
+    name that is absent raises ``BadSetting`` naming it."""
+    if not REHEARSAL_NAMES_FILE.is_file():
+        raise BadSetting(f"{_rehearsal_given()}: set, but the rehearsal's names {REHEARSAL_NAMES_FILE} are absent")
+    names: Dict[str, str] = {}
+    for line in REHEARSAL_NAMES_FILE.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            name, sep, value = line.partition("=")
+            if not sep:
+                raise BadSetting(f"{REHEARSAL_NAMES_FILE}: not NAME=value: {line!r}")
+            names[name] = value
+    for own in REHEARSAL_OWN.values():
+        if not names.get(own):
+            raise BadSetting(f"{REHEARSAL_NAMES_FILE}: {own} is absent or empty")
+    for own in ("MATCHDAY_GCS_BUCKET", "MATCHDAY_R2_BUCKET", "MATCHDAY_R2_PRIVATE_BUCKET"):
+        if not names[own].startswith(REHEARSAL_PREFIX):
+            raise BadSetting(f"{REHEARSAL_NAMES_FILE}: {own}={names[own]!r} is not a {REHEARSAL_PREFIX} name")
+    return names
+
+
+def _dsn_project(dsn: str) -> str:
+    return dsn.rstrip("/").rsplit("/", 1)[-1]
+
+
+def rehearsal_problems() -> Tuple[str, ...]:
+    """In production mode, for a rehearsal process: each of ``REHEARSAL_OWN`` that is set
+    (empty included) and is not the rehearsal's own value, one line naming the setting. A
+    setting that is unset is not given; ``required`` refuses it where it is read. Empty for
+    a process with no rehearsal setting, which reads nothing here."""
+    if not rehearsal() or os.environ.get("PROD") != "True":
+        return ()
+    names = rehearsal_names()
+    problems = []
+    for setting, own in REHEARSAL_OWN.items():
+        if setting not in os.environ:
+            continue
+        value = os.environ[setting]
+        if setting == "SENTRY_DSN":
+            if _dsn_project(value) != names[own]:
+                problems.append(f"SENTRY_DSN: its project {_dsn_project(value)!r} is not the rehearsal's"
+                                f" {names[own]!r} ({own} in matchday.env), and {_rehearsal_given()} is set")
+        elif value != names[own]:
+            problems.append(f"{setting}: {value!r} is not the rehearsal's {names[own]!r} ({own} in matchday.env),"
+                            f" and {_rehearsal_given()} is set")
+    return tuple(problems)
+
+
+def refuse_outside_the_rehearsal() -> None:
+    """Raises ``BadSetting`` naming each of ``rehearsal_problems``: a rehearsal process given
+    anything but the rehearsal's own buckets, row store and Sentry project does not start.
+    Called at the import of ``src.constants``, which every pipeline process makes."""
+    problems = rehearsal_problems()
+    if problems:
+        raise BadSetting("; ".join(problems))
+
+
+def rehearsal_r2_bucket(bucket: str) -> str:
+    """``bucket``, unless this is a rehearsal process and it is not one of the rehearsal's two
+    R2 buckets (``MATCHDAY_R2_BUCKET``, ``MATCHDAY_R2_PRIVATE_BUCKET``): then ``BadSetting``
+    naming it. Called by ``site_store.R2Mirror`` before its client is made, so a refused
+    bucket meets no network call. With no rehearsal setting it reads nothing."""
+    if not rehearsal():
+        return bucket
+    names = rehearsal_names()
+    own = (names["MATCHDAY_R2_BUCKET"], names["MATCHDAY_R2_PRIVATE_BUCKET"])
+    if bucket not in own:
+        raise BadSetting(f"R2 bucket {bucket!r} refused: a process given {_rehearsal_given()} opens only the"
+                         f" rehearsal's R2 buckets {own[0]!r} and {own[1]!r} (matchday.env)")
+    return bucket
+
+
 def _check_plan() -> None:
     """Parse ``CLOCK_PLAN`` when it is set: a malformed plan raises ``BadSetting``."""
     from src import clock  # clock imports this module
@@ -274,6 +389,11 @@ def main(argv: Tuple[str, ...]) -> int:
         for name in missing:
             print(f"missing setting: {name}")
         bad = [p for p in (_season_problem(_code_season()), _tba_url_problem()) if p]
+        try:
+            bad += rehearsal_problems()
+        except BadSetting as e:
+            sys.stdout.flush()
+            sys.exit(f"bad setting: {e}")
         for name in malformed:
             print(f"malformed setting: {name}")
         for problem in bad:

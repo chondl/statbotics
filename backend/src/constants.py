@@ -31,6 +31,10 @@ def backend_url() -> str:
 # a malformed value stops the import naming the setting.
 CURR_YEAR = 2027
 CURR_YEAR: int = settings.current_season(CURR_YEAR)
+# A process given the rehearsal's settings (CURRENT_SEASON, TBA_URL or CLOCK_PLAN) and any
+# bucket, row store or Sentry project but the rehearsal's own stops here, naming the setting.
+# Every pipeline process imports this module; with no rehearsal setting it does nothing.
+settings.refuse_outside_the_rehearsal()
 DISABLE_GCS = False
 # The GLOBAL hist epoch, stamped into the manifest's hist_epoch. A past year
 # resolves under its year epoch, max(manifest hist_epochs[year] ?? 0,

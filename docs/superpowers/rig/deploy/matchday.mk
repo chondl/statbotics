@@ -13,7 +13,8 @@ MATCHDAY_LOCAL ?= $(HOME)/.cache/statbotics-matchday
 
 # Run from backend/, so the shell expands the test files' patterns there.
 TEST_MATCHDAY_BACKEND = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt \
-  --with pytest --with httpx==0.24.1 python -m pytest -q tests/test_matchday_*.py tests/test_clock*.py tests/test_settings.py
+  --with pytest --with httpx==0.24.1 python -m pytest -q tests/test_matchday_*.py tests/test_clock*.py tests/test_settings.py \
+  tests/test_rehearsal_guards.py tests/test_r2_openers.py
 TEST_MATCHDAY_API_WORKER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen-lockfile --non-interactive \
   && yarn -s vitest run test/matchday
 TEST_MATCHDAY_RIG = python3 -m unittest discover -s $(RIG_DIR) -p "test_matchday_*.py"
@@ -58,8 +59,9 @@ matchday: ## The match-day rehearsal on the real infrastructure: checks, isolati
 	python3 $(RIG_DIR)/matchday_command.py --day $(DAY) --pipeline $(or $(PIPELINE),google) --project $(PROJECT_ID) \
 	  --region $(REGION) --production-service $(API_SERVICE)
 
-matchday-isolation: ## Ask every forbidden write with the rehearsal's credentials and read back every deployed setting; stop unless each is refused and each matches (unit I)
-	python3 $(RIG_DIR)/matchday_isolation.py --project $(PROJECT_ID) --region $(REGION)
+matchday-isolation: ## Ask every forbidden write with the rehearsal's credentials and drive the live release's R2 guards with production's names; stop unless each is refused (unit I)
+	python3 $(RIG_DIR)/matchday_isolation.py --project $(PROJECT_ID) --region $(REGION) \
+	  --production-service $(API_SERVICE)
 
 matchday-calibrate: ## Fetch a sample of 50 recorded paths from TBA again and compare each with the stand-in's answer after the day (unit I). Usage: make matchday-calibrate DAY=<day>
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }

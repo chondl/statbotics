@@ -107,8 +107,8 @@
 #                                   #   each created only when absent (POPCORNPENGUINS_CLOUDFLARE_*)
 #     ./deploy.sh matchday-accounts # the accounts statbotics-matchday and statbotics-matchday-setup and
 #                                   #   their bucket roles; the operator may mint the former's tokens
-#     ./deploy.sh matchday-secrets  # the stand-in's key (random, made once), then the R2 pair from
-#                                   #   MATCHDAY_R2_ACCESS_KEY_ID and MATCHDAY_R2_SECRET_ACCESS_KEY
+#     ./deploy.sh matchday-secrets  # the stand-in's key (random, made once), then the R2 pair derived
+#                                   #   from POPCORNPENGUINS_CLOUDFLARE_API_TOKEN (r2_api.py --derived-key)
 #   Run by `make matchday` (matchday_command.py), which writes MATCHDAY_SPEC:
 #     ./deploy.sh matchday-services # the stand-in and the rehearsal pipeline as new revisions
 #     ./deploy.sh matchday-jobs     # the conductor's, the setup and the row store fill jobs
@@ -881,7 +881,7 @@ step_matchday_buckets() {
   for b in "$MATCHDAY_R2_BUCKET" "$MATCHDAY_R2_PRIVATE_BUCKET"; do
     python3 "$R2_API" --ensure-bucket "$(matchday_name "$b")"
   done
-  echo "matchday-buckets: done; the owner's R2 key is limited to $MATCHDAY_R2_BUCKET and $MATCHDAY_R2_PRIVATE_BUCKET"
+  echo "matchday-buckets: done; the rehearsal's R2 buckets are $MATCHDAY_R2_BUCKET and $MATCHDAY_R2_PRIVATE_BUCKET"
 }
 
 # ensure_matchday_account NAME — the service account NAME, created only when absent.
@@ -951,34 +951,36 @@ grant_matchday_secret() {
 }
 
 # The stand-in's key: a random value made once (the stand-in checks it, the pipeline sends
-# it), granted to the running parts' account. Then the R2 pair, which the owner makes in
-# Cloudflare's dashboard limited to the two rehearsal R2 buckets: read from the environment
-# (both variables, before either is stored), piped into Google's secret store, and granted to
-# both accounts. A missing variable stops the step naming it.
+# it), granted to the running parts' account. Then the R2 pair, derived from the rig's
+# Cloudflare token (r2_api.py --derived-key: the token's id and the SHA-256 of its value; the
+# owner's decision of Tue 2026-12-22, no new key): both halves read into the step before
+# either is stored, each piped into Google's secret store under the rehearsal's own name (a
+# new version at each run, so a rotated token reaches the rehearsal at its next run), and
+# granted to both accounts. The pair is the account's R2 key, the same production's pipeline
+# holds, and reaches every R2 bucket: what keeps the rehearsal out of production's buckets is
+# the pipeline's guards (backend/src/settings.py), which the isolation check asks.
 step_matchday_secrets() {
   load_matchday
-  local run setup state missing=() v
+  local run setup state key_id key_secret
   run="$(matchday_email "$MATCHDAY_ACCOUNT")"
   setup="$(matchday_email "$MATCHDAY_SETUP_ACCOUNT")"
   state="$(ensure_token_secret "$(matchday_name "$MATCHDAY_TBA_KEY_SECRET")")"
   # The setup job imports pipeline modules that require TBA_AUTH_KEY at import; it reads no TBA.
   grant_matchday_secret "$MATCHDAY_TBA_KEY_SECRET" "$run" "$setup"
   echo "matchday-secrets: $MATCHDAY_TBA_KEY_SECRET $state, granted to $MATCHDAY_ACCOUNT and $MATCHDAY_SETUP_ACCOUNT"
-  for v in MATCHDAY_R2_ACCESS_KEY_ID MATCHDAY_R2_SECRET_ACCESS_KEY; do
-    [ -n "${!v:-}" ] || missing+=("\$$v")
-  done
-  if [ "${#missing[@]}" -gt 0 ]; then
-    echo "ERROR: ${missing[*]} not set. The rehearsal's R2 key is made by the owner in Cloudflare's dashboard" \
-      "(R2, Manage API tokens, Object Read & Write, only the buckets $MATCHDAY_R2_BUCKET and" \
-      "$MATCHDAY_R2_PRIVATE_BUCKET) and arrives in the environment as these variables; then re-run." >&2
+  require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN >/dev/null
+  key_id="$(python3 "$R2_API" --derived-key id)"
+  key_secret="$(python3 "$R2_API" --derived-key secret)"
+  if [ -z "$key_id" ] || [ -z "$key_secret" ]; then
+    echo "ERROR: r2_api.py --derived-key gave an empty half of the R2 key; nothing stored" >&2
     return 1
   fi
-  put_secret "$(matchday_name "$MATCHDAY_R2_KEY_ID_SECRET")" "$MATCHDAY_R2_ACCESS_KEY_ID" >/dev/null
-  put_secret "$(matchday_name "$MATCHDAY_R2_SECRET_SECRET")" "$MATCHDAY_R2_SECRET_ACCESS_KEY" >/dev/null
+  put_secret "$(matchday_name "$MATCHDAY_R2_KEY_ID_SECRET")" "$key_id" >/dev/null
+  put_secret "$(matchday_name "$MATCHDAY_R2_SECRET_SECRET")" "$key_secret" >/dev/null
   grant_matchday_secret "$MATCHDAY_R2_KEY_ID_SECRET" "$run" "$setup"
   grant_matchday_secret "$MATCHDAY_R2_SECRET_SECRET" "$run" "$setup"
-  echo "matchday-secrets: $MATCHDAY_R2_KEY_ID_SECRET and $MATCHDAY_R2_SECRET_SECRET stored, granted to" \
-    "$MATCHDAY_ACCOUNT and $MATCHDAY_SETUP_ACCOUNT"
+  echo "matchday-secrets: $MATCHDAY_R2_KEY_ID_SECRET and $MATCHDAY_R2_SECRET_SECRET stored (the R2 key derived" \
+    "from POPCORNPENGUINS_CLOUDFLARE_API_TOKEN), granted to $MATCHDAY_ACCOUNT and $MATCHDAY_SETUP_ACCOUNT"
 }
 
 # matchday_part KIND NAME ENV_FILE — from $MATCHDAY_SPEC (written by matchday_command.py), the

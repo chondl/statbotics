@@ -8,13 +8,23 @@ each missing variable fails naming it. Standard library only.
     python3 r2_api.py --probe BUCKET          # put, read, list and delete calibration/probe.json,
                                               # printing each answer's status and headers
     python3 r2_api.py --ensure-bucket BUCKET  # create the bucket if absent; prints exists or created
+    python3 r2_api.py --derived-key id|secret # one half of the R2 S3 key derived from the token,
+                                              # written to standard output with no newline, for
+                                              # a pipe into Google's secret store only
+
+The R2 S3 key derived from the token: its access key id is the token's id (token verify), its
+secret the SHA-256 of the token's value. It reaches every R2 bucket of the account. Seen Tue
+2026-12-22: the key production's pipeline holds is exactly this pair, and the pair put, read
+back and deleted an object in a bucket of the account.
 
 Calls (Cloudflare's v4 interface, seen in testdata/r2/ on Mon 12-14):
 GET/PUT/DELETE  /accounts/{a}/r2/buckets/{b}/objects/{key, percent-encoded}
 GET             /accounts/{a}/r2/buckets/{b}/objects?prefix=…&per_page=…&cursor=…
 GET, POST       /accounts/{a}/r2/buckets/{b}, /accounts/{a}/r2/buckets
+GET             /user/tokens/verify (testdata/r2/token-verify.json)
 """
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -160,6 +170,18 @@ class R2Api:
             for _ in pool.map(lambda kv: self.put(kv[0], kv[1], "application/octet-stream"), items):
                 pass
 
+    # ------------------------------------------------------------------ the derived key
+    def derived_key(self, half):
+        """One half of the R2 S3 key derived from the token: `id`, the token's id as token
+        verify answers it (an inactive token raises R2Error), or `secret`, the SHA-256 of the
+        token's value."""
+        if half == "secret":
+            return hashlib.sha256(self.token.encode()).hexdigest()
+        answer = self._result(self.call("GET", f"{self.api}/user/tokens/verify")[2], "token verify")
+        if answer["result"]["status"] != "active":
+            raise R2Error(f"token verify: the token is {answer['result']['status']}, not active")
+        return answer["result"]["id"]
+
     # ------------------------------------------------------------------ the bucket
     def bucket_exists(self):
         try:
@@ -204,10 +226,13 @@ def main(argv=None):
     group = ap.add_mutually_exclusive_group(required=True)
     group.add_argument("--probe", metavar="BUCKET")
     group.add_argument("--ensure-bucket", metavar="BUCKET")
+    group.add_argument("--derived-key", choices=("id", "secret"))
     ap.add_argument("--api", default=API, help=argparse.SUPPRESS)  # tests point it at a local fake
     a = ap.parse_args(argv)
     if a.probe:
         probe(from_environment(a.probe, a.api))
+    elif a.derived_key:
+        sys.stdout.write(from_environment(None, a.api).derived_key(a.derived_key))
     else:
         ensure_bucket(from_environment(a.ensure_bucket, a.api))
 

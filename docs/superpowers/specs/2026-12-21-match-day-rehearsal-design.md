@@ -28,9 +28,15 @@ every file, target and resource of the match-day rehearsal is named `matchday`.
   and checked against TBA's final rankings. Alliances and the playoff schedule appear by a
   stated rule. The pipeline's stores kept none of TBA's 2026 answers, so the recording is
   fetched from TBA anew.
-- Production code changes in four small places, each inert at production's settings: one
-  calendar clock, the current season, TBA's address, and the API Worker's cache key, which
-  gains the Worker script's name. Nothing in production names the rehearsal.
+- Production code changes in five small places, each inert at production's settings: one
+  calendar clock, the current season, TBA's address, the API Worker's cache key, which
+  gains the Worker script's name, and the isolation guards, which keep a process given the
+  rehearsal's settings to the rehearsal's own buckets, row store and Sentry project.
+- The rehearsal uses R2 access that already exists: the account's R2 key, derived from the
+  rig's Cloudflare token, the key production's pipeline holds (the owner's decision of Tue
+  2026-12-22). That key reaches every R2 bucket, so isolation from production's R2 buckets
+  rests on the isolation guards and their tests, and the isolation check drives the guards
+  of the release live in production at every run.
 - Every run starts from the same state: its buckets are emptied but for the copied past
   seasons, and its row store is brought to the tables, before the morning is built.
 - The whole rehearsal also runs contained, in the backend suite and as a local command:
@@ -40,7 +46,7 @@ every file, target and resource of the match-day rehearsal is named `matchday`.
   the real infrastructure, never from a local run.
 - A run is estimated at $5 to $13, almost all of it rows written to the rehearsal row
   store. Two choices about how rule 3 and the disturbances count are left for the owner
-  (section "Open for the owner"); one step needs the owner's hands, the storage key.
+  (section "Open for the owner"); no step needs the owner's hands.
 
 ## The parts
 
@@ -325,7 +331,7 @@ settings are the live revision's, every one, except these:
 |---|---|---|
 | `GCS_BUCKET` | `statbotics-staging-site` | `statbotics-matchday` |
 | `R2_BUCKET`, `R2_PRIVATE_BUCKET` | `statbotics-site`, `statbotics-private` | `statbotics-matchday-site`, `statbotics-matchday-private` |
-| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | production's key | a key limited to the two rehearsal R2 buckets |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | the account's key, derived from the rig's Cloudflare token (`r2-access-key-id`, `r2-secret-access-key`) | the same key, derived from the same token by `deploy.sh matchday-secrets` and held as the rehearsal's own secrets `matchday-r2-access-key-id`, `matchday-r2-secret-access-key`; it reaches every R2 bucket, so the isolation guards keep the rehearsal to its own ("How isolation is proven") |
 | `TBA_AUTH_KEY` | TBA's key | the stand-in's key |
 | `TBA_URL` (new tunable) | unset: `https://www.thebluealliance.com/api/v3/` | the stand-in's `https://…run.app/api/v3/` |
 | `ROW_STORE_URL` | the test address | the rehearsal address |
@@ -342,7 +348,9 @@ So `PROD`, `RELEASE_COMMIT`, the send's batch and pause (`ROW_STORE_BATCH_ROWS`,
 
 ### The changes in production code
 
-Each is a no-op at production's settings, and none names the rehearsal.
+Each is a no-op at production's settings. Only the isolation guards name the rehearsal: they
+read the rehearsal's names file `backend/matchday/matchday.env` as data, never importing the
+rehearsal's code, and only in a process given a rehearsal setting.
 
 | Change | Where | Why production behaves the same |
 |---|---|---|
@@ -350,6 +358,7 @@ Each is a no-op at production's settings, and none names the rehearsal.
 | **The current season.** `constants.CURR_YEAR = settings.current_season(2027)`: the setting `CURRENT_SEASON` when set (four digits, from 2002 to the code's value, else `BadSetting`), else the code's value, which season prep keeps editing in `constants.py` | `src/constants.py`, `src/settings.py` | Unset in production |
 | **TBA's address.** `read_prefix = settings.tunable("TBA_URL")`, default TBA's address | `src/tba/main.py`, `src/settings.py` | Unset in production |
 | **The cache key carries the Worker script's name.** `https://cache.statbotics.invalid/{WORKER_NAME}/{in_force}{minute}{path}?{query}`; `WORKER_NAME` is a variable `make ship` passes, read with no default | `api-worker/src/cache.ts`, `types.ts` | Production's script names itself; its keys change once at the ship, as at every publish |
+| **The isolation guards.** A process given any of `CLOCK_PLAN`, `CURRENT_SEASON` or `TBA_URL` is a rehearsal process. The settings guard (`settings.rehearsal_problems`): in production mode such a process given a `GCS_BUCKET`, `R2_BUCKET`, `R2_PRIVATE_BUCKET`, `ROW_STORE_URL` or `SENTRY_DSN` (by its project) that is not the rehearsal's own, as `matchday.env` names it, does not start: `--check` refuses it before the server starts and the import of `src.constants`, which every pipeline process makes, raises naming the setting. The R2 guard (`settings.rehearsal_r2_bucket`): `site_store.R2Mirror`, the one place any process opens an R2 bucket, refuses any bucket but `statbotics-matchday-site` and `statbotics-matchday-private` before its client is made, and its bucket cannot change after | `src/settings.py`, `src/constants.py`, `src/google/site_store.py` | With no rehearsal setting neither guard reads anything, the names file included, and every bucket opens as before (`tests/test_rehearsal_guards.py`, "production is unchanged") |
 
 The cache key changes because the two scripts are taken to share one cache: Cloudflare's
 documentation (read Mon 2026-12-21) says `caches.default` is "the same cache shared with
@@ -388,9 +397,10 @@ account `statbotics-matchday-setup`), with the rehearsal clock held at the windo
    list, and every object of the two rehearsal R2 buckets. The command names the buckets as
    the job's arguments, and the job refuses any whose name is not the one `matchday.env`
    gives for its place; `matchday.env` lives in `backend/matchday/`, so the image holds the
-   very file the rig reads. The account can delete nothing else: it may
-   read production's bucket and write only the rehearsal bucket and the two rehearsal R2
-   buckets (through the rehearsal R2 key), so no mistake reaches production.
+   very file the rig reads. Behind that refusal stands a second for each store: the account
+   may read production's Google bucket and write only the rehearsal's Google bucket; its R2
+   key reaches every R2 bucket, and the R2 guard opens no R2 bucket but the rehearsal's two
+   in the job, which is given `CURRENT_SEASON`. So no mistake reaches production.
 2. **Past seasons.** It copies from production's bucket every object a cycle of 2026 reads
    for the seasons before it (their tables and table indexes, `state/records/{year}`, the
    marker `state/records_all_time_started`), copying only what differs, then writes a
@@ -470,12 +480,23 @@ buckets and the fake row store equal those after a first setup.
   token; `make ship` refuses any `MATCHDAY_ADDRESS` or `MATCHDAY_WORKER` but the rehearsal's
   own; the ship's settings check refuses a production service holding `CLOCK_PLAN`,
   `TBA_URL` or `CURRENT_SEASON`;
-  `matchday.env` names no production bucket, address, account or secret.
-- **By construction**: the rehearsal pipeline, the stand-in and the conductor hold no
-  production credential. Their account writes only the rehearsal bucket and `runs/` of the
-  inputs bucket, reads the rehearsal bucket, the inputs bucket and the secrets named
-  `matchday-*`; the R2 key reaches only the two rehearsal R2 buckets; the row store token
-  opens only the rehearsal Worker's store.
+  `matchday.env` names no production bucket, address, account or secret, and its row store
+  address and Sentry project are `ship.env`'s rehearsal ones; every part given the R2 key is
+  given a rehearsal setting, so the guards act in it; the release must hold the guards.
+- **By construction, for Google and the row store**: their account writes only the
+  rehearsal bucket and `runs/` of the inputs bucket, reads the rehearsal bucket, the inputs
+  bucket and the secrets named `matchday-*`; the row store token opens only the rehearsal
+  Worker's store.
+- **By the isolation guards, for R2.** The rehearsal's R2 key is the account's (the owner's
+  decision of Tue 2026-12-22: the rehearsal asks for no new key), so it reaches every R2
+  bucket, production's included, and the credential keeps the rehearsal out of none.
+  Isolation from production's R2 buckets rests on the two guards ("The changes in production
+  code") and their tests: `tests/test_rehearsal_guards.py` refuses, at each guard and at
+  every opener, production's names, the inputs bucket, an empty name, the rehearsal's names
+  swapped and a name one character off, and shows that with no rehearsal setting nothing
+  changes; `tests/test_r2_openers.py` finds by syntax tree every place that could make an R2
+  client or construct `R2Mirror` and fails on one not listed, so no opener is added
+  unguarded; `tests/test_matchday_isolation.py` runs the isolation check's module.
 - **Two reaches that cross, and why neither harms production.** The rehearsal's accounts can
   read production's Google bucket: it is readable by anyone until the old blob addresses are
   retired (DEPLOY.md §11, `blobs-retire`). A read changes nothing production holds and shows
@@ -490,16 +511,22 @@ buckets and the fake row store equal those after a first setup.
   production.
 - **At every run** (`make matchday-isolation`, the first step of `make matchday`, run by the
   rig as the account `statbotics-matchday`, through a token minted for that account, and
-  with the rehearsal's R2 key and row store token): with the rehearsal's credentials it asks for
-  each forbidden write in every production place without making one, and stops the command
-  unless each is refused: `testIamPermissions` for `storage.objects.create` on production's
-  bucket (none granted); a conditional put with an `If-Match` no object has to each of
-  production's R2 buckets, `statbotics-site` and `statbotics-private` (the failure record)
-  (403, not 412); `GET /_row-store/main/meta` at the test address with the rehearsal token
-  (401). A check that cannot run (the R2 key not yet stored, a token not minted, a read
-  answered with an error status) prints `NOT RUN` with its reason and makes the result
-  `incomplete`, which stops the command as a failure does: only every check run and passed is
-  `ok`; a connection that fails or times out stops the check with its error. Then it
+  with the rehearsal's row store token): it asks for each forbidden write in every production
+  place without making one, and stops the command unless each is refused:
+  `testIamPermissions` for `storage.objects.create` on production's bucket (none granted);
+  the R2 guards of the release live in production (`backend/` of its `RELEASE_COMMIT`, the
+  code every rehearsal part runs), whose `python -m matchday.isolation` drives the settings
+  guard with each of production's buckets, row store address and Sentry project, and every R2
+  opener (the site bucket's and the private bucket's in `site_store`, the setup job's two)
+  with `statbotics-site` and `statbotics-private`, in a process with no credential and no way
+  out: each must be refused before any network call, and the rehearsal's own buckets must
+  open; `GET /_row-store/main/meta` at the test address with the rehearsal token (401). It
+  writes nothing to production, and it says in its output that R2 isolation rests on these
+  guards and not on the credential. A check that cannot run (a token not minted, a release
+  whose guards cannot be taken or run, a read answered with an error status) prints `NOT RUN`
+  with its reason and makes the result `incomplete`, which stops the command as a failure
+  does: only every check run and passed is `ok`; a connection that fails or times out stops
+  the check with its error. Then it
   reads back every deployed part's settings (the plan's hash, `CURRENT_SEASON`, `TBA_URL`,
   `ROW_STORE_URL`, the three buckets, the Sentry project of each DSN) and the rehearsal
   Worker's variables, and stops on any difference from the run's configuration.
@@ -679,7 +706,8 @@ reading `ship.env` and `backend/matchday/matchday.env` (names, the multiplier, t
 file, the disturbances' defaults; no secret), which the image holds too:
 
 1. Checks: the recording and the traffic file exist; the rehearsal secrets exist; the
-   release live in production holds `backend/matchday` and the four changes; `make
+   release live in production holds `backend/matchday`, the four other changes and the
+   isolation guards with the module that drives them; `make
    matchday-local` held the whole day's volume figures for that release; the rehearsal
    Worker is at the same release.
 2. `make matchday-isolation`; any forbidden write not refused, or any setting different,
@@ -736,9 +764,10 @@ first run's figures replace these.
 
 ## How it fails
 
-- **It cannot write to production.** No credential it holds can, the isolation check
-  proves it at every run before anything starts, and a misconfigured rehearsal address stops
-  the run.
+- **It cannot write to production.** No credential it holds can write production's Google
+  bucket or row store. Its R2 key can reach production's R2 buckets, and the isolation guards
+  refuse them in every rehearsal process. The isolation check shows both at every run before
+  anything starts, and a misconfigured rehearsal address stops the run.
 - **It stops and says why rather than going on reduced.** A path the recording lacks stops
   the run naming it; a starting-data comparison that is not equal stops the command; a part
   that cannot start (a missing secret, a setting refused by `--check server`, the stand-in's
@@ -785,6 +814,10 @@ the disturbances, week 1 until it is pointed at a week 1 day):
   change.
 - The owner's page calls the hours outside the real-pace hours "faster"; this design fixes
   them at rate 3 and the real-pace hours as the window's four densest.
+- An earlier version of this design had the owner make an R2 key limited to the two
+  rehearsal buckets. The owner withdrew that step on Tue 2026-12-22 ("I want you to run this
+  without requiring a new key"): the rehearsal holds the account's key, and the isolation
+  guards, a production code change of their own, replace the limit the key would have given.
 
 ## Open for the owner
 

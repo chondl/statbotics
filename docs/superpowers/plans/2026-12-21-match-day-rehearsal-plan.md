@@ -11,31 +11,19 @@ timing the pass rules are judged on comes from the run on the real infrastructur
 
 ## What is asked of the owner
 
-1. **The R2 key limited to the rehearsal's two R2 buckets.** Asked because no credential
-   already held can be used safely, and none can make such a key:
-   - The pipeline cannot run without R2: in production mode the R2 settings are required,
-     and every cycle writes prepared files and failure records there.
-   - The key the server uses today is derived from the account's Cloudflare token and
-     reaches every R2 bucket of the account, production's included, so a mistyped bucket
-     setting would write a 2026 index over production's site. The legacy account's token
-     reaches that account's buckets, which hold other projects' data.
-   - Neither token may create tokens: both answer 403 to Cloudflare's token permission
-     list (read Mon 2026-12-21), so no agent can mint the limited key.
-   The step: in Cloudflare's dashboard (account "Popcorn Penguins"), R2 → Manage API
-   tokens → Create API token, **Object Read & Write**, **specific buckets only**,
-   `statbotics-matchday-site` and `statbotics-matchday-private` (unit I creates both
-   buckets and says when); then `make secret-set SCOPE=statbotics
-   NAME=MATCHDAY_R2_ACCESS_KEY_ID` and `NAME=MATCHDAY_R2_SECRET_ACCESS_KEY` in
-   `~/agents/control`, and a new agent shell. Only unit I's last step and the runs on the
-   real infrastructure wait for it.
-2. **The two choices in the design's "Open for the owner"** (what rule 3 judges; whether
+1. **The two choices in the design's "Open for the owner"** (what rule 3 judges; whether
    the disturbance hours count). Meanwhile the report judges rule 3 as the owner's page
    states it (six minutes), with the other forms printed beside and not counted, and judges
    the disturbance hours (the recommendation, one value in the report).
 
 Nothing else. The Google accounts, buckets and secrets, the Sentry project (`make
 sentry-setup` creates projects today with the token held), the rehearsal Worker's token,
-the stand-in's key and the export of the recorded traffic use credentials already held.
+the stand-in's key, the export of the recorded traffic and the R2 key use credentials
+already held. The R2 key is the account's, derived from the rig's Cloudflare token by
+`deploy.sh matchday-secrets` (the owner's decision of Tue 2026-12-22: "I want you to run
+this without requiring a new key"); it reaches every R2 bucket, so isolation from
+production's R2 buckets rests on the isolation guards and their tests (design, "How
+isolation is proven").
 
 ## Rules for every unit
 
@@ -271,7 +259,7 @@ matchday-calibrate`);
 `docs/superpowers/rig/deploy/test_matchday_rig.py`; DEPLOY.md, a new section "The match-day
 rehearsal" (the one deployment outside `make ship`, and why it changes nothing production
 serves).
-**Depends on**: step 0; its step 4 waits for the owner's R2 key.
+**Depends on**: step 0.
 
 1. Rig tests first, against the rig's fakes: `matchday.env` names no production bucket,
    address, account or secret; the services use the live revision's image digest,
@@ -281,13 +269,15 @@ serves).
    the first failure; every target exists in `make help`.
 2. Then the scripts and steps.
 3. Create the resources (none of production's touched): the bucket `statbotics-matchday`;
-   the R2 buckets `statbotics-matchday-site`, `statbotics-matchday-private` (then tell the
-   owner, for the key); the accounts `statbotics-matchday` (the rehearsal bucket, reading the
-   inputs bucket and writing its `runs/`, the `matchday-*` secrets) and
+   the R2 buckets `statbotics-matchday-site`, `statbotics-matchday-private`; the accounts
+   `statbotics-matchday` (the rehearsal bucket, reading the inputs bucket and writing its
+   `runs/`, the `matchday-*` secrets) and
    `statbotics-matchday-setup` (reading production's bucket, writing the rehearsal bucket);
    the secret `matchday-tba-key`; the Sentry project.
-4. Once the owner's key exists: store it (`deploy.sh matchday-secrets`), then `make
-   matchday-isolation`: all asks refused, nothing different.
+4. `deploy.sh matchday-secrets` derives the R2 key from the rig's Cloudflare token and
+   stores it; then, once a release holding the isolation guards is live, `make
+   matchday-isolation`: all asks refused, the release's guards refusing production's names,
+   nothing different.
 
 ### Unit L: the conductor and the client load
 
@@ -334,8 +324,8 @@ finish lines from Sentry, read as `sentry_report.py` reads the server's),
 | H, the contained rehearsal | Feasibility. Whether the pipeline's self-calls run in one process and the slice in seconds; `make matchday-local` gives the first figure of rows a publish on the day |
 | C, the calendar clock | Production. About thirty readings in fourteen production files; a duration put on the calendar clock, or the reverse, changes production's timing, and only the guard and the whole suite catch it |
 | W, the rehearsal Worker | Production and isolation. Whether a second script on the zone shares the cache is not settled by Cloudflare's documentation, so the key must separate them; the ship deploys a second script and changes every cache key once |
-| I, the resources and the command | Resources. It waits on the owner's R2 key for its last step; it creates accounts, permissions and services in the project |
-| E, the starting data and the empty state | Deletion. It deletes objects; only its account's permissions and its refusal of other bucket names keep that inside the rehearsal |
+| I, the resources and the command | Resources and isolation. It creates accounts, permissions and services in the project; its R2 key reaches every R2 bucket, so a guard that let a production bucket through would let the rehearsal write production's site |
+| E, the starting data and the empty state | Deletion. It deletes objects; only its refusal of other bucket names, and behind it its account's permissions (Google) and the R2 guard (R2), keep that inside the rehearsal |
 | L, the conductor and the load | Fidelity. The load must stay inside one job's limits while bursting, and its clients must meet the limits as real ones do |
 | R, the report | Low: a pure function of fixed inputs |
 
@@ -359,9 +349,20 @@ nothing production serves.
    before any run on the real infrastructure. A figure outside its bound is explained and
    fixed where it is written before going on. No timing is judged here.
 2. `make matchday DAY=2026-03-21`, with the pipeline at Google: the run that gates phase 4
-   and the cutover, and the source of every timing the pass rules judge.
+   and the cutover, and the source of every timing the pass rules judge. Its checks refuse a
+   live release without the isolation guards, so it follows the ship of the change that adds
+   them, and `deploy.sh matchday-secrets` (the R2 key derived from the rig's token).
 3. After phase 4, `make matchday DAY=2026-03-21 PIPELINE=cloudflare` (built in phase 4);
    before Google is removed, the same, and a week 1 day once the week 1 remedy exists.
+
+## Choices made for the owner to confirm
+
+Choices made while working alone, beyond the design's own; the plan is built on each as
+written.
+
+| Choice | As decided | Why | The other option |
+|---|---|---|---|
+| Where the rehearsal's R2 key and the guards' names come from (Tue 2026-12-22) | The rehearsal holds the account's R2 key, derived from the rig's Cloudflare token, under its own secret names (`matchday-r2-*`), granted only to its two accounts. The guards in production code read the rehearsal's names from `backend/matchday/matchday.env`, which gains the rehearsal's row store address and Sentry project number (a rig test holds both equal to `ship.env`'s) | The rehearsal's accounts read no production secret, and the read-back's rule "every secret is `matchday-*`" stays whole; the guards take the names they accept from a file in the image that no deployed setting can change. Production code now names the rehearsal in one place, read only in a process given a rehearsal setting | Grant the rehearsal's accounts production's own secrets `r2-access-key-id`, `r2-secret-access-key` (one copy of the key, but a production secret readable by the rehearsal and a permission change on it); or give the guards their names as settings (which a wrong deployment could set together with a wrong bucket) |
 
 ## Verification
 
@@ -395,7 +396,11 @@ Both run from `docs/superpowers/rig/deploy`.
 | The rehearsal's settings name nothing of production | `test_matchday_rig.py::test_matchday_env_names_nothing_of_production` | `make test-matchday` |
 | The isolation check stops on an accepted ask, a setting read back different, a domain naming another script | `test_matchday_rig.py::test_isolation_check_stops` | `make test-matchday` |
 | A meta read other than 200 stops the run | `test_matchday_conductor.py::test_stops_and_says_why` | `make test-matchday` |
-| The rehearsal's credentials are refused every production write; the deployed settings are the run's | Not a test (real services): `make matchday-isolation`, the first step of every run | `make matchday-isolation` |
+| A rehearsal process given any bucket, row store address or Sentry project but the rehearsal's own does not start; with no rehearsal setting nothing changes | `backend/tests/test_rehearsal_guards.py` (production's names, the inputs bucket, an empty name, swapped names, a name one character off; "production is unchanged") | `make test-matchday` |
+| Every R2 opener refuses every bucket but the rehearsal's two before its client is made, and no opener can be added unguarded | `test_rehearsal_guards.py::test_every_opener_is_refused_production_s_buckets`, `backend/tests/test_r2_openers.py` | `make test-matchday` |
+| The isolation check's module drives the guards and fails without them; the rig runs it from the live release | `backend/tests/test_matchday_isolation.py`, `test_matchday_rig.py::test_the_r2_part_is_never_ok_unless_every_guard_ran_and_refused` | `make test-matchday` |
+| The R2 key is derived from the rig's token and never printed or passed as an argument | `test_matchday_rig.py::test_secrets_derive_the_r2_key_from_the_rig_s_token_and_never_pass_a_value_as_an_argument`, `test_r2_api.py::test_the_derived_key_is_the_token_s_id_and_the_sha256_of_its_value` | `make test-matchday`, `make test-deploy` |
+| The rehearsal's credentials are refused every production write, and the release's guards refuse production's names; the deployed settings are the run's | Not a test (real services): `make matchday-isolation`, the first step of every run | `make matchday-isolation` |
 
 ### The empty state
 
