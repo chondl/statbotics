@@ -40,8 +40,13 @@ class Tick:
 class Request:
     """A request of the client load. `kind` is one of `KINDS`; `client` the client id it was
     sent as; `size` `ordinary` or `bulk` (the API Worker's classes); `status` the HTTP status,
-    None when no answer came within the time-out; `cached` true when the answer carried no
-    row store headers; `queued` true when the limits held it in their queue."""
+    None when no answer came; `cached` true when the answer carried no row store headers;
+    `queued` true when the limits held it in their queue.
+
+    `wall` is when the request was due (its planned time) and `seconds` runs from then to its
+    answer, so a load generator that fell behind shows as slowness; `late_s` is how long after
+    it was due it was sent. `error` names the class of the transport error when no answer
+    came (a time-out, a failed connection, a body cut off), else None."""
 
     wall: str
     kind: str
@@ -52,6 +57,8 @@ class Request:
     seconds: float
     cached: bool
     queued: bool
+    late_s: float
+    error: Optional[str]
 
 
 @dataclass(frozen=True)

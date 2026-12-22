@@ -72,8 +72,10 @@ import contextlib
 import gzip
 import io
 import json
+import math
 import os
 import re
+import statistics
 import shutil
 import tarfile
 import sys
@@ -165,8 +167,9 @@ async def _asgi(app: Any, url: str, method: str, headers: Dict[str, str]
                 ) -> Tuple[int, List[Tuple[str, str]], bytes]:
     """One request to an ASGI application, as a server sends it: the answer once the
     application has returned (its background tasks run after the answer, inside the call).
-    An error raised after the answer started (the application's 500, or a background task's)
-    is printed, as the server logs it."""
+    An error raised after the answer started (the application's 500, or a background task's,
+    such as a self-call the rehearsal refused) stops the run naming it: a server would only log
+    it, and a contained run that went on would fail later on a figure, saying nothing of why."""
     parts = urlsplit(url)
     scope = {
         "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method,
@@ -197,10 +200,11 @@ async def _asgi(app: Any, url: str, method: str, headers: Dict[str, str]
         await app(scope, receive, send)
     except _Unanswered:
         raise  # the stand-in's answer never comes: no answer at all, whatever was started
-    except Exception:
+    except Exception as e:
         if not any(m["type"] == "http.response.start" for m in sent):
             raise
         traceback.print_exc()
+        raise Stopped(f"{method} {url} raised after its answer started: {type(e).__name__}: {e}") from e
     start = next(m for m in sent if m["type"] == "http.response.start")
     body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
     return start["status"], [(k.decode("latin-1"), v.decode("latin-1")) for k, v in start["headers"]], body
@@ -460,6 +464,28 @@ class Options:
     # The slow hour's share of answers never sent; None keeps the plan's (matchday.env's).
     no_answer_share: Optional[float] = None
     second_run: bool = True
+    # The suite's plan (`fast_plan`): fewer cycles that still hold every stage.
+    fast: bool = False
+
+
+FAST_RATE = 6  # the fastest rate `src/clock.py` allows
+
+
+def fast_plan(plan: Any) -> Any:
+    """The suite's plan: the day's plan with its real-pace stretch cut to its first hour and every
+    other stretch at rate 6. Every stage stays (a stretch at rate 1, the clump hour, the slow
+    hour, the corrections, the end) in about half the cycles; `make matchday-local` keeps the
+    day's own plan."""
+    from matchday import plan as mp
+    from src.clock import Plan, Segment
+
+    real_from, _ = mp.real_pace_hours(plan)
+    real_to = real_from + timedelta(hours=1)
+    segments = [Segment(plan.start, real_from, FAST_RATE)] if plan.start < real_from else []
+    segments.append(Segment(real_from, real_to, 1))
+    if real_to < plan.end:
+        segments.append(Segment(real_to, plan.end, FAST_RATE))
+    return Plan(plan.start_wall, tuple(segments))
 
 
 class Rig:
@@ -484,6 +510,8 @@ class Rig:
         self.wall = MORNING_WALL.timestamp()
         clock._wall_s = lambda: self.wall
         self.plan, dist = mp.make_plan(rec, opts.day, START_WALL)
+        if opts.fast:
+            self.plan = fast_plan(self.plan)
         if opts.no_answer_share is not None:
             dist = replace(dist, slow=replace(dist.slow, no_answer_share=opts.no_answer_share))
         self.dist = dist
@@ -920,9 +948,9 @@ def stages(plan: Any, dist: Any) -> List[Tuple[str, datetime]]:
 
     real_from, real_to = mp.real_pace_hours(plan)
     marks = [("fast-before", plan.start), ("rate-1", real_from), ("clump", dist.clump.start),
-             ("slow", dist.slow.start), ("rate-1-last", dist.slow.end), ("fast-after", real_to),
+             ("slow", dist.slow.start), ("after-slow", dist.slow.end), ("fast-after", real_to),
              ("end", plan.end)]
-    return [(name, at) for name, at in marks if plan.start <= at <= plan.end]
+    return sorted(((name, at) for name, at in marks if plan.start <= at <= plan.end), key=lambda m: m[1])
 
 
 def stage_at(marks: List[Tuple[str, datetime]], at: datetime) -> str:
@@ -1016,7 +1044,14 @@ def _run(opts: Options, rec: Recording, cache_dir: str, started: float) -> Dict[
     }
 
 
-UPSERTS_PER_MATCH = (1_000, 1_400)  # the design's bound over the whole day ("The volume figures")
+# The whole day's bounds (the design, "The volume figures"). The staying-current page computed
+# the rows that change on 2026-03-21 from the recording with the sending step as it builds
+# rows now: about 410 a scored match, a median 4,200 a tick; the bounds hold those within
+# about half either way. The replay's older 1,174 a match counted every row of a team rebuilt
+# whole. The slice holds far fewer teams (66 a match), so the bounds judge the whole day only.
+UPSERTS_PER_MATCH = (250, 650)
+MEDIAN_UPSERTS_PER_SCORED_PUBLISH = (2_500, 6_000)
+HELD_FILE = "held-{release}.json"
 
 
 def day_publishes(record: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -1047,24 +1082,43 @@ def per_publish(record: Dict[str, Any]) -> List[Dict[str, int]]:
     return out
 
 
-def summary(record: Dict[str, Any], rec: Recording) -> List[str]:
+def _nearest_rank(values: List[int], p: float) -> int:
+    """The nearest-rank percentile, as the report's."""
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(p / 100 * len(ordered)) - 1)] if ordered else 0
+
+
+def summary(record: Dict[str, Any], rec: Recording, volume: bool = True) -> Tuple[List[str], List[str]]:
     """What `make matchday-local` prints: the volume figures beside their bounds, the rank
-    comparison of every event of the day, the day's match count; no timing is a verdict."""
+    comparison of every event of the day, the day's match count; no timing is a verdict. And
+    the list of what did not hold, which fails the command."""
     figures = per_publish(record)
     scored = sum(f["scored"] for f in figures)
     upserts = sum(f["upserts"] for f in figures)
     per_match = upserts / scored if scored else 0.0
     low, high = UPSERTS_PER_MATCH
-    files = sorted(f["files"] for f in figures)
+    scored_upserts = [f["upserts"] for f in figures if f["scored"]]
+    median = statistics.median(scored_upserts) if scored_upserts else 0
+    mlow, mhigh = MEDIAN_UPSERTS_PER_SCORED_PUBLISH
+    files = [f["files"] for f in figures]
+    failed: List[str] = []
+    if volume and not low <= per_match <= high:
+        failed.append(f"upserts per scored match {per_match:.0f} outside {low:,} to {high:,}")
+    if volume and not mlow <= median <= mhigh:
+        failed.append(f"median upserts of a publish with scores {median:,.0f} outside {mlow:,} to {mhigh:,}")
+    if not record["comparison"]["equal"]:
+        failed.append("the row store does not equal the tables at the end")
     lines = [
         f"matches of the day scored in the row store: {sum(1 for a in record['appearances'] if not a['correction'])}"
         f" (the recording's day: {record['day_matches']}; 1,572 on 2026-03-21)",
         f"upserts per scored match: {per_match:.0f} ({upserts} over {scored} scores;"
         f" bound {low:,} to {high:,}: {'within' if low <= per_match <= high else 'outside'})",
+        f"median upserts of a publish with scores: {median:,.0f} (bound {mlow:,} to {mhigh:,}:"
+        f" {'within' if mlow <= median <= mhigh else 'outside'})",
         f"publishes of the day: {len(figures)}; deletes {sum(f['deletes'] for f in figures)};"
         f" row store calls a publish {sorted({f['calls'] for f in figures})}",
-        f"prepared files written a cycle: at most {files[-1] if files else 0},"
-        f" 99th percentile {files[int(0.99 * (len(files) - 1))] if files else 0}"
+        f"prepared files written a cycle: at most {max(files) if files else 0},"
+        f" 99th percentile {_nearest_rank(files, 99)}"
         " (bound: production's 99th percentile of files_written over 30 days, read by the build)",
         f"row store equal to the tables at the end: {'yes' if record['comparison']['equal'] else 'no'}",
     ]
@@ -1077,8 +1131,10 @@ def summary(record: Dict[str, Any], rec: Recording) -> List[str]:
     second = record["second_run"]
     if second.get("ran"):
         lines.append(f"second run's morning: {'the same' if not second['differences'] else str(len(second['differences'])) + ' differences'}")
+        if second["differences"]:
+            failed.append(f"the second run's morning differs from the first's in {len(second['differences'])} places")
     lines.append(f"run: {record['seconds']} s on this machine (judges nothing)")
-    return lines
+    return lines, failed
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -1091,12 +1147,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--no-answer-share", type=float, help="the slow hour's share of answers never sent "
                                                            "(default: matchday.env's)")
     ap.add_argument("--no-second-run", action="store_true", help="skip the second run's morning")
+    ap.add_argument("--fast", action="store_true", help="the suite's plan: one real-pace hour, rate 6 elsewhere")
+    ap.add_argument("--slice", action="store_true", help="a slice of the day: the whole day's volume bounds are"
+                                                          " printed, not judged")
+    ap.add_argument("--release", help="the commit rehearsed: when every bound holds, its record is written"
+                                      " for make matchday's checks")
     a = ap.parse_args(argv)
     local = LOCAL_ROOT / a.day.isoformat()
     out = Path(a.out) if a.out else Path(tempfile.mkdtemp(prefix=f"matchday-contained-{a.day.isoformat()}-"))
     out.mkdir(parents=True, exist_ok=True)
     opts = Options(day=a.day, recording=a.recording or f"{local}/recording/", production=a.production,
-                   out=out, no_answer_share=a.no_answer_share, second_run=not a.no_second_run)
+                   out=out, no_answer_share=a.no_answer_share, second_run=not a.no_second_run,
+                   fast=a.fast)
     log = out / "pipeline.log"
     try:
         with open(log, "w", encoding="utf-8") as f, contextlib.redirect_stdout(f), contextlib.redirect_stderr(f):
@@ -1110,9 +1172,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         (out / "run.json").write_text(json.dumps(stopped, indent=1, sort_keys=True), encoding="utf-8")
         sys.exit(f"matchday-contained: stopped: {e} (record {out / 'run.json'}, log {log})")
     (out / "run.json").write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
-    for line in summary(record, Recording.open(opts.recording)):
+    lines, failed = summary(record, Recording.open(opts.recording), volume=not a.slice)
+    for line in lines:
         print(f"matchday-contained: {line}")
     print(f"matchday-contained: record {out / 'run.json'}, log {log}")
+    if failed:
+        print("matchday-contained: did not hold: " + "; ".join(failed))
+        return 1
+    if a.release and not a.slice and not a.fast:
+        # The record `make matchday`'s checks require for the release it rehearses.
+        held = local / HELD_FILE.format(release=a.release)
+        held.parent.mkdir(parents=True, exist_ok=True)
+        held.write_text(json.dumps({"release": a.release, "day": a.day.isoformat(), "record": str(out / "run.json")}),
+                        encoding="utf-8")
+        print(f"matchday-contained: held for release {a.release[:12]} ({held})")
     return 0
 
 

@@ -9,27 +9,32 @@ Its steps, in order; the first that fails stops the command with
 
 1. `checks`: the recording and the traffic file exist in the inputs bucket; the rehearsal's
    secrets exist (the R2 pair named by the variables the owner's key is stored from); the
-   release live in production holds `backend/matchday` and the four production changes; the
-   rehearsal Worker is at that release.
+   release live in production holds `backend/matchday` and the four production changes;
+   `make matchday-local` held the whole day's volume figures for that release; the rehearsal
+   Worker is at that release.
 2. `isolation`: matchday_isolation.py's asks (each forbidden write refused), the custom
    domain check and the rehearsal Worker's variables.
 3. `plan`: the day's window, the clock plan and the disturbances computed from the recording
-   (backend `matchday.plan`), with `start_wall` 20 minutes ahead; the run's name.
-4. `deploy`: the stand-in and the rehearsal pipeline from production's live image digest,
-   with production's flags and the live revision's settings but the design's table
-   (`deploy.sh matchday-services`), the stand-in's health read, then the jobs (`deploy.sh
-   matchday-jobs`). These are the
-   one deployment outside `make ship`; they create and change only the rehearsal's own
-   services and jobs (DEPLOY.md, "The match-day rehearsal").
+   (backend `matchday.plan`), held: its `start_wall` a day ahead, so the rehearsal clock stays
+   at the window's start until the step `start`.
+4. `deploy`: the stand-in, its health read, then the rehearsal pipeline with both its
+   addresses (`BACKEND_URL` in Cloud Run's project-number form, the same the rehearsal
+   Worker's `SERVER_ORIGIN` holds, checked among the service's addresses), each from
+   production's live image digest with production's flags and the live revision's settings
+   but the design's table (`deploy.sh matchday-services`), then the jobs (`deploy.sh
+   matchday-jobs`). These are the one deployment outside `make ship`; they create and change
+   only the rehearsal's own services and jobs (DEPLOY.md, "The match-day rehearsal").
 5. `read-back`: every deployed part's settings read back and compared with the run's
    configuration, and the rehearsal Worker's `SERVER_ORIGIN` with the pipeline's address.
 6. `starting data`: the setup job (empty and past seasons), the conductor's morning (a tick a
    minute until the full cycle is done), the row store fill, whose check must be equal.
-7. `day`: the conductor's job until the plan ends.
-8. `comparison`: the row store fill's check over every season (`python -m matchday.compare`, as
+7. `start`: `start_wall` 10 minutes ahead, the run named by it, the three parts deployed again
+   with that plan (settings only) and read back.
+8. `day`: the conductor's job until the plan ends; refused if the start has passed.
+9. `comparison`: the row store fill's check over every season (`python -m matchday.compare`, as
    the fill job), its lines written to `runs/{run}/comparison.txt`; a table not equal does not
    stop the command, the report fails rule 4 on it.
-9. `report`: `python -m matchday.report` for the run; its exit status is the command's.
+10. `report`: `python -m matchday.report` for the run; its exit status is the command's.
 
 Once `deploy` has run, the stand-in is scaled to zero on every exit (`deploy.sh
 matchday-scale-down`); the pipeline has no minimum and scales to zero by itself.
@@ -50,8 +55,14 @@ import matchday_isolation as iso
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAIN_DIR = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 DEPLOY_SH = os.path.join(HERE, "deploy.sh")
+# Where `make matchday-local` keeps its folders and its records (backend matchday.contained).
+LOCAL_ROOT = os.path.join(os.path.expanduser("~"), ".cache", "statbotics-matchday")
 
-START_AHEAD = timedelta(minutes=20)
+# The plan is held (its start a day ahead) while the parts are deployed and the starting data is
+# made; the step `start` then sets the start this far ahead, time for the three parts' new
+# revisions and the read-back.
+HELD_FOR = timedelta(hours=24)
+START_AHEAD = timedelta(minutes=10)
 PIPELINES = ("google",)
 
 # The settings the design's table gives the rehearsal pipeline in place of production's
@@ -182,23 +193,39 @@ def pipeline_settings(revision, s, cfg):
     return env, rehearsal_secrets
 
 
-def services_spec(revision, s, cfg):
-    """What `deploy.sh matchday-services` deploys: the stand-in, then the pipeline. The
-    pipeline's `TBA_URL` and `BACKEND_URL` are set by the step once each address is known."""
+def pipeline_url(s, cfg):
+    """The rehearsal pipeline's address in Cloud Run's form from the service's name, the
+    project's number and the region, known before the service exists: its `BACKEND_URL`, and
+    the rehearsal Worker's `SERVER_ORIGIN` (the Makefile builds the same), so one form is used
+    everywhere."""
+    return f"https://{s['MATCHDAY_PIPELINE_SERVICE']}-{cfg['project_number']}.{cfg['region']}.run.app"
+
+
+def stand_in_spec(revision, s, cfg):
+    """The stand-in, the first part deployed: its address is read from Cloud Run after."""
     account = account_email(s["MATCHDAY_ACCOUNT"], cfg["project"])
-    env, secrets = pipeline_settings(revision, s, dict(cfg, stand_in_url="", pipeline_url=""))
-    for name in ("TBA_URL", "BACKEND_URL"):
-        env.pop(name)
-    stand_in = {
+    return {
         "name": s["MATCHDAY_STAND_IN_SERVICE"],
         "env": {"CLOCK_PLAN": cfg["plan_text"], "STAND_IN_DISTURBANCES": cfg["disturbances_text"],
                 "STAND_IN_RECORDING": cfg["recording"]},
         "secrets": {"STAND_IN_KEY": s["MATCHDAY_TBA_KEY_SECRET"] + ":latest"},
         "flags": STAND_IN_FLAGS + [f"--service-account={account}", "--command=python,-m,matchday.stand_in"],
     }
-    pipeline = {"name": s["MATCHDAY_PIPELINE_SERVICE"], "env": env, "secrets": secrets,
-                "flags": revision_flags(revision) + [f"--service-account={account}"]}
-    return {"image": cfg["image"], "services": [stand_in, pipeline]}
+
+
+def pipeline_spec(revision, s, cfg):
+    """The rehearsal pipeline, deployed once the stand-in's address is known, with every setting
+    it starts with (`BACKEND_URL` and `TBA_URL` among them: the image's settings check refuses a
+    revision without `BACKEND_URL`)."""
+    account = account_email(s["MATCHDAY_ACCOUNT"], cfg["project"])
+    env, secrets = pipeline_settings(revision, s, cfg)
+    return {"name": s["MATCHDAY_PIPELINE_SERVICE"], "env": env, "secrets": secrets,
+            "flags": revision_flags(revision) + [f"--service-account={account}"]}
+
+
+def services_spec(revision, s, cfg):
+    """Both services, as the read-back expects them."""
+    return {"image": cfg["image"], "services": [stand_in_spec(revision, s, cfg), pipeline_spec(revision, s, cfg)]}
 
 
 def jobs_spec(revision, s, cfg):
@@ -225,8 +252,12 @@ def jobs_spec(revision, s, cfg):
         # GCS_BUCKET because the pipeline modules it imports require it in production.
         "env": {"PROD": "True", "GCS_BUCKET": s["MATCHDAY_GCS_BUCKET"], "R2_ACCOUNT_ID": env["R2_ACCOUNT_ID"],
                 "CURRENT_SEASON": str(cfg["season"])},
+        # TBA_AUTH_KEY because the pipeline's modules it imports (the table index, the record
+        # files) require it in production at their import: the stand-in's key, no production
+        # credential; the setup job reads no TBA.
         "secrets": {"R2_ACCESS_KEY_ID": s["MATCHDAY_R2_KEY_ID_SECRET"] + ":latest",
-                    "R2_SECRET_ACCESS_KEY": s["MATCHDAY_R2_SECRET_SECRET"] + ":latest"},
+                    "R2_SECRET_ACCESS_KEY": s["MATCHDAY_R2_SECRET_SECRET"] + ":latest",
+                    "TBA_AUTH_KEY": s["MATCHDAY_TBA_KEY_SECRET"] + ":latest"},
         "flags": SETUP_RESOURCES + [f"--task-timeout={SETUP_TASK_TIMEOUT_S}s", "--max-retries=0",
                                     f"--service-account={setup_account}", "--command=python,-m,matchday.setup"],
     }
@@ -312,6 +343,15 @@ class Command:
             raise Stop(f"no address read for the service {name}")
         return url
 
+    def service_urls(self, name):
+        """Every address Cloud Run gives the service: `status.url` and the annotation
+        `run.googleapis.com/urls` (which holds the project-number form)."""
+        service = json.loads(self.gcloud("run", "services", "describe", name, f"--region={self.args.region}",
+                                         "--format=json"))
+        annotations = service["metadata"]["annotations"] if "annotations" in service["metadata"] else {}
+        urls = json.loads(annotations["run.googleapis.com/urls"]) if "run.googleapis.com/urls" in annotations else []
+        return sorted(set(urls) | {service["status"]["url"]})
+
     def execute(self, job, *args):
         flags = [f"--args={','.join(args)}"] if args else []
         return self.gcloud("run", "jobs", "execute", job, f"--region={self.args.region}", "--wait", *flags,
@@ -380,6 +420,13 @@ def step_checks(cmd):
     lacking = release_holds(cmd, release)
     if lacking:
         raise Stop(f"the release live in production ({release[:12]}) lacks {', '.join(lacking)}")
+    # The whole day's volume figures held contained for this release before any run on the real
+    # infrastructure (design, "The volume figures"): `make matchday-local` writes the record only
+    # when every bound holds.
+    held = os.path.join(LOCAL_ROOT, cmd.args.day, f"held-{release}.json")
+    if not os.path.exists(held):
+        raise Stop(f"make matchday-local DAY={cmd.args.day} has not held for the release live in production"
+                   f" ({release[:12]}): no {held}; run it from a checkout of that commit first")
     plain_vars, _ = iso.worker_bindings(iso.Context.from_command(cmd).cloudflare(), cmd.s["MATCHDAY_WORKER"])
     worker_release = plain_vars["RELEASE_COMMIT"] if "RELEASE_COMMIT" in plain_vars else "none"
     if worker_release != release:
@@ -395,28 +442,80 @@ def step_isolation(cmd):
         raise Stop("a forbidden write was not refused or a check differs (lines above)")
 
 
+def z(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def with_start(plan_text, start):
+    """The plan with its `start_wall` set to `start`: the segments are rehearsal times and do not
+    move."""
+    plan = json.loads(plan_text)
+    plan["start_wall"] = z(start)
+    return json.dumps(plan, separators=(",", ":"))
+
+
 def step_plan(cmd):
-    start = (cmd.now() + START_AHEAD).replace(second=0, microsecond=0)
+    """The plan from the recording, held: its `start_wall` a day ahead, so the rehearsal clock
+    stays at the window's start while the parts are deployed and the starting data is made
+    (design, "The starting data and the empty state"). The step `start` sets the real start."""
+    held = (cmd.now() + HELD_FOR).replace(second=0, microsecond=0)
     out = cmd.backend("-m", "matchday.plan", "--recording", cmd.cfg["recording"], "--day", cmd.args.day,
-                      "--start", start.strftime("%Y-%m-%dT%H:%M:%SZ"), what="the plan from the recording")
+                      "--start", z(held), what="the plan from the recording")
     computed = json.loads(out)
     cmd.cfg.update(
-        run=run_name(cmd.args.day, start), start_wall=start.strftime("%Y-%m-%dT%H:%M:%SZ"),
         plan_text=json.dumps(computed["plan"], separators=(",", ":")),
         disturbances_text=json.dumps(computed["disturbances"], separators=(",", ":")),
         window=computed["window"], real_pace_hours=computed["real_pace_hours"])
-    cmd.say(f"plan: run {cmd.cfg['run']}, window {computed['window'][0]} to {computed['window'][1]},"
+    cmd.say(f"plan: window {computed['window'][0]} to {computed['window'][1]},"
             f" real pace {computed['real_pace_hours'][0]} to {computed['real_pace_hours'][1]},"
-            f" plan {plan_hash(cmd.cfg['plan_text'])}")
+            f" held at the window's start until the starting data is made")
+
+
+def deploy_parts(cmd):
+    """The stand-in, its health, then the pipeline with its two addresses known, then the jobs;
+    the pipeline's own address is checked to be the one its settings and the Worker name."""
+    cmd.deploy_sh("matchday-services", {"image": cmd.cfg["image"],
+                                        "services": [stand_in_spec(cmd.revision, cmd.s, cmd.cfg)]})
+    cmd.cfg["stand_in_url"] = cmd.service_url(cmd.s["MATCHDAY_STAND_IN_SERVICE"])
+    stand_in_health(cmd)
+    cmd.deploy_sh("matchday-services", {"image": cmd.cfg["image"],
+                                        "services": [pipeline_spec(cmd.revision, cmd.s, cmd.cfg)]})
+    urls = cmd.service_urls(cmd.s["MATCHDAY_PIPELINE_SERVICE"])
+    if cmd.cfg["pipeline_url"] not in urls:
+        raise Stop(f"the pipeline's address {cmd.cfg['pipeline_url']} is not among the service's {urls}")
+    cmd.deploy_sh("matchday-jobs", jobs_spec(cmd.revision, cmd.s, cmd.cfg))
 
 
 def step_deploy(cmd):
+    number = cmd.gcloud("projects", "describe", cmd.args.project, "--format=value(projectNumber)").strip()
+    if not number.isdigit():
+        raise Stop(f"no project number read for {cmd.args.project}")
+    cmd.cfg["project_number"] = number
+    cmd.cfg["pipeline_url"] = pipeline_url(cmd.s, cmd.cfg)
     cmd.deployed = True
-    cmd.deploy_sh("matchday-services", services_spec(cmd.revision, cmd.s, cmd.cfg))
-    cmd.cfg["stand_in_url"] = cmd.service_url(cmd.s["MATCHDAY_STAND_IN_SERVICE"])
-    cmd.cfg["pipeline_url"] = cmd.service_url(cmd.s["MATCHDAY_PIPELINE_SERVICE"])
-    stand_in_health(cmd)
-    cmd.deploy_sh("matchday-jobs", jobs_spec(cmd.revision, cmd.s, cmd.cfg))
+    deploy_parts(cmd)
+
+
+def step_start(cmd):
+    """The run's start, once the starting data is made: `start_wall` `START_AHEAD` from now, the
+    run named by it, the three parts deployed again with the plan (settings only, the same image),
+    and their settings read back."""
+    start = (cmd.now() + START_AHEAD).replace(second=0, microsecond=0)
+    cmd.cfg.update(run=run_name(cmd.args.day, start), start_wall=z(start),
+                   plan_text=with_start(cmd.cfg["plan_text"], start))
+    deploy_parts(cmd)
+    step_read_back(cmd)
+    cmd.say(f"start: run {cmd.cfg['run']}, the rehearsal clock moves from {z(start)},"
+            f" plan {plan_hash(cmd.cfg['plan_text'])}")
+
+
+def step_day(cmd):
+    """The conductor's run, refused when its start has already passed: a late start would send
+    every overdue tick and request at once and judge a day that was not rehearsed."""
+    start = datetime.fromisoformat(cmd.cfg["start_wall"].replace("Z", "+00:00"))
+    if cmd.now() >= start:
+        raise Stop(f"the run's start {cmd.cfg['start_wall']} has passed before the day began; start again")
+    cmd.execute(cmd.s["MATCHDAY_CONDUCTOR_JOB"], *conductor_day_args(cmd.s, cmd.cfg))
 
 
 def stand_in_health(cmd):
@@ -430,10 +529,8 @@ def stand_in_health(cmd):
 
 
 def step_read_back(cmd):
-    env, secrets = pipeline_settings(cmd.revision, cmd.s, cmd.cfg)
     expected = {"services": services_spec(cmd.revision, cmd.s, cmd.cfg)["services"],
                 "jobs": jobs_spec(cmd.revision, cmd.s, cmd.cfg)["jobs"]}
-    expected["services"][1] = dict(expected["services"][1], env=env, secrets=secrets)
     lines, ok = iso.read_back(iso.Context.from_command(cmd), expected, cmd.cfg)
     for line in lines:
         cmd.say(line)
@@ -446,10 +543,6 @@ def step_starting_data(cmd):
     cmd.execute(cmd.s["MATCHDAY_CONDUCTOR_JOB"], *conductor_morning_args(cmd.cfg))
     cmd.execute(cmd.s["MATCHDAY_FILL_JOB"], *FILL_ARGS)
     cmd.say("starting data: emptied, past seasons copied, the morning built, the row store equal")
-
-
-def step_day(cmd):
-    cmd.execute(cmd.s["MATCHDAY_CONDUCTOR_JOB"], *conductor_day_args(cmd.s, cmd.cfg))
 
 
 def step_comparison(cmd):
@@ -476,7 +569,8 @@ def step_report(cmd):
 
 
 STEPS = (("checks", step_checks), ("isolation", step_isolation), ("plan", step_plan), ("deploy", step_deploy),
-         ("read-back", step_read_back), ("starting data", step_starting_data), ("day", step_day),
+         ("read-back", step_read_back), ("starting data", step_starting_data), ("start", step_start),
+         ("day", step_day),
          ("comparison", step_comparison), ("report", step_report))
 
 

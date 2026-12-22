@@ -436,7 +436,8 @@ class CommandTest(unittest.TestCase):
 
     def test_command_steps_in_order_and_stops(self):
         self.assertEqual([name for name, _ in mc.STEPS], [
-            "checks", "isolation", "plan", "deploy", "read-back", "starting data", "day", "comparison", "report"])
+            "checks", "isolation", "plan", "deploy", "read-back", "starting data", "start", "day", "comparison",
+            "report"])
         ran, said = [], []
 
         def step(name, fails=False, deploys=False):
@@ -480,17 +481,27 @@ class CommandTest(unittest.TestCase):
                      "statbotics-matchday-private", "deploy.sh matchday-secrets"):
             self.assertIn(name, text)
 
-    def test_the_plan_step_names_the_run_and_starts_20_minutes_ahead(self):
-        out = json.dumps({"plan": {"start_wall": "2027-01-05T16:00:00Z", "segments": []},
+    def test_the_clock_is_held_through_the_starting_data_and_a_late_start_refused(self):
+        # The plan step holds the clock (its start a day ahead): the starting data is made with
+        # the rehearsal clock at the window's start. The run is named at the step `start`.
+        out = json.dumps({"plan": {"start_wall": "2027-01-06T15:40:00Z", "segments": []},
                           "disturbances": {"seed": 1}, "window": ["a", "b"], "real_pace_hours": ["c", "d"]})
         seen = []
         cmd = self.command([], call=lambda argv, env: seen.append(argv) or (0, out, ""))
         cmd.cfg["recording"] = "gs://statbotics-matchday-inputs/recordings/2026/"
         mc.step_plan(cmd)
-        self.assertEqual(cmd.cfg["run"], "2026-03-21-20270105T1600Z")
+        self.assertNotIn("run", cmd.cfg)
         self.assertEqual(seen[0][-8:], ["-m", "matchday.plan", "--recording",
                                         "gs://statbotics-matchday-inputs/recordings/2026/", "--day", "2026-03-21",
-                                        "--start", "2027-01-05T16:00:00Z"])
+                                        "--start", "2027-01-06T15:40:00Z"])
+        # The start replaces only start_wall.
+        self.assertEqual(json.loads(mc.with_start('{"start_wall":"x","segments":[{"rate":1}]}',
+                                                  datetime(2027, 1, 5, 16, 0, tzinfo=timezone.utc))),
+                         {"start_wall": "2027-01-05T16:00:00Z", "segments": [{"rate": 1}]})
+        # The day is refused once its start has passed.
+        cmd.cfg.update(start_wall="2027-01-05T15:40:00Z", run="r")
+        with self.assertRaisesRegex(mc.Stop, "has passed before the day began"):
+            mc.step_day(cmd)
 
     def test_targets_exist(self):
         out = subprocess.run(["make", "-s", "-C", str(HERE), "help"], capture_output=True, text=True, timeout=60)
@@ -650,16 +661,18 @@ class DeployStepsTest(unittest.TestCase):
             self.assertIn(flag, pipeline)
         envs = [json.loads(line) for line in Path(str(self.log) + ".env").read_text().splitlines() if line]
         self.assertEqual(envs[1], spec["services"][1]["env"])
-        [update] = [c["args"] for c in self.calls() if c["args"][1:4] == ["run", "services", "update"]]
-        self.assertIn("--update-env-vars=^|^TBA_URL=https://tba.run.app/api/v3/|BACKEND_URL=https://pipe.run.app",
-                      update)
+        # The pipeline's first revision starts with both addresses (its settings check refuses a
+        # revision without BACKEND_URL); nothing is updated after.
+        self.assertEqual((envs[1]["TBA_URL"], envs[1]["BACKEND_URL"]),
+                         (config()["stand_in_url"] + "/api/v3/", config()["pipeline_url"]))
+        self.assertEqual([c for c in self.calls() if c["args"][1:4] == ["run", "services", "update"]], [])
 
     def test_services_refuse_a_spec_naming_another_service(self):
         spec = mc.services_spec(revision(), settings(), config())
         spec["services"][1]["name"] = "statbotics-api"
         res = self.deploy("matchday-services", env=self.spec_file(spec))
         self.assertNotEqual(res.returncode, 0)
-        self.assertIn("expected", res.stderr)
+        self.assertIn("names the service 'statbotics-api'", res.stderr)
         self.assertEqual([c for c in self.calls() if c["args"][1:3] == ["run", "deploy"]], [])
 
     def test_jobs_deploy_the_three_jobs_from_the_digest(self):

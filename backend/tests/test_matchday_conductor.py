@@ -88,8 +88,8 @@ def config():
                      traffic_file="traffic/sample.jsonl.gz", multiplier=5, row_store_token=TOKEN)
 
 
-def conduct(sends=(), appearances=(), setup=None):
-    clock = Clock(wall("2027-01-05T15:59:00Z"))
+def conduct(sends=(), appearances=(), setup=None, started="2027-01-05T15:59:00Z"):
+    clock = Clock(wall(started))
     servers = Servers(clock)
     if setup:
         setup(servers)
@@ -141,6 +141,11 @@ def test_stops_and_says_why():
     assert info.stopped == "the pipeline's gate answered 5xx or nothing 3 ticks running (last 503)"
     assert [x.http for x in files["ticks"]] == [200, 200, 503, 503, 503]
 
+    # A conductor that starts after the plan's start refuses the run: nothing is sent.
+    code, servers, files, info = conduct(started="2027-01-05T16:05:00Z")
+    assert code == 1 and info.stopped.startswith("the conductor started 300 s after the plan's start")
+    assert servers.sent == []
+
     # A tick no answer came to counts as a 5xx does: nothing never lets the run go on.
     def gate_silent(servers):
         servers.gate_http = lambda t: (None if t >= wall("2027-01-05T16:15:00Z") else 503) \
@@ -180,9 +185,14 @@ def test_no_answer_is_status_none():
     ticks = iter([0.0, 30.0, 100.0, 101.0, 200.0])
     http = cd.RequestsHttp(now_s=lambda: next(ticks))
     http._local.session = Session(requests.Timeout("read timed out"))
-    assert http("GET", "https://x.example/v3/", {}, 30) == cd.Answer(None, {}, b"", 30.0)
+    assert http("GET", "https://x.example/v3/", {}, 30) == cd.Answer(None, {}, b"", 30.0, "Timeout")
     http._local.session = Session(requests.ConnectionError("refused"))
-    assert http("GET", "https://x.example/v3/", {}, 30) == cd.Answer(None, {}, b"", 1.0)
+    assert http("GET", "https://x.example/v3/", {}, 30) == cd.Answer(None, {}, b"", 1.0, "ConnectionError")
+    # A body cut off mid-answer is no answer too, named, and never ends the run.
+    ticks = iter([0.0, 2.0, 3.0])
+    http = cd.RequestsHttp(now_s=lambda: next(ticks))
+    http._local.session = Session(requests.exceptions.ChunkedEncodingError("cut off"))
+    assert http("GET", "https://x.example/v3/", {}, 30) == cd.Answer(None, {}, b"", 2.0, "ChunkedEncodingError")
     # Anything else is no part of "no answer" and goes up.
     http._local.session = Session(ValueError("a defect"))
     with pytest.raises(ValueError):

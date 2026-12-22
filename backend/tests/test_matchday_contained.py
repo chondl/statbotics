@@ -33,6 +33,9 @@ from matchday.stand_in import disturb, timeline
 BACKEND = Path(__file__).resolve().parents[1]
 SLICE = BACKEND / "tests" / "data" / "matchday" / "2026-03-21"
 DAY = "2026-03-21"
+# The Sentry errors the slice's run sends: the two mornings' `row-store-differs` (set from the
+# run; see test_every_day_cycle_ends_ok_and_the_errors_sent_are_the_known_ones).
+SENTRY_ERRORS = 7
 GATE = "/v3/site/update_curr_year"
 EDGE = timedelta(seconds=disturb.EDGE_MAX_AGE_S)
 # The slow hour's share of answers never sent, for the slice: its slow hour holds about 110
@@ -48,7 +51,7 @@ def run(tmp_path_factory) -> Dict[str, Any]:
     out = tmp_path_factory.mktemp("contained")
     done = subprocess.run(
         [sys.executable, "-m", "matchday.contained", "--day", DAY, "--recording", f"{SLICE}/",
-         "--out", str(out), "--no-answer-share", NO_ANSWER_SHARE],
+         "--out", str(out), "--no-answer-share", NO_ANSWER_SHARE, "--fast", "--slice"],
         cwd=BACKEND, capture_output=True, text=True, check=False)
     record = json.loads((out / "run.json").read_text()) if (out / "run.json").exists() else {}
     if done.returncode != 0 or "stopped" in record:
@@ -325,3 +328,25 @@ def test_starting_data_reads_nothing_left_out(run):
     assert set(run["after_setup"]) == set(run["copied"]) | {"manifest.json"}
     assert set(run["copied"]) == production - {"manifest.json"}
     assert not (set(run["morning_misses"]) & production)
+
+
+def test_every_day_cycle_ends_ok_and_the_errors_sent_are_the_known_ones(run):
+    """Every cycle of the day ends `ok` (a cycle that failed is no publish), and the run sends
+    to Sentry only what is known: each morning's cycles record `row-store-differs` against the
+    rows an earlier run left in the row store, until the fill removes them (the design, "The
+    contained rehearsal"). Anything raised after an answer started stops the run instead
+    (`contained._asgi`), so the fixture would have failed."""
+    for t in day_ticks(run):
+        for f in t["finished"]:
+            assert f["outcome"] == "ok", (t["wall"], f)
+    assert run["sentry_errors"] == SENTRY_ERRORS
+
+
+def test_the_whole_day_s_volume_bounds_fail_the_command(run):
+    """`make matchday-local` fails when a volume figure is outside its bound: the slice's 66 rows
+    a scored match is outside the whole day's, so judged as a day it does not hold."""
+    rec = Recording.open(f"{SLICE}/")
+    _, failed = contained.summary(run, rec, volume=True)
+    assert any(f.startswith("upserts per scored match") for f in failed)
+    _, as_slice = contained.summary(run, rec, volume=False)
+    assert as_slice == []

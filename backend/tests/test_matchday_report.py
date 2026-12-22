@@ -14,19 +14,6 @@ from matchday.run_lines import Missing, RunLine
 from tests.fake_gcs import FakeBucket
 
 RUN = "2026-03-21-20270105T1600Z"
-
-
-def test_rule_3_follows_the_recommendation_until_the_owner_decides():
-    # Choice 1 of the design's "Open for the owner": the build follows option (c).
-    assert rp.RULE_3_JUDGES == "first-publish"
-
-
-@pytest.fixture(autouse=True)
-def six_minutes(request, monkeypatch):
-    """The built observations below are made for rule 3 as written (six minutes); the tests
-    of the first-publish form set it themselves."""
-    if request.node.name != "test_rule_3_follows_the_recommendation_until_the_owner_decides":
-        monkeypatch.setattr(rp, "RULE_3_JUDGES", "six-minutes")
 # The plan: 2.5 rehearsal hours at rate 3 (50 wall minutes), the real-pace hours
 # 16:00-20:00Z at rate 1 (wall 16:50-20:50Z), then rate 3 to the window's end.
 PLAN = {"start_wall": "2027-01-05T16:00:00Z", "segments": [
@@ -73,7 +60,7 @@ def tick(m: float, **kw: Any) -> obs.Tick:
 
 def line(source: str, start: datetime, duration_s: float, **kw: Any) -> RunLine:
     base = dict(source=source, at=start + timedelta(seconds=duration_s), duration_s=duration_s, outcome="ok",
-                season=2026 if source != "tick" else None, note_kinds="", scheduled=1.0 if source == "tick" else None,
+                season=2026 if source != "tick" else None, note_kinds="", failure_kinds="", scheduled=1.0 if source == "tick" else None,
                 row_store_owed=0.0 if source != "tick" else None, row_store_send_s=None)
     base.update(kw)
     return RunLine(**base)
@@ -86,7 +73,7 @@ def publish(i: int, m: float, send_s: float = 20.0) -> obs.Publish:
 
 def request(at: datetime, size: str, seconds: float, **kw: Any) -> obs.Request:
     r = obs.Request(wall=iso(at), kind="recorded", client="3f9c0a1b2d4e", size=size, path="/v3/matches",
-                    status=200, seconds=seconds, cached=False, queued=False)
+                    status=200, seconds=seconds, cached=False, queued=False, late_s=0.0, error=None)
     return replace(r, **kw)
 
 
@@ -168,6 +155,17 @@ def test_rule_1():
 
 # -- rule 2 -------------------------------------------------------------------------------
 
+def test_rule_1_a_failed_cycle_did_not_end_in_time():
+    data = good()
+    lines = [x if not (x.source == "cycle-current" and x.start == W(65) + timedelta(seconds=3))
+             else line("cycle-current", x.start, 20.0, outcome="failed", failure_kinds="write-failed")
+             for x in data["run_lines"]]
+    got = run(run_lines=lines)
+    assert got.verdicts[1].state == "fail"
+    assert any("ended failed (write-failed)" in f for f in got.verdicts[1].failed)
+    assert "not ok=1" in out_line(got, "rule 1 ")
+
+
 def test_rule_2():
     ok = run()
     assert ok.verdicts[2].state == "pass"
@@ -203,6 +201,13 @@ def test_rule_2():
     none = with_slow("ordinary", 60.0, 2, status=None)
     assert "requests in send windows not answered: no answer 2" in none.verdicts[2].failed
     assert "no answer 2" in out_line(none, "limits: ")
+    # A load that fell behind its schedule is too little evidence, saying so; its lateness is
+    # inside `seconds`, which runs from when each request was due.
+    behind = with_slow("ordinary", 0.5, 1, late_s=4.0)
+    assert behind.verdicts[2].state == "fail"
+    assert "the load fell behind its schedule: 1 judged requests sent over 1 s late (latest 4.0 s)" in \
+        behind.verdicts[2].short
+    assert with_slow("ordinary", 0.5, 3, late_s=0.5).verdicts[2].state == "pass"
 
     # An answer outside every send window is not judged; a tick payment's window counts as any.
     data = good()
@@ -222,9 +227,10 @@ def test_rule_2():
 def test_rule_3():
     ok = run()
     assert ok.verdicts[3].state == "pass"
-    assert out_line(ok, "rule 3 ") == ("rule 3 new score visible within 6 min: pass scores=48 late=0 "
-                                       "p50=4 min 00 s p99=4 min 00 s; first publish after appearance "
-                                       "p99=0 min 50 s")
+    assert out_line(ok, "rule 3 ") == (
+        "rule 3 new score visible within 6 min: pass scores=48 late=0 p50=4 min 00 s p90=4 min 00 s "
+        "p99=4 min 00 s max=4 min 00 s; to the API by minute 4-5:48; not chosen, not counted: within 11 min "
+        "48 of 48, behind the publish that should carry it by at most 30 s and the cached minute 48 of 48")
     for after, state in ((360.0, "pass"), (361.0, "fail")):
         data = good()
         data["scores"][5] = score(5, TICK_MINUTES[5], visible_after_s=after)
@@ -234,19 +240,23 @@ def test_rule_3():
     assert "6 min 01 s" in got.verdicts[3].failed[0]
 
 
-def test_rule_3_judged_by_the_first_publish(monkeypatch):
-    """The owner's choice 1, option (c): visible by the first publish after the appearance
-    plus the cached minute, the six-minute count beside."""
-    monkeypatch.setattr(rp, "RULE_3_JUDGES", "first-publish")
-    # Appeared 30 s after the tick; the next publish commits 50 s later; a minute more: 110 s.
-    scores = [score(i, m, visible_after_s=110.0) for i, m in enumerate(TICK_MINUTES)]
-    assert run(scores=scores).verdicts[3].state == "pass"
-    scores[5] = score(5, TICK_MINUTES[5], visible_after_s=111.0)
+def test_rule_3_s_unchosen_forms_are_figures_never_the_verdict():
+    """The owner's rule is six minutes; the staying-current page's restatements are printed
+    beside, not counted, and none is ever printed as the verdict's pass."""
+    # Visible 8 min 40 s after appearing: the owner's rule fails, though 11 minutes would hold.
+    scores = [score(i, m, visible_after_s=520.0) for i, m in enumerate(TICK_MINUTES)]
     got = run(scores=scores)
-    assert got.verdicts[3].state == "fail"
-    assert "within 6 min 48 of 48" in out_line(got, "rule 3 ")
-    # The base run's scores, visible four minutes after appearing, pass six minutes and fail this.
-    assert run().verdicts[3].state == "fail"
+    assert got.verdicts[3].state == "fail" and got.lines[-1] == "matchday: fail (rule 3)"
+    line3 = out_line(got, "rule 3 ")
+    assert line3.startswith("rule 3 new score visible within 6 min: fail scores=48 late=48")
+    assert "not chosen, not counted: within 11 min 48 of 48" in line3
+    # Its carrying publish (the first tick at least the edge age after it, here the next one)
+    # committed 5 min 50 s after the appearance: 8 min 40 s is past it and the cached minute.
+    assert "the cached minute 0 of 48" in line3
+    assert "to the API by minute 8-9:48" in line3
+    # A score in the stand-in's edge age at a tick waits for the tick after.
+    appeared = W(10) - timedelta(seconds=30)
+    assert rp.carrying_publish(appeared, good()["ticks"], good()["publishes"]).publish == 3
 
 
 # -- rule 4 -------------------------------------------------------------------------------
@@ -455,6 +465,9 @@ def test_output_and_exit_status():
                               daily_jobs_not_sent=("job-tba-sweep",)))
     assert "the run stopped before the plan's end: the row store's meta read answered 401" in stopped.lines
     assert stopped.lines[1].endswith("daily jobs in it: job-tba-sweep (not sent)")
+    # A stopped run has no verdict, even when every rule it saw passed.
+    assert stopped.lines[-1] == "matchday: no verdict (the run stopped before the plan's end)"
+    assert stopped.exit_status == 1
 
 
 # -- the finish lines from Sentry ---------------------------------------------------------
@@ -468,7 +481,7 @@ class Answer:
 
 
 def row(i: int) -> Dict[str, Any]:
-    return {"timestamp": iso(W(i)), "source": "tick", "outcome": "ok", "note_kinds": None,
+    return {"timestamp": iso(W(i)), "source": "tick", "outcome": "ok", "note_kinds": None, "failure_kinds": None,
             "tags[duration_s,number]": 0.3, "tags[season,number]": None, "tags[scheduled,number]": 1.0,
             "tags[row_store_owed,number]": None, "tags[row_store_send_s,number]": None}
 
@@ -488,7 +501,7 @@ def test_run_lines_read_every_page():
     got = rl.read("statbotics-matchday", period, "t0k", "https://sentry.example", "org", get)
     assert isinstance(got, list) and len(got) == 130
     assert got[0] == RunLine(source="tick", at=W(0), duration_s=0.3, outcome="ok", season=None, note_kinds="",
-                             scheduled=1.0, row_store_owed=None, row_store_send_s=None)
+                             failure_kinds="", scheduled=1.0, row_store_owed=None, row_store_send_s=None)
     assert [p["cursor"] for p in asked] == ["0:0:0", "0:100:0"]
     assert asked[0]["project"] == ["7"] and asked[0]["query"] == "event:finish"
     assert asked[0]["start"] == "2027-01-05T15:50:00Z" and asked[0]["end"] == "2027-01-05T21:50:00Z"

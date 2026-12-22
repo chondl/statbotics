@@ -961,8 +961,9 @@ step_matchday_secrets() {
   run="$(matchday_email "$MATCHDAY_ACCOUNT")"
   setup="$(matchday_email "$MATCHDAY_SETUP_ACCOUNT")"
   state="$(ensure_token_secret "$(matchday_name "$MATCHDAY_TBA_KEY_SECRET")")"
-  grant_matchday_secret "$MATCHDAY_TBA_KEY_SECRET" "$run"
-  echo "matchday-secrets: $MATCHDAY_TBA_KEY_SECRET $state, granted to $MATCHDAY_ACCOUNT"
+  # The setup job imports pipeline modules that require TBA_AUTH_KEY at import; it reads no TBA.
+  grant_matchday_secret "$MATCHDAY_TBA_KEY_SECRET" "$run" "$setup"
+  echo "matchday-secrets: $MATCHDAY_TBA_KEY_SECRET $state, granted to $MATCHDAY_ACCOUNT and $MATCHDAY_SETUP_ACCOUNT"
   for v in MATCHDAY_R2_ACCESS_KEY_ID MATCHDAY_R2_SECRET_ACCESS_KEY; do
     [ -n "${!v:-}" ] || missing+=("\$$v")
   done
@@ -1038,37 +1039,25 @@ matchday_deploy() {
   echo "matchday: $kind $name deployed from ${image##*@}"
 }
 
-matchday_url() {
-  local url
-  url="$(gc run services describe "$1" --region="$REGION" --format='value(status.url)')"
-  if [ -z "$url" ]; then
-    echo "ERROR: no run.app address read for $1" >&2
-    return 1
-  fi
-  printf '%s' "$url"
-}
-
-# The stand-in first, then the rehearsal pipeline, each a new revision of production's live
-# image digest; then the pipeline's TBA_URL (the stand-in's address) and BACKEND_URL (its own)
-# once both addresses are known. The spec must hold exactly these two services.
+# Each service the spec holds, in its order, a new revision of production's live image digest
+# with every setting it starts with (matchday_command.py deploys the stand-in first, reads its
+# address, then the pipeline). Every service named must be the stand-in or the pipeline.
 step_matchday_services() {
   load_matchday
   require_matchday_spec
-  local image names want stand_in pipeline
+  local image name
   image="$(matchday_spec_image)"
-  names="$(matchday_spec_names services)"
-  want="$(printf '%s\n' "$MATCHDAY_STAND_IN_SERVICE" "$MATCHDAY_PIPELINE_SERVICE" | sort | tr '\n' ' ')"
-  if [ "$names " != "$want" ]; then
-    echo "ERROR: the spec's services are '$names', expected '${want% }'" >&2
-    return 1
-  fi
-  matchday_deploy services "$MATCHDAY_STAND_IN_SERVICE" "$image"
-  stand_in="$(matchday_url "$MATCHDAY_STAND_IN_SERVICE")"
-  matchday_deploy services "$MATCHDAY_PIPELINE_SERVICE" "$image"
-  pipeline="$(matchday_url "$MATCHDAY_PIPELINE_SERVICE")"
-  gc run services update "$MATCHDAY_PIPELINE_SERVICE" --region="$REGION" \
-    --update-env-vars="^|^TBA_URL=$stand_in/api/v3/|BACKEND_URL=$pipeline"
-  echo "matchday-services: $MATCHDAY_PIPELINE_SERVICE reads TBA at $stand_in/api/v3/, calls itself at $pipeline"
+  for name in $(python3 -c 'import json, sys
+print(" ".join(p["name"] for p in json.load(open(sys.argv[1]))["services"]))' "$MATCHDAY_SPEC"); do
+    if [ "$name" != "$MATCHDAY_STAND_IN_SERVICE" ] && [ "$name" != "$MATCHDAY_PIPELINE_SERVICE" ]; then
+      echo "ERROR: the spec names the service '$name', not $MATCHDAY_STAND_IN_SERVICE or $MATCHDAY_PIPELINE_SERVICE" >&2
+      return 1
+    fi
+  done
+  for name in $(python3 -c 'import json, sys
+print(" ".join(p["name"] for p in json.load(open(sys.argv[1]))["services"]))' "$MATCHDAY_SPEC"); do
+    matchday_deploy services "$name" "$image"
+  done
 }
 
 step_matchday_jobs() {

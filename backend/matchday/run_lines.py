@@ -30,7 +30,7 @@ MAX_PAGES = 200
 USER_AGENT = "statbotics-matchday/1 kind=report"
 
 FIELDS = [
-    "timestamp", "source", "outcome", "note_kinds",
+    "timestamp", "source", "outcome", "note_kinds", "failure_kinds",
     "tags[duration_s,number]", "tags[season,number]", "tags[scheduled,number]",
     "tags[row_store_owed,number]", "tags[row_store_send_s,number]",
 ]
@@ -47,6 +47,7 @@ class RunLine:
     outcome: str
     season: Optional[int]
     note_kinds: str
+    failure_kinds: str
     scheduled: Optional[float]
     row_store_owed: Optional[float]
     row_store_send_s: Optional[float]
@@ -81,6 +82,7 @@ def line_from_row(row: Dict[str, Any]) -> RunLine:
         outcome=row["outcome"],
         season=None if season is None else int(season),
         note_kinds=row["note_kinds"] or "",
+        failure_kinds=row["failure_kinds"] or "",
         scheduled=row["tags[scheduled,number]"],
         row_store_owed=row["tags[row_store_owed,number]"],
         row_store_send_s=row["tags[row_store_send_s,number]"],

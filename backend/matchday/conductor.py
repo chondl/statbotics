@@ -58,6 +58,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from matchday import observations as obs
 from matchday.load import Send, iso, size_of, user_agent
+from matchday.load.bursts import PAGES as BURST_PAGES
 from matchday.load.watch import LIMIT_S as WATCH_LIMIT_S
 from matchday.load.watch import Watch
 from matchday.load.watch import path as watch_path
@@ -78,6 +79,9 @@ LOAD_TIMEOUT_S = 60.0
 META_TIMEOUT_S = 10.0
 STAND_IN_TIMEOUT_S = 30.0
 BUSY_5XX_RUNNING = 3
+# The conductor's job takes a little while to start after the command executes it, which is
+# before the plan's start; past this it refuses the run.
+LATE_START_S = 60.0
 TICK_ROUTE = "/v3/site/update_curr_year"
 META_PATH = "/_row-store/main/meta"
 UNRECORDED_PATH = "/_stand-in/unrecorded"
@@ -94,13 +98,15 @@ CONDUCTOR = "conductor"
 
 @dataclass(frozen=True)
 class Answer:
-    """An HTTP answer: `status` None when none came within the time-out (or the connection
-    failed); `headers` with lower-case names; `seconds` how long it took."""
+    """An HTTP answer: `status` None when no whole answer came (a time-out, a failed connection,
+    a body cut off), `error` then naming the transport error's class; `headers` with lower-case
+    names; `seconds` how long it took."""
 
     status: Optional[int]
     headers: Mapping[str, str]
     body: bytes
     seconds: float
+    error: Optional[str] = None
 
 
 Http = Callable[[str, str, Mapping[str, str], float], Answer]
@@ -122,10 +128,12 @@ class RequestsHttp:
         try:
             r = self._local.session.request(method, url, headers=dict(headers), timeout=timeout,
                                             allow_redirects=False)
-        except (requests.Timeout, requests.ConnectionError):
-            # No answer within the time-out: the observations' `status` None (the design,
-            # "The observations"), which the report counts against the rules.
-            return Answer(None, {}, b"", self._now_s() - started)
+        except requests.RequestException as e:
+            # No whole answer (a time-out, a failed connection, a body cut off): the
+            # observations' `status` None with the error's class (the design, "The
+            # observations"), which the report counts against the rules; one such answer in a
+            # run of hours must not end it.
+            return Answer(None, {}, b"", self._now_s() - started, type(e).__name__)
         return Answer(r.status_code, {k.lower(): v for k, v in r.headers.items()}, r.content,
                       self._now_s() - started)
 
@@ -370,6 +378,14 @@ class Conductor:
         start_s = c.plan.start_wall.timestamp()
         end_s = c.plan.end_wall.timestamp()
         jobs, self.not_sent = daily_jobs(c.window, self.sources)
+        if self.clock.now_s() > start_s + LATE_START_S:
+            # Every overdue tick and request would go out at once, and the day judged would not
+            # be the one planned: the run is refused, saying so.
+            self.stopped = (f"the conductor started {self.clock.now_s() - start_s:.0f} s after the plan's start;"
+                            f" a run must start before it")
+            obs.write_run(self.bucket, self.info())
+            print(f"conductor: stopped: {self.stopped}", flush=True)
+            return 1
         watch_end = max((self.wall_s(a.at) + WATCH_LIMIT_S for a in appearances), default=end_s)
         run_end = max(end_s, watch_end)
         obs.write_run(self.bucket, self.info())
@@ -379,7 +395,7 @@ class Conductor:
         for a in appearances:
             w = Watch(a, self.wall_s(a.at))
             self.watches.append(w)
-            self.at(w.first_poll_s(), lambda w=w: self.poll(w))
+            self.at(w.first_poll_s(), lambda w=w: self.poll(w, w.first_poll_s()))
         for t in tick_times(start_s, run_end):
             self.at(t, lambda: self.tick())
         for j in jobs:
@@ -549,32 +565,40 @@ class Conductor:
                 self.clients.leave(key)
             return sent, ans, queued
 
-        self.submit("load", _Tag("load", (s, watch)), call)
+        # The bursts have a lane of their own, so their pages, which the limits hold, never
+        # take the threads the other clients' requests need.
+        self.submit("burst" if s.kind == "burst" else "load", _Tag("load", (s, watch)), call)
 
     def on_load(self, data: Tuple[Send, Optional[Watch]], result: Tuple[float, Answer, bool]) -> None:
         s, watch = data
         sent, ans, queued = result
+        # Timed from when the request was due, not from when a thread took it: a generator that
+        # fell behind its schedule shows as slowness, never as a thinner sample (the report
+        # also flags a run whose requests left late, `late_s`).
+        due = s.at_s
+        answered = sent + ans.seconds
         cached = ans.status is not None and ans.status < 400 and ROW_STORE_HEADER not in ans.headers
-        self.writers["requests"].add(obs.Request(wall=iso(sent), kind=s.kind, client=s.client, size=size_of(s.path),
-                                                 path=s.path, status=ans.status, seconds=ans.seconds, cached=cached,
-                                                 queued=queued))
+        self.writers["requests"].add(obs.Request(wall=iso(due), kind=s.kind, client=s.client, size=size_of(s.path),
+                                                 path=s.path, status=ans.status, seconds=answered - due,
+                                                 cached=cached, queued=queued, late_s=max(0.0, sent - due),
+                                                 error=ans.error))
         if watch is None or self.stopped:
             return
-        nxt = watch.answered(sent, sent + ans.seconds, ans.status, ans.body)
+        nxt = watch.answered(sent, answered, ans.status, ans.body)
         if nxt is None:
             self.writers["scores"].add(watch.score(iso(watch.appearance.at.timestamp())))
         else:
-            self.at(nxt, lambda: self.poll(watch))
+            self.at(nxt, lambda: self.poll(watch, nxt))
 
-    def poll(self, w: Watch) -> None:
-        self.send(Send(self.clock.now_s(), "watch", w.client, watch_path(w.appearance.match)), w)
+    def poll(self, w: Watch, due: float) -> None:
+        self.send(Send(due, "watch", w.client, watch_path(w.appearance.match)), w)
 
 
 def make_lanes(results: "Queue[Tuple[Any, Future]]", wake: threading.Event, threads: bool) -> Dict[str, Lane]:
-    """The lanes: the load's `IN_FLIGHT` threads, and one thread each for the ticks, the daily
-    jobs and the meta reads (which are read in order). Without threads every call runs at
-    once in the caller."""
-    sizes = {"load": IN_FLIGHT, "tick": 1, "daily": 1, "meta": 1}
+    """The lanes: the load's `IN_FLIGHT` threads, the bursts' own (one a page), and one thread
+    each for the ticks, the daily jobs and the meta reads (which are read in order). Without
+    threads every call runs at once in the caller."""
+    sizes = {"load": IN_FLIGHT, "burst": BURST_PAGES, "tick": 1, "daily": 1, "meta": 1}
     return {k: Lane(v if threads else 0, results, wake) for k, v in sizes.items()}
 
 

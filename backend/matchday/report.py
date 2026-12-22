@@ -22,6 +22,7 @@ The exit status is 1 unless all four rules pass.
 """
 import argparse
 import json
+from collections import defaultdict
 import math
 import os
 import re
@@ -62,12 +63,19 @@ LIMITED = 429
 COMPARISON_LINE = re.compile(
     r"^row-store-fill (\d{4}) (\w+) upserts=(\d+) deletes=(\d+) count=(\d+) equal=(yes|no)$")
 
-# The owner's two open choices (design, "Open for the owner"), each one value here; the
-# build follows the recommendations until the owner decides.
-# Choice 1, what rule 3 judges: "six-minutes" (every score visible within 360 s of its
-# appearance, as written), or "first-publish" (visible by the commit of the first publish
-# that opened after its appearance, plus the cached minute).
-RULE_3_JUDGES = "first-publish"
+# Rule 3 is judged as the owner's rehearsal page states it (six minutes); the restatements
+# the owner has not chosen are printed beside it, not counted (design, "Open for the owner").
+ELEVEN_MINUTES_S = 660.0
+# The send limit of the rehearsal pipeline's publishes (ROW_STORE_SEND_BUDGET_S as the command
+# sets it: the API Worker's value, the rehearsal answering no client itself).
+SEND_LIMIT_S = 30.0
+# The stand-in's edge age: a read up to this long after an appearance may still get the body
+# from before it.
+EDGE_AGE_S = 61.0
+# A judged request sent more than this long after it was due means the load fell behind.
+GENERATOR_LATE_S = 1.0
+# The owner's open choice of whether the disturbance hours count (design, "Open for the
+# owner", choice 2); the build follows the recommendation until the owner decides.
 # Choice 2, whether the disturbance hours count: True, judged with the calm hours (a); False,
 # the verdict rests on the calm hours alone and the disturbed hours are figures (b).
 DISTURBED_HOURS_JUDGED = True
@@ -228,7 +236,8 @@ def _tick_lines(ticks: List[obs.Tick], lines: List[RunLine]) -> Dict[int, RunLin
 def rule_1(ticks: List[obs.Tick], lines: List[RunLine], season: int, hours: Hours,
            kinds: Tuple[str, ...]) -> Verdict:
     """Every publish ends before the next is due: no tick in scope answered `pipeline-busy`,
-    and every current-season cycle a tick started finished before the next tick."""
+    and every current-season cycle a tick started finished, with outcome `ok`, before the next
+    tick."""
     v = Verdict()
     gate = sorted((t for t in ticks if t.route == TICK_ROUTE), key=lambda t: utc(t.wall))
     own = _tick_lines(gate, lines)
@@ -236,7 +245,7 @@ def rule_1(ticks: List[obs.Tick], lines: List[RunLine], season: int, hours: Hour
     scope = [i for i, t in enumerate(gate) if hours.judged(utc(t.rehearsal), kinds)]
     if not scope:
         v.short.append("no tick in the hours judged")
-    busy = n_cycles = 0
+    busy = n_cycles = failed_cycles = 0
     longest = 0.0
     for i in scope:
         t = gate[i]
@@ -266,10 +275,17 @@ def rule_1(ticks: List[obs.Tick], lines: List[RunLine], season: int, hours: Hour
         for c in started:
             n_cycles += 1
             longest = max(longest, c.duration_s)
+            if c.outcome != "ok":
+                # A cycle that failed or was stopped published nothing whole: it did not end in
+                # time, however short it was.
+                failed_cycles += 1
+                v.failed.append(f"the cycle started at {pacific(c.start)} ended {c.outcome}"
+                                + (f" ({c.failure_kinds})" if c.failure_kinds else ""))
             if c.at >= nxt:
                 v.failed.append(f"the cycle started at {pacific(c.start)} ended at {pacific(c.at)}, "
                                 f"after the next tick at {pacific(nxt)}")
-    v.figures = f"ticks={len(scope)} busy={busy} cycles={n_cycles} longest={int(round(longest))} s"
+    v.figures = (f"ticks={len(scope)} busy={busy} cycles={n_cycles} longest={int(round(longest))} s"
+                 + (f" not ok={failed_cycles}" if failed_cycles else ""))
     return v
 
 
@@ -299,12 +315,15 @@ def rule_2(requests: List[obs.Request], publishes: List[obs.Publish], hours: Hou
     closed = [(s, e) for s, e, _ in windows if e is not None]
     chosen: Dict[str, List[obs.Request]] = {"ordinary": [], "bulk": []}
     unanswered: Dict[str, int] = {"refused 429": 0, "5xx": 0, "no answer": 0}
+    behind: List[float] = []
     for r in requests:
         if r.kind not in RULE_2_KINDS:
             continue
-        sent = utc(r.wall)
+        sent = utc(r.wall)  # when it was due: `seconds` runs from then
         if not hours.judged(hours.rehearsal(sent), kinds):
             continue
+        if r.late_s > GENERATOR_LATE_S:
+            behind.append(r.late_s)
         done = sent + timedelta(seconds=r.seconds)
         if not any(s <= done and sent <= e for s, e in closed):
             continue
@@ -322,6 +341,12 @@ def rule_2(requests: List[obs.Request], publishes: List[obs.Publish], hours: Hou
     if any(unanswered.values()):
         v.failed.append("requests in send windows not answered: "
                         + ", ".join(f"{k} {n}" for k, n in unanswered.items() if n))
+    if behind:
+        # The load did not keep its schedule: latency is timed from when each request was due,
+        # so the lateness is in the figures, but a rule judged on a load that fell behind does
+        # not show what the planned load would have met.
+        v.short.append(f"the load fell behind its schedule: {len(behind)} judged requests sent over "
+                       f"{GENERATOR_LATE_S:g} s late (latest {max(behind):.1f} s)")
     parts = []
     for size, target in (("ordinary", ORDINARY_TARGET_S), ("bulk", BULK_TARGET_S)):
         rows = chosen[size]
@@ -331,8 +356,12 @@ def rule_2(requests: List[obs.Request], publishes: List[obs.Publish], hours: Hou
             continue
         p = percentile([r.seconds for r in rows], PERCENTILE)
         uncached = [r.seconds for r in rows if not r.cached]
-        beside = f"{percentile(uncached, PERCENTILE):.2f} s" if uncached else "none"
-        parts.append(f"{size} p{PERCENTILE}={p:.2f} s n={len(rows)} (uncached {beside})")
+        beside = f"uncached {percentile(uncached, PERCENTILE):.2f} s" if uncached else "uncached none"
+        # The watches' polls, mostly cached answers of one row, beside: without them.
+        others = [r.seconds for r in rows if r.kind != "watch"]
+        if len(others) < len(rows):
+            beside += f", without watches {percentile(others, PERCENTILE):.2f} s" if others else ", without watches none"
+        parts.append(f"{size} p{PERCENTILE}={p:.2f} s n={len(rows)} ({beside})")
         if p > target:
             v.failed.append(f"{size} p{PERCENTILE} {p:.2f} s is over {target:g} s")
     v.figures = ", ".join(parts)
@@ -341,56 +370,69 @@ def rule_2(requests: List[obs.Request], publishes: List[obs.Publish], hours: Hou
 
 # -- rule 3 -------------------------------------------------------------------------------
 
-def _first_publish(appeared: datetime, publishes: List[obs.Publish]) -> Optional[obs.Publish]:
-    after = [p for p in publishes if utc(p.opened_seen_wall) > appeared]
-    return min(after, key=lambda p: utc(p.opened_seen_wall)) if after else None
+def carrying_publish(appeared: datetime, ticks: List[obs.Tick],
+                     publishes: List[obs.Publish]) -> Optional[obs.Publish]:
+    """The publish that should carry a score: that of the first cycle a fresh read can see it
+    in, the first tick sent at least the stand-in's edge age after the appearance, and the first
+    publish seen opening after that tick. None when there is none."""
+    after = appeared + timedelta(seconds=EDGE_AGE_S)
+    gate = sorted((utc(t.wall) for t in ticks if t.route == TICK_ROUTE))
+    tick = next((t for t in gate if t >= after), None)
+    if tick is None:
+        return None
+    opened = [p for p in publishes if utc(p.opened_seen_wall) >= tick]
+    return min(opened, key=lambda p: utc(p.opened_seen_wall)) if opened else None
 
 
-def rule_3(scores: List[obs.Score], publishes: List[obs.Publish], hours: Hours,
+def rule_3(scores: List[obs.Score], publishes: List[obs.Publish], ticks: List[obs.Tick], hours: Hours,
            kinds: Tuple[str, ...]) -> Verdict:
-    """A new score visible within six minutes: for every appearance in scope,
-    `visible_wall - appeared_wall` at most 360 s (`RULE_3_JUDGES` "six-minutes"), or visible
-    by the commit of the first publish that opened after it plus the cached minute
-    ("first-publish"). The distribution is printed, with each score's wait for the first
-    publish after its appearance."""
+    """A new score visible within six minutes of appearing at the stand-in, as the owner's
+    rehearsal page states rule 3: `visible_wall - appeared_wall` at most 360 s for every
+    appearance in scope. The owner has not chosen among the restatements on the
+    staying-current page; their figures are printed beside, marked not chosen and not counted
+    in the verdict: (1) a fixed 11 minutes; (2) behind the publish that should carry the score
+    by at most the send limit and the cached minute, no score left for a later publish. With
+    them the distribution of the scores' times to the API, by whole minute."""
     v = Verdict()
     scope = [s for s in scores if hours.judged(utc(s.appeared_rehearsal), kinds)]
     if not scope:
         v.short.append("no score appeared in the hours judged")
     waits: List[float] = []
-    firsts: List[float] = []
-    late = 0
+    late = within_11 = behind_ok = behind_none = 0
     for s in scope:
         appeared = utc(s.appeared_wall)
         label = f"{s.match}{' (correction)' if s.correction else ''} at {pacific(appeared)}"
-        first = _first_publish(appeared, publishes)
-        first_commit = None if first is None or first.committed_at is None else utc(first.committed_at)
-        if first_commit is not None:
-            firsts.append((first_commit - appeared).total_seconds())
         if s.visible_wall is None:
             v.short.append(f"the watch of {label} ended at 30 minutes")
             continue
-        wait = (utc(s.visible_wall) - appeared).total_seconds()
+        visible = utc(s.visible_wall)
+        wait = (visible - appeared).total_seconds()
         waits.append(wait)
-        if RULE_3_JUDGES == "six-minutes":
-            if wait > VISIBLE_WITHIN_S:
-                late += 1
-                v.failed.append(f"{label} visible after {minutes(wait)}")
-        else:
-            if first_commit is None:
-                v.short.append(f"no committed publish after {label}")
-            elif utc(s.visible_wall) > first_commit + timedelta(seconds=CACHED_S):
-                late += 1
-                v.failed.append(f"{label} not visible by its first publish and a minute")
+        if wait > VISIBLE_WITHIN_S:
+            late += 1
+            v.failed.append(f"{label} visible after {minutes(wait)}")
+        if wait <= ELEVEN_MINUTES_S:
+            within_11 += 1
+        carrier = carrying_publish(appeared, ticks, publishes)
+        if carrier is None or carrier.committed_at is None:
+            behind_none += 1
+            continue
+        opened, committed = utc(carrier.opened_seen_wall), utc(carrier.committed_at)
+        sent_in = (committed - opened).total_seconds() <= SEND_LIMIT_S + WINDOW_LEAD_S
+        if sent_in and visible <= committed + timedelta(seconds=CACHED_S):
+            behind_ok += 1
     figures = f"scores={len(scope)} late={late}"
     if waits:
-        figures += f" p50={minutes(percentile(waits, 50))} p99={minutes(percentile(waits, 99))}"
-        if RULE_3_JUDGES != "six-minutes":
-            figures += f" within 6 min {sum(1 for w in waits if w <= VISIBLE_WITHIN_S)} of {len(waits)}"
-    if firsts:
-        figures += f"; first publish after appearance p99={minutes(percentile(firsts, 99))}"
-    if len(firsts) < len(scope):
-        figures += f" ({len(scope) - len(firsts)} with no committed publish after)"
+        figures += (f" p50={minutes(percentile(waits, 50))} p90={minutes(percentile(waits, 90))}"
+                    f" p99={minutes(percentile(waits, 99))} max={minutes(max(waits))}")
+        by_minute: Dict[int, int] = defaultdict(int)
+        for w in waits:
+            by_minute[int(w // 60)] += 1
+        figures += ("; to the API by minute " + " ".join(f"{m}-{m + 1}:{n}" for m, n in sorted(by_minute.items()))
+                    + f"; not chosen, not counted: within 11 min {within_11} of {len(waits)},"
+                    f" behind the publish that should carry it by at most {SEND_LIMIT_S:g} s"
+                    f" and the cached minute {behind_ok} of {len(waits)}"
+                    + (f" ({behind_none} with no such publish)" if behind_none else ""))
     v.figures = figures
     return v
 
@@ -502,10 +544,13 @@ TITLES = {
 class Report:
     lines: List[str]
     verdicts: Dict[int, Verdict]
+    # A run that stopped before its plan's end has no verdict, whatever its rules show: scores
+    # whose watches had not ended were never written, so a rule could pass on what is missing.
+    stopped: bool = False
 
     @property
     def exit_status(self) -> int:
-        return 0 if all(v.state == "pass" for v in self.verdicts.values()) else 1
+        return 0 if not self.stopped and all(v.state == "pass" for v in self.verdicts.values()) else 1
 
 
 def _per_kind(rule: int, judge_one: Any, present: List[str]) -> List[str]:
@@ -561,13 +606,14 @@ def judge(inputs: Inputs, budget: bool, pipeline: str) -> Report:
         reqs, pubs = inputs.requests, inputs.publishes
         add(2, rule_2(reqs, pubs, hours, kinds), lambda k: rule_2(reqs, pubs, hours, k))
 
-    miss = _missing(scores=inputs.scores, publishes=inputs.publishes)
+    miss = _missing(scores=inputs.scores, publishes=inputs.publishes, ticks=inputs.ticks)
     if miss:
         add(3, Verdict(missing=miss), None)
     else:
         assert not isinstance(inputs.scores, Missing) and not isinstance(inputs.publishes, Missing)
-        scs, pubs3 = inputs.scores, inputs.publishes
-        add(3, rule_3(scs, pubs3, hours, kinds), lambda k: rule_3(scs, pubs3, hours, k))
+        assert not isinstance(inputs.ticks, Missing)
+        scs, pubs3, ticks3 = inputs.scores, inputs.publishes, inputs.ticks
+        add(3, rule_3(scs, pubs3, ticks3, hours, kinds), lambda k: rule_3(scs, pubs3, ticks3, hours, k))
 
     if isinstance(inputs.comparison, Missing):
         add(4, Verdict(missing=_missing(comparison=inputs.comparison)), None)
@@ -604,14 +650,17 @@ def judge(inputs: Inputs, budget: bool, pipeline: str) -> Report:
 
     no_verdict = [str(r) for r, v in verdicts.items() if v.state == "no verdict"]
     failed = [str(r) for r, v in verdicts.items() if v.state == "fail"]
-    if no_verdict:
+    if run.stopped is not None:
+        out.append("matchday: no verdict (the run stopped before the plan's end)"
+                   + (f"; failed: rule {', '.join(failed)}" if failed else ""))
+    elif no_verdict:
         out.append(f"matchday: no verdict (rule {', '.join(no_verdict)} missing an input"
                    + (f"; failed: rule {', '.join(failed)})" if failed else ")"))
     elif failed:
         out.append(f"matchday: fail (rule {', '.join(failed)})")
     else:
         out.append("matchday: pass")
-    return Report(out, verdicts)
+    return Report(out, verdicts, stopped=run.stopped is not None)
 
 
 # -- reading the inputs -------------------------------------------------------------------
