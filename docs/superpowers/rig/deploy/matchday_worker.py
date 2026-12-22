@@ -126,7 +126,7 @@ def read_wrangler_toml(path):
             i += 1
             out["routes"] = "replaced"
             continue
-        (out if here is None else here)[key] = _value(raw, where)
+        (out if here is None else here)[key] = _value(raw, f"{where}: {key}")
     return out
 
 

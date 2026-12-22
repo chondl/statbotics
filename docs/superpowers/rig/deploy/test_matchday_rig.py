@@ -147,8 +147,8 @@ class ServicesTest(unittest.TestCase):
             "TBA_AUTH_KEY": "matchday-tba-key:latest", "R2_ACCESS_KEY_ID": "matchday-r2-access-key-id:latest",
             "R2_SECRET_ACCESS_KEY": "matchday-r2-secret-access-key:latest",
             "ROW_STORE_TOKEN": "matchday-row-store-token:latest"})
-        # The deployed service gets its two addresses from the step, once known.
-        self.assertEqual(pipeline["env"], {k: v for k, v in env.items() if k not in ("TBA_URL", "BACKEND_URL")})
+        # The deployed service starts with both its addresses (its settings check needs BACKEND_URL).
+        self.assertEqual(pipeline["env"], env)
         # The flags follow production's: another revision, other flags.
         other = mc.revision_flags(revision(annotations={"autoscaling.knative.dev/maxScale": "4",
                                                         "autoscaling.knative.dev/minScale": "1",

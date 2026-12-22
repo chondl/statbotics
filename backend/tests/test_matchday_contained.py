@@ -33,15 +33,13 @@ from matchday.stand_in import disturb, timeline
 BACKEND = Path(__file__).resolve().parents[1]
 SLICE = BACKEND / "tests" / "data" / "matchday" / "2026-03-21"
 DAY = "2026-03-21"
-# The Sentry errors the slice's run sends: the two mornings' `row-store-differs` (set from the
-# run; see test_every_day_cycle_ends_ok_and_the_errors_sent_are_the_known_ones).
-SENTRY_ERRORS = 7
 GATE = "/v3/site/update_curr_year"
 EDGE = timedelta(seconds=disturb.EDGE_MAX_AGE_S)
-# The slow hour's share of answers never sent, for the slice: its slow hour holds about 110
-# reads, so matchday.env's 0.002 draws none; at this share the seed draws exactly one
-# (test_unanswered_read_is_caught_up holds it to one).
-NO_ANSWER_SHARE = "0.0075"
+# The slow hour's share of answers never sent, for the slice on the suite's plan: its slow
+# hour holds about 18 reads, so matchday.env's 0.002 draws none; at this share the seed draws
+# a first unanswered read, whose 30 s time-out moves the reads after it, and they draw two more
+# (test_unanswered_read_is_caught_up holds it to three).
+NO_ANSWER_SHARE = "0.107"
 IN_PLAY = ("2026arli", "2026txwac")  # the slice's events whose dates hold the day
 EVENT_TAILS = ("matches", "rankings", "alliances")
 
@@ -141,10 +139,12 @@ def test_every_score_reaches_the_row_store_within_one_period(run):
     for a in run["appearances"]:
         score = [a["red_score"], a["blue_score"]]
         holding = [p for p in publishes if p["scores"].get(a["match"]) == score]
-        last_before = max((p for p in publishes if tick_of_publish(run, p)["rehearsal"] < a["at"]),
+        # The last publish made before the appearance (by its own rehearsal time: a tick's reads
+        # can run past the appearance when the slow hour's time-outs hold them) never holds it.
+        last_before = max((p for p in publishes if at(p["rehearsal"]) < at(a["at"])),
                           key=lambda p: p["tick"], default=None)
         assert last_before is None or last_before["scores"].get(a["match"]) != score, a
-        first = min(p["tick"] for p in holding if at(tick_of_publish(run, p)["rehearsal"]) >= at(a["at"]))
+        first = min(p["tick"] for p in holding if at(p["rehearsal"]) >= at(a["at"]))
         assert first <= expected_tick(run, a), (a, run["ticks"][first]["rehearsal"])
 
 
@@ -183,7 +183,7 @@ def test_tick_without_appearance_sends_nothing(run):
         quiet += 1
         sent = sum(rows_sent(run["publishes"][i]) for i in tick["publishes"])
         assert sent == 0, tick
-    assert quiet >= 15  # the slice's quiet ticks: before the first appearance, between, after
+    assert quiet >= 5  # the slice's quiet ticks: before the first appearance, between, after
 
 
 # ------------------------------------------------------------------- the stand-in's reads
@@ -238,20 +238,20 @@ def test_every_path_asked_is_recorded(run):
 
 
 def test_unanswered_read_is_caught_up(run):
-    """The one read the slow hour leaves unanswered becomes the pipeline's time-out: its
-    tick still answers 200 with the decision left as it was (the note `tba-unavailable`, no
+    """Each read the slow hour leaves unanswered becomes the pipeline's time-out: its tick
+    still answers 200 with the decision left as it was (the note `tba-unavailable`, no
     failure), and the next tick asks the path again and is answered."""
     unanswered = [r for r in run["reads"] if r["status"] is None]
-    assert len(unanswered) == 1
-    (read,) = unanswered
+    assert len(unanswered) == 3
     slow = run["disturbances"]["slow"]
-    assert at(slow["from"]) <= at(read["at"]) < at(slow["to"])
-    tick = run["ticks"][read["tick"]]
-    assert tick["http"] == 200
-    noted = [f for f in tick["finished"] if "tba-unavailable" in f["note_kinds"]]
-    assert noted and all(not f["failure_kinds"] for f in tick["finished"])
-    after = run["ticks"][read["tick"] + 1]
-    assert any(r["path"] == read["path"] and r["status"] in (200, 304) for r in reads_of(run, after))
+    for read in unanswered:
+        assert at(slow["from"]) <= at(read["at"]) < at(slow["to"])
+        tick = run["ticks"][read["tick"]]
+        assert tick["http"] == 200
+        noted = [f for f in tick["finished"] if "tba-unavailable" in f["note_kinds"]]
+        assert noted and all(not f["failure_kinds"] for f in tick["finished"])
+        after = run["ticks"][read["tick"] + 1]
+        assert any(r["path"] == read["path"] and r["status"] in (200, 304) for r in reads_of(run, after))
 
 
 # ------------------------------------------------------------------------- the volume figures
@@ -275,26 +275,27 @@ def test_slice_volume_figures(run):
     assert files[morning["tick"]][0]["files_written"] == 153
 
     # The day (`contained.per_publish`, which `make matchday-local` prints): one publish per
-    # cycle a tick started (the slice's 45), none deleting a row (no match or team leaves the
-    # season on the day).
+    # cycle a tick started (the slice's 20 on the suite's plan), none deleting a row (no match
+    # or team leaves the season on the day).
     figures = contained.per_publish(run)
-    assert len(figures) == len(day) == 45
+    assert len(figures) == len(day) == 20
     assert sum(f["deletes"] for f in figures) == 0
 
     # Matches scored per publish: each appearance once (59 matches, one corrected twice);
-    # at most four in one publish (a clump release; three ticks of the fast hours).
+    # at most nine in one publish (half an hour of rehearsal time a tick at rate 6).
     scored = [f["scored"] for f in figures]
-    assert sum(scored) == 60 and max(scored) == 4
+    assert sum(scored) == 60 and max(scored) == 9
 
     # Rows upserted per publish: a scored match moves its own row, its event, the year, the
     # predictions of its teams' matches not yet played, and the team years and team events
-    # of every team whose rating, record or rank moved (66 rows a scored match over the
-    # slice; the whole day's design figure is 1,140, over a season of 3,700 teams). A
-    # publish with nothing scored sends nothing (a played match's time, a ranking that
-    # moved nothing) or a listing's or an alliance list's rows (two publishes, 53 and 54).
+    # of every team whose rating, record or rank moved (44 rows a scored match over the
+    # slice: fewer publishes carry more scores each, and a team's rows move once a publish; the
+    # whole day's bound is 250 to 650, over a season of 3,700 teams). A publish with nothing
+    # scored sends nothing (a played match's time, a ranking that moved nothing) or a listing's
+    # and an alliance list's rows (one publish, 107).
     upserts = [f["upserts"] for f in figures]
-    assert sum(upserts) == 3_946 and max(upserts) == 227
-    assert [n for s, n in zip(scored, upserts) if s == 0] == [0] * 10 + [53, 54]
+    assert sum(upserts) == 2_628 and max(upserts) == 230
+    assert [n for s, n in zip(scored, upserts) if s == 0] == [0, 0, 107]
 
     # Row store calls per publish: the opening, a batch per table that changed (five with
     # the year, four without it), the commit; a publish that changed no row: the opening
@@ -302,9 +303,9 @@ def test_slice_volume_figures(run):
     assert sorted({f["calls"] for f in figures}) == [2, 6, 7]
 
     # Prepared files written per cycle: the event's, its matches' and its teams' files, the
-    # season files, the index; at most 136.
+    # season files, the index; at most 137.
     written = [f["files"] for f in figures]
-    assert sum(written) == 2_844 and max(written) == 136
+    assert sum(written) == 1_741 and max(written) == 137
 
 
 # ----------------------------------------------------------------------------- the empty state
@@ -332,14 +333,19 @@ def test_starting_data_reads_nothing_left_out(run):
 
 def test_every_day_cycle_ends_ok_and_the_errors_sent_are_the_known_ones(run):
     """Every cycle of the day ends `ok` (a cycle that failed is no publish), and the run sends
-    to Sentry only what is known: each morning's cycles record `row-store-differs` against the
-    rows an earlier run left in the row store, until the fill removes them (the design, "The
-    contained rehearsal"). Anything raised after an answer started stops the run instead
+    to Sentry only what is known: each morning's note that it found no snapshot, its cycle's
+    `row-store-differs` against the rows an earlier run left in the row store, until the fill
+    removes them (the design, "The contained rehearsal"), one error and its log line; the slow
+    hour's three unanswered reads, each a note. Anything raised after an answer started stops the run instead
     (`contained._asgi`), so the fixture would have failed."""
     for t in day_ticks(run):
         for f in t["finished"]:
             assert f["outcome"] == "ok", (t["wall"], f)
-    assert run["sentry_errors"] == SENTRY_ERRORS
+    differs = "Row store differs: row_store/matches/2026 is not as the tables hold it (cycle-current)"
+    morning = ["log warn: tick: snapshot-absent 2026", differs, "log warn: cycle-current: row-store-differs row_store/matches/2026"]
+    assert run["sentry_events"] == morning + [
+        "log warn: cycle-current: tba-unavailable 2026arli", "log warn: cycle-current: tba-unavailable 2026arli",
+        "log warn: cycle-current: tba-unavailable 2026txwac"] + morning
 
 
 def test_the_whole_day_s_volume_bounds_fail_the_command(run):

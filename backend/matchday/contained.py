@@ -825,7 +825,13 @@ def _event_text(event: Dict[str, Any]) -> str:
     """A Sentry event the pipeline sent, as its type, value and innermost frame."""
     values = event.get("exception", {}).get("values") or []
     if not values:
-        return str(event.get("message") or event.get("logentry", {}).get("message"))
+        text = event.get("message") or event.get("logentry", {}).get("message")
+        if text:
+            return str(text)
+        if "body" in event:  # a log line
+            return f"log {event.get('level')}: {event['body']}"
+        tags = event.get("tags") or {}
+        return " ".join(f"{k}={tags[k]}" for k in ("source", "kind", "subject") if k in tags) or str(sorted(event))
     last = values[-1]
     frames = (last.get("stacktrace") or {}).get("frames") or [{}]
     top = frames[-1]
@@ -994,7 +1000,9 @@ def _run(opts: Options, rec: Recording, cache_dir: str, started: float) -> Dict[
 
     marks = stages(rig.plan, rig.dist)
     at = START_WALL
-    end = rig.plan.end_wall + timedelta(seconds=TICK_S)
+    # Two ticks past the plan's end, the clock held there: the last appearance's cycle, then a
+    # tick that sees nothing new (each event Completed, no longer probed).
+    end = rig.plan.end_wall + timedelta(seconds=2 * TICK_S)
     while at <= end:
         rig.set_wall(at)
         rig.tick(stage_at(marks, clock.rehearsal_time(rig.plan, at)))
@@ -1040,6 +1048,7 @@ def _run(opts: Options, rec: Recording, cache_dir: str, started: float) -> Dict[
         "day_matches": len(timeline.day_matches(rec, opts.day)),
         "second_run": second,
         "sentry_errors": len(rig.sentry_events),
+        "sentry_events": [_event_text(ev) for ev in rig.sentry_events],
         "seconds": round(time.monotonic() - started, 1),
     }
 

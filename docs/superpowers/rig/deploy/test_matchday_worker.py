@@ -252,7 +252,7 @@ class ShipTarget(test_ship_target.MakeCase):
         # ship's check of uncommitted changes does not see it.
         self.assertTrue(args[args.index("--config") + 1].startswith(f"{worker}/.wrangler/"))
 
-    def test_a_failed_rehearsal_deploy_or_project_number_stops_the_ship_before_the_roll(self):
+    def test_a_failed_rehearsal_deploy_or_project_number_fails_the_ship_after_production_is_whole(self):
         for cmd, pattern, out_text, named in (
                 ("yarn", ["deploy", "--config"], "error: custom domain refused\n", None),
                 ("gcloud", ["projects", "describe"], "", "no project number read for statbotics-staging")):
@@ -264,7 +264,10 @@ class ShipTarget(test_ship_target.MakeCase):
             if named:
                 self.assertIn(named, out)
                 self.assertFalse(self.rehearsal_deploys())
-            self.assertFalse([c for c in self.calls("gcloud") if "update" in c["args"]])
+            # Production was whole first: the server rolled and the pages marked shipped
+            # before the rehearsal Worker was tried.
+            self.assertTrue([c for c in self.calls("gcloud") if "update" in c["args"]])
+            self.index("site_static", "shipped")
             self.answers.pop(0)
 
     def test_matchday_token_gives_the_script_the_rehearsal_s_names_and_account(self):

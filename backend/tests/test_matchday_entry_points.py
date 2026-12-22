@@ -37,7 +37,7 @@ def revision():
               "ROW_STORE_SEND_BUDGET_S": "15"}
     env = [{"name": n, "valueFrom": {"secretKeyRef": {"name": n.lower(), "key": "latest"}}} if n in secret
            else {"name": n, "value": values[n]} for n in settings.REQUIRED_SERVICE]
-    return {"metadata": {"name": "statbotics-api-00001", "annotations": {}},
+    return {"metadata": {"name": "statbotics-api-00001", "annotations": {"autoscaling.knative.dev/maxScale": "2"}},
             "spec": {"containerConcurrency": 80, "timeoutSeconds": 3600,
                      "containers": [{"env": env, "resources": {"limits": {"cpu": "2", "memory": "8Gi"}}}]},
             "status": {"imageDigest": DIGEST}}

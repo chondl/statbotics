@@ -317,7 +317,7 @@ GOOD_PLAN = (
 
 
 def _full_production():
-    env = {n: f"value-of-{n}" for n in SERVICE}
+    env = {n: VALID.get(n, f"value-of-{n}") for n in SERVICE}
     env["PROD"] = "True"
     return env
 
