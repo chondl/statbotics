@@ -734,8 +734,9 @@ QUIET_HOURS_LOGS = --project $(PROJECT_ID) --service $(API_SERVICE) --region $(R
 # The Pacific hours in which the synthetic test asks the server (the synthetic test document,
 # "Hours"): a stated setting, moved by a person when `quiet-hours` says it does not hold.
 SYNTHETIC_WINDOW = 11-17
-# The parts that ask no server, which run at any hour: no window is checked for them.
-SYNTHETIC_NO_SERVER_PARTS = http-legacy bursts idle publish
+# The parts that run at any hour, so no window is checked for them: those that ask no
+# server, and publish, which asks the server one paced request a publish.
+SYNTHETIC_ANY_HOUR_PARTS = http-legacy bursts idle publish
 # A resumed run keeps the window its run file's first line records; that window is the one
 # checked. The run file's path is the repository's, as the runner reads it.
 SYNTHETIC_RUN_WINDOW = python3 -c 'import json, os, sys; print(json.loads(open(os.path.join(sys.argv[1], sys.argv[2])).readline())["window"])' $(API_WORKER_DIR)/..
@@ -749,7 +750,7 @@ synthetic-test: ## The synthetic test against the server and the API Worker, in 
 	@set -e; \
 	window=$(SYNTHETIC_WINDOW); \
 	$(if $(RESUME),window=$$($(SYNTHETIC_RUN_WINDOW) $(RESUME)); echo "synthetic-test: resuming in the window its run recorded: $$window";) \
-	$(if $(filter $(PART),$(SYNTHETIC_NO_SERVER_PARTS)),echo "synthetic-test: PART=$(PART) asks no server; no window is checked";,$(SENTRY_SETUP) quiet-hours --days 7 --window $$window $(QUIET_HOURS_LOGS);) \
+	$(if $(filter $(PART),$(SYNTHETIC_ANY_HOUR_PARTS)),echo "synthetic-test: PART=$(PART) runs at any hour; no window is checked";,$(SENTRY_SETUP) quiet-hours --days 7 --window $$window $(QUIET_HOURS_LOGS);) \
 	server_url=$$($(SERVER_URL_READ)); $(SERVER_URL_REQUIRE); \
 	$(API_WORKER_DEPS_CMD) >/dev/null; \
 	cd $(API_WORKER_DIR); \

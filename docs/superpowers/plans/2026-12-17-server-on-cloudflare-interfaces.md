@@ -1909,8 +1909,9 @@ and read-only requests to both API addresses and the test address afterwards (ke
 - **The synthetic test** leaves out the server's `age` when its `cf-cache-status` is `HIT`
   and the API Worker's side has none (`classify.ts`, `cacheAge`): the seconds Cloudflare's
   cache has held the server's answer at a cache-eligible path, which no answer the API
-  Worker makes carries. Its legacy slice is paced as side A is, under the legacy zone's
-  rate limiting rule (the synthetic test document, "Pacing").
+  Worker makes carries. Its legacy slice is paced as side A is, so the runner's client stays
+  within the API Worker's own limits (the synthetic test document, "Pacing"); the legacy
+  zone's rate limiting rule was deleted Mon 2026-12-21 12:16 PT.
 
 ### Settled for list reads in steps
 

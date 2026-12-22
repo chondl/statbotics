@@ -1099,8 +1099,9 @@ call. `make info` and `make failure-check` read the API address.
   ([the synthetic test](../../plans/2026-12-17-server-on-cloudflare-synthetic-test.md),
   "Hours"); its run file goes to `synthetic-runs/` beside the Makefile (ignored by git), its
   first line the window the run started in, which a resume keeps to: with `RESUME=` that
-  recorded window is the one checked and given to the runner. `PART=` a part that asks no
-  server (`http-legacy`, `bursts`, `idle`, `publish`) checks no window.
+  recorded window is the one checked and given to the runner. `PART=` a part that runs
+  at any hour (`http-legacy`, `bursts`, `idle`, which ask no server, and `publish`, which
+  asks it one paced request a publish) checks no window.
   `make synthetic-catalogue` makes its catalogue once from the server's own address.
 - `make cutover-report AT=<ISO> [BEFORE_HOURS=72] [AFTER_HOURS=24] [MIN_REQUESTS=100]
   [MIN_SAMPLE=100]`: the server's latency, 4xx and 5xx over the hours before `AT` beside the

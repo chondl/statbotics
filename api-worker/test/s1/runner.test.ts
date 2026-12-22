@@ -461,7 +461,7 @@ describe("the synthetic test's runner", () => {
       expect(v.report.length).toBe(7);
       expect(v.report[0]).toBe(
         "bursts: page burst 1: bursting client 33 pages within its limit of 4 in flight, 33 as stated, 33 from the row store, pages median 1.20 s, max 1.20 s, 0 over 5.00 s; " +
-          "second client 80 lookups, 80 from the row store, 99th 0.30 s, 0 refused, the last ending at 31.90 s of 3.60 s; holds",
+          "second client 80 lookups, 80 from the row store, max 0.30 s, 99th 0.30 s, 0 refused, the last ending at 31.90 s of 3.60 s; holds",
       );
       expect(v.report[6]).toContain("over-limit client 29 requests at once, 15 × 200 (median 12.00 s, max 12.00 s, not judged), 14 × 429 after 30.40 s to 30.40 s;");
       const s = summarise(good(), allLines, ["bursts"]);
@@ -480,25 +480,39 @@ describe("the synthetic test's runner", () => {
       expect(missing.failures).toEqual(["page burst 1: 1 of its 33 own requests not asked"]);
     });
 
-    it("an answer from the cache is not judged by its time; too few from the row store fails the burst", () => {
+    it("an answer from the cache is judged by its time too; too few from the row store, of each kind, fails the burst", () => {
       const pages = good().filter((r) => role(r).client === "bursting" && role(r).burst === 1).map((r) => r.id);
-      // Three of the 33 from the cache, however slow: the other 30 are enough to judge.
-      expect(judge(changed(good(), (_c, _b, r) => pages.slice(0, 3).includes(r.id), null, 9_000, false)).failures).toEqual([]);
+      // Three of the 33 from the cache: the other 30 are enough. A slow one still fails.
+      expect(judge(changed(good(), (_c, _b, r) => pages.slice(0, 3).includes(r.id), null, 50, false)).failures).toEqual([]);
+      expect(judge(changed(good(), (_c, _b, r) => pages.slice(0, 1).includes(r.id), null, 9_000, false)).failures).toEqual(["page burst 2: 1 of the bulk pages over 5.00 s, the slowest 9.00 s"]);
       expect(judge(changed(good(), (_c, _b, r) => pages.slice(0, 4).includes(r.id), null, 50, false)).failures).toEqual([
-        "page burst 2: only 29 of its 33 own requests came from the row store; at least 30 are needed to judge",
+        "page burst 2: only 29 of its 33 bulk pages came from the row store; at least 30 are needed to judge",
+      ]);
+      // The app burst: its 4 bulk pages all from the cache, though 36 of its 40 requests came from the row store.
+      expect(judge(changed(good(), (c, _b, r) => c === "app" && r.bulk, null, 50, false)).failures).toEqual([
+        "the app burst: only 0 of its 4 bulk pages came from the row store; at least 4 are needed to judge",
       ]);
       // The second client's lookups from the cache: never enough to judge.
       const cached = judge(changed(good(), (c, b) => c === "second" && b === 3, null, null, false));
       expect(cached.failures).toEqual(["page burst 4: only 0 of the second client's 80 lookups came from the row store; at least 72 are needed to judge"]);
     });
 
-    it("the second client: a lookup refused however fast, or of another status, lookups over 2 s at the 99th percentile, or too few fail the burst, every burst included", () => {
+    it("the second client: one lookup over 2 s fails its burst, however many lookups the burst holds", () => {
+      // 150 lookups in the over-limit burst, one of them 15 s: the 99th percentile would leave it out.
+      const many = good().filter((x) => !(role(x).client === "second" && role(x).burst === 6));
+      const supply = burstLines.filter((l) => role(l).client === "second" && role(l).burst === 6).slice(0, 150);
+      const looked = supply.map((l, j) => answered(l, 200, j === 70 ? 15_000 : 300, 220 * j));
+      expect(judge([...many, ...looked]).failures).toEqual(["the over-limit burst: the second client's slowest lookup 15.00 s, over 2.00 s (99th 0.30 s)"]);
+      expect(judge([...many, ...looked.map((r) => ({ ...r, b: { ...r.b, end_ms: 300, headers_ms: 300 } }))]).failures).toEqual([]);
+    });
+
+    it("the second client: a lookup refused however fast, or of another status, a lookup over 2 s, or too few fail the burst, every burst included", () => {
       const r = firstOf("second", 1);
       expect(judge(changed(good(), (_c, _b, x) => x.id === r.id, 429, 40)).failures).toEqual([`page burst 2: the second client's ${r.id} answered 429, not 200 (refused within its limits)`]);
       const zero = firstOf("second", 5);
       expect(judge(changed(good(), (_c, _b, x) => x.id === zero.id, 0, 60_000)).failures).toEqual([`the app burst: the second client's ${zero.id} answered 0, not 200`]);
-      expect(judge(changed(good(), (c, b) => c === "second" && b === 0, null, 2_500)).failures).toEqual(["page burst 1: the second client's lookups 99th 2.50 s, over 2.00 s"]);
-      expect(judge(changed(good(), (c, b) => c === "second" && b === 6, null, 2_500)).failures).toContain("the over-limit burst: the second client's lookups 99th 2.50 s, over 2.00 s");
+      expect(judge(changed(good(), (c, b) => c === "second" && b === 0, null, 2_500)).failures).toEqual(["page burst 1: the second client's slowest lookup 2.50 s, over 2.00 s (99th 2.50 s)"]);
+      expect(judge(changed(good(), (c, b) => c === "second" && b === 6, null, 2_500)).failures).toContain("the over-limit burst: the second client's slowest lookup 2.50 s, over 2.00 s (99th 2.50 s)");
       // A page burst in which the second client asked 3 lookups: too few to judge.
       const few = good().filter((x) => !(role(x).client === "second" && role(x).burst === 2 && (x.started_ms as number) >= 3 * 400));
       expect(judge(few).failures).toContain("page burst 3: only 3 of the second client's 3 lookups came from the row store; at least 5 are needed to judge");
@@ -705,14 +719,14 @@ describe("the synthetic test's runner", () => {
     expect(s.calls.some((c) => c.side === "server" || c.side === "public")).toBe(false);
     expect(s.out.at(-1)).toContain("legacy 264/264 equal");
     // Paced as side A is: after each answer of the legacy address, twice its time and at
-    // least MIN_PAUSE_MS before the next request, so the slice stays under the legacy zone's
-    // rate limiting rule (60 requests in 10 s from one address, which answered the unpaced
-    // slice 429 on Sun 2026-12-20).
+    // least MIN_PAUSE_MS before the next request, so the runner's client stays within the API
+    // Worker's limit of 600 requests a minute at the test address (each line asks it twice:
+    // forwarded and directly).
     for (let i = 1; i < legacy.length; i++) {
       const before = legacy[i - 1];
       expect(legacy[i].at - before.end).toBeGreaterThanOrEqual(Math.max(MIN_PAUSE_MS, 2 * (before.end - before.at)));
     }
-    for (const c of legacy) expect(legacy.filter((d) => d.at >= c.at && d.at < c.at + 10_000).length).toBeLessThanOrEqual(60);
+    for (const c of legacy) expect(2 * legacy.filter((d) => d.at >= c.at && d.at < c.at + 60_000).length).toBeLessThanOrEqual(600);
     // The token is in headers only: never printed, never in the run file.
     expect(s.out.join("\n")).not.toContain(COPY_TOKEN);
     expect(s.files[runFileOf(s.files)]).not.toContain(COPY_TOKEN);

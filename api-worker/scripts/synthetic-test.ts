@@ -689,8 +689,9 @@ class Runner {
     ];
     const [l, b] = await Promise.all([this.ask(this.args.legacy as string, line, forward), this.ask(this.args.worker as string, line)]);
     await this.record(line, l, b, classify(line, l, b));
-    // Paced as side A is: the legacy zone's rate limiting rule answers 429 past 60 requests
-    // in 10 s from one address (the synthetic test document, "Pacing").
+    // Paced as side A is, so the runner's client stays well within the API Worker's own limits
+    // (two requests a line at the test address, about 340 a minute against 600; the synthetic
+    // test document, "Pacing").
     await this.pause(Math.max(MIN_PAUSE_MS, PAUSE_FACTOR * l.endMs));
   }
 
@@ -830,9 +831,18 @@ export function judgeBursts(records: readonly RunLine[], generated: readonly Req
       const who = n === APP_BURST ? "an app client's" : "the bursting client's";
       const wrong = own.filter((r) => r.b.status !== stated.get(r.id));
       for (const r of wrong) problems.push(`${who} ${r.id} answered ${r.b.status}, not ${stated.get(r.id)}${refusedNote(r.b.status)}`);
-      const judged = own.filter((r) => r.b.status === stated.get(r.id) && fromRowStore(r));
-      const needed = Math.ceil(FROM_ROW_STORE_SHARE * ownExpected);
-      if (judged.length < needed) problems.push(`only ${judged.length} of its ${ownExpected} own requests came from the row store; at least ${needed} are needed to judge`);
+      // Every answer of its stated status is judged by its time, from the cache or not (a
+      // cached answer can wait on the publish number); and of each kind, pages and ordinary
+      // requests, the share from the row store is held, so the row store's load is what
+      // the times show.
+      const judged = own.filter((r) => r.b.status === stated.get(r.id));
+      for (const [kind, bulk] of [["bulk pages", true], ["ordinary requests", false]] as const) {
+        const expectedKind = generated.filter((l) => role(l).burst === n && role(l).client !== "second" && isBulk(l) === bulk).length;
+        if (expectedKind === 0) continue;
+        const stored = judged.filter((r) => r.bulk === bulk && fromRowStore(r)).length;
+        const needed = Math.ceil(FROM_ROW_STORE_SHARE * expectedKind);
+        if (stored < needed) problems.push(`only ${stored} of its ${expectedKind} ${kind} came from the row store; at least ${needed} are needed to judge`);
+      }
       const pages = judged.filter((r) => r.bulk);
       const slow = pages.filter((r) => r.b.end_ms > BULK_MS);
       if (slow.length > 0) problems.push(`${slow.length} of the bulk pages over ${seconds(BULK_MS)}, the slowest ${seconds(Math.max(...slow.map((r) => r.b.end_ms)))}`);
@@ -842,17 +852,24 @@ export function judgeBursts(records: readonly RunLine[], generated: readonly Req
       const ms = pages.map((r) => r.b.end_ms);
       ownText =
         (n === APP_BURST ? `app clients ${own.length} requests, each client within its limit of ${CLIENT_IN_FLIGHT} in flight` : `bursting client ${own.length} pages within its limit of ${CLIENT_IN_FLIGHT} in flight`) +
-        `, ${own.length - wrong.length} as stated, ${judged.length} from the row store, pages median ${ms.length === 0 ? "-" : seconds(median(ms))}, max ${ms.length === 0 ? "-" : seconds(Math.max(...ms))}, ${slow.length} over ${seconds(BULK_MS)}` +
+        `, ${own.length - wrong.length} as stated, ${own.filter(fromRowStore).length} from the row store, pages median ${ms.length === 0 ? "-" : seconds(median(ms))}, max ${ms.length === 0 ? "-" : seconds(Math.max(...ms))}, ${slow.length} over ${seconds(BULK_MS)}` +
         (n === APP_BURST ? `, ordinary 99th ${small.length === 0 ? "-" : seconds(smallP99)}` : "");
     }
     // The second client, beside every burst.
     const wrongLook = looked.filter((r) => r.b.status !== stated.get(r.id));
     for (const r of wrongLook) problems.push(`the second client's ${r.id} answered ${r.b.status}, not ${stated.get(r.id)}${refusedNote(r.b.status)}`);
-    const judgedLook = looked.filter((r) => r.b.status === stated.get(r.id) && fromRowStore(r));
+    // Every lookup of its stated status is judged, from the cache or not; the share from the
+    // row store is held. The second client asks one at a time, so a stall of any length is
+    // one lookup: its slowest is judged against the 2 s line (a 99th percentile over the 100
+    // to 400 lookups of a burst would leave out the slowest one to four), the 99th printed.
+    const judgedLook = looked.filter((r) => r.b.status === stated.get(r.id));
+    const storedLook = judgedLook.filter(fromRowStore).length;
     const neededLook = Math.max(SECOND_FROM_ROW_STORE_MIN, Math.ceil(FROM_ROW_STORE_SHARE * looked.length));
-    if (judgedLook.length < neededLook) problems.push(`only ${judgedLook.length} of the second client's ${looked.length} lookups came from the row store; at least ${neededLook} are needed to judge`);
-    const lookP99 = judgedLook.length === 0 ? 0 : percentile(judgedLook.map((r) => r.b.end_ms), 99);
-    if (lookP99 > ORDINARY_MS) problems.push(`the second client's lookups 99th ${seconds(lookP99)}, over ${seconds(ORDINARY_MS)}`);
+    if (storedLook < neededLook) problems.push(`only ${storedLook} of the second client's ${looked.length} lookups came from the row store; at least ${neededLook} are needed to judge`);
+    const lookMs = judgedLook.map((r) => r.b.end_ms);
+    const lookP99 = lookMs.length === 0 ? 0 : percentile(lookMs, 99);
+    const lookMax = lookMs.length === 0 ? 0 : Math.max(...lookMs);
+    if (lookMax > ORDINARY_MS) problems.push(`the second client's slowest lookup ${seconds(lookMax)}, over ${seconds(ORDINARY_MS)} (99th ${seconds(lookP99)})`);
     const ownEnd = own.length === 0 ? 0 : Math.max(...own.map(end));
     const lookEnd = looked.length === 0 ? -Infinity : Math.max(...looked.map(end));
     if (own.length > 0 && lookEnd + SECOND_CLIENT_EVERY_MS < ownEnd) {
@@ -861,7 +878,7 @@ export function judgeBursts(records: readonly RunLine[], generated: readonly Req
     for (const p of problems) failures.push(`${name}: ${p}`);
     if (problems.length === 0) holds += 1;
     report.push(
-      `bursts: ${name}: ${ownText}; second client ${looked.length} lookups, ${judgedLook.length} from the row store, 99th ${judgedLook.length === 0 ? "-" : seconds(lookP99)}, ` +
+      `bursts: ${name}: ${ownText}; second client ${looked.length} lookups, ${storedLook} from the row store, max ${lookMs.length === 0 ? "-" : seconds(lookMax)}, 99th ${lookMs.length === 0 ? "-" : seconds(lookP99)}, ` +
         `${looked.filter((r) => r.b.status === 429).length} refused, the last ending at ${looked.length === 0 ? "-" : seconds(lookEnd)} of ${seconds(ownEnd)}; ${problems.length === 0 ? "holds" : "does not hold"}`,
     );
   }

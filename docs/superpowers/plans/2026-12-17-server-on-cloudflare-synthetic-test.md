@@ -214,13 +214,12 @@ holds the server at most a third of the time. At the server's median service tim
 0.13 s that is about 2.6 requests a second; a real client arriving meanwhile finds the server
 busy with a synthetic request about one time in three and waits at most that request's
 remaining time (0.13 s at the median, about 1.5 s for a sort across every season). Side B
-is asked at the same moment as side A. The `http-legacy` part asks no server, but is paced
-the same way after each answer of the legacy API address: the legacy zone has a rate
-limiting rule (`statbotics API: 60 req per 10s per IP`, on `/v3` paths of
-api-statbotics.iterativerefinement.com, counted per address and Cloudflare location, a
-10 s block), which Cloudflare answers itself with a 429 page (`retry-after`, no answer
-reaches the proxy Worker or the server). The unpaced slice of Sun 2026-12-20 sent about 70
-requests in 3 s and got 181 such 429s.
+is asked at the same moment as side A. The `http-legacy` part asks no server (its requests
+are forwarded to the test address), so no client of the server is at risk from it at any
+hour, but it is paced the same way after each answer of the legacy API address, so the
+runner's client stays well within the API Worker's own limits: two requests a line at the
+test address, about 340 a minute as paced, against 600. The legacy zone has no rate
+limiting rule since Mon 2026-12-21 12:16 PT, when it was deleted.
 
 **Hours.** Parts that ask the server run only inside **the window**, six Pacific hours in
 which real clients ask the server least, so that the run's requests, paced as above, fall
@@ -252,8 +251,9 @@ start and records it as its run file's first line; a resume keeps to the recorde
 whatever `--window` says later, so the window cannot move under a run, and `make
 synthetic-test RESUME=…` checks that recorded window, not the setting. The runner refuses to
 start such a part outside the window, and pauses at the window's end, writing where. Parts
-that ask only the test address or the legacy API address run at any hour, and `make
-synthetic-test PART=` one of them checks no window.
+that ask only the test address or the legacy API address run at any hour, as does `publish`
+(it asks the server one paced request a publish), and `make synthetic-test PART=` one of
+them checks no window.
 
 **The stop rule.** For each part, route (a path's first two segments) and size band the
 runner keeps a baseline, the median time of side A's first 20 such answers in that part;
@@ -423,16 +423,25 @@ that each answer judged reached the row store:
 - **The cache**: an answer is cached for a day under the publish number in force, so a
   request asked twice, or by an earlier run under the same number, is answered from the
   cache and shows nothing of the row store. The part asks nothing twice, and its offsets and
-  team numbers move with the minute the run started (a resume asks what its run asked); an
-  answer from the cache that still comes is not judged by its time, and a burst whose
-  answers from the row store are too few to judge does not hold.
+  team numbers move with the minute the run started (a resume asks what its run asked). An
+  answer from the cache that still comes is judged by its time like any other (a cached
+  answer can itself wait on the publish number), and a burst whose answers from the row
+  store are too few, of each kind, does not hold: the times must show the row store's load.
+- **The second client's line**: it asks one lookup at a time, so a stall of any length is
+  one lookup, and a burst of 30 s holds 100 to 400 of them; a 99th percentile over those
+  would leave out the slowest one to four, so one stall of over 10 s could pass. Its
+  slowest lookup in each burst is therefore judged against the 2 s line, and the 99th
+  percentile printed beside it.
+- **What the bursts do not load**: the app burst is the heaviest burst of several clients
+  on record (at most 4 bulk pages and 12 ordinary requests at the row store at once, for a
+  second or two); load from more clients than the copied traffic showed is not tested.
 
 The runner prints one line per burst: its own clients' requests (count, how many of the
 stated status, how many from the row store, the pages' median and max and how many over
 5 s; the app burst's ordinary requests' 99th percentile; for the over-limit burst its 200s
 with their median and max, its 429s with their earliest and latest time), the second
-client's lookups (count, how many from the row store, 99th percentile, refusals, when the
-last ended against the burst's last answer), and whether the burst holds.
+client's lookups (count, how many from the row store, maximum, 99th percentile, refusals,
+when the last ended against the burst's last answer), and whether the burst holds.
 
 ## The pass condition
 
@@ -445,21 +454,23 @@ A run passes when all of these hold:
    every line of the legacy slice is equal to the test address's.
 4. The latency lines hold: side B's 99th percentile at most 2 s for ordinary requests and
    5 s for bulk pages; each `idle` answer within its line.
-5. All seven bursts hold (`judgeBursts` in the runner). An answer from the cache is not
-   judged by its time; a refusal of a client within its limits is a failure, however fast.
+5. All seven bursts hold (`judgeBursts` in the runner). Every answer of its stated status is
+   judged by its time, from the cache or not; a refusal of a client within its limits is a
+   failure, however fast.
    - Each page burst: every one of the bursting client's 33 pages asked and answering 200;
-     at least 30 of them answers from the row store; each of those within 5 s. The rule is
+     at least 30 of them answers from the row store; each page within 5 s. The rule is
      each page, not the 99th percentile: deliberately stricter than the owner's line, so
      the heaviest burst sitting at the 5 s line is seen page by page.
-   - The app burst: every one of the app clients' 40 requests asked and answering 200; at
-     least 36 answers from the row store; of those, each bulk page within 5 s and the team's
-     matches within 2 s at the 99th percentile.
+   - The app burst: every one of the app clients' 40 requests asked and answering 200; all
+     4 bulk pages and at least 33 of the 36 team's matches answers from the row store; each
+     bulk page within 5 s and the team's matches within 2 s at the 99th percentile.
    - The over-limit burst: every request of the over-limit client asked, each answering 200
      or a refusal, at least one a refusal, and each refusal after at least 30 s, its time in
      the limits' queue (a refusal sooner fails); its answers' times not judged.
    - In every burst, the second client: every lookup answering 200; at least 5 and at least
-     90% of them answers from the row store; those within 2 s at the 99th percentile; and
-     its last lookup ending no more than 100 ms before the burst's own clients' last answer.
+     90% of them answers from the row store; every lookup within 2 s (its slowest judged,
+     the 99th percentile printed beside it); and its last lookup ending no more than 100 ms
+     before the burst's own clients' last answer.
 6. At least one publish was seen opening and committing during the run (or in a run of
    `PART=publish` alone on the same release), with every answer during it within its line
    and of the status its line states (404 for a lookup of one of the catalogue's two teams
