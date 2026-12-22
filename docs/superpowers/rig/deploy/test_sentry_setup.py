@@ -599,14 +599,8 @@ class FakeSentry:
 
 
 def copy_settings(dest: str) -> None:
-    """ship.env copied to `dest`, holding the line `SENTRY_DSN_MATCHDAY=` the setup writes the
-    rehearsal project's DSN into (the line the rehearsal adds to ship.env)."""
-    with open(os.path.join(HERE, "ship.env")) as f:
-        text = f.read()
-    if not re.search(r"^SENTRY_DSN_MATCHDAY=", text, re.M):
-        text += "SENTRY_DSN_MATCHDAY=\n"
-    with open(dest, "w") as f:
-        f.write(text)
+    """ship.env copied to `dest` as it is: the setup writes into the real file's lines."""
+    shutil.copy(os.path.join(HERE, "ship.env"), dest)
 
 
 def complete(fake: FakeSentry) -> None:

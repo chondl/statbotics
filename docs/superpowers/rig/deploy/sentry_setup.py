@@ -277,8 +277,9 @@ class Setup:
         server = self.project(self.s["SENTRY_PROJECT_SERVER"], "python", team, filters=())
         pages = self.project(self.s["SENTRY_PROJECT_PAGES"], "javascript", team, filters=PAGES_FILTERS)
         # The match-day rehearsal's own project (its pipeline's and its Worker's errors and
-        # lines), so a rehearsal never counts against production's caps or opens an issue in
-        # production's list. It is in no read of the mirror's projects.
+        # lines), so a rehearsal never counts against the pipeline's per-process caps or opens
+        # an issue in production's list. It is in no read of the mirror's projects. Its errors
+        # do count toward the organisation's monthly error limit, which every project shares.
         self.project(self.s["MATCHDAY_SENTRY_PROJECT"], "python", team, filters=())
         if server is None:
             for item in (f"cron monitor {self.s['SENTRY_CRON_MONITOR']}", "uptime monitor", "alerts"):

@@ -389,7 +389,7 @@ Both run from `docs/superpowers/rig/deploy`.
 | Two scripts never share a cache key | `api-worker/test/matchday/cache.test.ts` "two Worker names, same number and path, two keys" | `make test-matchday` |
 | `WORKER_NAME` has no default | `frontend/tests/fallbacks.test.mjs` (the Worker's source) | `make test-frontend` |
 | The rehearsal Worker: its one domain and test address are `MATCHDAY_ADDRESS`, its own Sentry project, no copy token, the API Worker's classes and migrations | `docs/superpowers/rig/deploy/test_matchday_worker.py::test_generated_configuration` | `make test-matchday` |
-| `MATCHDAY_ADDRESS` is refused empty or equal to a production address | `test_matchday_worker.py::test_ship_refuses_bad_matchday_address` | `make test-matchday` |
+| `MATCHDAY_ADDRESS` and `MATCHDAY_WORKER` accepted only as the rehearsal's own, every other value refused | `test_matchday_worker.py::test_ship_refuses_bad_matchday_address` | `make test-matchday` |
 | The rehearsal Worker's token is granted to the rehearsal's account only | `test_matchday_worker.py::test_token_granted_to_the_rehearsal_only` | `make test-matchday` |
 | The rehearsal's settings name nothing of production | `test_matchday_rig.py::test_matchday_env_names_nothing_of_production` | `make test-matchday` |
 | The isolation check stops on an accepted ask, a setting read back different, a domain naming another script | `test_matchday_rig.py::test_isolation_check_stops` | `make test-matchday` |

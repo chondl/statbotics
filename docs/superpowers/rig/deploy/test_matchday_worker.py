@@ -144,29 +144,50 @@ class Configuration(unittest.TestCase):
                 generated(**change)
 
 
+# Hosts and scripts of the zone a deploy would take over without asking: production's, and
+# another project's. Each is refused by the allow rule, as is any near miss.
+OTHER_HOSTS = PRODUCTION_ADDRESSES + ["statbotics.popcornpenguins.com", "data-statbotics.popcornpenguins.com",
+                                      "penguinslicer.popcornpenguins.com", "", " api-matchday-statbotics.popcornpenguins.com",
+                                      "API-Matchday-Statbotics.popcornpenguins.com"]
+OTHER_SCRIPTS = ["statbotics-api-worker", "statbotics-site", "statbotics-proxy", "statbotics-blob-proxy",
+                 "penguinslicer-front", "", "statbotics-api-worker-matchday2"]
+
+
 class Check(unittest.TestCase):
     def reasons(self, address=SHIP["MATCHDAY_ADDRESS"], worker=SHIP["MATCHDAY_WORKER"], dsn=DSN):
-        return mw.check(address, worker, dsn, PRODUCTION_ADDRESSES, "statbotics-api-worker", ["dsn-server", "dsn-pages"])
+        return mw.check(address, worker, dsn, ["dsn-server", "dsn-pages"], "statbotics-api-worker",
+                        "statbotics-api-worker")
 
     def test_the_rehearsal_s_names_pass(self):
         self.assertEqual(self.reasons(), [])
 
-    def test_an_empty_or_production_address_worker_or_dsn_is_refused(self):
-        self.assertEqual(self.reasons(address=""), ["MATCHDAY_ADDRESS is empty in ship.env"])
-        for a in PRODUCTION_ADDRESSES + ["API-Test-Statbotics.popcornpenguins.com "]:
-            self.assertEqual(self.reasons(address=a), [f"MATCHDAY_ADDRESS {a} is a production address"])
-        self.assertEqual(self.reasons(worker=""), ["MATCHDAY_WORKER is empty in ship.env"])
-        self.assertEqual(self.reasons(worker="statbotics-api-worker"),
-                         ["MATCHDAY_WORKER statbotics-api-worker is the API Worker's own name"])
+    def test_only_the_rehearsal_s_own_address_and_script_are_accepted(self):
+        for a in OTHER_HOSTS:
+            self.assertEqual(self.reasons(address=a), [
+                f"MATCHDAY_ADDRESS {a!r} in ship.env is not the rehearsal's own address {mw.REHEARSAL_ADDRESS}"], a)
+        for w in OTHER_SCRIPTS:
+            self.assertEqual(self.reasons(worker=w), [
+                f"MATCHDAY_WORKER {w!r} in ship.env is not the rehearsal's own script {mw.REHEARSAL_WORKER}"], w)
         self.assertIn("SENTRY_DSN_MATCHDAY is empty", self.reasons(dsn="")[0])
         self.assertEqual(self.reasons(dsn="dsn-server"), ["SENTRY_DSN_MATCHDAY is a production project's address"])
+        # The configuration refuses them too, whoever calls it.
+        with self.assertRaises(mw.Refused):
+            generated(name="statbotics-site")
+        with self.assertRaises(mw.Refused):
+            generated(address="data-statbotics.popcornpenguins.com")
+
+    def test_wrangler_toml_is_read_without_tomllib_as_tomllib_reads_it(self):
+        read = mw.read_wrangler_toml(WRANGLER_TOML)
+        for key in ("name", "main", "compatibility_date", "workers_dev", "durable_objects", "migrations", "triggers",
+                    "observability"):
+            self.assertEqual(read[key], PRODUCTION[key], key)
 
     def test_the_api_worker_s_worker_name_is_its_script_name(self):
         # The API Worker reads WORKER_NAME with no default and answers 500 without it: ship.env's
         # API_WORKER, which the ship passes as WORKER_NAME, must be wrangler.toml's script name.
         def reasons(production_worker, script):
-            return mw.check(SHIP["MATCHDAY_ADDRESS"], SHIP["MATCHDAY_WORKER"], DSN, PRODUCTION_ADDRESSES,
-                            production_worker, ["dsn-server", "dsn-pages"], script)
+            return mw.check(SHIP["MATCHDAY_ADDRESS"], SHIP["MATCHDAY_WORKER"], DSN, ["dsn-server", "dsn-pages"],
+                            production_worker, script)
         self.assertEqual(reasons("statbotics-api-worker", "statbotics-api-worker"), [])
         self.assertEqual(reasons("", "statbotics-api-worker"),
                          ["API_WORKER is empty in ship.env (the API Worker's WORKER_NAME)"])
@@ -178,11 +199,12 @@ class ShipTarget(test_ship_target.MakeCase):
         return [c for c in self.calls("yarn") if "deploy" in c["args"] and "--config" in c["args"]]
 
     def test_ship_refuses_bad_matchday_address(self):
-        for setting in ["MATCHDAY_ADDRESS="] + [f"MATCHDAY_ADDRESS={a}" for a in PRODUCTION_ADDRESSES]:
+        for setting in ([f"MATCHDAY_ADDRESS={a}" for a in OTHER_HOSTS if a and a == a.strip()]
+                        + [f"MATCHDAY_WORKER={w}" for w in ("statbotics-site", "statbotics-proxy")] + ["MATCHDAY_ADDRESS="]):
             open(self.log, "w").close()
             rc, out, err = self.make("ship", setting)
             self.assertNotEqual(rc, 0, setting)
-            self.assertIn("MATCHDAY_ADDRESS", out + err, setting)
+            self.assertIn(setting.split("=")[0], out + err, setting)
             # Refused before anything is read, built or uploaded.
             self.assertFalse(self.calls("gcloud") or self.calls("yarn") or self.calls("wrangler"), setting)
         open(self.log, "w").close()
@@ -208,7 +230,10 @@ class ShipTarget(test_ship_target.MakeCase):
         [deploy] = self.rehearsal_deploys()
         rehearsal = self.calls().index(deploy)
         self.assertLess(production, rehearsal)
-        self.assertLess(rehearsal, self.index("upload_proxies"))
+        # Last of the ship's changes, after the build is marked shipped: a fault of the
+        # rehearsal Worker's own leaves production whole.
+        self.assertLess(self.index("upload_proxies"), rehearsal)
+        self.assertLess(self.index("site_static", "shipped"), rehearsal)
         args = deploy["args"]
         self.assertEqual(args[:6], ["--cwd", worker, "-s", "wrangler", "deploy", "--config"])
         self.assertNotIn("--var", args)

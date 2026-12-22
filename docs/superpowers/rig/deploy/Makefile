@@ -259,9 +259,7 @@ DEPLOY_API_WORKER_CMD = origin=$$($(GC) run services describe $(API_SERVICE) --r
 # which needs no service deployed yet. MATCHDAY_CHECK_CMD runs before anything is built.
 MATCHDAY_WORKER_CONFIG = $(API_WORKER_DIR)/.wrangler/matchday/wrangler.json
 MATCHDAY_CHECK_CMD = python3 $(RIG_DIR)/matchday_worker.py check --address "$(MATCHDAY_ADDRESS)" \
-  --worker "$(MATCHDAY_WORKER)" --sentry-dsn "$(SENTRY_DSN_MATCHDAY)" --production-address "$(API_DOMAIN)" \
-  --production-address "$(LEGACY_API_DOMAIN)" --production-address "$(TEST_ADDRESS)" \
-  --production-address "$(ROUTE_TEST_DOMAIN)" --production-worker "$(API_WORKER)" \
+  --worker "$(MATCHDAY_WORKER)" --sentry-dsn "$(SENTRY_DSN_MATCHDAY)" --production-worker "$(API_WORKER)" \
   --production-dsn "$(SENTRY_DSN_SERVER)" --production-dsn "$(SENTRY_DSN_PAGES)" \
   --wrangler-toml $(API_WORKER_DIR)/wrangler.toml
 DEPLOY_MATCHDAY_WORKER_CMD = num=$$($(GC) projects describe $(PROJECT_ID) --format="value(projectNumber)") \
@@ -328,13 +326,15 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # archive's builds.json reads; an archive without its list stops the ship
 # before anything is built or written), build-api, export-site,
 # upload-tool (fetches wrangler), api-worker-deps and deploy-api-worker (the API
-# Worker), deploy-matchday-worker (the match-day rehearsal's Worker), upload-proxies (both accounts' proxy Workers with COPY_REQUESTS and the
+# Worker), upload-proxies (both accounts' proxy Workers with COPY_REQUESTS and the
 # routing switch, then the primary's log export), legacy-forward-check (the legacy API
 # address's forward), roll, api-routes (the primary API address's route names
 # API_ADDRESSES_SERVED_BY), then the two-step upload: upload-files
 # (step one: the live build's pages with every build's files), files-check (the
 # new build's files asked at the site until served, bounded) and upload-pages
-# (step two: the new pages, then `shipped`). Both halves are built before
+# (step two: the new pages, then `shipped`), then deploy-matchday-worker (the
+# match-day rehearsal's Worker, last, so a fault of its own leaves production whole;
+# its names are checked before anything is built). Both halves are built before
 # anything in production changes. Then `ship: live in N s`, a finding over 5
 # minutes, and `failure_check.py --init` (_started.json, only if absent).
 # Second part, each run even when an earlier one failed: api-worker-check (the
@@ -378,7 +378,6 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  first upload-tool $(WRANGLER) --version; \
 	  first api-worker-deps $(API_WORKER_DEPS_CMD); \
 	  first deploy-api-worker bash -c '$(DEPLOY_API_WORKER_CMD)'; \
-	  first deploy-matchday-worker bash -c '$(DEPLOY_MATCHDAY_WORKER_CMD)'; \
 	  first upload-proxies $(UPLOAD_PROXIES_CMD); \
 	  first legacy-forward-check $(LEGACY_FORWARD_CHECK_CMD); \
 	  first roll bash -c '$(ROLL_CMD)'; \
@@ -386,6 +385,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  first upload-files bash -c '$(UPLOAD_FILES_CMD)'; \
 	  first files-check $(FILES_CHECK_CMD); \
 	  first upload-pages bash -c '$(UPLOAD_PAGES_CMD)'; \
+	  first deploy-matchday-worker bash -c '$(DEPLOY_MATCHDAY_WORKER_CMD)'; \
 	  if [ -n "$$failed" ]; then echo "ship: failed ($${failed# })"; exit 1; fi; \
 	  live=$$(( $$(date -u +%s) - start )); \
 	  echo "ship: live in $$live s"; \
@@ -1037,7 +1037,7 @@ SENTRY_SETUP = python3 $(RIG_DIR)/sentry_setup.py
 .PHONY: sentry-setup sentry-usage sentry-recent sentry-open sentry-recent-logs runs api-latency proxy-logs-export sentry-test
 # The uptime monitor calls the primary API address's failure check (phase 3): the server
 # answers it there until the cutover, the API Worker passes it through to the server after.
-sentry-setup: ## Create or correct the Sentry projects, monitors, alerts and filters; writes the two DSNs into ship.env (needs SENTRY_AUTH_TOKEN)
+sentry-setup: ## Create or correct the Sentry projects, monitors, alerts and filters; writes the three DSNs (server, pages, the match-day rehearsal's) into ship.env (needs SENTRY_AUTH_TOKEN)
 	$(SENTRY_SETUP) setup --failure-check-url https://$(API_DOMAIN)/v3/data/failures
 
 sentry-usage: ## The month's accepted Sentry errors: the mirror's two projects and their sum, then the whole organisation's, which the free plan's 5,000 counts

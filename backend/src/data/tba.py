@@ -57,8 +57,8 @@ def in_event_window(start_date: str, end_date: str, today: str) -> bool:
     return start <= today <= end
 
 
-# An event's tba-unreadable failure clears 48 hours after its end (F2.3): the
-# end of its unsettled window. A partial cycle that passes over an event
+# An event's tba-unreadable failure clears once the event is settled (F2.3): the
+# end of its unsettled window, read on the calendar clock. A partial cycle that passes over an event
 # clears it during this many days after that, then stops asking.
 SETTLED_CLEAR_DAYS = 7
 

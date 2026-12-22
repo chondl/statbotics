@@ -5,13 +5,12 @@
 `make ship` deploys it beside the API Worker, from the same source at the same commit, with a
 configuration this script writes from api-worker/wrangler.toml and ship.env:
 
-  matchday_worker.py check --address A --worker W --sentry-dsn D \\
-      --production-address P [--production-address P ...] --production-worker PW \\
-      --production-dsn PD [--production-dsn PD ...]
+  matchday_worker.py check --address A --worker W --sentry-dsn D --production-worker PW \\
+      --production-dsn PD [--production-dsn PD ...] --wrangler-toml api-worker/wrangler.toml
 
-refuses, before anything is built, a rehearsal address that is empty or one of production's
-(the primary and legacy API addresses, the test address, the route-test address), a script name
-empty or production's, and a Sentry address empty or one of production's;
+refuses, before anything is built, a rehearsal address or script name that is not exactly the
+rehearsal's own (an allow rule: `REHEARSAL_ADDRESS`, `REHEARSAL_WORKER`), a Sentry address empty
+or one of production's, and an `API_WORKER` that is not wrangler.toml's script name;
 
   matchday_worker.py config --wrangler-toml api-worker/wrangler.toml --out FILE.json \\
       --name W --address A --release R --limits-act 0|1 --server-origin O --sentry-dsn D
@@ -29,8 +28,8 @@ store: a wrangler.toml with one is refused, and the configuration written has no
 import argparse
 import json
 import os
+import re
 import sys
-import tomllib
 
 # The variables the rehearsal Worker is given, all of them.
 VARS = ("TEST_ADDRESS", "WORKER_NAME", "RELEASE_COMMIT", "LIMITS_ACT", "SERVER_ORIGIN", "SENTRY_DSN")
@@ -38,34 +37,36 @@ VARS = ("TEST_ADDRESS", "WORKER_NAME", "RELEASE_COMMIT", "LIMITS_ACT", "SERVER_O
 KEPT = ("compatibility_date", "workers_dev", "durable_objects", "migrations", "triggers", "observability")
 # What it holds that the rehearsal Worker sets for itself.
 REPLACED = ("name", "main", "routes")
+# The rehearsal's own script name and address, and nothing else, are accepted: wrangler deploys
+# a custom domain over an existing one, and a script over an existing one, without asking when
+# its output is not a terminal (as in `make ship`), so a name that is not exactly the
+# rehearsal's could take over a production host or script.
+REHEARSAL_WORKER = "statbotics-api-worker-matchday"
+REHEARSAL_ADDRESS = "api-matchday-statbotics.popcornpenguins.com"
 
 
 class Refused(Exception):
     pass
 
 
-def check(address, worker, dsn, production_addresses, production_worker, production_dsns, production_script=None):
+def check(address, worker, dsn, production_dsns, production_worker, production_script):
     """Every reason the rehearsal's names cannot be shipped; empty when they can.
 
-    `production_worker` is ship.env's `API_WORKER`, which the ship passes to the API Worker as
-    `WORKER_NAME`; `production_script` the script name in api-worker/wrangler.toml, which
-    wrangler deploys. A Worker without `WORKER_NAME` answers every cached route 500, so the
-    two must be one non-empty name before anything is built."""
+    `address` and `worker` must be exactly the rehearsal's own (`REHEARSAL_ADDRESS`,
+    `REHEARSAL_WORKER`). `production_worker` is ship.env's `API_WORKER`, which the ship passes
+    to the API Worker as `WORKER_NAME`; `production_script` the script name in
+    api-worker/wrangler.toml, which wrangler deploys. A Worker without `WORKER_NAME` answers
+    every cached route 500, so the two must be one non-empty name before anything is built."""
     reasons = []
     if not production_worker.strip():
         reasons.append("API_WORKER is empty in ship.env (the API Worker's WORKER_NAME)")
-    elif production_script is not None and production_worker.strip() != production_script:
+    elif production_worker.strip() != production_script:
         reasons.append(f"API_WORKER {production_worker} in ship.env is not the script name {production_script}"
                        " in api-worker/wrangler.toml (the API Worker's WORKER_NAME)")
-    own = address.strip().lower()
-    if not own:
-        reasons.append("MATCHDAY_ADDRESS is empty in ship.env")
-    elif own in {a.strip().lower() for a in production_addresses}:
-        reasons.append(f"MATCHDAY_ADDRESS {address} is a production address")
-    if not worker.strip():
-        reasons.append("MATCHDAY_WORKER is empty in ship.env")
-    elif worker.strip() == production_worker.strip():
-        reasons.append(f"MATCHDAY_WORKER {worker} is the API Worker's own name")
+    if address != REHEARSAL_ADDRESS:
+        reasons.append(f"MATCHDAY_ADDRESS {address!r} in ship.env is not the rehearsal's own address {REHEARSAL_ADDRESS}")
+    if worker != REHEARSAL_WORKER:
+        reasons.append(f"MATCHDAY_WORKER {worker!r} in ship.env is not the rehearsal's own script {REHEARSAL_WORKER}")
     if not dsn.strip():
         reasons.append("SENTRY_DSN_MATCHDAY is empty in ship.env (make sentry-setup writes it)")
     elif dsn.strip() in {d.strip() for d in production_dsns}:
@@ -73,10 +74,68 @@ def check(address, worker, dsn, production_addresses, production_worker, product
     return reasons
 
 
+_TABLE = re.compile(r"^(\[\[?)([A-Za-z_.]+)(\]\]?)$")
+_PAIR = re.compile(r'^([A-Za-z_]+)\s*=\s*(.+)$')
+
+
+def _value(text, where):
+    """One value of the forms wrangler.toml uses: a string, true or false, a list of strings."""
+    text = text.strip()
+    if re.fullmatch(r'"[^"\\]*"', text):
+        return text[1:-1]
+    if text in ("true", "false"):
+        return text == "true"
+    if re.fullmatch(r'\[\s*("[^"\\]*"\s*(,\s*"[^"\\]*"\s*)*,?)?\s*\]', text):
+        return re.findall(r'"([^"\\]*)"', text)
+    raise Refused(f"{where}: a value of a form this reader does not take: {text!r}")
+
+
+def read_wrangler_toml(path):
+    """api-worker/wrangler.toml, read without tomllib (the ship's python3 may predate it): the
+    top-level pairs, `[table]` and `[[array of tables]]` headers with dotted names, pairs of
+    strings, booleans and lists of strings, and the multi-line `routes` list, which the
+    rehearsal replaces and so is skipped whole. Anything else is refused naming its line."""
+    out, here = {}, None
+    lines = open(path).read().splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i].split("#", 1)[0].strip() if not lines[i].lstrip().startswith("#") else ""
+        where = f"{path}:{i + 1}"
+        i += 1
+        if not line:
+            continue
+        m = _TABLE.match(line)
+        if m:
+            parts = m.group(2).split(".")
+            node = out
+            for p in parts[:-1]:
+                node = node.setdefault(p, {})
+            if m.group(1) == "[[":
+                here = {}
+                node.setdefault(parts[-1], []).append(here)
+            else:
+                here = node.setdefault(parts[-1], {})
+            continue
+        m = _PAIR.match(line)
+        if m is None:
+            raise Refused(f"{where}: a line this reader does not take: {line!r}")
+        key, raw = m.group(1), m.group(2).strip()
+        if here is None and key == "routes" and raw == "[":
+            while i < len(lines) and lines[i].strip() != "]":
+                i += 1
+            i += 1
+            out["routes"] = "replaced"
+            continue
+        (out if here is None else here)[key] = _value(raw, where)
+    return out
+
+
 def config(wrangler_toml, name, address, release, limits_act, server_origin, sentry_dsn):
     """The rehearsal Worker's configuration, from the API Worker's wrangler.toml."""
-    with open(wrangler_toml, "rb") as f:
-        base = tomllib.load(f)
+    if name != REHEARSAL_WORKER or address != REHEARSAL_ADDRESS:
+        raise Refused(f"--name {name!r} and --address {address!r} must be the rehearsal's own,"
+                      f" {REHEARSAL_WORKER} and {REHEARSAL_ADDRESS}")
+    base = read_wrangler_toml(wrangler_toml)
     unknown = sorted(set(base) - set(KEPT) - set(REPLACED))
     if unknown:
         raise Refused(f"{wrangler_toml} holds {', '.join(unknown)}, which the rehearsal Worker's "
@@ -85,8 +144,7 @@ def config(wrangler_toml, name, address, release, limits_act, server_origin, sen
         if "script_name" in binding:
             raise Refused(f"{wrangler_toml}: the binding {binding['name']} names the script "
                           f"{binding['script_name']}, whose Durable Objects are not its own")
-    for key, value in (("--name", name), ("--address", address), ("--release", release),
-                       ("--server-origin", server_origin), ("--sentry-dsn", sentry_dsn)):
+    for key, value in (("--release", release), ("--server-origin", server_origin), ("--sentry-dsn", sentry_dsn)):
         if not value:
             raise Refused(f"{key} is empty")
     if limits_act not in ("0", "1"):
@@ -108,7 +166,6 @@ def main(argv=None):
     c.add_argument("--address", required=True)
     c.add_argument("--worker", required=True)
     c.add_argument("--sentry-dsn", required=True)
-    c.add_argument("--production-address", action="append", required=True)
     c.add_argument("--production-worker", required=True)
     c.add_argument("--production-dsn", action="append", required=True)
     c.add_argument("--wrangler-toml", required=True, help="the API Worker's wrangler.toml, whose name it deploys")
@@ -119,10 +176,11 @@ def main(argv=None):
         g.add_argument(name, required=True)
     a = ap.parse_args(argv)
     if a.command == "check":
-        with open(a.wrangler_toml, "rb") as f:
-            script = tomllib.load(f)["name"]
-        reasons = check(a.address, a.worker, a.sentry_dsn, a.production_address, a.production_worker,
-                        a.production_dsn, script)
+        try:
+            script = read_wrangler_toml(a.wrangler_toml)["name"]
+        except Refused as e:
+            sys.exit(f"ERROR: matchday_worker.py check: {e}")
+        reasons = check(a.address, a.worker, a.sentry_dsn, a.production_dsn, a.production_worker, script)
         if reasons:
             sys.exit("ERROR: the rehearsal Worker cannot be shipped: " + "; ".join(reasons))
         return 0

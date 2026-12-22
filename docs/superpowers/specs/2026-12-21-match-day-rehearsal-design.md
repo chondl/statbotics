@@ -426,14 +426,22 @@ buckets and the fake row store equal those after a first setup.
   row store's timing headers and every public route are there, against the object `main` of
   its own namespace. Nothing in the API Worker's code changes but the cache key.
 - `MATCHDAY_ADDRESS` is written once, in `ship.env`; the generated configuration takes it
-  from there, and `make ship` refuses it empty or equal to any production address (the
-  primary and legacy API addresses, the test address, the route-test address). Before
+  from there. `make ship` accepts `MATCHDAY_ADDRESS` and `MATCHDAY_WORKER` only when each is
+  exactly the rehearsal's own (`api-matchday-statbotics.popcornpenguins.com`,
+  `statbotics-api-worker-matchday`) and refuses every other value before anything is built:
+  wrangler deploys a custom domain over an existing one, and a script over an existing one,
+  without asking when its output is not a terminal, so any other host or script of the zone
+  could be taken over. The rehearsal Worker is the ship's last change, after the pages are
+  marked shipped, so a fault of its own leaves production whole. Before
   anything is built the ship also refuses an empty `SENTRY_DSN_MATCHDAY` (written into
   `ship.env` by `make sentry-setup`, which makes the project) and an `API_WORKER` in
   `ship.env` that is empty or not the script name in `api-worker/wrangler.toml`: the ship
   passes it to the API Worker as `WORKER_NAME`, without which every cached route answers 500.
 - The rehearsal Worker's errors and lines go to its own Sentry project, so they never
-  count against production's caps or open an issue in production's list. Its isolates,
+  count against the pipeline's per-process caps or open an issue in production's list.
+  They do count toward the organisation's monthly error limit, which the free plan shares
+  across every project (5,000 a month): a run that sends many errors uses what
+  production's errors need. Its isolates,
   Durable Objects and client queues are its own, so its load does not queue in front of
   real clients' requests.
 
@@ -456,7 +464,9 @@ buckets and the fake row store equal those after a first setup.
   path give two cache keys; `WORKER_NAME` has no default.
 - **By the rig's tests**: the generated configuration names `MATCHDAY_ADDRESS` as its one
   custom domain and as `TEST_ADDRESS`, the script name, its own Sentry DSN, and no copy
-  token; `make ship` refuses a `MATCHDAY_ADDRESS` equal to a production address;
+  token; `make ship` refuses any `MATCHDAY_ADDRESS` or `MATCHDAY_WORKER` but the rehearsal's
+  own; the ship's settings check refuses a production service holding `CLOCK_PLAN`,
+  `TBA_URL` or `CURRENT_SEASON`;
   `matchday.env` names no production bucket, address, account or secret.
 - **By construction**: the rehearsal pipeline, the stand-in and the conductor hold no
   production credential. Their account reads and writes only the rehearsal bucket, reads

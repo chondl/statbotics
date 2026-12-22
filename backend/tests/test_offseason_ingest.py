@@ -397,7 +397,7 @@ def test_an_unparseable_match_is_not_counted_and_is_a_failure(fake, failures_see
     assert any("/event/2026bad/matches." in k for k, _ in private.list("evidence/tba/"))
 
 
-def test_the_failure_clears_with_a_readable_answer_or_48_hours_after_the_event(
+def test_the_failure_clears_with_a_readable_answer_or_once_the_event_is_settled(
     fake, failures_seen, monkeypatch
 ):
     fake.answer(f"events/{YEAR}", [mk_event("2026bad", 99)])
