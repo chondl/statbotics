@@ -102,6 +102,9 @@ CF_API       ?= https://api.cloudflare.com/client/v4
 MAIN_DIR     ?= $(abspath $(RIG_DIR)/../../../..)
 DEPLOY_DIR   ?= $(MAIN_DIR)
 BACKEND_DIR  ?= $(DEPLOY_DIR)/backend
+# The match-day rehearsal's names (the rehearsal Worker's ship steps and matchday.mk read them),
+# in the backend so the image holds the same file.
+include $(MAIN_DIR)/backend/matchday/matchday.env
 FRONTEND_DIR ?= $(DEPLOY_DIR)/frontend
 SMOKE        ?= $(MAIN_DIR)/docs/superpowers/rig/smoke/smoke.py
 
@@ -663,7 +666,7 @@ EDGE_COPY_CHECK_PY = python3 $(RIG_DIR)/edge_copy_check.py
 CF_ZONE_NAME ?= popcornpenguins.com
 COMPARE_REQUESTS = $(or $(REQUESTS),$(MAIN_DIR)/backend/tests/data/api_fixture/requests_real.txt $(MAIN_DIR)/backend/tests/data/api_fixture/requests_edge.txt)
 
-.PHONY: row-store-token copy-token api-worker-sentry-test edge-copy-check compare-live burst-measure
+.PHONY: row-store-token matchday-token copy-token api-worker-sentry-test edge-copy-check compare-live burst-measure
 row-store-token: ## Make the row store's token once at Google (granted to the compute account) and copy it into the API Worker when it exists. ROTATE=1 adds a new value; `make ship` must follow
 	@set -e; \
 	$(API_WORKER_DEPS_CMD) >/dev/null; \
@@ -676,6 +679,10 @@ row-store-token: ## Make the row store's token once at Google (granted to the co
 # must exist. Safe to run again: it makes no new value unless ROTATE=1.
 COPY_TOKEN_SECRET ?= copy-token
 PROXY_WORKER ?= statbotics-proxy
+matchday-token: ## Make the match-day rehearsal Worker's row store token at Google, granted to the rehearsal's account only, and set it in the rehearsal Worker
+	$(ROW_STORE_TOKEN_PY) --project $(PROJECT_ID) --secret $(MATCHDAY_ROW_STORE_TOKEN_SECRET) --worker $(MATCHDAY_WORKER) \
+	  --account $(MATCHDAY_ACCOUNT) --wrangler "$(API_WORKER_WRANGLER)" --api $(CF_API)
+
 copy-token: ## Make the copy token once at Google and put it into the API Worker and both accounts' proxies. ROTATE=1 adds a new value
 	@set -e; \
 	$(API_WORKER_DEPS_CMD) >/dev/null; \
@@ -1127,5 +1134,5 @@ require-EVENT:
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
 
-# The match-day rehearsal's targets and names (matchday.mk, matchday.env).
+# The match-day rehearsal's targets (matchday.mk).
 include $(RIG_DIR)/matchday.mk

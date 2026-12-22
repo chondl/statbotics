@@ -2,8 +2,8 @@
 # The rehearsal's targets (docs/superpowers/specs/2026-12-21-match-day-rehearsal-design.md;
 # the units in docs/superpowers/plans/2026-12-21-match-day-rehearsal-plan.md), included by
 # the Makefile. Each target calls the script its unit owns. Its names are in
-# backend/matchday/matchday.env, inside the image, so the rehearsal's jobs read the same file.
-include $(MAIN_DIR)/backend/matchday/matchday.env
+# backend/matchday/matchday.env, inside the image, so the rehearsal's jobs read the same file;
+# the Makefile includes it, as the rehearsal Worker's ship steps read it too.
 
 # The rehearsal's backend code (backend/matchday), run with the backend's packages.
 MATCHDAY_PY = uv run --directory $(MAIN_DIR)/backend --no-project --python 3.11 --with-requirements requirements.txt python -m
@@ -18,7 +18,7 @@ TEST_MATCHDAY_API_WORKER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen
   && yarn -s vitest run test/matchday
 TEST_MATCHDAY_RIG = python3 -m unittest discover -s $(RIG_DIR) -p "test_matchday_*.py"
 
-.PHONY: test-matchday matchday-traffic matchday-token matchday-record matchday-local matchday-fetch \
+.PHONY: test-matchday matchday-traffic matchday-record matchday-local matchday-fetch \
   matchday-report matchday matchday-isolation matchday-calibrate
 
 test-matchday: ## The rehearsal's tests: the backend's, the API Worker's and the rig's; prints each one's time
@@ -32,10 +32,6 @@ matchday-traffic: ## Export the server's public API requests of FIRST..LAST (UTC
 	@test -n "$(FIRST)" -a -n "$(LAST)" || { echo "ERROR: set FIRST=<YYYY-MM-DD> LAST=<YYYY-MM-DD>" >&2; exit 1; }
 	$(MATCHDAY_PY) matchday.traffic export --project $(PROJECT_ID) --service $(API_SERVICE) --region $(REGION) \
 	  --bucket $(MATCHDAY_INPUTS_BUCKET) --first $(FIRST) --last $(LAST)
-
-matchday-token: ## Make the rehearsal Worker's row store token at Google, granted to the rehearsal's account only, and set it in the rehearsal Worker (unit W)
-	$(ROW_STORE_TOKEN_PY) --project $(PROJECT_ID) --secret $(MATCHDAY_ROW_STORE_TOKEN_SECRET) --worker $(MATCHDAY_WORKER) \
-	  --account $(MATCHDAY_ACCOUNT) --wrangler "$(API_WORKER_WRANGLER)" --api $(CF_API)
 
 matchday-record: ## Record TBA's answers for every path a cycle of SEASON asks into the inputs bucket (unit S). Usage: make matchday-record SEASON=2026
 	@test -n "$(SEASON)" || { echo "ERROR: set SEASON=<year>" >&2; exit 1; }
