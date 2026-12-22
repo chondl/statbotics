@@ -72,6 +72,8 @@ def _check(place: str, name: Optional[str]) -> None:
     # the job that deletes reach a bucket that is not the rehearsal's.
     if not NAMES[place].startswith("statbotics-matchday"):
         raise Refused(f"matchday.env names {NAMES[place]!r} for the {place} bucket, not a statbotics-matchday name")
+    if NAMES[place] == _ENV["MATCHDAY_INPUTS_BUCKET"]:
+        raise Refused(f"matchday.env names the inputs bucket {NAMES[place]!r} for the {place} bucket")
     if name != NAMES[place]:
         raise Refused(
             f"matchday setup refuses the {place} bucket {name!r}: matchday.env names {NAMES[place]!r}"

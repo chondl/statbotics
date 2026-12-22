@@ -13,7 +13,8 @@ from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parent.parent
 # Every Python file a pipeline or rehearsal process runs: the server, its jobs, the rehearsal's code.
-SCOPE = ("src/**/*.py", "matchday/**/*.py", "main.py", "scripts/**/*.py")
+# (deploy/ holds no Python today; the image copies it, so it is scanned too.)
+SCOPE = ("src/**/*.py", "matchday/**/*.py", "main.py", "scripts/**/*.py", "deploy/**/*.py")
 CLIENT_MAKER = ("src/google/site_store.py", "R2Mirror.__init__")
 # The isolation check's module imports boto3 only to replace its client maker with a recorder
 # (it makes no client and holds no credential).
@@ -93,6 +94,19 @@ def test_one_place_makes_an_r2_client():
 
 def test_every_r2mirror_is_made_at_a_listed_opener():
     assert {(f, n) for k, f, n in sites() if k == "R2Mirror"} == OPENERS
+
+
+def test_no_code_outside_the_mirror_reaches_its_client():
+    # The client is held to the bucket the guard passed by its own handler, which keeps that
+    # bucket itself (so no later `_bucket` assignment widens it); still, nothing outside
+    # R2Mirror's methods touches `_client`.
+    found = []
+    for path in files():
+        rel = path.relative_to(BACKEND).as_posix()
+        for node, name in scopes(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Attribute) and node.attr == "_client" and not name.startswith("R2Mirror"):
+                found.append((rel, name))
+    assert found == []
 
 
 def test_the_client_maker_asks_the_guard_before_anything_else():

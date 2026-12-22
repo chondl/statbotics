@@ -547,6 +547,6 @@ def test_the_gate_syncs_off_the_event_loop(rig, mirror, gate, monkeypatch):
 
 
 def test_the_r2_client_gives_up_on_a_silent_connection():
-    client = site_store.R2Mirror("account", "key", "secret", "bucket").client
+    client = site_store.R2Mirror("account", "key", "secret", "bucket")._client
     assert client.meta.config.connect_timeout == 5
     assert client.meta.config.read_timeout == 20

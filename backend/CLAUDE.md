@@ -1235,7 +1235,11 @@ of `GCS_BUCKET`, `R2_BUCKET`, `R2_PRIVATE_BUCKET`, `ROW_STORE_URL` and `SENTRY_D
 project) that is set must be the rehearsal's own, as `backend/matchday/matchday.env` names
 it (read as data). The R2 guard (`rehearsal_r2_bucket`): `site_store.R2Mirror`, the one place
 any process makes an R2 client, refuses every bucket but the rehearsal's two before the
-client is made, and its `bucket` cannot be changed after. A new way to open R2 must go
+client is made, and its `bucket` cannot be changed after. Its client (`_client`, private)
+carries a botocore `before-parameter-build.s3` handler holding the bucket the guard passed:
+any request naming another `Bucket`, or another bucket in a `CopySource`, raises
+`site_store.ForeignBucket` before it is built, in production and in the rehearsal alike. A
+new way to open R2 must go
 through `R2Mirror`: `tests/test_r2_openers.py` fails on any other boto3 or botocore import,
 any other R2 address and any `R2Mirror(...)` not on its list. With no rehearsal setting
 neither guard reads anything (`tests/test_rehearsal_guards.py`, "production is unchanged").

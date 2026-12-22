@@ -270,9 +270,14 @@ def rehearsal_names() -> Dict[str, str]:
     for own in REHEARSAL_OWN.values():
         if not names.get(own):
             raise BadSetting(f"{REHEARSAL_NAMES_FILE}: {own} is absent or empty")
+    if not names.get("MATCHDAY_INPUTS_BUCKET"):
+        raise BadSetting(f"{REHEARSAL_NAMES_FILE}: MATCHDAY_INPUTS_BUCKET is absent or empty")
     for own in ("MATCHDAY_GCS_BUCKET", "MATCHDAY_R2_BUCKET", "MATCHDAY_R2_PRIVATE_BUCKET"):
         if not names[own].startswith(REHEARSAL_PREFIX):
             raise BadSetting(f"{REHEARSAL_NAMES_FILE}: {own}={names[own]!r} is not a {REHEARSAL_PREFIX} name")
+        # The inputs bucket shares the prefix and is never emptied or written but runs/.
+        if names[own] == names["MATCHDAY_INPUTS_BUCKET"]:
+            raise BadSetting(f"{REHEARSAL_NAMES_FILE}: {own} names the inputs bucket {names[own]!r}")
     return names
 
 

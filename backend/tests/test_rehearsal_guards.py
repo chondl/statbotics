@@ -245,6 +245,80 @@ def test_r2mirror_refuses_before_its_client_is_made(rehearsal, boto):
         mirror.bucket = "statbotics-private"  # type: ignore[misc]
 
 
+def _real_client_mirror(bucket):
+    """An R2Mirror with botocore's real client (no request is sent: the handler and the stubbed
+    sender stand between), and every request that reached the sender."""
+    from botocore.stub import Stubber
+
+    mirror = site_store.R2Mirror("acct", "key", "secret", bucket)
+    return mirror, Stubber(mirror._client)
+
+
+def test_the_mirror_s_client_refuses_another_bucket_before_any_request(production):
+    """Every request through a mirror's client is held to its bucket, in production as in the
+    rehearsal: a foreign `Bucket` or `CopySource` is refused before the request is built."""
+    mirror = site_store.R2Mirror("acct", "key", "secret", "statbotics-matchday-site")
+    sent = []
+
+    def record(request, **kwargs):  # the last step before botocore's network call
+        sent.append(request.url)
+        raise AssertionError("a request reached the sender")
+
+    mirror._client.meta.events.register("before-send.s3", record)
+    calls = (lambda c: c.delete_objects(Bucket="statbotics-site", Delete={"Objects": [{"Key": "k"}]}),
+             lambda c: c.put_object(Bucket="statbotics-private", Key="k", Body=b""),
+             lambda c: c.get_object(Bucket="statbotics-matchday-sitf", Key="k"),
+             lambda c: c.copy_object(Bucket="statbotics-matchday-site", Key="k",
+                                     CopySource={"Bucket": "statbotics-site", "Key": "x"}),
+             lambda c: c.copy_object(Bucket="statbotics-matchday-site", Key="k", CopySource="statbotics-site/x"))
+    for call in calls:
+        with pytest.raises(site_store.ForeignBucket):
+            call(mirror._client)
+    # Setting the mirror's private attribute does not widen what its client may name.
+    mirror._bucket = "statbotics-site"
+    with pytest.raises(site_store.ForeignBucket):
+        mirror.delete(["k"])
+    assert sent == []
+
+
+def test_production_s_own_calls_pass_the_client_s_handler(production):
+    """(c) A production mirror's own calls (put, get, copy within its bucket, delete, list) name
+    only its bucket and reach the sender unchanged."""
+    mirror, stubber = _real_client_mirror("statbotics-site")
+    expect = {"Bucket": "statbotics-site"}
+    stubber.add_response("put_object", {}, dict(expect, Key="a.bin", Body=b"x", ContentType="application/octet-stream",
+                                                CacheControl="c"))
+    import io
+
+    from botocore.response import StreamingBody
+
+    stubber.add_response("get_object", {"Body": StreamingBody(io.BytesIO(b"x"), 1), "ETag": '"e"'},
+                         dict(expect, Key="a.bin"))
+    stubber.add_response("copy_object", {}, dict(expect, Key="b.bin", CopySource={"Bucket": "statbotics-site",
+                                                                                   "Key": "a.bin"},
+                                                 MetadataDirective="REPLACE", ContentType="application/octet-stream",
+                                                 CacheControl="c"))
+    stubber.add_response("delete_objects", {}, dict(expect, Delete={"Objects": [{"Key": "a.bin"}], "Quiet": True}))
+    stubber.add_response("list_objects_v2", {"Contents": []}, dict(expect, Prefix="p"))
+    with stubber:
+        mirror.put("a.bin", b"x", "c")
+        assert mirror.get_tagged("a.bin")[1] == '"e"'
+        mirror.copy("a.bin", "b.bin", "c")
+        mirror.delete(["a.bin"])
+        assert mirror.list("p") == []
+        stubber.assert_no_pending_responses()
+
+
+def test_the_inputs_bucket_named_as_an_r2_bucket_widens_nothing(rehearsal, tmp_path):
+    text = (BACKEND / "matchday" / "matchday.env").read_text()
+    path = tmp_path / "matchday.env"
+    path.write_text(text.replace("MATCHDAY_R2_BUCKET=statbotics-matchday-site",
+                                 "MATCHDAY_R2_BUCKET=statbotics-matchday-inputs"))
+    rehearsal.setattr(settings, "REHEARSAL_NAMES_FILE", path)
+    with pytest.raises(settings.BadSetting, match="names the inputs bucket"):
+        settings.rehearsal_r2_bucket("statbotics-matchday-inputs")
+
+
 def test_every_opener_is_refused_production_s_buckets(rehearsal, boto, monkeypatch):
     """Each place that opens an R2 bucket (tests/test_r2_openers.py lists them) meets the guard:
     site_store's site and private buckets, the setup job's two."""
