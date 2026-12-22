@@ -213,6 +213,96 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## The ship of PRs 146 and 147, and the whole-day local rehearsal on the live release
+
+**Shipped together**, the thirteenth ship of the build. PR #146 (`soc/matchday-fixes`):
+the match-day rehearsal's local harness (memory, the comparison of starting states), the
+rig passing Google its project, the isolation check asking production's private R2 bucket
+and reporting what it cannot run as `incomplete`, the token step accepting only the
+rehearsal's own names; it contains the documents-only PR #145. PR #147
+(`soc/synthetic-limits`): the synthetic test's quiet window as a setting (11:00 to 17:00
+PT) and its burst rules restated for the acting per-client limits. Neither changes what
+production serves; `ship.env` unchanged.
+
+**One tree**, Mon 2026-12-21 about 23:07 PT: in #146's worktree `origin/cph-staging`
+(already contained), then `origin/soc/synthetic-limits` merged without conflict
+(`d024ceeb`, pushed).
+
+**Pre-deploy checklist** (DEPLOY.md §2):
+
+- Suites: `make test` on `d024ceeb`, 23:08 to 23:15 PT, the machine quiet (load 0.4 on 8
+  CPUs), **378 s in all**: `test-backend` 1930 passed (102 s); `test-frontend` passed, lint
+  clean (6 s); `test-deploy` 557 + 6 + 3 OK (40 s); `test-api-worker` 46 files, 395 tests
+  passed (27 s); `test-pages` 100 tests, 100 pass (203 s with its export). Slowest: the
+  team page's robot photo tests at 1024, 390 and 1280 px, 20.4, 20.4 and 20.3 s.
+- Merged: #147 at `5088fe64`, then #146 at `569ed7ac` (both based on `cph-staging`,
+  branches deleted). #145 was closed as merged by #146's merge.
+- Reviewed: each PR reviewed twice and its findings fixed (the PRs' comments).
+- Sentry use: `make sentry-usage` the mirror 82 of 5,000; the organisation 177.
+- Route on the static site: `statbotics.popcornpenguins.com/* -> statbotics-site`.
+- `make sentry-open` before the ship: `sentry-open: nothing open`.
+
+**The ship**: `make ship` from the primary checkout at `569ed7ac`, Mon 2026-12-21
+23:15:19 to about 23:26 PT, log `ship-logs/20261222T071519Z-569ed7ac689a.log`:
+`proxy-secrets` all three Workers; `legacy-forward-check: ok`; `api-routes: … names
+statbotics-proxy (unchanged)`; `files-check: ok` (402 reads, none retried); `ship: live in
+499 s` with `ship: finding: over 5 minutes to live`; `api-worker-check: ok` (the test
+address serves `569ed7ac689a` after 0 s); `commit: 569ed7ac689a on the server after 3 s and
+the pages after 0 s`; `check-prepared: ok (10500 files)` (1424 reads in 28 s, none
+retried); `failure-check: ok`; `deploy-matchday-worker` uploaded
+`statbotics-api-worker-matchday` at the release; last line `ship: ok`.
+
+**In production**, Mon 2026-12-21 about 23:27 PT:
+
+- `make smoke`: `OK: 10/10 checks passed`.
+- `make verify-web`: the site and both API addresses 200, the legacy site 301 to the primary.
+- `/info`: `RELEASE_COMMIT` `569ed7ac689a…`.
+- `make copy-differences` (24 h): legacy 11,861 copies, all equal; primary 7,694, 7,660
+  equal, 13 equal under ties, 21 unordered, 0 differ, 0 changed, 0 failed; no
+  `copy-difference` line.
+- `make api-latency HOURS=1`: the public API 5xx 0.0% at the server (1,094 requests) and at
+  the API Worker (710).
+- `make failure-check`: `failure-check: ok`.
+- `make sentry-open`: `sentry-open: nothing open`.
+- `make runs`: tick 283 runs, 283 ok; every source's runs ok; `row-store-owed` 0 at both
+  bounds for every source that planned a publish.
+
+**The whole-day local rehearsal on the live release**: `make matchday-local DAY=2026-03-21`
+from the primary checkout (`569ed7ac`), Mon 2026-12-21 23:27 PT to Tue 2026-12-22 00:34 PT
+(67 min wall; the run's own figure 4,010.7 s), nothing else heavy on the machine. **Passed**,
+and wrote `held-569ed7ac689a0e25c531dc6b8503230a9be21b05.json` in the fetched day's folder.
+
+- Rows a scored match: 272 (430,930 upserts over 1,585 scores; bound 250 to 650).
+- Rows a publish with scores: median 4,908 (bound 2,500 to 6,000); peak 8,475.
+- Matches of the day scored in the row store: 1,572 of the recording's 1,572.
+- Publishes of the day: 93; deletes 0; 2 to 22 row store calls a publish.
+- Prepared files a cycle: at most 4,001.
+- The row store equal to the tables at the end: yes.
+- Peak memory: 9,760 MB (the run's figure; `Maximum resident set size` 9,994,708 kB with
+  `make`); the fake objects' files peaked at 2.85 GB on disk and were removed at the end.
+
+**Readiness of the first real run.** Done: the rehearsal's code live in production at
+`569ed7ac`; the rehearsal Worker at that release; the whole-day local run held on that
+release; the secrets `matchday-tba-key` and `matchday-row-store-token` stored; the
+recording and the traffic file in the inputs bucket. `make matchday DAY=2026-03-21`, Tue
+2026-12-22 00:35 PT, stops at its checks on one thing alone: `the rehearsal's R2 key is not
+stored (secrets matchday-r2-access-key-id, matchday-r2-secret-access-key) … from
+MATCHDAY_R2_ACCESS_KEY_ID and MATCHDAY_R2_SECRET_ACCESS_KEY`. The checks after that one were
+read by hand and hold: the release holds the four production changes and the rehearsal's
+code, the held record for `569ed7ac` exists, and the rehearsal Worker is at the release.
+`make matchday-isolation`, 00:36 PT: Google `refused`; R2 put to `statbotics-site` and to
+`statbotics-private` `NOT RUN` (the secret has no version); the row store at the test
+address `refused`; the custom domain `ok`; the row store at the rehearsal address `ok`; the
+rehearsal Worker's variables `ok`; result `incomplete (not run: R2 put to statbotics-site;
+R2 put to statbotics-private)`. **The first real run waits only on the owner's storage
+key** (the steps in "The match-day rehearsal made ready, Mon 2026-12-21", "What waits for
+the owner", item 1), then `./deploy.sh matchday-secrets`, `make matchday-isolation` all
+passing, and `make matchday DAY=2026-03-21`. No real run was started and no resource
+created.
+
+**Removed**: the worktrees of #146 and #147 and their local branches. Kept: the fetched day
+(`~/.cache/statbotics-matchday/2026-03-21`, with both held records).
+
 ## Season 2010 processed again, Mon 2026-12-21 night
 
 The failure check had failed since Thu 2026-12-17 with `job-tba-sweep failed
