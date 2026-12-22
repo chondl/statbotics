@@ -213,12 +213,21 @@ row store. Base: `{ROW_STORE_URL}/_row-store/{store}`.
   retry the Python guard does not flag); each call answered only on a later try counts
   `row_store_retries`. 401, 400, 404 and 409 are never retried.
 - **The budget**: one publish step, from its start, takes at most
-  `ROW_STORE_SEND_BUDGET_S` (15 s) inside the server: the last-sent record's reads, the
-  input digests, building the rows, the calls, waits and pauses, and the check. Each
+  `ROW_STORE_SEND_BUDGET_S` inside the server: the last-sent record's reads, the
+  input digests, building the rows, the calls, waits and pauses, and the check. The
+  setting is required, with no default in production, and every roll sets it from the
+  routing switch: 15 s at `statbotics-proxy`, 30 s at `statbotics-api-worker`. A tick's two
+  sends (its cycle's publish and its payment) and the one read of the tables and digests a
+  payment cannot cut short hold the pipeline for at most about 42 s and 72 s (DEPLOY.md §3,
+  "The send budget"). Each
   call's time-out is the smaller of `ROW_STORE_TIMEOUT_S` and what is left of the budget,
   no call starts once it is spent, and no rows are built unless building them (at the
-  slowest build so far), their batch, the commit and the check's calls still fit. Why
-  15 s: the largest publish the design foresees (week 1, about 20,000 rows) is about 5 s
+  slowest build so far), their batch and the commit still fit, each at the slowest call of
+  this budget so far; the check's calls are not kept back while sending, and a check that
+  does not fit after a complete send is skipped with the note `row-store-behind`. A tick's
+  payment begins a later entry's read only while more is left than this tick's slowest read
+  of the same kind. Nothing is kept from one budget to the next. Why
+  15 s while the server answers API clients: the largest publish the design foresees (week 1, about 20,000 rows) is about 5 s
   of paced writes, so a healthy send stays well inside it, and a dead or slow row store
   holds the server's process for no longer than a third of a slow partial run (51 s) once
   per publish. Building is inside it because a publish builds only the rows that changed
@@ -631,6 +640,10 @@ at the interval's end (an alarm): `event: "client-limits"`, `client`, `user_agen
 `would_wait`, `would_wait_ms_max` and `would_wait_ms_total` (how long they waited, or
 would have), `would_refuse_queue` (waited past 30 s), `would_refuse_budget` (past 600 a
 minute), `tickets_dropped` (a ticket not left within 10 minutes), `acting` (`LIMITS_ACT`),
+(a request counts in `requests` in the interval it entered in; its wait, with its time and
+any refusal, in the interval in which the wait ended, and an answer in the interval it was
+made in, so a burst near an interval's end has the next interval's line, with the client's
+user agent, `acting` and place, even when that interval holds no request of its own),
 `limits_state` (Mon 2026-12-21; the first that holds: `refused`, a 429; `queued`, a request
 waited; `close`, `max_in_flight` 4 or `max_per_minute` 480 or more; `clear`), and with the
 latency figures `answered_ordinary`, `answered_bulk`, `lat_bulk_max_s` and the bulk pages'

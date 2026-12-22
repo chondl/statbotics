@@ -33,7 +33,8 @@ def revision():
     values = {"PROD": "True", "GCS_BUCKET": "statbotics-staging-site", "R2_ACCOUNT_ID": "acct",
               "R2_BUCKET": "statbotics-site", "R2_PRIVATE_BUCKET": "statbotics-private",
               "SENTRY_DSN": "https://k@o1.ingest.us.sentry.io/1", "BACKEND_URL": "https://statbotics-api-x.a.run.app",
-              "RELEASE_COMMIT": "c" * 40, "ROW_STORE_URL": "https://api-test-statbotics.popcornpenguins.com"}
+              "RELEASE_COMMIT": "c" * 40, "ROW_STORE_URL": "https://api-test-statbotics.popcornpenguins.com",
+              "ROW_STORE_SEND_BUDGET_S": "15"}
     env = [{"name": n, "valueFrom": {"secretKeyRef": {"name": n.lower(), "key": "latest"}}} if n in secret
            else {"name": n, "value": values[n]} for n in settings.REQUIRED_SERVICE]
     return {"metadata": {"name": "statbotics-api-00001", "annotations": {}},
@@ -46,7 +47,7 @@ def names():
     s = iso.read_env(iso.MATCHDAY_ENV)
     s.update({"MATCHDAY_ADDRESS": "api-matchday-statbotics.popcornpenguins.com",
               "MATCHDAY_WORKER": "statbotics-api-worker-matchday",
-              "SENTRY_DSN_MATCHDAY": "https://k@o1.ingest.us.sentry.io/9"})
+              "SENTRY_DSN_MATCHDAY": "https://k@o1.ingest.us.sentry.io/9", "ROW_STORE_SEND_BUDGET_S_API_WORKER": "30"})
     return s
 
 

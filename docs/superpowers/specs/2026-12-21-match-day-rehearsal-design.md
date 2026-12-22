@@ -333,6 +333,7 @@ settings are the live revision's, every one, except these:
 | `SENTRY_DSN` | the server project | the project `statbotics-matchday` |
 | `CURRENT_SEASON` (new) | unset: the code's `CURR_YEAR` | `2026` |
 | `CLOCK_PLAN` (new tunable) | unset: the wall clock | the run's plan |
+| `ROW_STORE_SEND_BUDGET_S` | the routing switch's: 15 s while the server answers API clients, 30 s once the API Worker does | 30 s, `ship.env`'s `ROW_STORE_SEND_BUDGET_S_API_WORKER`: the rehearsal pipeline answers no client itself, as production's will not once the API Worker answers |
 | Service account | the default compute account | `statbotics-matchday` |
 
 So `PROD`, `RELEASE_COMMIT`, the send's batch and pause (`ROW_STORE_BATCH_ROWS`,

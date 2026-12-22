@@ -181,6 +181,17 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
     expect(only(w)).toMatchObject({ requests: 5, max_in_flight: 5, would_wait: 1, would_refuse_queue: 0, acting: 0, limits_state: "queued" });
   });
 
+  it("a request answered before its turn would have come counts as waited, its time not known", async () => {
+    const w = world("0");
+    const held: Admission[] = [];
+    for (let i = 0; i < 5; i++) held.push(await admitted(w, own()));
+    w.clock.advance(1_000);
+    await held[4].done(ANSWERED);
+    for (const a of held.slice(0, 4)) await a.done(ANSWERED);
+    endInterval(w);
+    expect(only(w)).toMatchObject({ requests: 5, would_wait: 1, would_wait_ms_max: 0, would_wait_ms_total: 0, limits_state: "queued" });
+  });
+
   it("a request that would have waited past 30 s is counted `would_refuse_queue`", async () => {
     const w = world("0");
     const first: Admission[] = [];
@@ -410,6 +421,68 @@ describe("with `LIMITS_ACT` 1 (built now, switched on in phase 3 by the owner's 
     await over.done(ANSWERED);
     endInterval(w);
     expect(only(w)).toMatchObject({ requests: 601, would_refuse_budget: 1, would_wait: 0, max_in_flight: 1 });
+  });
+
+  // The ship of Mon 2026-12-21: a burst 18 s before an interval's end, the interval closed by
+  // the alarm while requests still waited, then answers and 429s after it.
+  async function burstAcrossTheEnd(w: World, answerFirst: boolean): Promise<Admission[]> {
+    w.clock.advance(5 * 60_000 - 18_000);
+    const first: Admission[] = [];
+    for (let i = 0; i < 4; i++) first.push(await admitted(w, own()));
+    const waiting = [0, 1, 2].map(() => admitted(w, own()));
+    await queued(w, 3);
+    // The alarm at the interval's end.
+    w.clock.advance(18_000);
+    for (const c of w.cores.values()) c.close();
+    expect(w.lines).toHaveLength(1);
+    // 4 s into the next interval one of the four is answered and the first waiting starts
+    // (it waited 22 s); at 12 s the other two have waited 30 s and are refused.
+    w.clock.advance(4_000);
+    if (answerFirst) await first[0].done(ANSWERED);
+    await turn();
+    w.clock.advance(8_000);
+    const done = await Promise.all(waiting);
+    for (const a of [...first.slice(answerFirst ? 1 : 0), ...done]) await a.done(ANSWERED);
+    endInterval(w);
+    return done;
+  }
+
+  it("waits that cross an interval's end are counted, with the client's facts, in the interval in which they end", async () => {
+    const w = world("1");
+    const done = await burstAcrossTheEnd(w, true);
+    expect(done.map((a) => a.response?.status ?? 200)).toEqual([200, 429, 429]);
+    expect(w.lines).toHaveLength(2);
+    // The interval in which their waits ended: one waited 22 s, two waited 30 s and were refused.
+    const after = w.lines[1];
+    expect(after.message).toMatch(/; 3 waited \(at most 30 s\), 2 refused;/);
+    expect(after.attributes).toMatchObject({
+      requests: 0,
+      user_agent: UA,
+      acting: 1,
+      would_wait: 3,
+      would_wait_ms_max: 30_000,
+      would_wait_ms_total: 82_000,
+      would_refuse_queue: 2,
+      answered: 5,
+      limits_state: "refused",
+    });
+    // The interval in which they entered: 7 requests, 7 in flight, no wait ended yet.
+    expect(w.lines[0].attributes).toMatchObject({ requests: 7, max_in_flight: 7, would_wait: 0, would_refuse_queue: 0, acting: 1 });
+  });
+
+  it("refusals after an interval's end are counted even when no answer opened the next interval first", async () => {
+    const w = world("1");
+    const done = await burstAcrossTheEnd(w, false);
+    expect(done.map((a) => a.response?.status ?? 200)).toEqual([429, 429, 429]);
+    expect(w.lines).toHaveLength(2);
+    expect(w.lines[1].attributes).toMatchObject({
+      user_agent: UA,
+      acting: 1,
+      would_wait: 3,
+      would_wait_ms_total: 90_000,
+      would_refuse_queue: 3,
+      limits_state: "refused",
+    });
   });
 
   it("what the queue adds to a request is the admission's `queueMs`, the figure for the request's line", async () => {

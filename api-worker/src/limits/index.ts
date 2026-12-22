@@ -275,6 +275,13 @@ export type Figures = {
   latencyBulkMaxMs: number;
 };
 
+/** Who the figures are of, as the client's last enter gave it. */
+type ClientFacts = Pick<Figures, "client" | "acting" | "userAgent" | "country" | "asOrg">;
+
+function factsOf(f: Figures): ClientFacts {
+  return { client: f.client, acting: f.acting, userAgent: f.userAgent, country: f.country, asOrg: f.asOrg };
+}
+
 // The latency buckets' names on the line: the API latency lines' (lines.BUCKETS), prefixed
 // `lat_` (and `lat_bulk_` for the bulk pages'), over the same bounds (lines.BOUNDS).
 const LAT_BUCKETS = BUCKETS.map((b) => `lat_${b}`);
@@ -403,8 +410,10 @@ export class ClientLimits {
   // The client's requests in the current minute, every isolate's (the line's figure).
   private minute = -1;
   private inMinute = 0;
-  // The client this object queues, known from its kept interval or its first enter.
-  private client: string | null;
+  // The client this object queues and its facts (the last enter's), known from its kept
+  // interval or its first enter: every interval's figures carry them, also one opened by an
+  // answer, a wait's end or a refusal after the interval its requests entered in.
+  private who: ClientFacts | null;
 
   constructor(
     private clock: Clock,
@@ -413,7 +422,7 @@ export class ClientLimits {
     private changed: (f: Figures | null) => void = () => undefined,
   ) {
     this.figures = saved;
-    this.client = saved === null ? null : saved.client;
+    this.who = saved === null ? null : factsOf(saved);
   }
 
   /** The requests waiting their turn (or, without acting, in its order). */
@@ -436,12 +445,18 @@ export class ClientLimits {
     if (f.requests > 0 || f.answered > 0 || f.wouldRefuseQueue > 0 || f.ticketsDropped > 0) this.write(lineOf(f));
   }
 
-  private current(client: string, now: number): Figures {
+  private current(who: ClientFacts): Figures {
     this.close();
+    return this.opened(who);
+  }
+
+  // The open interval's figures, or new ones for the clock's interval with none open; it
+  // closes nothing, so `expire` (inside `close`) counts what it finds into the interval
+  // being closed, before its line is written.
+  private opened(who: ClientFacts): Figures {
     if (this.figures === null) {
       this.figures = {
-        client,
-        start: Math.floor(now / INTERVAL_MS) * INTERVAL_MS,
+        start: Math.floor(this.clock.now() / INTERVAL_MS) * INTERVAL_MS,
         requests: 0,
         // Requests still in flight from the interval before count in this one.
         maxInFlight: this.tickets.size,
@@ -452,22 +467,38 @@ export class ClientLimits {
         wouldRefuseQueue: 0,
         wouldRefuseBudget: 0,
         ticketsDropped: 0,
-        acting: false,
-        userAgent: "",
-        country: "none",
-        asOrg: "none",
+        ...who,
         ...noLatency(),
       };
     }
     return this.figures;
   }
 
+  // The figures a ticket's wait is counted in when it ends: the open interval's, or a new
+  // one's when the interval its request entered in was closed meanwhile. A ticket exists
+  // only after an enter, so its client is known.
+  private waitFigures(): Figures {
+    if (this.who === null) throw new Error("limits: a ticket of a queue that has seen no enter");
+    return this.opened(this.who);
+  }
+
+  // A request's wait has ended (it started, was refused, or, without acting, was answered
+  // before its turn): it counts as one that waited, with the time it waited when that is
+  // known, in the interval in which the wait ended, so a line's waits and their times are
+  // the same requests.
+  private waitEnded(ms: number | null): Figures {
+    const f = this.waitFigures();
+    f.wouldWait += 1;
+    if (ms !== null) this.waited(f, ms);
+    return f;
+  }
+
   // An answered request's latency, counted in the interval in which it is answered. A leave
   // that reaches an object started again since its enter, which has seen no request of the
   // client yet, is not counted: the object does not know whose line it would be.
   private answered(latency: Latency): void {
-    if (this.client === null) return;
-    const f = this.current(this.client, this.clock.now());
+    if (this.who === null) return;
+    const f = this.current(this.who);
     const seconds = Math.max(0, latency.durationMs) / 1000;
     f.answered += 1;
     f.latency[bucketOf(BOUNDS, seconds)] += 1;
@@ -509,13 +540,10 @@ export class ClientLimits {
 
   enter(e: EnterFacts): Promise<Entered> {
     const now = this.clock.now();
-    this.client = e.client;
-    const f = this.current(e.client, now);
+    this.who = { client: e.client, acting: e.acting, userAgent: e.userAgent, country: e.country, asOrg: e.asOrg };
+    const f = this.current(this.who);
+    Object.assign(f, this.who);
     f.requests += 1;
-    f.acting = e.acting;
-    f.userAgent = e.userAgent;
-    f.country = e.country;
-    f.asOrg = e.asOrg;
     const m = Math.floor(now / MINUTE_MS);
     if (m !== this.minute) {
       this.minute = m;
@@ -541,7 +569,6 @@ export class ClientLimits {
       this.changed(f);
       return Promise.resolve({ ticket: id, outcome: "go" });
     }
-    f.wouldWait += 1;
     t.state = "waiting";
     this.order.push(id);
     this.changed(f);
@@ -557,12 +584,9 @@ export class ClientLimits {
     if (t === undefined || t.state !== "waiting") return;
     this.order = this.order.filter((x) => x !== id);
     t.cancel = null;
-    const f = this.figures;
-    if (f !== null) {
-      f.wouldRefuseQueue += 1;
-      this.waited(f, QUEUE_WAIT_MS);
-      this.changed(f);
-    }
+    const f = this.waitEnded(QUEUE_WAIT_MS);
+    f.wouldRefuseQueue += 1;
+    this.changed(f);
     if (t.resolve !== null) {
       // Acting: refused, and no longer in flight.
       this.tickets.delete(id);
@@ -587,7 +611,12 @@ export class ClientLimits {
     if (t === undefined) return;
     this.tickets.delete(id);
     if (t.cancel !== null) t.cancel();
-    if (t.state === "waiting") this.order = this.order.filter((x) => x !== id);
+    if (t.state === "waiting") {
+      // Without acting, answered before its turn: it would have waited at least until now,
+      // how long more is not known.
+      this.order = this.order.filter((x) => x !== id);
+      this.changed(this.waitEnded(null));
+    }
     if (t.state === "admitted") {
       this.admitted -= 1;
       this.promote();
@@ -602,8 +631,7 @@ export class ClientLimits {
       t.cancel = null;
       t.state = "admitted";
       this.admitted += 1;
-      const f = this.figures;
-      if (f !== null) this.waited(f, this.clock.now() - t.arrived);
+      this.changed(this.waitEnded(this.clock.now() - t.arrived));
       if (t.resolve !== null) t.resolve({ ticket: id, outcome: "go" });
     }
   }

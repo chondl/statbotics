@@ -68,7 +68,7 @@ PIPELINES = ("google",)
 # The settings the design's table gives the rehearsal pipeline in place of production's
 # (design, "One image, settings only"). Every other setting of the live revision is copied.
 PLAIN_REPLACED = ("GCS_BUCKET", "R2_BUCKET", "R2_PRIVATE_BUCKET", "TBA_URL", "ROW_STORE_URL", "BACKEND_URL",
-                  "SENTRY_DSN", "CURRENT_SEASON", "CLOCK_PLAN")
+                  "SENTRY_DSN", "CURRENT_SEASON", "CLOCK_PLAN", "ROW_STORE_SEND_BUDGET_S")
 SECRET_REPLACED = ("TBA_AUTH_KEY", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "ROW_STORE_TOKEN")
 
 # The service flags read from the live revision (design: production's start command and flags).
@@ -183,6 +183,10 @@ def pipeline_settings(revision, s, cfg):
         "SENTRY_DSN": s["SENTRY_DSN_MATCHDAY"],
         "CURRENT_SEASON": str(cfg["season"]),
         "CLOCK_PLAN": cfg["plan_text"],
+        # The rehearsal pipeline answers no client itself (the rehearsal Worker does), so its
+        # sends take the budget production uses once the API Worker answers: ship.env's
+        # ROW_STORE_SEND_BUDGET_S_API_WORKER, whatever the routing switch names today.
+        "ROW_STORE_SEND_BUDGET_S": s["ROW_STORE_SEND_BUDGET_S_API_WORKER"],
     })
     rehearsal_secrets = {
         "TBA_AUTH_KEY": s["MATCHDAY_TBA_KEY_SECRET"] + ":latest",

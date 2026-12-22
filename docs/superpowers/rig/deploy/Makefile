@@ -189,11 +189,16 @@ EXPORT_CMD = cd $(FRONTEND_DIR) && yarn install --frozen-lockfile --non-interact
   BUCKET_URL=https://$(DATA_DOMAIN) PROD=True RELEASE_COMMIT=$(RELEASE) \
   SENTRY_DSN=$(SENTRY_DSN_PAGES) SENTRY_REPORT_SHARE=$(SENTRY_REPORT_SHARE) \
   NODE_OPTIONS=--max_old_space_size=3072 yarn export
+# The row store's send budget follows the routing switch (DEPLOY.md §3, "The row store"):
+# ship.env's ROW_STORE_SEND_BUDGET_S_PROXY while the server answers API clients, its
+# ROW_STORE_SEND_BUDGET_S_API_WORKER once the API Worker does; empty for any other value of
+# the switch, which the ship refuses. The roll and every job are given it.
+ROW_STORE_SEND_BUDGET_S = $(if $(filter statbotics-proxy,$(API_ADDRESSES_SERVED_BY)),$(ROW_STORE_SEND_BUDGET_S_PROXY),$(if $(filter statbotics-api-worker,$(API_ADDRESSES_SERVED_BY)),$(ROW_STORE_SEND_BUDGET_S_API_WORKER)))
 # The roll sets exactly the names `python3 -m src.settings --list roll` prints
 # (SET_BY_ROLL, then ROLL_TUNABLES: the API latency lines' settings, the run
 # lines' progress ceiling and the row store's batch and pause, from ship.env) and keeps
 # every other setting the service holds.
-ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET),ROW_STORE_URL=$(ROW_STORE_URL),BACKEND_URL=$$server_url,API_SLOW_S=$(API_SLOW_S),API_SUMMARY_S=$(API_SUMMARY_S),API_STALL_S=$(API_STALL_S),API_LINES_PER_DAY=$(API_LINES_PER_DAY),API_STALLS_PER_DAY=$(API_STALLS_PER_DAY),RUN_PROGRESS_LINES_PER_DAY=$(RUN_PROGRESS_LINES_PER_DAY),ROW_STORE_BATCH_ROWS=$(ROW_STORE_BATCH_ROWS),ROW_STORE_PAUSE_S=$(ROW_STORE_PAUSE_S)
+ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET),ROW_STORE_URL=$(ROW_STORE_URL),BACKEND_URL=$$server_url,ROW_STORE_SEND_BUDGET_S=$(ROW_STORE_SEND_BUDGET_S),API_SLOW_S=$(API_SLOW_S),API_SUMMARY_S=$(API_SUMMARY_S),API_STALL_S=$(API_STALL_S),API_LINES_PER_DAY=$(API_LINES_PER_DAY),API_STALLS_PER_DAY=$(API_STALLS_PER_DAY),RUN_PROGRESS_LINES_PER_DAY=$(RUN_PROGRESS_LINES_PER_DAY),ROW_STORE_BATCH_ROWS=$(ROW_STORE_BATCH_ROWS),ROW_STORE_PAUSE_S=$(ROW_STORE_PAUSE_S)
 # The secrets the roll attaches (`--list roll-secrets`; a test compares them):
 # the row store's token, from Google's secret store.
 ROLL_SECRETS = ROW_STORE_TOKEN=$(ROW_STORE_TOKEN_SECRET):latest
@@ -364,6 +369,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	case "$(LIMITS_ACT)" in 0|1) ;; *) echo "ERROR: LIMITS_ACT must be 0 or 1 in ship.env, not '$(LIMITS_ACT)'"; exit 1;; esac; \
 	case "$(API_ADDRESSES_SERVED_BY)" in statbotics-proxy|statbotics-api-worker) ;; *) echo "ERROR: API_ADDRESSES_SERVED_BY must be statbotics-proxy or statbotics-api-worker in ship.env, not '$(API_ADDRESSES_SERVED_BY)'"; exit 1;; esac; \
 	$(MATCHDAY_CHECK_CMD) || exit 1; \
+	python3 -c 'import re, sys; v = sys.argv[1]; sys.exit(0 if re.fullmatch(r"[0-9]+(\.[0-9]+)?", v) and float(v) > 0 else 1)' "$(ROW_STORE_SEND_BUDGET_S)" || { echo "ERROR: the send budget for the routing switch $(API_ADDRESSES_SERVED_BY) must be a number of seconds above 0 in ship.env, not '$(ROW_STORE_SEND_BUDGET_S)'"; exit 1; }; \
 	set -- $$(python3 -c 'import time; t = int(time.time()); g = time.gmtime(t); print(t, time.strftime("%Y-%m-%dT%H:%M:%SZ", g), time.strftime("%Y%m%dT%H%M%SZ", g))'); \
 	start=$$1; start_iso=$$2; mkdir -p $(SHIP_LOG_DIR) || exit 1; \
 	log=$(SHIP_LOG_DIR)/$$3-$(RELEASE12).log; \
@@ -481,10 +487,11 @@ REPROCESS_DRIVER = import src.db.models, src.data.main as dm; dm.reprocess_year(
 # (a test compares them), plain values in JOB_ENV and secrets in JOB_SECRETS.
 # A job of `:latest` also gets RELEASE_COMMIT=$(RELEASE), the release
 # `sentry.init` stamps on its events (the reprocess job and `sentry-test`).
-JOB_ENV = PROD=True|GCS_BUCKET=$(BUCKET_NAME)|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)|R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET)|SENTRY_DSN=$(SENTRY_DSN_SERVER)|ROW_STORE_URL=$(ROW_STORE_URL)
+JOB_ENV = PROD=True|GCS_BUCKET=$(BUCKET_NAME)|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)|R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET)|SENTRY_DSN=$(SENTRY_DSN_SERVER)|ROW_STORE_URL=$(ROW_STORE_URL)|ROW_STORE_SEND_BUDGET_S=$(ROW_STORE_SEND_BUDGET_S)
 JOB_SECRETS = TBA_AUTH_KEY=tba-auth-key:latest,R2_ACCESS_KEY_ID=$(R2_KEY_ID_SECRET):latest,R2_SECRET_ACCESS_KEY=$(R2_SECRET_SECRET):latest,ROW_STORE_TOKEN=$(ROW_STORE_TOKEN_SECRET):latest
 REQUIRE_JOB_SETTINGS = test -n "$(R2_ACCOUNT_ID)" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (R2_ACCOUNT_ID) is not set" >&2; exit 1; }; \
-  test -n "$(SENTRY_DSN_SERVER)" || { echo "ERROR: SENTRY_DSN_SERVER is empty in ship.env (make sentry-setup writes it)" >&2; exit 1; }
+  test -n "$(SENTRY_DSN_SERVER)" || { echo "ERROR: SENTRY_DSN_SERVER is empty in ship.env (make sentry-setup writes it)" >&2; exit 1; }; \
+  test -n "$(ROW_STORE_SEND_BUDGET_S)" || { echo "ERROR: no send budget in ship.env for the routing switch '$(API_ADDRESSES_SERVED_BY)'" >&2; exit 1; }
 
 # Resume every job and delete the pause window; `rfail` is set when one of them failed.
 RESUME_ALL = for j in $(SCHED_JOBS); do $(GC) scheduler jobs resume $$j --location $(REGION) || rfail=1; done; \

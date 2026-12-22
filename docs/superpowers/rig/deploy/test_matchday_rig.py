@@ -58,7 +58,8 @@ def settings():
     s = iso.read_env(MATCHDAY_ENV)
     s.update({"MATCHDAY_ADDRESS": "api-matchday-statbotics.popcornpenguins.com",
               "MATCHDAY_WORKER": "statbotics-api-worker-matchday", "SENTRY_DSN_MATCHDAY": MATCHDAY_DSN,
-              "LIMITS_ACT": "0", "TEST_ADDRESS": "api-test-statbotics.popcornpenguins.com"})
+              "LIMITS_ACT": "0", "TEST_ADDRESS": "api-test-statbotics.popcornpenguins.com",
+              "ROW_STORE_SEND_BUDGET_S_API_WORKER": "30"})
     return s
 
 
@@ -141,7 +142,7 @@ class ServicesTest(unittest.TestCase):
             "TBA_URL": "https://statbotics-matchday-tba-x-uc.a.run.app/api/v3/",
             "ROW_STORE_URL": "https://api-matchday-statbotics.popcornpenguins.com",
             "BACKEND_URL": "https://statbotics-matchday-x-uc.a.run.app", "SENTRY_DSN": MATCHDAY_DSN,
-            "CURRENT_SEASON": "2026", "CLOCK_PLAN": config()["plan_text"]})
+            "CURRENT_SEASON": "2026", "CLOCK_PLAN": config()["plan_text"], "ROW_STORE_SEND_BUDGET_S": "30"})
         self.assertEqual(secrets, {
             "TBA_AUTH_KEY": "matchday-tba-key:latest", "R2_ACCESS_KEY_ID": "matchday-r2-access-key-id:latest",
             "R2_SECRET_ACCESS_KEY": "matchday-r2-secret-access-key:latest",

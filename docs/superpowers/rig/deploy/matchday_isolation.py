@@ -65,7 +65,8 @@ SHIP_ENV = os.path.join(HERE, "ship.env")
 MATCHDAY_ENV = os.path.abspath(os.path.join(HERE, "..", "..", "..", "..", "backend", "matchday", "matchday.env"))
 # The names the rehearsal needs from ship.env (unit W writes the address and the script name;
 # make sentry-setup the DSN).
-SHIP_NEEDED = ("MATCHDAY_ADDRESS", "MATCHDAY_WORKER", "SENTRY_DSN_MATCHDAY", "LIMITS_ACT", "TEST_ADDRESS")
+SHIP_NEEDED = ("MATCHDAY_ADDRESS", "MATCHDAY_WORKER", "SENTRY_DSN_MATCHDAY", "LIMITS_ACT", "TEST_ADDRESS",
+               "ROW_STORE_SEND_BUDGET_S_API_WORKER")
 CF_API = "https://api.cloudflare.com/client/v4"
 GOOGLE_STORAGE = "https://storage.googleapis.com/storage/v1"
 CF_TOKEN_VAR = "POPCORNPENGUINS_CLOUDFLARE_API_TOKEN"

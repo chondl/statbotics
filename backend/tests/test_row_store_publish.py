@@ -413,9 +413,9 @@ def test_a_send_stopped_by_the_budget_records_the_note_row_store_behind(
 ):
     monkeypatch.setenv("ROW_STORE_BATCH_ROWS", "65")
     pipeline.given[PAST] = season(PAST, matches=60)
-    # 1.5 s a call in a budget of 15 s: the opening, then a batch only while a batch, the
-    # commit and the check's five calls still fit (13.5 s and 12 s left, then 10.5 s).
-    transport.adapter = Store(fake, clock, cost=1.5)
+    # 3 s a call in a budget of 15 s: the opening, then a batch only while a batch and the
+    # commit still fit (12 s and 9 s left, then 6 s).
+    transport.adapter = Store(fake, clock, cost=3.0)
     with failures.run("job-reprocess", long=True, season=PAST) as run:
         data_main.process_year(PAST, False, False, True, [], pipeline.given[PAST], {})
     assert ("job-reprocess", "note", "row-store-behind", f"row_store/team_years/{PAST}") in failures_seen
@@ -423,6 +423,29 @@ def test_a_send_stopped_by_the_budget_records_the_note_row_store_behind(
     calls = [c[1].rsplit("/", 1)[-1] for c in transport.adapter.calls]
     assert calls == ["publish", "rows", "rows", "commit"]  # no check after an incomplete send
     assert run.figures.get("row_store_checked", 0) == 0
+    assert fake.stores["main"].in_force == 1
+
+
+def test_a_complete_send_whose_check_does_not_fit_records_the_note_and_starts_no_check(
+    pipeline, monkeypatch, fake, transport, gcs, season, clock, failures_seen, capsys
+):
+    """Every row sent and committed, but the check's calls (one a table, at this budget's
+    slowest call) no longer fit: the check is skipped, visibly, as the note row-store-behind
+    with nothing owed; never row-store-failed, and nothing counted as checked."""
+    monkeypatch.setenv("ROW_STORE_BATCH_ROWS", "100000")
+    pipeline.given[PAST] = season(PAST, matches=60)
+    # 1.5 s a call in 15 s: the opening, one batch a table, the commit; then five checks
+    # would need 7.5 s and at most 6 s is left.
+    transport.adapter = Store(fake, clock, cost=1.5)
+    with failures.run("job-reprocess", long=True, season=PAST) as run:
+        data_main.process_year(PAST, False, False, True, [], pipeline.given[PAST], {})
+    calls = [c[1].split("/_row-store/main", 1)[1] for c in transport.adapter.calls]
+    assert calls[0] == "/publish" and calls[-1] == "/publish/1/commit"
+    assert not [c for c in calls if c.startswith("/check")]
+    assert ("job-reprocess", "note", "row-store-behind", f"row_store/year/{PAST}") in failures_seen
+    assert not run.failed
+    assert run.figures.get("row_store_checked", 0) == 0
+    assert "left no time for the check; 0 rows owed" in capsys.readouterr().out
     assert fake.stores["main"].in_force == 1
 
 

@@ -9,7 +9,9 @@ The budget: ``start_budget(seconds)`` bounds everything the client does from the
 its calls, its waits between tries and the pauses the sender asks for
 (``pause``). Each call's time-out is the smaller of ``ROW_STORE_TIMEOUT_S`` and what is
 left, and no call or wait starts once it is spent (``RowStoreRefused`` naming the
-budget). ``None`` is no budget (the fill and the replay).
+budget). ``None`` is no budget (the fill and the replay). The stop rule
+(``nearly_spent``) prices each call it keeps back at the longest call of this budget so
+far: a slow call is forgotten at the next budget.
 
 Nothing raised here holds the token: a refusal names the call (method and path, which
 hold no secret), its status or the kind of failure, never the request's headers.
@@ -70,8 +72,7 @@ class RowStoreClient:
         self._token = token
         self._session = new_session()
         self._deadline: Optional[float] = None
-        # The longest call of this budget: the sender sends no batch when less than
-        # two of it is left, so the commit still has time.
+        # The longest call of this budget: what the stop rule keeps back for the next batch.
         self.slowest_s = 0.0
 
     # --- the budget ---------------------------------------------------------
@@ -85,12 +86,12 @@ class RowStoreClient:
             return None
         return max(0.0, self._deadline - _monotonic())
 
-    def nearly_spent(self, calls_after: int = 1, before_s: float = 0.0) -> bool:
-        """Less is left than ``before_s`` (the work before the batch: building its rows),
-        one batch and the ``calls_after`` calls that must follow it (the commit, and the
-        check's calls), each as long as the longest call so far (or nothing at all)."""
+    def nearly_spent(self, calls: int, before_s: float = 0.0) -> bool:
+        """Less is left than ``before_s`` (the work before the batch: building its rows)
+        and ``calls`` calls, each as long as the longest call of this budget so far (or
+        nothing at all, before the first)."""
         left = self.left()
-        return left is not None and (left <= 0.0 or left <= before_s + (1 + calls_after) * self.slowest_s)
+        return left is not None and (left <= 0.0 or left <= before_s + calls * self.slowest_s)
 
     def pause(self, seconds: float) -> None:
         """A wait inside the budget: cut to what is left."""
