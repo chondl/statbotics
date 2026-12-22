@@ -30,7 +30,11 @@
     recovery after 1;
   * one alert (a workflow) mailing the organisation's one member on a new issue in either
     project and on either monitor;
-  * the two DSNs written into the rig settings file (`ship.env`);
+  * the match-day rehearsal's project `MATCHDAY_SENTRY_PROJECT` (matchday.env; platform
+    python, network addresses not stored, spike protection on), in no alert and in no read
+    of the mirror's projects;
+  * the three DSNs written into the rig settings file (`ship.env`): `SENTRY_DSN_SERVER`,
+    `SENTRY_DSN_PAGES`, `SENTRY_DSN_MATCHDAY`;
   * every unresolved test report (tag `kind` `test`) archived for good.
 
 `open` answers "is anything wrong now?" (the issue hygiene design,
@@ -114,6 +118,8 @@ from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 SETTINGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ship.env")
+MATCHDAY_SETTINGS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..",
+                                                 "backend", "matchday", "matchday.env"))
 NEEDED = ("SENTRY_ORG", "SENTRY_HOST", "SENTRY_PROJECT_SERVER", "SENTRY_PROJECT_PAGES",
           "SENTRY_CRON_MONITOR")
 MONTHLY_ERRORS = 5000
@@ -184,6 +190,15 @@ def read_settings(path: str) -> dict[str, str]:
     if missing:
         sys.exit(f"sentry-setup: missing setting {', '.join(missing)} in {path}")
     return values
+
+
+def read_matchday_project(path: str) -> str:
+    """The match-day rehearsal's Sentry project, `MATCHDAY_SENTRY_PROJECT` of matchday.env."""
+    with open(path) as f:
+        found = [l.strip().split("=", 1)[1] for l in f if l.startswith("MATCHDAY_SENTRY_PROJECT=")]
+    if len(found) != 1 or not found[0]:
+        sys.exit(f"sentry-setup: {path} has no one MATCHDAY_SENTRY_PROJECT")
+    return found[0]
 
 
 def write_setting(path: str, name: str, value: str) -> bool:
@@ -261,6 +276,11 @@ class Setup:
         team = org["teams"][0]["slug"]
         server = self.project(self.s["SENTRY_PROJECT_SERVER"], "python", team, filters=())
         pages = self.project(self.s["SENTRY_PROJECT_PAGES"], "javascript", team, filters=PAGES_FILTERS)
+        # The match-day rehearsal's own project (its pipeline's and its Worker's errors and
+        # lines), so a rehearsal never counts against the pipeline's per-process caps or opens
+        # an issue in production's list. It is in no read of the mirror's projects. Its errors
+        # do count toward the organisation's monthly error limit, which every project shares.
+        self.project(self.s["MATCHDAY_SENTRY_PROJECT"], "python", team, filters=())
         if server is None:
             for item in (f"cron monitor {self.s['SENTRY_CRON_MONITOR']}", "uptime monitor", "alerts"):
                 self.r.item(item, f"not made (no project {self.s['SENTRY_PROJECT_SERVER']})")
@@ -340,7 +360,8 @@ class Setup:
                 self.r.item(name, "changed (on)")
 
     def dsn(self, slug: str, p: dict) -> None:
-        setting = "SENTRY_DSN_SERVER" if slug == self.s["SENTRY_PROJECT_SERVER"] else "SENTRY_DSN_PAGES"
+        setting = {self.s["SENTRY_PROJECT_SERVER"]: "SENTRY_DSN_SERVER", self.s["SENTRY_PROJECT_PAGES"]: "SENTRY_DSN_PAGES",
+                   self.s["MATCHDAY_SENTRY_PROJECT"]: "SENTRY_DSN_MATCHDAY"}[slug]
         keys = [k for k in self.need(f"projects/{self.org}/{slug}/keys/") if k["isActive"]]
         if not keys:
             key = self.write(f"key {slug}", "POST", f"projects/{self.org}/{slug}/keys/", {"name": "statbotics"})
@@ -2225,6 +2246,7 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
     ap.add_argument("--mark")
     ap.add_argument("--expect", type=int, default=1)
     ap.add_argument("--settings", default=SETTINGS, help=argparse.SUPPRESS)
+    ap.add_argument("--matchday-settings", default=MATCHDAY_SETTINGS, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     if args.hours is None:
         args.hours = 6 if args.command == "quiet-hours" else 24
@@ -2240,6 +2262,7 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
     if args.command == "usage":
         return usage(api, settings, report, now())
     if args.command == "setup":
+        settings["MATCHDAY_SENTRY_PROJECT"] = read_matchday_project(args.matchday_settings)
         Setup(api, settings, args.settings, report, opener).run(args.failure_check_url)
         if report.refused:
             report.say(f"sentry-setup: refused: {', '.join(report.refused)}")
