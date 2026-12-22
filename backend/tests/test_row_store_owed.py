@@ -390,6 +390,53 @@ def test_the_tick_s_read_of_the_tables_is_inside_its_budget_and_is_a_run_figure(
     assert str(curr) in record.read_owed("main")
 
 
+def test_a_tick_starts_a_later_season_s_read_only_while_more_is_left_than_its_slowest_read(
+    gcs, paid, tick, trailing_open, clock, monkeypatch, capsys
+):
+    """A read cannot be cut short once begun: after a season's read of 8 s and a payment of
+    1 s, 6 s of 15 are left, less than that read, so the second season's read is not begun
+    and the tick ends inside its budget. The first read of a tick always starts."""
+    curr, trail = constants.CURR_YEAR, constants.CURR_YEAR - 1
+    record.write_owed("main", _ledger(**{f"y{curr}": 300, f"y{trail}": 200}))
+    reads = []
+
+    def read(year, base=None):
+        reads.append(year)
+        clock.t += 8.0
+        return {}
+
+    monkeypatch.setattr(rs, "objs_from_tables", read)
+    paid.cost = 1.0
+    with failures.run("tick"):
+        sd.pay_owed(store="main", live_only=True)
+    assert reads == [curr] and [c[0] for c in paid.calls] == [str(curr)]
+    assert "stopped before" in capsys.readouterr().out
+    assert clock.t - 1000.0 == 9.0
+
+
+def test_one_slow_read_leaves_every_later_tick_free_to_pay(gcs, paid, tick, clock, monkeypatch):
+    """The review of PR 140, High 2: a read's price kept from tick to tick sealed itself. A
+    process's first read of 9 s; then 30 ticks with fast reads each read and pay."""
+    curr = constants.CURR_YEAR
+    record.write_owed("main", _ledger(**{f"y{curr}": 300}))
+    cost = {"read": 9.0}
+
+    def read(year, base=None):
+        clock.t += cost["read"]
+        return {}
+
+    monkeypatch.setattr(rs, "objs_from_tables", read)
+    paid.cost = 4.5
+    with failures.run("tick"):
+        sd.pay_owed(store="main", live_only=True)
+    cost["read"] = 2.0
+    for _ in range(30):
+        clock.t += 300
+        with failures.run("tick"):
+            sd.pay_owed(store="main", live_only=True)
+    assert len(paid.calls) == 31
+
+
 def test_a_tick_that_schedules_a_cycle_pays_after_the_cycle_never_ahead_of_it(gcs, paid, tick, clock, monkeypatch):
     # The review of phase 3, finding 2: the cycle publishing new scores to the pages goes
     # first; the payment follows it, in a run of the tick's own, and reads the tables the

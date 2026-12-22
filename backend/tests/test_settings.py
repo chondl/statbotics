@@ -27,11 +27,13 @@ SERVICE = (
     # The row store (the server-on-Cloudflare interfaces, sections 1 and 16).
     "ROW_STORE_URL",
     "ROW_STORE_TOKEN",
+    # The send's budget, set by every roll from the routing switch: no default in production.
+    "ROW_STORE_SEND_BUDGET_S",
 )
 JOB = tuple(n for n in SERVICE if n not in ("BACKEND_URL", "RELEASE_COMMIT"))
 # BACKEND_URL joins the roll at phase 3's step 0 (interfaces 16.9): every roll sets it to
 # the server's own address.
-ROLL = ("RELEASE_COMMIT", "SENTRY_DSN", "R2_PRIVATE_BUCKET", "ROW_STORE_URL", "BACKEND_URL")
+ROLL = ("RELEASE_COMMIT", "SENTRY_DSN", "R2_PRIVATE_BUCKET", "ROW_STORE_URL", "BACKEND_URL", "ROW_STORE_SEND_BUDGET_S")
 # Set by the roll's --update-secrets from Google's secret store.
 ROLL_SECRETS = ("ROW_STORE_TOKEN",)
 ROW_STORE_TUNABLES = {
@@ -39,9 +41,10 @@ ROW_STORE_TUNABLES = {
     "ROW_STORE_PAUSE_S": "0.05",
     "ROW_STORE_RETRY_S": "1",
     "ROW_STORE_TIMEOUT_S": "10",
-    "ROW_STORE_SEND_BUDGET_S": "15",
     "ROW_STORE_CHECK_SAMPLE": "50",
 }
+# A value every SECONDS setting accepts.
+VALID = {"ROW_STORE_SEND_BUDGET_S": "15"}
 # Tunables the roll sets from ship.env (the API latency lines design, and the run
 # lines' progress ceiling): not required, each with a default.
 ROLL_TUNABLES = ("API_SLOW_S", "API_SUMMARY_S", "API_STALL_S", "API_LINES_PER_DAY", "API_STALLS_PER_DAY",
@@ -51,7 +54,7 @@ ROLL_TUNABLES = ("API_SLOW_S", "API_SUMMARY_S", "API_STALL_S", "API_LINES_PER_DA
 def _production(monkeypatch):
     """Production with every setting the service must hold."""
     for name in SERVICE:
-        monkeypatch.setenv(name, f"value-of-{name}")
+        monkeypatch.setenv(name, VALID.get(name, f"value-of-{name}"))
     monkeypatch.setenv("PROD", "True")
 
 
@@ -129,7 +132,7 @@ def test_each_required_setting_missing_in_production_raises_naming_it(
     monkeypatch, name
 ):
     _production(monkeypatch)
-    assert settings.required(name) == f"value-of-{name}"
+    assert settings.required(name) == VALID.get(name, f"value-of-{name}")
     monkeypatch.delenv(name)
     with pytest.raises(settings.MissingSetting) as e:
         settings.required(name)
@@ -140,7 +143,7 @@ def test_each_required_setting_missing_in_production_raises_naming_it(
 
 
 def test_the_check_names_each_missing_setting():
-    full = {n: f"value-of-{n}" for n in SERVICE}
+    full = {n: VALID.get(n, f"value-of-{n}") for n in SERVICE}
     full["PROD"] = "True"
     assert _settings_cli("--check", "server", env=full).returncode == 0
     lacking = {k: v for k, v in full.items() if k not in ("GCS_BUCKET", "SENTRY_DSN")}
@@ -200,6 +203,7 @@ def test_local_mode_gives_the_local_defaults(monkeypatch):
         "TBA_AUTH_KEY": "",
         "ROW_STORE_URL": "http://localhost:8787",
         "ROW_STORE_TOKEN": "",
+        "ROW_STORE_SEND_BUDGET_S": "15",
     }
     for name, default in settings.LOCAL_DEFAULTS.items():
         monkeypatch.delenv(name, raising=False)
@@ -231,6 +235,34 @@ def test_the_row_store_s_settings_are_required_for_the_service_and_the_jobs():
     for name in ("ROW_STORE_URL", "ROW_STORE_TOKEN"):
         assert name in settings.REQUIRED_SERVICE
         assert name in settings.REQUIRED_JOB
+
+
+def test_the_send_budget_has_no_default_in_production_and_refuses_a_malformed_value(monkeypatch):
+    """ROW_STORE_SEND_BUDGET_S reaches the server only from the roll (the routing switch's
+    budget, DEPLOY.md §3): missing in production it stops the send naming it, as a value
+    that is not a number of seconds above 0 does in either mode; no default stands in."""
+    assert "ROW_STORE_SEND_BUDGET_S" not in settings.TUNABLE_DEFAULTS
+    assert "ROW_STORE_SEND_BUDGET_S" in settings.SET_BY_ROLL
+    _production(monkeypatch)
+    monkeypatch.setenv("ROW_STORE_SEND_BUDGET_S", "60")
+    assert settings.send_budget_s() == 60.0
+    monkeypatch.delenv("ROW_STORE_SEND_BUDGET_S")
+    with pytest.raises(settings.MissingSetting, match="^ROW_STORE_SEND_BUDGET_S$"):
+        settings.send_budget_s()
+    for prod in ("True", "False"):
+        monkeypatch.setenv("PROD", prod)
+        for value in ("fifteen", "0", "-1", "nan", "inf", "15 s"):
+            monkeypatch.setenv("ROW_STORE_SEND_BUDGET_S", value)
+            with pytest.raises(settings.MissingSetting, match="^ROW_STORE_SEND_BUDGET_S: not a number"):
+                settings.send_budget_s()
+    full = {n: VALID.get(n, f"value-of-{n}") for n in SERVICE}
+    full.update(PROD="True", ROW_STORE_SEND_BUDGET_S="fifteen")
+    for kind in ("server", "job"):
+        checked = _settings_cli("--check", kind, env=full)
+        assert checked.returncode == 1
+        assert checked.stdout.splitlines() == ["malformed setting: ROW_STORE_SEND_BUDGET_S"]
+    local = _settings_cli("--check", "server", env={"PROD": "False", "ROW_STORE_SEND_BUDGET_S": "0"})
+    assert local.stdout.splitlines() == ["malformed setting: ROW_STORE_SEND_BUDGET_S"]
 
 
 def test_row_store_send_is_gone_and_the_step_always_sends():

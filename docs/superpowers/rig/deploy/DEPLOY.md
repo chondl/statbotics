@@ -695,8 +695,8 @@ refresh), the pipeline sends the season's rows whose hash changed since its last
 record to the row store, in batches of `ROW_STORE_BATCH_ROWS` (500) rows with a pause of
 `ROW_STORE_PAUSE_S` (0.05 s) between them, commits, and checks the row store against the
 pipeline tables. The step always sends (its switch was removed at phase 3's step 0).
-The send holds the server's process for at most `ROW_STORE_SEND_BUDGET_S` (15 s) a
-publish and never makes a run happen again: a refusal, or a row store that does not
+The send holds the server's process for at most `ROW_STORE_SEND_BUDGET_S` a send (the
+**send budget**) and never makes a run happen again: a refusal, or a row store that does not
 answer, records the failure `row-store-failed`. What a publish planned and did not
 bring to the row store (a publish the budget stopped, a refused send) is written to the
 ledger of what is owed (`state/row_store/main/owed.json`), paid by the next publish of
@@ -705,8 +705,9 @@ budget, once the row store has answered one read within the budget; the first pa
 fails ends the paying for that run, so a row store that is down costs the sweep one read's
 budget, not every entry's tries. A publish the budget stopped records the note `row-store-behind`, its log line
 `ROW STORE {year} behind: … {n} rows owed, {c} of them changed` (the run line's
-`row_store_owed` and `row_store_owed_age_s` give the ledger's rows and the age of its
-oldest debt). A publish whose budget was spent before it opened (the records' reads and
+`row_store_owed` and `row_store_owed_age_s` give the ledger's rows and the time since the
+entry that has owed longest last owed nothing; it keeps growing while rows stay owed, however
+recently each was owed, so it is not the age of the oldest row owed). A publish whose budget was spent before it opened (the records' reads and
 the season's digests, the run figure `row_store_plan_s`) records the same note, not
 `row-store-failed`: the row store was not asked. Every five-minute tick also pays the rows
 whose inputs changed that the live seasons (the current season, and the trailing season
@@ -728,6 +729,66 @@ not build different when built for the check's sample, records `row-store-differ
 repaired by the fill once its cause is found; the fill's own check compares every row. ship.env's batch and pause are given to the fill job and are the
 replay's first settings; the service runs with the defaults of `backend/src/settings.py`,
 the same values.
+
+**The send budget.** Each send has its own budget: a publish, and a tick's payment of owed
+rows (all its payments together). It follows the routing switch: every roll, and every
+job the rig makes, gets `ROW_STORE_SEND_BUDGET_S` from ship.env's
+`ROW_STORE_SEND_BUDGET_S_PROXY` (15 s) while `API_ADDRESSES_SERVED_BY` is
+`statbotics-proxy`, and from `ROW_STORE_SEND_BUDGET_S_API_WORKER` (30 s) while it is
+`statbotics-api-worker`, so the cutover ship carries the longer budget and turning the
+switch back carries the shorter. The server reads only the setting, never the switch, so
+the match-day rehearsal's pipeline, which answers no API client and is not built yet, is to
+be given `ROW_STORE_SEND_BUDGET_S` at the API Worker's figure by its own settings, with no
+special case in the code. The setting has no
+default in production: a server without it, or with a value that is not a number of seconds
+above 0, does not start (`malformed setting: ROW_STORE_SEND_BUDGET_S` or `missing setting:
+…` from the image's settings check), and a ship whose switch names no budget stops before
+anything changes. Why it bounds what it bounds: the send runs after the snapshot, so a slow
+row store never delays the publish's own prepared files, only the next cycle, which waits
+for the pipeline lock. How long that can be, from the code: a publish ends within its
+budget (every call, the commit's included, is cut to what is left). A tick's payment ends
+within its budget too, except that a season's read of the tables, once begun, and the
+digests that follow it cannot be cut short: they can end past the budget by their own
+length, measured at 3 to 9 s for the read and 1.5 to 3 s for the digests (about 12 s at
+most). The reads and writes of the last-sent records and the ledger are bounded by the
+storage client's own time-outs, not by the budget. A tick of the match season runs two
+sends, its cycle's publish and its payment, so the next cycle waits on a slow row store for
+at most two budgets and one read and its digests: about 42 s (15 + 15 + 12) while the
+server answers API clients (whose 2 vCPUs the send shares), about 72 s (30 + 30 + 12) once
+the API Worker does. While the trailing season's window is open (to Dec 28) its publish
+adds one budget more: about 57 s and 102 s.
+
+**The stop rule.** A publish builds and sends no more once what is left of its budget is
+less than building the next rows (at the slowest build so far) and two calls, a batch and
+the commit, each at the slowest call of this budget so far (`send.CLOSING_CALLS`). Nothing
+is kept from one budget to the next, so a slow spell is forgotten at the next send. Before
+the first build of a send is timed it is kept back at the slowest measured rate, 3 ms a row
+(`send.UNTIMED_BUILD_S_PER_ROW`, 1.5 s for a batch of 500), so a build never ends past the
+budget and leaves the commit refused. The
+check's calls are not kept back while sending: after a complete send the check starts only
+while its calls, one a table, fit at this budget's slowest call (`send.check_fits`), and
+otherwise it is skipped with the note `row-store-behind` ("left no time for the check";
+nothing counted as checked, nothing owed). A publish always opens while any of its budget
+is left.
+
+How often the check runs: on the modelled busy day below, 63 of the 99 complete sends skip
+it at 15 s (up to 8 in a row), and 2 of 169 at 30 s. So at 15 s through a busy match day
+the check that the row store equals the tables runs on about a third of the complete sends,
+and the note `row-store-behind` stands much of the day. What still checks: any later
+complete send with time left (quiet ticks, and nearly every send at 30 s); the daily sweep's
+payments, which have no budget, so their check always runs for every entry they pay; and
+the fill, whose check compares every row. A day with nothing owed at the sweep gets no
+sweep check of the live season; a difference is then found by the next send whose check
+fits, the sample (`check_sample`) included.
+
+A tick's payment begins a later
+entry's read only while more is left than this tick's slowest read of the same kind (a
+season's tables, or the teams table); the first read of a tick always starts. On a
+synthetic day shaped on Sat 2026-03-21 (its median, 90th percentile and peak tick sizes,
+in a shuffled order) at the central measured rates
+(`backend/tests/test_row_store_send_budget.py`), 15 s a send owes up to 2,743 rows and
+sends a score up to seven ticks late; 30 s owes none. The slowest measured rates are not
+in that test.
 
 **Filling the row store.** `make row-store-fill` runs the Cloud Run job
 `statbotics-row-store-fill` (the service's image, 2 CPU, 8 GiB, one hour, the settings of
@@ -965,10 +1026,11 @@ proxy:
 | The primary API address | the proxy, which asks the server | the API Worker, from the row store |
 | The legacy API address | the legacy proxy, which asks the server and copies when `COPY_REQUESTS` is `1` | the legacy proxy forwards every request to the primary API address |
 | `api-worker-check` | each API address's `/v3/` carries no `x-statbotics-release` | each API address's `/v3/` carries the release's header |
+| The send budget (§3, "The row store") | `ROW_STORE_SEND_BUDGET_S_PROXY`, 15 s a send; a tick holds the lock about 42 s at most | `ROW_STORE_SEND_BUDGET_S_API_WORKER`, 30 s a send; a tick holds the lock about 72 s at most |
 
 The proxies are uploaded at every ship whatever the switch, so setting it back and one ship
 is the whole way to the server answering again. The cutover ship is a ship whose one
-change is the switch set to `statbotics-api-worker`. The legacy proxy takes the switch at
+change is the switch set to `statbotics-api-worker`; the roll's send budget follows it. The legacy proxy takes the switch at
 `upload-proxies` and the primary route at `api-routes`, minutes later; meanwhile a forwarded
 request reaches the primary proxy and is answered by the server. The primary proxy drops
 every `x-statbotics-*` header before asking the server and copies no request that carries
@@ -1267,8 +1329,8 @@ record sends; past it, log lines and one error saying how many were held),
 lines design), `PUBLISH_READ_RETRY_S` (`5,10,20`), and the publish step's
 `ROW_STORE_BATCH_ROWS` (500 rows a batch), `ROW_STORE_PAUSE_S` (0.05 s between
 batches), `ROW_STORE_RETRY_S` (1 s between tries of a call answered 5xx or not at all),
-`ROW_STORE_TIMEOUT_S` (10 s a call) and `ROW_STORE_SEND_BUDGET_S` (15 s a publish, §3,
-"The row store"). `K_REVISION` (empty) is
+`ROW_STORE_TIMEOUT_S` (10 s a call); `ROW_STORE_SEND_BUDGET_S` has no default: the roll
+sets it from the routing switch (§3, "The row store", "The send budget"). `K_REVISION` (empty) is
 set by Cloud Run itself in every instance (the revision's name, carried by the API
 latency lines as `revision`); nothing of ours sets it.
 

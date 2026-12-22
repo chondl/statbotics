@@ -90,6 +90,15 @@ OWED_MAX_S = 26 * 3600
 OWED_LIVE_S = 900
 # The subject's last part of a live entry's changed rows owed past OWED_LIVE_S.
 CHANGED_PART = "changed"
+# What the stop rule keeps back while a publish sends: one batch and the commit, each at
+# the slowest call of this budget so far (the rule before kept back the check's calls too,
+# eight calls for a current-season publish; the check that does not fit is skipped).
+CLOSING_CALLS = 2
+# What a send keeps back for its first build, before any build of this budget is timed: the
+# slowest measured rate of building rows in production, 3 ms a row (the findings on staying
+# current, "The rates"; 1.3 to 3 ms), so 1.5 s for a batch of 500. A build that ends past
+# the budget would leave no time to commit.
+UNTIMED_BUILD_S_PER_ROW = 0.003
 # The ledger's clock (epoch seconds); tests set it.
 _now: Callable[[], float] = time.time
 # How deep the step is inside _collector_frozen (a tick's payment holds a publish).
@@ -248,24 +257,24 @@ def send_plan(
     each, the rows are built a batch's worth at a time in key order, and a key that is
     in neither list must have the hash ``previous`` holds: so with no rows to build
     again the batches are those of the whole table built and diffed. When less of the
-    budget is left than building the next rows (at the slowest build so far), a batch,
-    the commit and the check's calls (one a table) would take at the slowest call so
-    far, it builds and sends no more, commits what was sent and returns
-    ``complete=False``. A refusal raises ``RowStoreRefused`` with ``result`` (the
+    budget is left than building the next rows (at the slowest build so far), a batch and
+    the commit would take (``CLOSING_CALLS``, each at the slowest call so far), it builds
+    and sends no more, commits what was sent and returns ``complete=False``. The check's
+    calls are not kept back: a complete send whose check no longer fits skips it
+    (``_publish``). A refusal raises ``RowStoreRefused`` with ``result`` (the
     acknowledged rows) and ``table`` attached."""
     batch_rows = int(settings.tunable("ROW_STORE_BATCH_ROWS"))
     pause_s = float(settings.tunable("ROW_STORE_PAUSE_S"))
     order = _ordered(plan)
-    calls_after = 1 + len(order)
     result = SendResult()
     client.start_budget(budget_s)
-    slowest_build_s = [0.0]
+    slowest_build_s: List[Optional[float]] = [None]
     befores: Dict[str, Dict[str, str]] = {}
     where: List[Optional[str]] = [order[0] if order else None]
 
     def send(n: int, table: str, chunk: List[Tuple[str, Optional[Row]]]) -> bool:
         """One batch; False when the budget stopped it."""
-        if client.nearly_spent(calls_after):
+        if client.nearly_spent(CLOSING_CALLS):
             return False
         batch_up = [r for _, r in chunk if r is not None]
         batch_del = [k for k, r in chunk if r is None]
@@ -291,16 +300,18 @@ def send_plan(
         tp, before, built = plan[table], befores[table], result.built[table]
         pending: List[Tuple[str, Optional[Row]]] = []
         for start in range(0, len(keys), batch_rows):
-            if client.nearly_spent(calls_after, slowest_build_s[0]):
+            chunk = keys[start : start + batch_rows]
+            timed = slowest_build_s[0]
+            build_s = UNTIMED_BUILD_S_PER_ROW * len(chunk) if timed is None else timed
+            if client.nearly_spent(CLOSING_CALLS, before_s=build_s):
                 # No time to build more; the rows built and not yet sent go while one
                 # batch still fits, so what this publish built is not built again.
                 if pending:
                     send(n, table, pending)
                 return False
-            chunk = keys[start : start + batch_rows]
             began = rc._monotonic()
             rows = tp.build(chunk)
-            slowest_build_s[0] = max(slowest_build_s[0], rc._monotonic() - began)
+            slowest_build_s[0] = max(timed or 0.0, rc._monotonic() - began)
             for k in chunk:
                 r = rows[k]
                 built[k] = r.h
@@ -336,7 +347,7 @@ def send_plan(
                 return table
         return None
 
-    if order and client.nearly_spent(calls_after):
+    if order and client.nearly_spent(0):
         # The budget was spent before the publish could open (reading the records and
         # digesting the season took it): the row store was not asked, so nothing failed
         # there; the publish is behind, and everything it planned is owed.
@@ -378,6 +389,12 @@ def _differs(table: str, year: int) -> None:
     failures.current().fail("row-store-differs", subject(table, year))
 
 
+def check_fits(client: RowStoreClient, tables: List[str]) -> bool:
+    """The check's calls, one a table, fit in what is left, each at the slowest call of this
+    budget so far: a check that does not is skipped, with the note ``row-store-behind``."""
+    return not client.nearly_spent(len(tables))
+
+
 def check_table(year: int, table: str, hashes: Dict[str, str], client: RowStoreClient) -> Tuple[int, bool]:
     """The row store's count of one table-season and whether it holds exactly these
     rows (k -> h; count and checksum); a difference is recorded ``row-store-differs``."""
@@ -417,7 +434,7 @@ def check_sample(
         owed = set(tp.candidates) | set(tp.rebuild)
         pool += [(t, k) for k in tp.keys if k not in result.built[t] and k not in owed]
     pool.sort()
-    if not pool or size <= 0 or client.nearly_spent(0):
+    if not pool or size <= 0 or client.nearly_spent(1):
         return []
     sample = random.Random(result.publish).sample(pool, min(size, len(pool)))
     differs: List[str] = []
@@ -656,12 +673,21 @@ def _pay_live(entries: List[str]) -> None:
     ``row-store-failed`` recorded by ``publish_rows``); what is left stays on the ledger
     for the next tick."""
     started = rc._monotonic()
-    budget_s = float(settings.tunable("ROW_STORE_SEND_BUDGET_S"))
+    budget_s = settings.send_budget_s()
     read_s = 0.0
+    # This tick's slowest read of each kind (a season's tables, the teams table): a read
+    # cannot be cut short once begun, so a later entry's read starts only while more is
+    # left than one of its kind took this tick. Nothing is kept from tick to tick.
+    slowest_read: Dict[str, float] = {}
     try:
         for entry in entries:
-            if budget_s - (rc._monotonic() - started) <= 0:
-                print(f"ROW STORE paying what is owed stopped before {entry}: the budget of {budget_s:g} s is spent")
+            left = budget_s - (rc._monotonic() - started)
+            kind = "teams" if entry == "teams" else "season"
+            if left <= slowest_read.get(kind, 0.0):
+                print(
+                    f"ROW STORE paying what is owed stopped before {entry}: {left:.1f} s left of the budget of "
+                    f"{budget_s:g} s, less than this tick's read of a {kind} table ({slowest_read.get(kind, 0.0):.1f} s)"
+                )
                 return
             print(f"ROW STORE paying what is owed: {entry}")
             # The read of the entry's tables is on the budget's clock. It cannot be cut
@@ -670,7 +696,9 @@ def _pay_live(entries: List[str]) -> None:
             read_from = rc._monotonic()
             with _collector_frozen():
                 p = _tables_for(entry)
-            read_s += rc._monotonic() - read_from
+            this_read_s = rc._monotonic() - read_from
+            read_s += this_read_s
+            slowest_read[kind] = max(slowest_read.get(kind, 0.0), this_read_s)
             left = budget_s - (rc._monotonic() - started)
             if left <= 0:
                 print(f"ROW STORE paying what is owed stopped at {entry}: its read spent the budget of {budget_s:g} s")
@@ -697,7 +725,7 @@ def _answers_within_budget(entry: str, run: "failures.Run") -> bool:
     row store that does not answer is one ``row-store-failed`` (subject the first entry's
     season, or the teams) and no payment this run."""
     client = RowStoreClient(settings.required("ROW_STORE_URL"), settings.required("ROW_STORE_TOKEN"), STORE)
-    client.start_budget(float(settings.tunable("ROW_STORE_SEND_BUDGET_S")))
+    client.start_budget(settings.send_budget_s())
     try:
         client.check("teams", None)
     except PublishStepFailed as e:
@@ -852,7 +880,7 @@ def publish_rows(
     elif budget_left_s is not None:
         budget_s = budget_left_s
     else:
-        budget_s = float(settings.tunable("ROW_STORE_SEND_BUDGET_S"))
+        budget_s = settings.send_budget_s()
     try:
         with _collector_frozen():
             _publish(year, objs, teams, only, run, started, budget_s, changed_only, tables, payment)
@@ -952,7 +980,7 @@ def _publish(
         run.note("row-store-behind", subject(result.stopped_at, year))
         return
     order = _ordered(plan)
-    if order and client.nearly_spent(len(order) - 1):
+    if order and not check_fits(client, order):
         # Every row is sent and committed, but the check's calls no longer fit in the
         # budget: the next complete publish of the season checks.
         print(f"ROW STORE {year} behind: the budget of {budget_s:g} s left no time for the check; {left} rows owed")
