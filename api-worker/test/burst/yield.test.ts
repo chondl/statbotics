@@ -5,7 +5,7 @@
 // And the row store counts the rows each read touched, which its clock cannot time.
 import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { LOOKUP_ROWS, rowStore } from "../../src/row_store";
+import { LOOKUP_ROWS, rowStore, storeClock } from "../../src/row_store";
 import { load, reset, row } from "../w1/helpers";
 
 vi.mock("../../src/lines", () => import("../w1/fake_lines"));
@@ -45,6 +45,26 @@ describe("the row store's queue under a burst", () => {
       stub.read(lookup).then(() => order.push("lookup")),
     ]);
     expect(order).toEqual(["short list", "lookup"]);
+  });
+
+  it("list pages sent together each count the pages that ended ahead of them and their rows", async () => {
+    // Every page yields before it runs, so all arrive before any ends; the n-th to end
+    // waited behind n - 1 pages' work. The clock held at a reading no other case used.
+    const stub = rowStore(env, "main");
+    const held = storeClock.now;
+    try {
+      storeClock.now = () => 7_000;
+      const answers = await Promise.all([...Array(PAGES).keys()].map((i) => stub.read(page(i))));
+      const timings = answers.map((a) => a.timing).sort((a, b) => a.run_reads_before - b.run_reads_before);
+      expect(timings.map((t) => t.run_reads_before)).toEqual([...Array(PAGES).keys()]);
+      let ahead = 0;
+      for (const t of timings) {
+        expect(t.run_rows_before).toBe(ahead);
+        ahead += t.rows_read;
+      }
+    } finally {
+      storeClock.now = held;
+    }
   });
 
   it("each read says how many rows it touched", async () => {

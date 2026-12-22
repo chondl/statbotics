@@ -28,6 +28,7 @@ import pytest
 
 import src.data.tba as data_tba
 import src.tba.read_tba as read_tba
+from src import clock
 from src.data import invariants_event as inv
 from src.data import match_order as mo
 from src.data import wins
@@ -244,15 +245,8 @@ def fake(monkeypatch, tmp_path):
 
 def _freeze(monkeypatch):
     when = datetime(2026, 12, 15, 12, 0)
-
-    class Frozen(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return when
-
-    monkeypatch.setattr(read_tba, "datetime", Frozen)
-    monkeypatch.setattr(data_tba, "datetime", Frozen)
-    monkeypatch.setattr(inv, "_now_ms", lambda: calendar.timegm(when.utctimetuple()) * 1000)
+    # The calendar clock held at `when` (naive, UTC): the ingest's and the checks'.
+    monkeypatch.setattr(clock, "_wall_s", lambda: calendar.timegm(when.utctimetuple()))
 
 
 def _rate(objs):

@@ -41,6 +41,10 @@ addresses: `statbotics-proxy` (the server answers every request, as before) or
 `statbotics-api-worker` (the API Worker answers the public API and the two page exceptions
 from the row store, passes `/info` and the failure check through to the server, and
 answers the pipeline's paths 404; the legacy proxy forwards to the primary API address).
+The switch also picks the row store's send budget, `ROW_STORE_SEND_BUDGET_S`, which every
+roll sets: 15 s a send at `statbotics-proxy`, 30 s at `statbotics-api-worker` (a tick's two
+sends and one read of the tables hold the pipeline about 42 s and 72 s at most; DEPLOY.md §3,
+"The send budget").
 The server's own calls, Cloud Scheduler and the rig call the server's own `run.app`
 address. `make ship` deploys the API Worker with everything else, points the primary API
 address's route at the switch (`api-routes`) and checks both API addresses against it
@@ -134,13 +138,24 @@ When asked whether the system is running smoothly, read these, all from
 - the API latency lines (`make api-latency`): each route family's latency, its
   4xx share (client errors, which send nothing to Sentry) and its 5xx share
   (server errors, each of which is a Sentry issue per route pattern and
-  cause), and the slow-request and loop-stall lines;
+  cause), and the slow-request and loop-stall lines; the API Worker's summary lines
+  there are a lower bound (an isolate that ends loses its open interval), so its
+  latency is judged from the complete `client-limits` lines (`make cutover-report`);
+- the API Worker's limits (`make limits-table`): by Pacific day, the clients and
+  requests at each `limits_state` (refused, queued, close, clear), the waits, the
+  429s and the tickets dropped, then each client queued or refused, the rig's and the
+  synthetic test's clients left out; and the real clients' slow requests by cause
+  (`make slow-requests`: queued by the limits, the publish number, a whole-table sort,
+  a deep offset, a first answer after a quiet spell, other);
 - the leading-indicator notes `run-slow`, `memory-high`, `store-retrying` and
   `collection-backlog` (in `/info`'s failure record and in the run lines) and
   `api-slow` (in `/info`'s failure record, source `api`);
-- the row store's note `row-store-behind` (rows a publish's budget left owed, its log
-  line giving the count; expected for a publish or two after a ship) and the run lines'
-  `row_store_owed` and `row_store_owed_age_s`: a live season's (or the teams table's)
+- the row store's note `row-store-behind` (rows a publish's budget left owed, or a
+  complete send that left no time for the check, its log line saying which; expected for a
+  publish or two after a ship, and at the 15 s budget through much of a busy match day,
+  when most complete sends skip the check: DEPLOY.md §3, "The stop rule") and the run lines'
+  `row_store_owed` and `row_store_owed_age_s` (the time since the entry that has owed
+  longest last owed nothing, not the age of the oldest row owed): a live season's (or the teams table's)
   rows whose inputs changed, which every tick pays, are the failure `row-store-owed`
   after 15 minutes (subject `row_store/{year}/changed`); any other debt (a past season's,
   or rows rebuilt only for a release), which the season's publishes and the daily sweep
@@ -156,7 +171,13 @@ When asked whether the system is running smoothly, read these, all from
   one some of whose TBA match times the season's order did not keep: the check
   `match_order`, whose log line `MATCH ORDER <event> times_not_kept=<n>` gives
   the count) and any `health-check-failed`, whose `HEALTH FAIL` line names the
-  check (`match_order` among them).
+  check (`match_order` among them). A past season's failure on the checked-in list
+  of known failures (`backend/src/data/known_health_failures.json`, matched key for
+  key) is a `HEALTH KNOWN` line and `health-check-noted` instead; a key that
+  differs fails again;
+- a `tba-unavailable` note's log line, whose `cause` says whether The Blue Alliance
+  took the request and answered too slowly (`slow-answer`) or no connection was made
+  (`connection`), with `elapsed_s`.
 
 For each note that stands, find its cause and fix it, or propose the change
 needed before it becomes a failure. By the owner's decision the notes send no
@@ -278,7 +299,7 @@ absent or failing, and fail on any flagged site the allowed-fallbacks list does 
 - `backend/tests/test_allowed_fallbacks.py`, by Python's syntax tree: an exception handler
   with no `raise` (or `sys.exit` with a message), and an environment read that cannot fail
   (`os.environ.get`, `os.getenv`, `os.environ.setdefault`) outside `backend/src/settings.py`.
-  Its scope: `backend/src/**/*.py`, `backend/main.py`,
+  Its scope: `backend/src/**/*.py`, `backend/main.py`, `backend/matchday/**/*.py`,
   `docs/superpowers/rig/deploy/*.py`, `docs/superpowers/rig/smoke/**/*.py`,
   `docs/superpowers/rig/verify/**/*.py`, `backend/scripts/make_location_tables.py` and
   `backend/scripts/check_health.py` (test files left out).

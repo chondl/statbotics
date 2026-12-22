@@ -102,6 +102,9 @@ CF_API       ?= https://api.cloudflare.com/client/v4
 MAIN_DIR     ?= $(abspath $(RIG_DIR)/../../../..)
 DEPLOY_DIR   ?= $(MAIN_DIR)
 BACKEND_DIR  ?= $(DEPLOY_DIR)/backend
+# The match-day rehearsal's names (the rehearsal Worker's ship steps and matchday.mk read them),
+# in the backend so the image holds the same file.
+include $(MAIN_DIR)/backend/matchday/matchday.env
 FRONTEND_DIR ?= $(DEPLOY_DIR)/frontend
 SMOKE        ?= $(MAIN_DIR)/docs/superpowers/rig/smoke/smoke.py
 
@@ -186,11 +189,16 @@ EXPORT_CMD = cd $(FRONTEND_DIR) && yarn install --frozen-lockfile --non-interact
   BUCKET_URL=https://$(DATA_DOMAIN) PROD=True RELEASE_COMMIT=$(RELEASE) \
   SENTRY_DSN=$(SENTRY_DSN_PAGES) SENTRY_REPORT_SHARE=$(SENTRY_REPORT_SHARE) \
   NODE_OPTIONS=--max_old_space_size=3072 yarn export
+# The row store's send budget follows the routing switch (DEPLOY.md §3, "The row store"):
+# ship.env's ROW_STORE_SEND_BUDGET_S_PROXY while the server answers API clients, its
+# ROW_STORE_SEND_BUDGET_S_API_WORKER once the API Worker does; empty for any other value of
+# the switch, which the ship refuses. The roll and every job are given it.
+ROW_STORE_SEND_BUDGET_S = $(if $(filter statbotics-proxy,$(API_ADDRESSES_SERVED_BY)),$(ROW_STORE_SEND_BUDGET_S_PROXY),$(if $(filter statbotics-api-worker,$(API_ADDRESSES_SERVED_BY)),$(ROW_STORE_SEND_BUDGET_S_API_WORKER)))
 # The roll sets exactly the names `python3 -m src.settings --list roll` prints
 # (SET_BY_ROLL, then ROLL_TUNABLES: the API latency lines' settings, the run
 # lines' progress ceiling and the row store's batch and pause, from ship.env) and keeps
 # every other setting the service holds.
-ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET),ROW_STORE_URL=$(ROW_STORE_URL),BACKEND_URL=$$server_url,API_SLOW_S=$(API_SLOW_S),API_SUMMARY_S=$(API_SUMMARY_S),API_STALL_S=$(API_STALL_S),API_LINES_PER_DAY=$(API_LINES_PER_DAY),API_STALLS_PER_DAY=$(API_STALLS_PER_DAY),RUN_PROGRESS_LINES_PER_DAY=$(RUN_PROGRESS_LINES_PER_DAY),ROW_STORE_BATCH_ROWS=$(ROW_STORE_BATCH_ROWS),ROW_STORE_PAUSE_S=$(ROW_STORE_PAUSE_S)
+ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET),ROW_STORE_URL=$(ROW_STORE_URL),BACKEND_URL=$$server_url,ROW_STORE_SEND_BUDGET_S=$(ROW_STORE_SEND_BUDGET_S),API_SLOW_S=$(API_SLOW_S),API_SUMMARY_S=$(API_SUMMARY_S),API_STALL_S=$(API_STALL_S),API_LINES_PER_DAY=$(API_LINES_PER_DAY),API_STALLS_PER_DAY=$(API_STALLS_PER_DAY),RUN_PROGRESS_LINES_PER_DAY=$(RUN_PROGRESS_LINES_PER_DAY),ROW_STORE_BATCH_ROWS=$(ROW_STORE_BATCH_ROWS),ROW_STORE_PAUSE_S=$(ROW_STORE_PAUSE_S)
 # The secrets the roll attaches (`--list roll-secrets`; a test compares them):
 # the row store's token, from Google's secret store.
 ROLL_SECRETS = ROW_STORE_TOKEN=$(ROW_STORE_TOKEN_SECRET):latest
@@ -250,7 +258,26 @@ DEPLOY_API_WORKER_CMD = origin=$$($(GC) run services describe $(API_SERVICE) --r
   exit 1; }; } && $(PRIMARY_CF) $(API_WORKER_WRANGLER) deploy --compatibility-date $(WORKER_COMPATIBILITY_DATE) \
   --var RELEASE_COMMIT:$(RELEASE) \
   --var SENTRY_DSN:$(SENTRY_DSN_SERVER) --var LIMITS_ACT:$(LIMITS_ACT) --var SERVER_ORIGIN:$$origin \
-  --var TEST_ADDRESS:$(TEST_ADDRESS)
+  --var TEST_ADDRESS:$(TEST_ADDRESS) --var WORKER_NAME:$(API_WORKER)
+# The match-day rehearsal's Worker (MATCHDAY_WORKER at MATCHDAY_ADDRESS, ship.env), from the
+# same source at the same commit, with the configuration matchday_worker.py writes from
+# api-worker/wrangler.toml (its own Durable Object namespaces, so its own row store; its own
+# Sentry project; no copy token). Its SERVER_ORIGIN is the rehearsal pipeline's run.app
+# address in Cloud Run's form from the service's name, the project's number and the region,
+# which needs no service deployed yet. MATCHDAY_CHECK_CMD runs before anything is built.
+MATCHDAY_WORKER_CONFIG = $(API_WORKER_DIR)/.wrangler/matchday/wrangler.json
+MATCHDAY_CHECK_CMD = python3 $(RIG_DIR)/matchday_worker.py check --address "$(MATCHDAY_ADDRESS)" \
+  --worker "$(MATCHDAY_WORKER)" --sentry-dsn "$(SENTRY_DSN_MATCHDAY)" --production-worker "$(API_WORKER)" \
+  --production-dsn "$(SENTRY_DSN_SERVER)" --production-dsn "$(SENTRY_DSN_PAGES)" \
+  --wrangler-toml $(API_WORKER_DIR)/wrangler.toml
+DEPLOY_MATCHDAY_WORKER_CMD = num=$$($(GC) projects describe $(PROJECT_ID) --format="value(projectNumber)") \
+  && { test -n "$$num" || { echo "ERROR: no project number read for $(PROJECT_ID)" >&2; exit 1; }; } \
+  && python3 $(RIG_DIR)/matchday_worker.py config --wrangler-toml $(API_WORKER_DIR)/wrangler.toml \
+  --out $(MATCHDAY_WORKER_CONFIG) --name $(MATCHDAY_WORKER) --address $(MATCHDAY_ADDRESS) --release $(RELEASE) \
+  --limits-act $(LIMITS_ACT) --server-origin https://$(MATCHDAY_PIPELINE_SERVICE)-$$num.$(REGION).run.app \
+  --sentry-dsn $(SENTRY_DSN_MATCHDAY) \
+  && $(PRIMARY_CF) $(API_WORKER_WRANGLER) deploy --config $(MATCHDAY_WORKER_CONFIG) \
+  --compatibility-date $(WORKER_COMPATIBILITY_DATE)
 # Before anything of production changes: each account's token may write the proxies' log
 # destination (Workers Observability write), the one permission upload-proxies needs that a
 # script upload does not prove. Written with the values it holds, so no Worker changes.
@@ -319,7 +346,9 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # Second part, each run even when an earlier one failed: api-worker-check (the
 # test address serves the commit; the primary API address's route names the routing switch),
 # ship-check (with the commit), check-prepared, failure-check (with the ship's
-# start as `since`).
+# start as `since`), then deploy-matchday-worker (the match-day rehearsal's Worker, last,
+# so production is whole and verified before it is tried, and a fault of its own is reported
+# as this step's failure; its names are checked before anything is built).
 # The last line is `ship: ok` or `ship: failed (<names>)`; the exit status is
 # non-zero exactly when it is `failed`.
 #
@@ -339,6 +368,8 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	case "$(COPY_REQUESTS)" in 0|1) ;; *) echo "ERROR: COPY_REQUESTS must be 0 or 1 in ship.env, not '$(COPY_REQUESTS)'"; exit 1;; esac; \
 	case "$(LIMITS_ACT)" in 0|1) ;; *) echo "ERROR: LIMITS_ACT must be 0 or 1 in ship.env, not '$(LIMITS_ACT)'"; exit 1;; esac; \
 	case "$(API_ADDRESSES_SERVED_BY)" in statbotics-proxy|statbotics-api-worker) ;; *) echo "ERROR: API_ADDRESSES_SERVED_BY must be statbotics-proxy or statbotics-api-worker in ship.env, not '$(API_ADDRESSES_SERVED_BY)'"; exit 1;; esac; \
+	$(MATCHDAY_CHECK_CMD) || exit 1; \
+	python3 -c 'import re, sys; v = sys.argv[1]; sys.exit(0 if re.fullmatch(r"[0-9]+(\.[0-9]+)?", v) and float(v) > 0 else 1)' "$(ROW_STORE_SEND_BUDGET_S)" || { echo "ERROR: the send budget for the routing switch $(API_ADDRESSES_SERVED_BY) must be a number of seconds above 0 in ship.env, not '$(ROW_STORE_SEND_BUDGET_S)'"; exit 1; }; \
 	set -- $$(python3 -c 'import time; t = int(time.time()); g = time.gmtime(t); print(t, time.strftime("%Y-%m-%dT%H:%M:%SZ", g), time.strftime("%Y%m%dT%H%M%SZ", g))'); \
 	start=$$1; start_iso=$$2; mkdir -p $(SHIP_LOG_DIR) || exit 1; \
 	log=$(SHIP_LOG_DIR)/$$3-$(RELEASE12).log; \
@@ -372,6 +403,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  step ship-check $(SHIP_CHECK_CMD) --commit $(RELEASE); \
 	  step check-prepared $(CHECK_PREPARED_CMD); \
 	  step failure-check $(FAILURE_CHECK) --url $(API_URL) --since $$start_iso; \
+	  step deploy-matchday-worker bash -c '$(DEPLOY_MATCHDAY_WORKER_CMD)'; \
 	  if [ -n "$$failed" ]; then echo "ship: failed ($${failed# })"; exit 1; fi; \
 	  echo "ship: ok"; \
 	} 2>&1 | tee $$log
@@ -455,10 +487,11 @@ REPROCESS_DRIVER = import src.db.models, src.data.main as dm; dm.reprocess_year(
 # (a test compares them), plain values in JOB_ENV and secrets in JOB_SECRETS.
 # A job of `:latest` also gets RELEASE_COMMIT=$(RELEASE), the release
 # `sentry.init` stamps on its events (the reprocess job and `sentry-test`).
-JOB_ENV = PROD=True|GCS_BUCKET=$(BUCKET_NAME)|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)|R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET)|SENTRY_DSN=$(SENTRY_DSN_SERVER)|ROW_STORE_URL=$(ROW_STORE_URL)
+JOB_ENV = PROD=True|GCS_BUCKET=$(BUCKET_NAME)|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)|R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET)|SENTRY_DSN=$(SENTRY_DSN_SERVER)|ROW_STORE_URL=$(ROW_STORE_URL)|ROW_STORE_SEND_BUDGET_S=$(ROW_STORE_SEND_BUDGET_S)
 JOB_SECRETS = TBA_AUTH_KEY=tba-auth-key:latest,R2_ACCESS_KEY_ID=$(R2_KEY_ID_SECRET):latest,R2_SECRET_ACCESS_KEY=$(R2_SECRET_SECRET):latest,ROW_STORE_TOKEN=$(ROW_STORE_TOKEN_SECRET):latest
 REQUIRE_JOB_SETTINGS = test -n "$(R2_ACCOUNT_ID)" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (R2_ACCOUNT_ID) is not set" >&2; exit 1; }; \
-  test -n "$(SENTRY_DSN_SERVER)" || { echo "ERROR: SENTRY_DSN_SERVER is empty in ship.env (make sentry-setup writes it)" >&2; exit 1; }
+  test -n "$(SENTRY_DSN_SERVER)" || { echo "ERROR: SENTRY_DSN_SERVER is empty in ship.env (make sentry-setup writes it)" >&2; exit 1; }; \
+  test -n "$(ROW_STORE_SEND_BUDGET_S)" || { echo "ERROR: no send budget in ship.env for the routing switch '$(API_ADDRESSES_SERVED_BY)'" >&2; exit 1; }
 
 # Resume every job and delete the pause window; `rfail` is set when one of them failed.
 RESUME_ALL = for j in $(SCHED_JOBS); do $(GC) scheduler jobs resume $$j --location $(REGION) || rfail=1; done; \
@@ -624,6 +657,11 @@ limits-table: ## The limits' lines of the last HOURS (default 24) as a table of 
 copy-differences: ## The copy comparison's differences of the last HOURS (default 24), grouped by route family and pointer
 	$(SENTRY_SETUP) copy-differences --hours $(or $(HOURS),24)
 
+# The API Worker's slow lines (1 s or more) of real clients, grouped by cause.
+.PHONY: slow-requests
+slow-requests: ## Real clients' slow requests at the API Worker of the last HOURS (default 24), grouped by cause
+	$(SENTRY_SETUP) slow-requests --hours $(or $(HOURS),24)
+
 # The row store's token (interfaces 1 and 11): made once in Google's secret store and
 # granted to the compute account, copied into the API Worker's secret when the Worker
 # exists; ROTATE=1 adds a new value, after which `make ship` must follow at once.
@@ -635,7 +673,7 @@ EDGE_COPY_CHECK_PY = python3 $(RIG_DIR)/edge_copy_check.py
 CF_ZONE_NAME ?= popcornpenguins.com
 COMPARE_REQUESTS = $(or $(REQUESTS),$(MAIN_DIR)/backend/tests/data/api_fixture/requests_real.txt $(MAIN_DIR)/backend/tests/data/api_fixture/requests_edge.txt)
 
-.PHONY: row-store-token copy-token api-worker-sentry-test edge-copy-check compare-live burst-measure
+.PHONY: row-store-token matchday-token copy-token api-worker-sentry-test edge-copy-check compare-live burst-measure
 row-store-token: ## Make the row store's token once at Google (granted to the compute account) and copy it into the API Worker when it exists. ROTATE=1 adds a new value; `make ship` must follow
 	@set -e; \
 	$(API_WORKER_DEPS_CMD) >/dev/null; \
@@ -648,6 +686,10 @@ row-store-token: ## Make the row store's token once at Google (granted to the co
 # must exist. Safe to run again: it makes no new value unless ROTATE=1.
 COPY_TOKEN_SECRET ?= copy-token
 PROXY_WORKER ?= statbotics-proxy
+matchday-token: ## Make the match-day rehearsal Worker's row store token at Google, granted to the rehearsal's account only, and set it in the rehearsal Worker
+	$(ROW_STORE_TOKEN_PY) --project $(PROJECT_ID) --secret $(MATCHDAY_ROW_STORE_TOKEN_SECRET) --worker $(MATCHDAY_WORKER) \
+	  --account $(MATCHDAY_ACCOUNT) --wrangler "$(API_WORKER_WRANGLER)" --api $(CF_API)
+
 copy-token: ## Make the copy token once at Google and put it into the API Worker and both accounts' proxies. ROTATE=1 adds a new value
 	@set -e; \
 	$(API_WORKER_DEPS_CMD) >/dev/null; \
@@ -678,9 +720,10 @@ burst-measure: ## One measured burst at the test address (at most 33 in flight; 
 
 # ---------------------- THE CUTOVER (phase 3, interfaces 16.9) ----------------------
 # The synthetic test (its script is api-worker/scripts/synthetic-test.ts; DEPLOY.md §3, "The
-# cutover"): the quiet window of the last 7 days' six quietest Pacific hours from
-# `quiet-hours`, then the runner against the server's own address, the two API addresses and
-# the test address. Its run file goes to synthetic-runs/ beside this Makefile (ignored by
+# cutover"): `quiet-hours` checks the stated window SYNTHETIC_WINDOW (on a resume, the window
+# the run file records) against the last 7 days, and stops the target when another window is
+# quieter past the noise (the synthetic test document, "Hours"); then the runner against the
+# server's own address, the two API addresses and the test address, in that window. Its run file goes to synthetic-runs/ beside this Makefile (ignored by
 # git). synthetic-catalogue makes the catalogue once from the server's own address.
 # cutover-report and quiet-hours read the API latency lines from Sentry. outside-callers
 # reads the server's request logs for the pipeline's paths. legacy-forward-check is the
@@ -688,18 +731,26 @@ burst-measure: ## One measured burst at the test address (at most 33 in flight; 
 # Worker under requests (its record and route made once by `deploy.sh route-test-address`).
 # The server's request logs, from which quiet-hours leaves out the synthetic test's and the rig's own requests.
 QUIET_HOURS_LOGS = --project $(PROJECT_ID) --service $(API_SERVICE) --region $(REGION)
+# The Pacific hours in which the synthetic test asks the server (the synthetic test document,
+# "Hours"): a stated setting, moved by a person when `quiet-hours` says it does not hold.
+SYNTHETIC_WINDOW = 11-17
+# The parts that run at any hour, so no window is checked for them: those that ask no
+# server, and publish, which asks the server one paced request a publish.
+SYNTHETIC_ANY_HOUR_PARTS = http-legacy bursts idle publish
+# A resumed run keeps the window its run file's first line records; that window is the one
+# checked. The run file's path is the repository's, as the runner reads it.
+SYNTHETIC_RUN_WINDOW = python3 -c 'import json, os, sys; print(json.loads(open(os.path.join(sys.argv[1], sys.argv[2])).readline())["window"])' $(API_WORKER_DIR)/..
 SYNTHETIC_CATALOGUE = $(API_WORKER_DIR)/scripts/synthetic/catalogue.json
 OUTSIDE_CALLERS_PY = python3 $(RIG_DIR)/outside_callers.py
 ROUTE_FLIP_CHECK_PY = python3 $(RIG_DIR)/route_flip_check.py
 ROUTE_TEST_DOMAIN ?= api-route-test-statbotics.popcornpenguins.com
 
 .PHONY: synthetic-test synthetic-catalogue cutover-report quiet-hours outside-callers legacy-forward-check route-flip-check
-synthetic-test: ## The synthetic test against the server and the API Worker, in the quiet window. Usage: make synthetic-test [PART=<part>] [RESUME=<run file>]
+synthetic-test: ## The synthetic test against the server and the API Worker, in SYNTHETIC_WINDOW. Usage: make synthetic-test [PART=<part>] [RESUME=<run file>]
 	@set -e; \
-	quiet=$$($(SENTRY_SETUP) quiet-hours --days 7 --hours 6 $(QUIET_HOURS_LOGS)); \
-	printf '%s\n' "$$quiet"; \
-	window=$$(printf '%s\n' "$$quiet" | sed -n 's/^quiet-hours: \([0-9][0-9]\):00 to \([0-9][0-9]\):00 PT\(;.*\)\{0,1\}$$/\1-\2/p'); \
-	test -n "$$window" || { echo "ERROR: no quiet window in the output of quiet-hours" >&2; exit 1; }; \
+	window=$(SYNTHETIC_WINDOW); \
+	$(if $(RESUME),window=$$($(SYNTHETIC_RUN_WINDOW) $(RESUME)); echo "synthetic-test: resuming in the window its run recorded: $$window";) \
+	$(if $(filter $(PART),$(SYNTHETIC_ANY_HOUR_PARTS)),echo "synthetic-test: PART=$(PART) runs at any hour; no window is checked";,$(SENTRY_SETUP) quiet-hours --days 7 --window $$window $(QUIET_HOURS_LOGS);) \
 	server_url=$$($(SERVER_URL_READ)); $(SERVER_URL_REQUIRE); \
 	$(API_WORKER_DEPS_CMD) >/dev/null; \
 	cd $(API_WORKER_DIR); \
@@ -719,8 +770,8 @@ cutover-report: ## The latency, 4xx and 5xx of the server over the bake beside t
 	$(SENTRY_SETUP) cutover-report --at $(AT) --before-hours $(or $(BEFORE_HOURS),72) --after-hours $(or $(AFTER_HOURS),24) \
 	  --min-requests $(or $(MIN_REQUESTS),100) --min-sample $(or $(MIN_SAMPLE),100)
 
-quiet-hours: ## The server's public requests per Pacific hour and the quietest window. Usage: make quiet-hours [DAYS=7] [HOURS=6]
-	$(SENTRY_SETUP) quiet-hours --days $(or $(DAYS),7) --hours $(or $(HOURS),6) $(QUIET_HOURS_LOGS)
+quiet-hours: ## The server's public requests per Pacific hour, the quietest window, and whether SYNTHETIC_WINDOW holds. Usage: make quiet-hours [DAYS=7]
+	$(SENTRY_SETUP) quiet-hours --days $(or $(DAYS),7) --window $(SYNTHETIC_WINDOW) $(QUIET_HOURS_LOGS)
 
 outside-callers: ## Who called the pipeline's paths at the server since SINCE, by network and user agent (read-only). Usage: make outside-callers SINCE=<ISO>
 	@test -n "$(SINCE)" || { echo "ERROR: set SINCE=<ISO>, e.g. make outside-callers SINCE=2026-12-18T17:00:00Z" >&2; exit 1; }
@@ -1009,7 +1060,7 @@ SENTRY_SETUP = python3 $(RIG_DIR)/sentry_setup.py
 .PHONY: sentry-setup sentry-usage sentry-recent sentry-open sentry-recent-logs runs api-latency proxy-logs-export sentry-test
 # The uptime monitor calls the primary API address's failure check (phase 3): the server
 # answers it there until the cutover, the API Worker passes it through to the server after.
-sentry-setup: ## Create or correct the Sentry projects, monitors, alerts and filters; writes the two DSNs into ship.env (needs SENTRY_AUTH_TOKEN)
+sentry-setup: ## Create or correct the Sentry projects, monitors, alerts and filters; writes the three DSNs (server, pages, the match-day rehearsal's) into ship.env (needs SENTRY_AUTH_TOKEN)
 	$(SENTRY_SETUP) setup --failure-check-url https://$(API_DOMAIN)/v3/data/failures
 
 sentry-usage: ## The month's accepted Sentry errors: the mirror's two projects and their sum, then the whole organisation's, which the free plan's 5,000 counts
@@ -1098,3 +1149,6 @@ require-EVENT:
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
+
+# The match-day rehearsal's targets (matchday.mk).
+include $(RIG_DIR)/matchday.mk

@@ -42,7 +42,8 @@ export type RequestLine = {
   sides: "both" | "worker";
   walk?: { key: string; page: number; limit: number };
   // The status the answer must have, where the catalogue says it: every line of the publish
-  // part, whose answers are judged by it (404 for a lettered team, 200 otherwise).
+  // part and the bursts part's lines of the bursting and second clients, whose answers are
+  // judged by it (404 for a lettered team, 200 otherwise; a 429 is never their status).
   status?: number;
 };
 

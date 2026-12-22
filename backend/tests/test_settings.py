@@ -27,11 +27,13 @@ SERVICE = (
     # The row store (the server-on-Cloudflare interfaces, sections 1 and 16).
     "ROW_STORE_URL",
     "ROW_STORE_TOKEN",
+    # The send's budget, set by every roll from the routing switch: no default in production.
+    "ROW_STORE_SEND_BUDGET_S",
 )
 JOB = tuple(n for n in SERVICE if n not in ("BACKEND_URL", "RELEASE_COMMIT"))
 # BACKEND_URL joins the roll at phase 3's step 0 (interfaces 16.9): every roll sets it to
 # the server's own address.
-ROLL = ("RELEASE_COMMIT", "SENTRY_DSN", "R2_PRIVATE_BUCKET", "ROW_STORE_URL", "BACKEND_URL")
+ROLL = ("RELEASE_COMMIT", "SENTRY_DSN", "R2_PRIVATE_BUCKET", "ROW_STORE_URL", "BACKEND_URL", "ROW_STORE_SEND_BUDGET_S")
 # Set by the roll's --update-secrets from Google's secret store.
 ROLL_SECRETS = ("ROW_STORE_TOKEN",)
 ROW_STORE_TUNABLES = {
@@ -39,9 +41,14 @@ ROW_STORE_TUNABLES = {
     "ROW_STORE_PAUSE_S": "0.05",
     "ROW_STORE_RETRY_S": "1",
     "ROW_STORE_TIMEOUT_S": "10",
-    "ROW_STORE_SEND_BUDGET_S": "15",
     "ROW_STORE_CHECK_SAMPLE": "50",
 }
+# The match-day rehearsal's tunables, unset in production: the wall clock, TBA's address.
+TBA = "https://www.thebluealliance.com/api/v3/"
+REHEARSAL_TUNABLES = {"CLOCK_PLAN": "", "TBA_URL": TBA}
+
+# A value every SECONDS setting accepts.
+VALID = {"ROW_STORE_SEND_BUDGET_S": "15"}
 # Tunables the roll sets from ship.env (the API latency lines design, and the run
 # lines' progress ceiling): not required, each with a default.
 ROLL_TUNABLES = ("API_SLOW_S", "API_SUMMARY_S", "API_STALL_S", "API_LINES_PER_DAY", "API_STALLS_PER_DAY",
@@ -51,7 +58,7 @@ ROLL_TUNABLES = ("API_SLOW_S", "API_SUMMARY_S", "API_STALL_S", "API_LINES_PER_DA
 def _production(monkeypatch):
     """Production with every setting the service must hold."""
     for name in SERVICE:
-        monkeypatch.setenv(name, f"value-of-{name}")
+        monkeypatch.setenv(name, VALID.get(name, f"value-of-{name}"))
     monkeypatch.setenv("PROD", "True")
 
 
@@ -129,7 +136,7 @@ def test_each_required_setting_missing_in_production_raises_naming_it(
     monkeypatch, name
 ):
     _production(monkeypatch)
-    assert settings.required(name) == f"value-of-{name}"
+    assert settings.required(name) == VALID.get(name, f"value-of-{name}")
     monkeypatch.delenv(name)
     with pytest.raises(settings.MissingSetting) as e:
         settings.required(name)
@@ -140,7 +147,7 @@ def test_each_required_setting_missing_in_production_raises_naming_it(
 
 
 def test_the_check_names_each_missing_setting():
-    full = {n: f"value-of-{n}" for n in SERVICE}
+    full = {n: VALID.get(n, f"value-of-{n}") for n in SERVICE}
     full["PROD"] = "True"
     assert _settings_cli("--check", "server", env=full).returncode == 0
     lacking = {k: v for k, v in full.items() if k not in ("GCS_BUCKET", "SENTRY_DSN")}
@@ -179,6 +186,7 @@ def test_tunables_take_their_listed_defaults(monkeypatch):
         "API_STALLS_PER_DAY": "100",
         "K_REVISION": "",
         **ROW_STORE_TUNABLES,
+        **REHEARSAL_TUNABLES,
     }
     for prod in ("True", "False"):
         monkeypatch.setenv("PROD", prod)
@@ -200,6 +208,7 @@ def test_local_mode_gives_the_local_defaults(monkeypatch):
         "TBA_AUTH_KEY": "",
         "ROW_STORE_URL": "http://localhost:8787",
         "ROW_STORE_TOKEN": "",
+        "ROW_STORE_SEND_BUDGET_S": "15",
     }
     for name, default in settings.LOCAL_DEFAULTS.items():
         monkeypatch.delenv(name, raising=False)
@@ -231,6 +240,34 @@ def test_the_row_store_s_settings_are_required_for_the_service_and_the_jobs():
     for name in ("ROW_STORE_URL", "ROW_STORE_TOKEN"):
         assert name in settings.REQUIRED_SERVICE
         assert name in settings.REQUIRED_JOB
+
+
+def test_the_send_budget_has_no_default_in_production_and_refuses_a_malformed_value(monkeypatch):
+    """ROW_STORE_SEND_BUDGET_S reaches the server only from the roll (the routing switch's
+    budget, DEPLOY.md §3): missing in production it stops the send naming it, as a value
+    that is not a number of seconds above 0 does in either mode; no default stands in."""
+    assert "ROW_STORE_SEND_BUDGET_S" not in settings.TUNABLE_DEFAULTS
+    assert "ROW_STORE_SEND_BUDGET_S" in settings.SET_BY_ROLL
+    _production(monkeypatch)
+    monkeypatch.setenv("ROW_STORE_SEND_BUDGET_S", "60")
+    assert settings.send_budget_s() == 60.0
+    monkeypatch.delenv("ROW_STORE_SEND_BUDGET_S")
+    with pytest.raises(settings.MissingSetting, match="^ROW_STORE_SEND_BUDGET_S$"):
+        settings.send_budget_s()
+    for prod in ("True", "False"):
+        monkeypatch.setenv("PROD", prod)
+        for value in ("fifteen", "0", "-1", "nan", "inf", "15 s"):
+            monkeypatch.setenv("ROW_STORE_SEND_BUDGET_S", value)
+            with pytest.raises(settings.MissingSetting, match="^ROW_STORE_SEND_BUDGET_S: not a number"):
+                settings.send_budget_s()
+    full = {n: VALID.get(n, f"value-of-{n}") for n in SERVICE}
+    full.update(PROD="True", ROW_STORE_SEND_BUDGET_S="fifteen")
+    for kind in ("server", "job"):
+        checked = _settings_cli("--check", kind, env=full)
+        assert checked.returncode == 1
+        assert checked.stdout.splitlines() == ["malformed setting: ROW_STORE_SEND_BUDGET_S"]
+    local = _settings_cli("--check", "server", env={"PROD": "False", "ROW_STORE_SEND_BUDGET_S": "0"})
+    assert local.stdout.splitlines() == ["malformed setting: ROW_STORE_SEND_BUDGET_S"]
 
 
 def test_row_store_send_is_gone_and_the_step_always_sends():
@@ -268,3 +305,151 @@ def test_the_hist_epoch_comment_promises_no_fallback_to_the_site_api():
     # What a global bump does instead: the status line until a reprocess.
     assert "status line" in comment
     assert "reprocess" in comment
+
+
+# --- The match-day rehearsal's settings: CURRENT_SEASON, TBA_URL, CLOCK_PLAN -------------
+
+CODE_SEASON = 2027
+GOOD_PLAN = (
+    '{"start_wall": "2027-01-05T16:00:00Z", "segments": '
+    '[{"from": "2026-03-21T13:30:00Z", "to": "2026-03-21T16:00:00Z", "rate": 3}]}'
+)
+
+
+def _full_production():
+    env = {n: VALID.get(n, f"value-of-{n}") for n in SERVICE}
+    env["PROD"] = "True"
+    return env
+
+
+def _import(code, **env):
+    """Run `code` in a new interpreter with production's settings and `env`."""
+    return subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=BACKEND,
+        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **_full_production(), **env},
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_no_rehearsal_setting_is_production_as_before():
+    """With none of the three set, the season is the code's, TBA's address is TBA's, the
+    clock has no plan, and the check passes: production behaves as it did."""
+    got = _import(
+        "import src.constants as c, src.tba.main as t, src.clock as k; "
+        "print(c.CURR_YEAR, t.read_prefix, k.plan_in_force())"
+    )
+    assert got.returncode == 0, got.stderr
+    assert got.stdout.split() == [str(CODE_SEASON), TBA, "None"]
+    assert _settings_cli("--check", "server", env=_full_production()).returncode == 0
+    assert _settings_cli("--check", "job", env=_full_production()).returncode == 0
+
+
+def test_the_code_season_is_read_from_the_line_season_prep_edits():
+    assert settings._code_season() == CODE_SEASON
+    text = (BACKEND / "src" / "constants.py").read_text()
+    # The rig, the location script and the check read this line as text.
+    assert re.findall(r"^CURR_YEAR = (\d{4})$", text, re.M) == [str(CODE_SEASON)]
+    assert "CURR_YEAR: int = settings.current_season(CURR_YEAR)" in text
+
+
+def test_current_season_unset_is_the_code_value(monkeypatch):
+    monkeypatch.delenv("CURRENT_SEASON", raising=False)
+    assert settings.current_season(CODE_SEASON) == CODE_SEASON
+    monkeypatch.setenv("CURRENT_SEASON", "2026")
+    assert settings.current_season(CODE_SEASON) == 2026
+    monkeypatch.setenv("CURRENT_SEASON", "2002")
+    assert settings.current_season(CODE_SEASON) == 2002
+    got = _import("import src.constants as c; print(c.CURR_YEAR)", CURRENT_SEASON="2026")
+    assert got.stdout.split() == ["2026"], got.stderr
+
+
+@pytest.mark.parametrize("value", ["", " 2026", "2026 ", "26", "02026", "2001", "2028", "twenty", "2026.0"])
+def test_current_season_refuses_bad_values(monkeypatch, value):
+    monkeypatch.setenv("CURRENT_SEASON", value)
+    with pytest.raises(settings.BadSetting, match="^CURRENT_SEASON: "):
+        settings.current_season(CODE_SEASON)
+
+
+def test_a_bad_current_season_stops_the_import_and_the_check():
+    got = _import("import src.constants", CURRENT_SEASON="2O26")
+    assert got.returncode != 0
+    assert "BadSetting: CURRENT_SEASON: '2O26'" in got.stderr
+    for kind in ("server", "job"):
+        checked = _settings_cli("--check", kind, env={**_full_production(), "CURRENT_SEASON": "2028"})
+        assert checked.returncode == 1
+        assert checked.stdout.splitlines() == [
+            "bad setting: CURRENT_SEASON: '2028' is not a season from 2002 to 2027"
+        ]
+
+
+@pytest.mark.parametrize("value", [
+    "https://statbotics-matchday-tba-abc.a.run.app/api/v3/",
+    "http://localhost:8080/api/v3/",
+    TBA,
+])
+def test_tba_url_takes_an_address_ending_in_api_v3(monkeypatch, value):
+    monkeypatch.setenv("TBA_URL", value)
+    assert settings.tba_url() == value
+
+
+@pytest.mark.parametrize("value", [
+    "",
+    "https://statbotics-matchday-tba-abc.a.run.app/api/v3",
+    "https://statbotics-matchday-tba-abc.a.run.app/",
+    "statbotics-matchday-tba-abc.a.run.app/api/v3/",
+    "ftp://example.org/api/v3/",
+    "https://exa mple.org/api/v3/",
+])
+def test_tba_url_refuses_a_malformed_address(monkeypatch, value):
+    monkeypatch.setenv("TBA_URL", value)
+    with pytest.raises(settings.BadSetting, match="^TBA_URL: "):
+        settings.tba_url()
+
+
+def test_a_bad_tba_url_stops_the_import_and_the_check():
+    bad = "https://example.org/api/v3"
+    got = _import("import src.tba.main", TBA_URL=bad)
+    assert got.returncode != 0
+    assert f"BadSetting: TBA_URL: '{bad}'" in got.stderr
+    checked = _settings_cli("--check", "server", env={**_full_production(), "TBA_URL": bad})
+    assert checked.returncode == 1
+    assert checked.stdout.splitlines() == [
+        f"bad setting: TBA_URL: '{bad}' is not an http or https address ending in /api/v3/"
+    ]
+
+
+def test_a_good_clock_plan_passes_the_check():
+    env = {**_full_production(), "CLOCK_PLAN": GOOD_PLAN, "CURRENT_SEASON": "2026",
+           "TBA_URL": "https://stand-in.example/api/v3/"}
+    assert _settings_cli("--check", "server", env=env).returncode == 0
+
+
+@pytest.mark.parametrize("plan", [
+    "not json",
+    GOOD_PLAN[:-2],  # cut short: a partial value
+    GOOD_PLAN.replace('"rate": 3', '"rate": 9'),
+    GOOD_PLAN.replace("16:00:00Z\", \"segments", "16:00:00\", \"segments"),
+])
+def test_bad_clock_plan_refused_by_check_server(plan):
+    """A malformed plan stops the server before it starts (the start command runs the
+    check before gunicorn), with a line naming the setting."""
+    checked = _settings_cli("--check", "server", env={**_full_production(), "CLOCK_PLAN": plan})
+    assert checked.returncode == 1
+    assert checked.stdout == ""
+    assert checked.stderr.startswith("bad setting: CLOCK_PLAN: ")
+    assert len(checked.stderr.splitlines()) == 1
+
+
+def test_the_check_names_every_bad_setting_and_every_missing_one():
+    env = {k: v for k, v in _full_production().items() if k != "GCS_BUCKET"}
+    env.update(CURRENT_SEASON="1999", TBA_URL="nowhere", CLOCK_PLAN="{}")
+    checked = _settings_cli("--check", "server", env=env)
+    assert checked.returncode == 1
+    assert checked.stdout.splitlines() == [
+        "missing setting: GCS_BUCKET",
+        "bad setting: CURRENT_SEASON: '1999' is not a season from 2002 to 2027",
+        "bad setting: TBA_URL: 'nowhere' is not an http or https address ending in /api/v3/",
+    ]
+    assert checked.stderr.startswith("bad setting: CLOCK_PLAN: ")

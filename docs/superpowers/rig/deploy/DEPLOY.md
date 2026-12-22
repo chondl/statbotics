@@ -695,8 +695,8 @@ refresh), the pipeline sends the season's rows whose hash changed since its last
 record to the row store, in batches of `ROW_STORE_BATCH_ROWS` (500) rows with a pause of
 `ROW_STORE_PAUSE_S` (0.05 s) between them, commits, and checks the row store against the
 pipeline tables. The step always sends (its switch was removed at phase 3's step 0).
-The send holds the server's process for at most `ROW_STORE_SEND_BUDGET_S` (15 s) a
-publish and never makes a run happen again: a refusal, or a row store that does not
+The send holds the server's process for at most `ROW_STORE_SEND_BUDGET_S` a send (the
+**send budget**) and never makes a run happen again: a refusal, or a row store that does not
 answer, records the failure `row-store-failed`. What a publish planned and did not
 bring to the row store (a publish the budget stopped, a refused send) is written to the
 ledger of what is owed (`state/row_store/main/owed.json`), paid by the next publish of
@@ -705,8 +705,9 @@ budget, once the row store has answered one read within the budget; the first pa
 fails ends the paying for that run, so a row store that is down costs the sweep one read's
 budget, not every entry's tries. A publish the budget stopped records the note `row-store-behind`, its log line
 `ROW STORE {year} behind: … {n} rows owed, {c} of them changed` (the run line's
-`row_store_owed` and `row_store_owed_age_s` give the ledger's rows and the age of its
-oldest debt). A publish whose budget was spent before it opened (the records' reads and
+`row_store_owed` and `row_store_owed_age_s` give the ledger's rows and the time since the
+entry that has owed longest last owed nothing; it keeps growing while rows stay owed, however
+recently each was owed, so it is not the age of the oldest row owed). A publish whose budget was spent before it opened (the records' reads and
 the season's digests, the run figure `row_store_plan_s`) records the same note, not
 `row-store-failed`: the row store was not asked. Every five-minute tick also pays the rows
 whose inputs changed that the live seasons (the current season, and the trailing season
@@ -728,6 +729,66 @@ not build different when built for the check's sample, records `row-store-differ
 repaired by the fill once its cause is found; the fill's own check compares every row. ship.env's batch and pause are given to the fill job and are the
 replay's first settings; the service runs with the defaults of `backend/src/settings.py`,
 the same values.
+
+**The send budget.** Each send has its own budget: a publish, and a tick's payment of owed
+rows (all its payments together). It follows the routing switch: every roll, and every
+job the rig makes, gets `ROW_STORE_SEND_BUDGET_S` from ship.env's
+`ROW_STORE_SEND_BUDGET_S_PROXY` (15 s) while `API_ADDRESSES_SERVED_BY` is
+`statbotics-proxy`, and from `ROW_STORE_SEND_BUDGET_S_API_WORKER` (30 s) while it is
+`statbotics-api-worker`, so the cutover ship carries the longer budget and turning the
+switch back carries the shorter. The server reads only the setting, never the switch, so
+the match-day rehearsal's pipeline, which answers no API client and is not built yet, is to
+be given `ROW_STORE_SEND_BUDGET_S` at the API Worker's figure by its own settings, with no
+special case in the code. The setting has no
+default in production: a server without it, or with a value that is not a number of seconds
+above 0, does not start (`malformed setting: ROW_STORE_SEND_BUDGET_S` or `missing setting:
+…` from the image's settings check), and a ship whose switch names no budget stops before
+anything changes. Why it bounds what it bounds: the send runs after the snapshot, so a slow
+row store never delays the publish's own prepared files, only the next cycle, which waits
+for the pipeline lock. How long that can be, from the code: a publish ends within its
+budget (every call, the commit's included, is cut to what is left). A tick's payment ends
+within its budget too, except that a season's read of the tables, once begun, and the
+digests that follow it cannot be cut short: they can end past the budget by their own
+length, measured at 3 to 9 s for the read and 1.5 to 3 s for the digests (about 12 s at
+most). The reads and writes of the last-sent records and the ledger are bounded by the
+storage client's own time-outs, not by the budget. A tick of the match season runs two
+sends, its cycle's publish and its payment, so the next cycle waits on a slow row store for
+at most two budgets and one read and its digests: about 42 s (15 + 15 + 12) while the
+server answers API clients (whose 2 vCPUs the send shares), about 72 s (30 + 30 + 12) once
+the API Worker does. While the trailing season's window is open (to Dec 28) its publish
+adds one budget more: about 57 s and 102 s.
+
+**The stop rule.** A publish builds and sends no more once what is left of its budget is
+less than building the next rows (at the slowest build so far) and two calls, a batch and
+the commit, each at the slowest call of this budget so far (`send.CLOSING_CALLS`). Nothing
+is kept from one budget to the next, so a slow spell is forgotten at the next send. Before
+the first build of a send is timed it is kept back at the slowest measured rate, 3 ms a row
+(`send.UNTIMED_BUILD_S_PER_ROW`, 1.5 s for a batch of 500), so a build never ends past the
+budget and leaves the commit refused. The
+check's calls are not kept back while sending: after a complete send the check starts only
+while its calls, one a table, fit at this budget's slowest call (`send.check_fits`), and
+otherwise it is skipped with the note `row-store-behind` ("left no time for the check";
+nothing counted as checked, nothing owed). A publish always opens while any of its budget
+is left.
+
+How often the check runs: on the modelled busy day below, 63 of the 99 complete sends skip
+it at 15 s (up to 8 in a row), and 2 of 169 at 30 s. So at 15 s through a busy match day
+the check that the row store equals the tables runs on about a third of the complete sends,
+and the note `row-store-behind` stands much of the day. What still checks: any later
+complete send with time left (quiet ticks, and nearly every send at 30 s); the daily sweep's
+payments, which have no budget, so their check always runs for every entry they pay; and
+the fill, whose check compares every row. A day with nothing owed at the sweep gets no
+sweep check of the live season; a difference is then found by the next send whose check
+fits, the sample (`check_sample`) included.
+
+A tick's payment begins a later
+entry's read only while more is left than this tick's slowest read of the same kind (a
+season's tables, or the teams table); the first read of a tick always starts. On a
+synthetic day shaped on Sat 2026-03-21 (its median, 90th percentile and peak tick sizes,
+in a shuffled order) at the central measured rates
+(`backend/tests/test_row_store_send_budget.py`), 15 s a send owes up to 2,743 rows and
+sends a score up to seven ticks late; 30 s owes none. The slowest measured rates are not
+in that test.
 
 **Filling the row store.** `make row-store-fill` runs the Cloud Run job
 `statbotics-row-store-fill` (the service's image, 2 CPU, 8 GiB, one hour, the settings of
@@ -877,27 +938,48 @@ survives it: after the ship of Thu 2026-12-17 06:28 PT both proxies held `COPY_T
 from the copy's headers, any other request's from its own), named by a client id keyed from
 the Worker's row store token, so a line cannot be turned back into an address, and gives
 each client with requests in flight a `ClientQueue` object: at most 4 requests in flight, a
-queue of up to 30 s, and 600 requests a minute at one location. With `LIMITS_ACT=0`
-(ship.env, passed as `--var` by every ship) they only log: one `client-limits` line per
-client and five minutes, with its requests, its most in flight, its most in a minute (the
-queue's own count, every location's), how many would have waited and for how long at most,
-how many would have been refused, and no address. With `LIMITS_ACT=0` a request enters its
-client's queue beside its answer, never before it, so no answer waits on the queue, and the
-queue sets no timer, so nothing keeps its object awake between a client's requests. **What
-phase 2's lines can show:** the limits see the proxies' copies, each sent after its client
-has the server's whole answer, so `max_in_flight` and the waits are the copies' overlap and
-understate a client's own requests in flight (a client of 33 bulk pages at once shows few);
-the figures are the client's own only when the API Worker answers it directly (phase 3). A failure inside the
-limits or the copy comparison leaves the answer as it would be without them: it is one
-Sentry error per cause a day ("The limits failed, the answer unchanged", "The copy
-comparison failed, the answer unchanged") and `observe_failed` on the API Worker's summary
-lines (`make api-latency`). `make limits-table [HOURS=24]` prints the clients by how
-near each came to a limit; then the latency of other clients in the five-minute intervals
-in which a client had more than 4 in flight, against every other interval (each
-`client-limits` line carries its client's latency and its longest wait on the row store);
-then the public requests the summary lines counted against those the `client-limits` lines
-counted, the difference being what ended isolates lost. The limits act (`LIMITS_ACT=1`) only
-once the owner has read that table on real traffic, in phase 3.
+queue of up to 30 s, and 600 requests a minute at one location. They act (`LIMITS_ACT=1` in
+ship.env, passed as `--var` by every ship; the owner's word, Mon 2026-12-21): every public
+request first waits for its client's queue object; a fifth request in flight waits its turn
+and is answered 429 after 30 s; past 600 in a minute at one location it is answered 429
+with `Retry-After`. A fault in the limits (the queue object throws or cannot be reached,
+a request waiting in an object an upload restarts among them) is a 500 and a Sentry issue,
+never an answer without the limits. A request leaves its queue after its answer is made;
+a leave that fails (its ticket then holds a slot until dropped after 10 minutes,
+`tickets_dropped`) is one Sentry error per cause a day ("The limits failed, the answer
+unchanged") and `observe_failed`, under 1 as under 0. Each client writes one `client-limits` line per five
+minutes, with its requests, its most in flight, its most in a minute (the queue's own
+count, every location's), how many waited and for how long, how many were refused, its
+`limits_state` (the first that holds: `refused`, a 429; `queued`, a request waited;
+`close`, 4 in flight or 480 or more in a minute; `clear`), its latency (with the bulk pages'
+apart, `lat_bulk_*`, and its answered requests by size) and no address. These are Sentry
+log lines, never issues. With `LIMITS_ACT=0` they only log: a request enters its client's
+queue beside its answer, so no answer waits on the queue, and a failure inside the limits
+is one Sentry error per cause a day ("The limits failed, the answer unchanged"). While the
+routing switch names `statbotics-proxy` the limits see the proxies' copies, each sent after
+its client has the server's whole answer, so `max_in_flight` and the waits understate a
+client's own requests in flight; the figures are the client's own once the API Worker
+answers it directly. A failure inside the copy comparison leaves the answer as it would be
+without it ("The copy comparison failed, the answer unchanged", and `observe_failed` on the
+API Worker's summary lines). `make limits-table [HOURS=24]` prints the clients by how near
+each came to a limit; then the limits' impact by Pacific day (clients and requests in each
+state, the waits, the 429s, the tickets dropped) and each client queued or refused; then
+the latency of other clients in the five-minute intervals in which a client had more than
+4 in flight, against every other interval, and per burst the bursting client's own 99th
+percentile per size against 2 s and 5 s and the waves (its slow lines behind other reads of
+the row store's run, `run_reads_before`, and the rows read ahead of them,
+`run_rows_before`); then the public requests the summary lines counted against those the
+`client-limits` lines counted, the difference being what ended isolates lost, so the
+summary lines are a lower bound. The rig's and the synthetic test's clients are left out
+of every part but the bursting clients. `make slow-requests [HOURS=24]` groups every slow
+line (1 s or more) of a real client, the synthetic test's, the test address's and the rig's
+left out, by cause: queued by the limits (`queue_ms` 500 or more), waited for the publish
+number (`in_force_ms` 500 or more), a sort of a whole table (`walk` `rid`, `ord` or
+`sorted:*`), a deep offset (`passes` over 1), a first answer after a quiet spell (`first`),
+other; with each cause's count, those over their line (2 s, 5 s for a bulk page) and the
+worst, then per Pacific day. `make cutover-report` judges the API Worker's latency after
+the cutover per size from the `client-limits` lines, the complete record; its blocks per
+family from the summary lines are labelled a lower bound.
 
 **A measured burst.** `make burst-measure [BULK=8] [LOOKUPS=21] [CACHED=4] [CACHED_AT=5500]
 [SORTS=0] [LOOKUPS_AT=0]` sends one burst to the test address, at most 33 requests in
@@ -919,6 +1001,12 @@ they do not if each ends with the sort. A warm sort (1 to 1.5 s) ends before the
 are sent: the script then says nothing was measured; run it again after the row store has
 been idle, or with a smaller `LOOKUPS_AT`. With `SORTS=3` the sorts take the row store's
 turn one at a time, and the lookups are still answered between their steps.
+**With the limits acting** (`LIMITS_ACT=1`, also at the test address) a burst client has
+at most 4 requests in flight at the row store: the rest wait in its queue, and one that
+waits 30 s is answered 429. So a measured burst, and the synthetic test's bursts (its pages
+within 5 s, cutover conditions 4 and 16), time the queue as well as the row store; read
+each page's `queue_ms` on its slow line, and the client's waits and 429s in
+`make limits-table`, before judging them against results from before the limits acted.
 
 ### The cutover
 
@@ -938,10 +1026,11 @@ proxy:
 | The primary API address | the proxy, which asks the server | the API Worker, from the row store |
 | The legacy API address | the legacy proxy, which asks the server and copies when `COPY_REQUESTS` is `1` | the legacy proxy forwards every request to the primary API address |
 | `api-worker-check` | each API address's `/v3/` carries no `x-statbotics-release` | each API address's `/v3/` carries the release's header |
+| The send budget (§3, "The row store") | `ROW_STORE_SEND_BUDGET_S_PROXY`, 15 s a send; a tick holds the lock about 42 s at most | `ROW_STORE_SEND_BUDGET_S_API_WORKER`, 30 s a send; a tick holds the lock about 72 s at most |
 
 The proxies are uploaded at every ship whatever the switch, so setting it back and one ship
 is the whole way to the server answering again. The cutover ship is a ship whose one
-change is the switch set to `statbotics-api-worker`. The legacy proxy takes the switch at
+change is the switch set to `statbotics-api-worker`; the roll's send budget follows it. The legacy proxy takes the switch at
 `upload-proxies` and the primary route at `api-routes`, minutes later; meanwhile a forwarded
 request reaches the primary proxy and is answered by the server. The primary proxy drops
 every `x-statbotics-*` header before asking the server and copies no request that carries
@@ -1003,21 +1092,30 @@ call. `make info` and `make failure-check` read the API address.
   addresses, Google's, other) and user agent with its count, the pipeline's, Cloud
   Scheduler's and the rig's user agents marked. A request from Cloudflare's addresses came
   through a proxy and is named an outside caller whatever its user agent; any fails it.
-- `make synthetic-test [PART=<part>] [RESUME=<run file>]`: reads the quiet window from
-  `make quiet-hours` (the six quietest Pacific hours of the last 7 days, the synthetic
-  test's and the rig's own requests left out by their user agents in the server's request
-  logs; a `not sharp` tail when a rival window is within the day-to-day noise), then runs the
-  synthetic test against the server's own address, both API addresses and the test address
-  ([the synthetic test](../../plans/2026-12-17-server-on-cloudflare-synthetic-test.md)); its
-  run file goes to `synthetic-runs/` beside the Makefile (ignored by git), its first line the
-  window the run started in, which a resume keeps to.
+- `make synthetic-test [PART=<part>] [RESUME=<run file>]`: checks the window, the stated
+  setting `SYNTHETIC_WINDOW` in the Makefile (Pacific hours, `11-17`), with `make
+  quiet-hours`, and starts nothing when it does not hold; then runs the synthetic test
+  against the server's own address, both API addresses and the test address in that window
+  ([the synthetic test](../../plans/2026-12-17-server-on-cloudflare-synthetic-test.md),
+  "Hours"); its run file goes to `synthetic-runs/` beside the Makefile (ignored by git), its
+  first line the window the run started in, which a resume keeps to: with `RESUME=` that
+  recorded window is the one checked and given to the runner. `PART=` a part that runs
+  at any hour (`http-legacy`, `bursts`, `idle`, which ask no server, and `publish`, which
+  asks it one paced request a publish) checks no window.
   `make synthetic-catalogue` makes its catalogue once from the server's own address.
 - `make cutover-report AT=<ISO> [BEFORE_HOURS=72] [AFTER_HOURS=24] [MIN_REQUESTS=100]
   [MIN_SAMPLE=100]`: the server's latency, 4xx and 5xx over the hours before `AT` beside the
   API Worker's on copies and, after `AT`, at the API addresses, with the verdicts against
   2 s (ordinary) and 5 s (bulk pages), and the user agents that stopped asking.
-  `make quiet-hours [DAYS=7] [HOURS=6]` prints the server's public requests per Pacific hour and
-  the quietest window.
+  `make quiet-hours [DAYS=7]` prints the server's public requests per Pacific hour over the
+  last `DAYS` days (the synthetic test's and the rig's own requests left out by their user
+  agents in the server's request logs), the quietest window as long as `SYNTHETIC_WINDOW`,
+  the window's requests an hour beside the most the run asks, and whether `SYNTHETIC_WINDOW`
+  holds: it holds unless the two windows' mean daily difference is over the noise of the
+  mean (their standard deviation over the square root of the days), or the latest whole
+  day's difference is past the earlier days' mean by more than 2 of their standard
+  deviations; when it does not hold, or cannot be judged (fewer than 2 whole days), it exits
+  1 and a person moves `SYNTHETIC_WINDOW`.
 
 ### After a rebuild
 
@@ -1240,8 +1338,8 @@ record sends; past it, log lines and one error saying how many were held),
 lines design), `PUBLISH_READ_RETRY_S` (`5,10,20`), and the publish step's
 `ROW_STORE_BATCH_ROWS` (500 rows a batch), `ROW_STORE_PAUSE_S` (0.05 s between
 batches), `ROW_STORE_RETRY_S` (1 s between tries of a call answered 5xx or not at all),
-`ROW_STORE_TIMEOUT_S` (10 s a call) and `ROW_STORE_SEND_BUDGET_S` (15 s a publish, §3,
-"The row store"). `K_REVISION` (empty) is
+`ROW_STORE_TIMEOUT_S` (10 s a call); `ROW_STORE_SEND_BUDGET_S` has no default: the roll
+sets it from the routing switch (§3, "The row store", "The send budget"). `K_REVISION` (empty) is
 set by Cloud Run itself in every instance (the revision's name, carried by the API
 latency lines as `revision`); nothing of ours sets it.
 
@@ -1750,3 +1848,119 @@ The tools this folder gives them:
 Every call to Cloudflare's interface checks its answer, and a refused one stops
 the step with a non-zero exit. `test_retirement.py` runs each tool against fake
 commands; none of them is part of any other target.
+
+## 12. The match-day rehearsal
+
+The match-day rehearsal runs production's own image, under settings only, through a
+recorded match day against a stand-in for The Blue Alliance, with its own buckets, its
+own row store and its own address, and prints a verdict for each pass rule
+([the design](../../specs/2026-12-21-match-day-rehearsal-design.md),
+[the plan](../../plans/2026-12-21-match-day-rehearsal-plan.md)). Its names are in
+`backend/matchday/matchday.env`, which the image holds too (the setup job checks its
+buckets against it); its address and its Worker's script name in `ship.env`
+(`MATCHDAY_ADDRESS`, `MATCHDAY_WORKER`).
+
+### The one deployment outside make ship
+
+`make matchday DAY=2026-03-21` deploys Cloud Run services and jobs without `make ship`:
+the stand-in `statbotics-matchday-tba`, the rehearsal pipeline `statbotics-matchday`,
+and the jobs `statbotics-matchday-run` (the conductor), `statbotics-matchday-setup` and
+`statbotics-matchday-fill` (`deploy.sh matchday-services`, `matchday-jobs`). It is the
+only deployment outside `make ship`, and it changes nothing production serves:
+
+- It builds nothing. Every part runs the image digest of the live revision of
+  `statbotics-api`, the image `make ship` built and rolled.
+- It creates and changes only the rehearsal's own services and jobs. Each `deploy.sh`
+  step of the rehearsal (`matchday-buckets`, `-accounts`, `-secrets`, `-services`, `-jobs`,
+  `-scale-down`) refuses any name that does not start with `statbotics-matchday` or
+  `matchday-`, and the services step refuses a specification naming any service but the
+  stand-in and the rehearsal pipeline. `make matchday-token` (`row_store_token.py`, before it
+  runs the step `matchday-token-secret`) allows only the rehearsal token's own names:
+  `matchday.env`'s `MATCHDAY_ROW_STORE_TOKEN_SECRET` and `MATCHDAY_ACCOUNT`, and the Worker
+  `statbotics-api-worker-matchday`; `make row-store-token` refuses those.
+- The parts hold no production credential. They run as the account
+  `statbotics-matchday`, which may write only the rehearsal bucket and `runs/` of the
+  inputs bucket, read only the secrets named `matchday-*`, and reach R2 only through a
+  key limited to the two rehearsal R2 buckets. Two reaches remain that the isolation check
+  does not ask, neither of which lets the rehearsal change production (the design, "How
+  isolation is proven"): production's Google bucket is readable by anyone until the old blob
+  addresses are retired (§11, `blobs-retire`), so the rehearsal's accounts can read it too;
+  and production's compute account, an editor of the project, may write the rehearsal's
+  Google bucket, as project editors own every bucket of the project, a reach from production
+  into the rehearsal that nothing of production reads back.
+- Before anything is deployed, `make matchday-isolation` asks, with the rehearsal's
+  credentials, for every forbidden write without making one, and the run stops unless
+  each is refused (below).
+
+Production's pipeline, its API Worker, its buckets, its row store and its scheduler are
+untouched. The rehearsal Worker itself is deployed by `make ship`, beside the API Worker.
+
+### Making its resources (once)
+
+Each step creates only what is absent and can be run again:
+
+1. `./deploy.sh matchday-buckets`: the Google bucket `statbotics-matchday` (private:
+   uniform access, public access prevented) and the R2 buckets
+   `statbotics-matchday-site` and `statbotics-matchday-private`.
+2. `./deploy.sh matchday-accounts`: the accounts `statbotics-matchday` (the running
+   parts) and `statbotics-matchday-setup` (the starting data: it may read production's
+   bucket and write the rehearsal bucket, nothing else) and their bucket roles; the
+   operator may mint tokens for `statbotics-matchday`, which the isolation check asks
+   Google as. Reading production's bucket is the one role on a production resource.
+3. `make sentry-setup`: the Sentry project `statbotics-matchday`, its DSN written into
+   `ship.env` as `SENTRY_DSN_MATCHDAY` and committed. This comes first of all, before the
+   first ship that carries the rehearsal Worker: `make ship` refuses an empty
+   `SENTRY_DSN_MATCHDAY` before anything is built.
+4. `make matchday-token`: the rehearsal Worker's row store token.
+5. `./deploy.sh matchday-secrets`: the stand-in's key `matchday-tba-key` (a random value,
+   made once), then the R2 key pair `matchday-r2-access-key-id` and
+   `matchday-r2-secret-access-key`, read from the environment variables
+   `MATCHDAY_R2_ACCESS_KEY_ID` and `MATCHDAY_R2_SECRET_ACCESS_KEY`. Without them the step
+   stops naming them.
+
+The R2 key is made by a person: no token the rig holds may make tokens. In Cloudflare's
+dashboard (account "Popcorn Penguins"): R2, Manage API tokens, Create API token, with
+**Object Read & Write** on **specific buckets only**, `statbotics-matchday-site` and
+`statbotics-matchday-private`. Its two values go into the operator's secret store as
+`MATCHDAY_R2_ACCESS_KEY_ID` and `MATCHDAY_R2_SECRET_ACCESS_KEY`, and reach a new shell as
+environment variables.
+
+### The isolation check
+
+`make matchday-isolation` prints a line per check and its result: `ok` only when every check
+ran and passed; `failed (…)` naming each that did not pass; `incomplete (not run: …)` when
+a check could not run, which fails the command too. A check that cannot run prints `NOT RUN`
+with its reason; a connection that fails or times out stops the check with its error. Run straight after `matchday-accounts`, its Google line may say `NOT RUN`
+(`iam.serviceAccounts.getAccessToken` denied) until the operator's new token role takes
+effect at Google, a few minutes later; until the owner's R2 key is stored, its two R2 lines
+say `NOT RUN` naming the absent secret.
+
+- Google: as `statbotics-matchday`, `testIamPermissions` for creating objects in
+  `statbotics-staging-site` grants nothing.
+- R2: a put to each of production's R2 buckets, `statbotics-site` and `statbotics-private`
+  (the failure record), with the rehearsal key and an `If-Match` no object has answers 403.
+  A 412 means the key could write there; only the condition stopped it.
+- The row store: the rehearsal Worker's token at the test address answers 401.
+- The custom domain `MATCHDAY_ADDRESS` names `statbotics-api-worker-matchday`, and the
+  row store's meta read there answers 200.
+- The rehearsal Worker's variables: its own address and name, production's
+  `LIMITS_ACT`, the rehearsal's Sentry DSN, and no copy token.
+
+During a run, `make matchday` also reads back every deployed part's settings and stops on
+any difference from the run's configuration: the buckets, the plan, the season, TBA's
+address, the row store's address, each DSN's Sentry project, the account and every secret.
+
+### A run
+
+`make matchday DAY=2026-03-21` runs, in order, and stops at the first step that fails:
+the checks (the recording, the traffic file, the secrets, the release live in production
+and the rehearsal Worker at that release), the isolation check, the plan from the
+recording, the deployment, the read-back, the starting data, the day, the row store
+comparison and the report. The comparison writes its lines to the run's
+`comparison.txt`; a table not equal goes on to the report, which fails rule 4 naming it.
+Once deployed, the stand-in is scaled to zero whatever the outcome. `make matchday-report RUN=<run>` prints a finished run's verdicts again.
+
+`make matchday-calibrate DAY=2026-03-21` (needs `TBA_AUTH_KEY`) fetches 50 recorded paths
+from The Blue Alliance again and compares each, byte for byte, with what the stand-in
+serves after the day. It is done when the stand-in is extended or evidence disagrees
+with it; nothing runs it on a schedule.

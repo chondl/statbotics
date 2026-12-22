@@ -4,12 +4,13 @@ Runs the real readers (`read_tba`, `get_tba`'s cache and etag handling,
 `src/data/tba.py`) against tests/fake_tba.py. The clock is fixed per test.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
 import src.data.tba as data_tba
 import src.tba.read_tba as read_tba
+from src import clock
 from src.data import playoffs, wins
 from src.data.utils import create_objs
 from src.db.models import ETag, Event
@@ -19,13 +20,8 @@ from tests.fake_tba import FakeTBA, load, rec
 
 
 def freeze(monkeypatch, when: datetime) -> None:
-    class Frozen(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return when
-
-    monkeypatch.setattr(read_tba, "datetime", Frozen)
-    monkeypatch.setattr(data_tba, "datetime", Frozen)
+    """The calendar clock held at ``when`` (naive, UTC)."""
+    monkeypatch.setattr(clock, "_wall_s", lambda: when.replace(tzinfo=timezone.utc).timestamp())
 
 
 @pytest.fixture

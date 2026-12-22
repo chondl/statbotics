@@ -3,14 +3,13 @@ import time
 from collections import defaultdict
 from contextlib import contextmanager
 from copy import deepcopy
-from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 import requests
 
 import src.constants as constants
 import src.tba.main as tba_main
-from src import failures, settings
+from src import clock, failures, settings
 from src.constants import DISABLE_GCS
 from src.failures import sentry
 from src.data import trailing
@@ -718,7 +717,7 @@ def _refresh_teams_held() -> Dict[str, Any]:
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return clock.now().isoformat()
 
 
 def _secs(start: float) -> int:

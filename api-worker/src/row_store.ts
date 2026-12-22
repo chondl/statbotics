@@ -145,6 +145,12 @@ async function sha256Hex(text: string): Promise<string> {
 export class RowStore extends DurableObject<Env> {
   private readonly startedAt: number;
   private lastRequestAt: number | null = null;
+  // The current run: the clock reading its reads share, and the reads ended in it and the
+  // rows they read (StoreTiming's `run_reads_before`, `run_rows_before`).
+  private run = { at: -1, reads: 0, rows: 0 };
+  // Every read ended since the object started and the rows they read, never reset: a read
+  // that yields or waits counts what ended between its arrival and its end.
+  private ended = { reads: 0, rows: 0 };
   // The gate between list reads in steps and writes (`release`): whether the turn is held
   // (at most one read that takes it, stepped.ts `takesTurn`), the other stepped reads under
   // way, the writes released and not yet run, and the waiters in arrival order.
@@ -260,6 +266,14 @@ export class RowStore extends DurableObject<Env> {
     const idle = this.lastRequestAt === null ? null : now - this.lastRequestAt;
     this.lastRequestAt = now;
     return idle;
+  }
+
+  // The run the clock is in now: a reading unlike the run's starts a new run. Exact, since
+  // the object's clock does not move while it runs (StoreTiming).
+  private runNow(): { at: number; reads: number; rows: number } {
+    const now = storeClock.now();
+    if (now !== this.run.at) this.run = { at: now, reads: 0, rows: 0 };
+    return this.run;
   }
 
   private getMeta(name: string): unknown {
@@ -440,6 +454,10 @@ export class RowStore extends DurableObject<Env> {
   async read(req: ReadRequest): Promise<ReadAnswer> {
     const idle = this.touch();
     const age = Date.now() - this.startedAt;
+    // The work ahead of this read: the reads its run ended before it arrived, then every
+    // read that ends between its arrival and its end (it yields, steps or waits its turn).
+    const started = this.runNow();
+    const ahead = { reads: started.reads - this.ended.reads, rows: started.rows - this.ended.rows };
     const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
     const sql = this.ctx.storage.sql;
     const counted = {
@@ -449,16 +467,28 @@ export class RowStore extends DurableObject<Env> {
         return cursor;
       },
     } as unknown as SqlStorage;
-    const timing = (a: { steps: number; passes: number; walk: string | null }, turn: boolean) => ({
-      rows_read: cursors.reduce((n, c) => n + c.rowsRead, 0),
-      instance_age_ms: age,
-      idle_ms: idle,
-      first: idle === null,
-      steps: a.steps,
-      passes: a.passes,
-      walk: a.walk,
-      turn,
-    });
+    // Made once, as the read ends: it counts the read into the run it ends in.
+    const timing = (a: { steps: number; passes: number; walk: string | null }, turn: boolean) => {
+      const rowsRead = cursors.reduce((n, c) => n + c.rowsRead, 0);
+      const before = { reads: ahead.reads + this.ended.reads, rows: ahead.rows + this.ended.rows };
+      const run = this.runNow();
+      run.reads += 1;
+      run.rows += rowsRead;
+      this.ended.reads += 1;
+      this.ended.rows += rowsRead;
+      return {
+        rows_read: rowsRead,
+        instance_age_ms: age,
+        idle_ms: idle,
+        first: idle === null,
+        steps: a.steps,
+        passes: a.passes,
+        walk: a.walk,
+        turn,
+        run_reads_before: before.reads,
+        run_rows_before: before.rows,
+      };
+    };
     const none = { steps: 0, passes: 0, walk: null };
     const yieldToQueue = () => new Promise((resolve) => setTimeout(resolve, 0));
     if (pageRows(req, this.metaNow()) > LOOKUP_ROWS) await yieldToQueue();

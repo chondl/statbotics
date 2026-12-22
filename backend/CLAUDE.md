@@ -87,8 +87,9 @@ Never add a `/v3/site` route for a page to read.
   record entry, and the record holds `behind_since`: after a publish it stops
   the cycle (`LiveCopiesBehind`); at a tick it is repaired at the next tick,
   and once the copies have differed for 15 minutes (`LIVE_BEHIND_MS`) it is
-  `live-copy-behind` in the run (see "Failures and Sentry" below). The clock
-  is `site_store._now_ms` (tests set it).
+  `live-copy-behind` in the run (see "Failures and Sentry" below). The live
+  set reads the calendar clock (`site_store._now_ms`), the 15-minute bound
+  the wall clock (`site_store._wall_ms`); tests set `clock._wall_s`.
 - **Every team in `teams/all` has its `team/{n}`**, inactive teams included
   (`_team_render_set` in `src/google/storage.py`): any cycle renders a listed team
   with no published `team/{n}`, and a full current-year cycle renders every listed
@@ -414,7 +415,7 @@ and does not advance a year epoch.
 
 ## TBA API (`src/tba/`)
 
-- `main.py` — `get_tba()` wraps TBA HTTP calls with etag support and a local pickle cache (`cache/` dir). Every answer is read for what it says (`read_answer`): data, a 304, "no such thing" (a 404), or a fault raised — `TBAUnavailable` (5xx, a timeout, no answer: note `tba-unavailable`), `TBALimited` (429: note `tba-limited`), `TBARejected` (401, 403: failure `tba-rejected`), `TBAUnreadable` (anything else: failure `tba-unreadable`). A read that is not answered leaves its decision as it was (the previous inclusion, the stored rankings or alliances); `record` writes the fault to the run in progress and `answered` does both. A readable answer clears its event's `tba-unreadable`.
+- `main.py` — `get_tba()` wraps TBA HTTP calls with etag support and a local pickle cache (`cache/` dir). Every answer is read for what it says (`read_answer`): data, a 304, "no such thing" (a 404), or a fault raised — `TBAUnavailable` (5xx, a timeout, no answer: note `tba-unavailable`), `TBALimited` (429: note `tba-limited`), `TBARejected` (401, 403: failure `tba-rejected`), `TBAUnreadable` (anything else: failure `tba-unreadable`). A read with no answer carries its `cause` (`slow-answer`: a read time-out, TBA took the request and did not answer within `TIMEOUT_S`; `connection`: no connection made or it broke; else the exception's class) and `elapsed_s`, on the fault's text and on its note's log line (`TBAFault.log_attrs`); log only, no mail. A read that is not answered leaves its decision as it was (the previous inclusion, the stored rankings or alliances); `record` writes the fault to the run in progress and `answered` does both. A readable answer clears its event's `tba-unreadable`.
 - **No error answer from TBA removes stored or published data** (owner, Tue 2026-12-15). A 404 for a path the mirror holds (its pickle exists) is not "no such thing": `get_tba` serves the stored answer as unchanged and `gone` records the failure `tba-gone` naming the path, which stands (one Sentry error, then log lines) until TBA answers the path again to any source (`answered_again`) or a person adds it to `src/tba/settled_paths.json` (path, date decided, why) and ships; a settled path's 404 is no failure and the sweep no longer asks it. Either way it clears from every source's record, whichever recorded it (`Run.clear_everywhere`: after its end write the run removes it from each other record that holds it), so a failure recorded by a source that stopped reading the path (the tick after its event completed, a trailing cycle after the window closed) still clears; settled paths clear at the entry of every run (`failures.OPEN_HOOKS`), from other records once per process. A first 404 for a path never held stays "no such thing". `tba-gone` does not make its run's season fail (`failures.NOT_THE_SEASON`). Steps for the owner: [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
 - **The daily sweep** (`src/data/sweep.py`) reads every answer through these types: an outage or a 429 is a note naming the season, a 401 or 403 is `tba-rejected` naming the season and ends the visit, an unreadable answer is recorded by `record` (evidence kept), a 404 for a held path is `tba-gone`; in each case the path's pickle and etag stay, so the next visit of the season asks again. A run that recorded a failure answers 500; notes alone answer 200 (`unanswered` and `gone` list the paths).
 - `evidence.py` — an unreadable answer is kept in the private bucket as `evidence/tba/{day}/{path}.{sha256 first 12}.json` (status, body, four headers, never the request's); a body that is not JSON or is over 1 MB is not kept (note `evidence-refused`). The blob collection deletes evidence of a closed season.
@@ -1059,7 +1060,9 @@ it, while the server keeps the pipeline and this step.
   reads and the season's digests took it; the row store was not asked, so it is no
   `row-store-failed`); when the budget ends, the rows built and not yet sent go in one last
   batch, so a stopped publish keeps everything it built. The run figures `row_store_owed`
-  and `row_store_owed_age_s` give the ledger's rows and its oldest debt's age, and
+  and `row_store_owed_age_s` give the ledger's rows and the time since the entry that has
+  owed longest last owed nothing (not the age of the oldest row owed: it grows while rows
+  stay owed, however recently each was owed), and
   `row_store_plan_s` the step's fixed cost before its first call (the records' reads and
   the digests). **Two bounds** (`send.overdue`), each its own failure `row-store-owed`:
   rows whose inputs changed, of a live season or of the teams table, owed longer than
@@ -1113,12 +1116,20 @@ it, while the server keeps the pipeline and this step.
   a season's etags when its reprocess recorded only these kinds or `health-check-failed`
   (`sweep.AFTER_THE_PUBLISH`). A check that differs records `row-store-differs`; the fill
   repairs it once its cause is found. Nothing raised holds the token.
-- **The budget.** `ROW_STORE_SEND_BUDGET_S` (15 s) counts from the step's start: the
+- **The budget.** `ROW_STORE_SEND_BUDGET_S` (`settings.send_budget_s`: a required setting
+  with no default in production, set by every roll from the routing switch, 15 s while the
+  server answers API clients and 30 s once the API Worker does; DEPLOY.md §3, "The send
+  budget") counts from the step's start: the
   record's reads, the digests, building the rows, every call, the waits and pauses, and
   the check. Each call's time-out is the smaller of `ROW_STORE_TIMEOUT_S` and what is left,
   no call starts once it is spent, and no rows are built and no batch is sent unless
-  building them (at the slowest build so far), the batch, the commit and the check's calls
-  (one a table) still fit at the slowest call so far. A send stopped by the budget commits
+  building them (at the slowest build so far; the first build of a send at 3 ms a row,
+  `send.UNTIMED_BUILD_S_PER_ROW`), the batch and the commit
+  (`send.CLOSING_CALLS`) still fit, each at the slowest call of this budget so far; nothing
+  is kept from one budget to the next. The check's calls are not kept back while sending:
+  after a complete send the check runs only while its calls fit (`send.check_fits`). A
+  tick's payment begins a later entry's read only while more is left than this tick's
+  slowest read of the same kind (a season's, the teams'). A send stopped by the budget commits
   what it sent and records the note `row-store-behind`, as does a complete send that left
   no time for the check; what is left is owed (above). Measured on production's 2026
   tables (40,293 rows) on an aarch64 Linux machine, after the change that made a publish
@@ -1176,6 +1187,44 @@ it, while the server keeps the pipeline and this step.
   that mounts its own replaces it) and move the client's clock
   (`client._monotonic`, `client._sleep`).
 
+## The calendar clock and the rehearsal's settings (`src/clock.py`)
+
+The pipeline reads the wall clock for two purposes
+([the match-day rehearsal's design](../docs/superpowers/specs/2026-12-21-match-day-rehearsal-design.md),
+"Which readings follow it"). A **calendar reading** asks what moment of the season it is
+(events in play, started, ended or settled, upcoming matches, the trailing window, a
+location table's date, stamps written into files, the daily jobs' minutes) and goes
+through `clock.now()` (UTC, aware), `clock.now_ms()` or `clock.naive()` (UTC without its
+zone, for the sites that read `datetime.now()`). A **duration** asks how long something
+took or has waited (budgets, bounds, time-outs, graces, the failure record's clock
+`failures.now`, Sentry's caps, the TBA cache's tier ages) and stays on the wall clock.
+`tests/test_clock_guard.py` finds every wall-clock read in `backend/src` by syntax tree,
+and every call of a wall-time function (`failures.now`, `site_store._wall_ms`,
+`clock.wall_now`): each must go through `src/clock.py` or be on its list of durations with
+the reason. A new reading of the time is classified there; a reading through a wall-time
+function is classified at its use (the settled check in `src/data/tba.py` is a calendar
+reading). Tests move time by setting `clock._wall_s` (the wall clock in seconds), never by
+replacing a module's `datetime`.
+
+Three settings serve the match-day rehearsal, each unset in production, where each is
+the value it replaces (`tests/test_settings.py` "no rehearsal setting is production as
+before"):
+
+- `CLOCK_PLAN` (tunable, empty by default): the plan mapping the wall clock to the
+  rehearsal clock (`clock.parse_plan`); empty, the calendar clock is the wall clock.
+- `CURRENT_SEASON`: `constants.CURR_YEAR` is `settings.current_season(<code's season>)`,
+  four digits from 2002 to the code's season. Season prep still edits the line
+  `CURR_YEAR = <season>` in `src/constants.py`, which the rig and the location script
+  read as text; the line below it applies the setting.
+- `TBA_URL` (tunable, TBA's address by default): `tba/main.read_prefix`, which every TBA
+  read starts with; an http or https address ending `/api/v3/`.
+
+A value that is set and malformed raises `BadSetting` naming the setting where it is read
+(the import of `src.constants` or `src.tba.main`, the first calendar reading), and
+`python3 -m src.settings --check server|job` refuses it before the server starts, one
+line naming each. Nothing in `backend/src` imports the rehearsal's own code
+(`backend/matchday`).
+
 ## GCS / Deployment
 
 - Production is a single Cloud Run container serving all three routers. Deploys go through `make ship` — see [DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md); never hand-roll `gcloud`.
@@ -1223,7 +1272,12 @@ it, while the server keeps the pipeline and this step.
   `HEALTH FAIL invariant …` and records `health-check-failed` with the season
   in its cycle's run; a check that raises fails the run. A check may also
   note events (`InvariantResult.noted`): `HEALTH NOTE invariant …` and the
-  note `health-check-noted` per event, never counted. `make
+  note `health-check-noted` per event, never counted. A past season's failure a
+  person accepted is listed in `src/data/known_health_failures.json` (owner, Mon
+  2026-12-21; today 2010hi, where TBA lists 6 of its 8 alliances): when a season
+  that is not live fails a check with exactly the listed keys, it logs `HEALTH
+  KNOWN invariant …` and notes `health-check-noted` per listed event in place of
+  the failure; any other key set fails as before. `make
   health-check-live` (`scripts/check_health.py`) runs every check read-only
   over the live seasons' snapshots in production.
 - **Settled events** (owner decision Tue 2026-12-15, requirements F14). Once an

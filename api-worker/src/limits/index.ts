@@ -83,8 +83,11 @@ export type ClientLimitsLine = { message: string; attributes: Record<string, str
 
 export type Identity = { ip: string; userAgent: string; copy: boolean };
 
-/** An answered request's latency at the Worker and its time waiting on the row store. */
-export type Latency = { durationMs: number; storeWaitMs: number };
+/**
+ * An answered request's latency at the Worker, its time waiting on the row store, and
+ * whether it was a bulk page (its line's `size`, interfaces 16.7).
+ */
+export type Latency = { durationMs: number; storeWaitMs: number; bulk: boolean };
 
 export type Admission = {
   client: string;
@@ -92,7 +95,7 @@ export type Admission = {
   response: Response | null;
   /** What the queue added to the request, in milliseconds: the figure for the request's line. */
   queueMs: number;
-  /** Leaves the queue with the answer's latency, in the background; call it once the answer is made. */
+  /** Leaves the queue with the answer's latency; call it once the answer is made, and keep the invocation open for it (`ctx.waitUntil` inside `observed`). */
   done: (latency: Latency) => Promise<void>;
 };
 
@@ -222,9 +225,9 @@ export async function admit(
   const ticket = entered.ticket;
   const done = (latency: Latency): Promise<void> => {
     if (ticket === null) return Promise.resolve();
-    const left = stub.leave(ticket, latency);
-    ctx.waitUntil(left);
-    return left;
+    // The caller keeps the invocation open for it, inside `observed`, so a failed leave is
+    // reported (index.ts); a bare waitUntil here would lose its rejection.
+    return stub.leave(ticket, latency);
   };
   let response: Response | null = null;
   if (entered.outcome === "refused-budget") {
@@ -264,23 +267,47 @@ export type Figures = {
   slow: number;
   storeWaitMsMax: number;
   storeWaitMsTotal: number;
+  // The answered requests by size, and the bulk pages' latency in the same buckets and its
+  // maximum: the complete record a latency verdict per size is read from.
+  answeredOrdinary: number;
+  answeredBulk: number;
+  latencyBulk: number[];
+  latencyBulkMaxMs: number;
 };
 
-// The latency buckets' names on the line: the API latency lines' (lines.BUCKETS), prefixed
-// `lat_`, over the same bounds (lines.BOUNDS).
-const LAT_BUCKETS = BUCKETS.map((b) => `lat_${b}`);
+/** Who the figures are of, as the client's last enter gave it. */
+type ClientFacts = Pick<Figures, "client" | "acting" | "userAgent" | "country" | "asOrg">;
 
-function noLatency(): Pick<Figures, "answered" | "latency" | "latencyMaxMs" | "slow" | "storeWaitMsMax" | "storeWaitMsTotal"> {
-  return { answered: 0, latency: new Array<number>(LAT_BUCKETS.length).fill(0), latencyMaxMs: 0, slow: 0, storeWaitMsMax: 0, storeWaitMsTotal: 0 };
+function factsOf(f: Figures): ClientFacts {
+  return { client: f.client, acting: f.acting, userAgent: f.userAgent, country: f.country, asOrg: f.asOrg };
+}
+
+// The latency buckets' names on the line: the API latency lines' (lines.BUCKETS), prefixed
+// `lat_` (and `lat_bulk_` for the bulk pages'), over the same bounds (lines.BOUNDS).
+const LAT_BUCKETS = BUCKETS.map((b) => `lat_${b}`);
+const LAT_BULK_BUCKETS = BUCKETS.map((b) => `lat_bulk_${b}`);
+
+type SizeKeys = "answeredOrdinary" | "answeredBulk" | "latencyBulk" | "latencyBulkMaxMs";
+type LatencyKeys = "answered" | "latency" | "latencyMaxMs" | "slow" | "storeWaitMsMax" | "storeWaitMsTotal";
+
+function noSizes(): Pick<Figures, SizeKeys> {
+  return { answeredOrdinary: 0, answeredBulk: 0, latencyBulk: new Array<number>(LAT_BULK_BUCKETS.length).fill(0), latencyBulkMaxMs: 0 };
+}
+
+function noLatency(): Pick<Figures, LatencyKeys | SizeKeys> {
+  return { answered: 0, latency: new Array<number>(LAT_BUCKETS.length).fill(0), latencyMaxMs: 0, slow: 0, storeWaitMsMax: 0, storeWaitMsTotal: 0, ...noSizes() };
 }
 
 /**
- * Figures kept by the release before latency was counted carry none: their interval goes
- * on with no latency counted for the requests answered before the deploy, which is what
- * that release measured. Any other shape is an error.
+ * Figures kept by a release before latency was counted carry none: their interval goes on
+ * with no latency counted for the requests answered before the deploy, which is what that
+ * release measured. Figures kept before the split by size count those requests in
+ * `answered` and in neither size, so the line's `answered` exceeds `answered_ordinary` +
+ * `answered_bulk` by them, and the readers leave such a line out of a verdict by size.
  */
-export function keptFigures(saved: Figures | Omit<Figures, keyof ReturnType<typeof noLatency>>): Figures {
-  if ("latency" in saved) return saved;
+export function keptFigures(saved: Figures | Omit<Figures, SizeKeys> | Omit<Figures, LatencyKeys | SizeKeys>): Figures {
+  if ("answeredBulk" in saved) return saved;
+  if ("latency" in saved) return { ...saved, ...noSizes() };
   return { ...saved, ...noLatency() };
 }
 
@@ -307,8 +334,26 @@ function iso(ms: number): string {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+// Close to a limit: the cap reached (the next request would wait), or 80% of the budget.
+export const CLOSE_PER_MINUTE = 480;
+
+export type LimitsState = "refused" | "queued" | "close" | "clear";
+
+/**
+ * Whether the client was at a limit in the interval, the first that holds: `refused` (a
+ * 429), `queued` (a request waited), `close` (`max_in_flight` at the cap, or 480 or more in
+ * a minute), else `clear`. Without acting, what would have waited or been refused.
+ */
+export function limitsState(f: Figures): LimitsState {
+  if (f.wouldRefuseQueue + f.wouldRefuseBudget > 0) return "refused";
+  if (f.wouldWait > 0) return "queued";
+  if (f.maxInFlight >= CAP_IN_FLIGHT || f.maxPerMinute >= CLOSE_PER_MINUTE) return "close";
+  return "clear";
+}
+
 /** The `client-limits` line of one client's interval (interfaces 8.4). It holds no address. */
 export function lineOf(f: Figures): ClientLimitsLine {
+  const state = limitsState(f);
   const attributes = {
     event: "client-limits",
     client: f.client,
@@ -326,6 +371,7 @@ export function lineOf(f: Figures): ClientLimitsLine {
     would_refuse_budget: f.wouldRefuseBudget,
     tickets_dropped: f.ticketsDropped,
     acting: f.acting ? 1 : 0,
+    limits_state: state,
     answered: f.answered,
     lat_p50_s: latencyPercentile(f, 0.5),
     lat_p99_s: latencyPercentile(f, 0.99),
@@ -334,6 +380,10 @@ export function lineOf(f: Figures): ClientLimitsLine {
     store_wait_ms_max: Math.round(f.storeWaitMsMax),
     store_wait_ms_total: Math.round(f.storeWaitMsTotal),
     ...Object.fromEntries(LAT_BUCKETS.map((b, i) => [b, f.latency[i]])),
+    answered_ordinary: f.answeredOrdinary,
+    answered_bulk: f.answeredBulk,
+    lat_bulk_max_s: Math.round(f.latencyBulkMaxMs) / 1000,
+    ...Object.fromEntries(LAT_BULK_BUCKETS.map((b, i) => [b, f.latencyBulk[i]])),
   };
   const message =
     `Client limits: ${f.client}, ${f.requests} request${f.requests === 1 ? "" : "s"} in 5 min,` +
@@ -341,7 +391,7 @@ export function lineOf(f: Figures): ClientLimitsLine {
     ` (budget ${BUDGET_PER_MINUTE}); ${f.wouldWait} ${f.acting ? "waited" : "would have waited"}` +
     ` (at most ${Math.round(f.wouldWaitMsMax / 1000)} s),` +
     ` ${f.wouldRefuseQueue + f.wouldRefuseBudget} ${f.acting ? "refused" : "would have been refused"};` +
-    ` p99 ${latencyPercentile(f, 0.99)} s, max ${Math.round(f.latencyMaxMs) / 1000} s`;
+    ` p99 ${latencyPercentile(f, 0.99)} s, max ${Math.round(f.latencyMaxMs) / 1000} s; ${state}`;
   return { message, attributes };
 }
 
@@ -360,8 +410,10 @@ export class ClientLimits {
   // The client's requests in the current minute, every isolate's (the line's figure).
   private minute = -1;
   private inMinute = 0;
-  // The client this object queues, known from its kept interval or its first enter.
-  private client: string | null;
+  // The client this object queues and its facts (the last enter's), known from its kept
+  // interval or its first enter: every interval's figures carry them, also one opened by an
+  // answer, a wait's end or a refusal after the interval its requests entered in.
+  private who: ClientFacts | null;
 
   constructor(
     private clock: Clock,
@@ -370,7 +422,7 @@ export class ClientLimits {
     private changed: (f: Figures | null) => void = () => undefined,
   ) {
     this.figures = saved;
-    this.client = saved === null ? null : saved.client;
+    this.who = saved === null ? null : factsOf(saved);
   }
 
   /** The requests waiting their turn (or, without acting, in its order). */
@@ -393,12 +445,18 @@ export class ClientLimits {
     if (f.requests > 0 || f.answered > 0 || f.wouldRefuseQueue > 0 || f.ticketsDropped > 0) this.write(lineOf(f));
   }
 
-  private current(client: string, now: number): Figures {
+  private current(who: ClientFacts): Figures {
     this.close();
+    return this.opened(who);
+  }
+
+  // The open interval's figures, or new ones for the clock's interval with none open; it
+  // closes nothing, so `expire` (inside `close`) counts what it finds into the interval
+  // being closed, before its line is written.
+  private opened(who: ClientFacts): Figures {
     if (this.figures === null) {
       this.figures = {
-        client,
-        start: Math.floor(now / INTERVAL_MS) * INTERVAL_MS,
+        start: Math.floor(this.clock.now() / INTERVAL_MS) * INTERVAL_MS,
         requests: 0,
         // Requests still in flight from the interval before count in this one.
         maxInFlight: this.tickets.size,
@@ -409,22 +467,38 @@ export class ClientLimits {
         wouldRefuseQueue: 0,
         wouldRefuseBudget: 0,
         ticketsDropped: 0,
-        acting: false,
-        userAgent: "",
-        country: "none",
-        asOrg: "none",
+        ...who,
         ...noLatency(),
       };
     }
     return this.figures;
   }
 
+  // The figures a ticket's wait is counted in when it ends: the open interval's, or a new
+  // one's when the interval its request entered in was closed meanwhile. A ticket exists
+  // only after an enter, so its client is known.
+  private waitFigures(): Figures {
+    if (this.who === null) throw new Error("limits: a ticket of a queue that has seen no enter");
+    return this.opened(this.who);
+  }
+
+  // A request's wait has ended (it started, was refused, or, without acting, was answered
+  // before its turn): it counts as one that waited, with the time it waited when that is
+  // known, in the interval in which the wait ended, so a line's waits and their times are
+  // the same requests.
+  private waitEnded(ms: number | null): Figures {
+    const f = this.waitFigures();
+    f.wouldWait += 1;
+    if (ms !== null) this.waited(f, ms);
+    return f;
+  }
+
   // An answered request's latency, counted in the interval in which it is answered. A leave
   // that reaches an object started again since its enter, which has seen no request of the
   // client yet, is not counted: the object does not know whose line it would be.
   private answered(latency: Latency): void {
-    if (this.client === null) return;
-    const f = this.current(this.client, this.clock.now());
+    if (this.who === null) return;
+    const f = this.current(this.who);
     const seconds = Math.max(0, latency.durationMs) / 1000;
     f.answered += 1;
     f.latency[bucketOf(BOUNDS, seconds)] += 1;
@@ -432,6 +506,11 @@ export class ClientLimits {
     if (seconds >= API_SLOW_S) f.slow += 1;
     f.storeWaitMsMax = Math.max(f.storeWaitMsMax, latency.storeWaitMs);
     f.storeWaitMsTotal += latency.storeWaitMs;
+    if (latency.bulk) {
+      f.answeredBulk += 1;
+      f.latencyBulk[bucketOf(BOUNDS, seconds)] += 1;
+      f.latencyBulkMaxMs = Math.max(f.latencyBulkMaxMs, latency.durationMs);
+    } else f.answeredOrdinary += 1;
     this.changed(f);
   }
 
@@ -461,13 +540,10 @@ export class ClientLimits {
 
   enter(e: EnterFacts): Promise<Entered> {
     const now = this.clock.now();
-    this.client = e.client;
-    const f = this.current(e.client, now);
+    this.who = { client: e.client, acting: e.acting, userAgent: e.userAgent, country: e.country, asOrg: e.asOrg };
+    const f = this.current(this.who);
+    Object.assign(f, this.who);
     f.requests += 1;
-    f.acting = e.acting;
-    f.userAgent = e.userAgent;
-    f.country = e.country;
-    f.asOrg = e.asOrg;
     const m = Math.floor(now / MINUTE_MS);
     if (m !== this.minute) {
       this.minute = m;
@@ -493,7 +569,6 @@ export class ClientLimits {
       this.changed(f);
       return Promise.resolve({ ticket: id, outcome: "go" });
     }
-    f.wouldWait += 1;
     t.state = "waiting";
     this.order.push(id);
     this.changed(f);
@@ -509,12 +584,9 @@ export class ClientLimits {
     if (t === undefined || t.state !== "waiting") return;
     this.order = this.order.filter((x) => x !== id);
     t.cancel = null;
-    const f = this.figures;
-    if (f !== null) {
-      f.wouldRefuseQueue += 1;
-      this.waited(f, QUEUE_WAIT_MS);
-      this.changed(f);
-    }
+    const f = this.waitEnded(QUEUE_WAIT_MS);
+    f.wouldRefuseQueue += 1;
+    this.changed(f);
     if (t.resolve !== null) {
       // Acting: refused, and no longer in flight.
       this.tickets.delete(id);
@@ -539,7 +611,12 @@ export class ClientLimits {
     if (t === undefined) return;
     this.tickets.delete(id);
     if (t.cancel !== null) t.cancel();
-    if (t.state === "waiting") this.order = this.order.filter((x) => x !== id);
+    if (t.state === "waiting") {
+      // Without acting, answered before its turn: it would have waited at least until now,
+      // how long more is not known.
+      this.order = this.order.filter((x) => x !== id);
+      this.changed(this.waitEnded(null));
+    }
     if (t.state === "admitted") {
       this.admitted -= 1;
       this.promote();
@@ -554,8 +631,7 @@ export class ClientLimits {
       t.cancel = null;
       t.state = "admitted";
       this.admitted += 1;
-      const f = this.figures;
-      if (f !== null) this.waited(f, this.clock.now() - t.arrived);
+      this.changed(this.waitEnded(this.clock.now() - t.arrived));
       if (t.resolve !== null) t.resolve({ ticket: id, outcome: "go" });
     }
   }

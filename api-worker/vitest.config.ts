@@ -24,7 +24,12 @@ export default defineConfig({
           RELEASE_COMMIT: "0".repeat(40),
           SENTRY_DSN: "",
           TEST_ADDRESS: "api-test-statbotics.popcornpenguins.com",
+          WORKER_NAME: "statbotics-api-worker",
           ROW_STORE_TOKEN: TEST_TOKEN,
+          // Production acts (1); the suite's default stays 0 because several suites send
+          // bursts from one client, which acting would queue on the real clock. The acting
+          // path is tested at the entry with a stand-in queue (join/observers.test.ts, "the
+          // limits, acting") and in the queue itself (q3/client_queue.test.ts).
           LIMITS_ACT: "0",
           SERVER_ORIGIN: "https://server.statbotics.invalid",
           COPY_TOKEN: "copy-token-for-tests",

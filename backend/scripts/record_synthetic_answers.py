@@ -36,16 +36,6 @@ OUT = FIXTURE / "synthetic_answers.jsonl.gz.base64"
 CLOCK = datetime(2026, 3, 7, 18, 0, tzinfo=timezone.utc)
 
 
-class _FixedClock(datetime):
-    """`datetime` with `now` held at CLOCK, for the modules whose answers read the time."""
-
-    @classmethod
-    def now(cls, tz=None):  # type: ignore[override]
-        if tz is None:
-            return CLOCK.astimezone().replace(tzinfo=None)
-        return CLOCK.astimezone(tz)
-
-
 class _CacheNeverHolds(datetime):
     """`datetime` for the routes' two-minute answer cache: each reading is a day after the
     last, so no entry is ever fresh and every answer is read from the tables."""
@@ -72,16 +62,20 @@ def server() -> Iterator[object]:
     from fastapi.testclient import TestClient
 
     import main
+    from src import clock
     from src.data import trailing
     from src.db_duckdb import main as duck
     from src.utils import alru_cache
 
+    if clock.plan_in_force() is not None:
+        raise SystemExit("record_synthetic_answers: CLOCK_PLAN is set; the answers are recorded at CLOCK")
     con = duckdb.connect(config={"threads": 1})
     base = str(FIXTURE)
     patches = [
         (duck, "_sync", lambda: base),
         (duck, "_con", con),
-        (duck, "datetime", _FixedClock),
+        # The answers read the calendar clock (the API's upcoming cut): held at CLOCK.
+        (clock, "_wall_s", CLOCK.timestamp),
         (alru_cache, "datetime", _CacheNeverHolds),
         (trailing, "trailing_window_open", lambda now=None: trailing._window_open_at(now or CLOCK)),
     ]

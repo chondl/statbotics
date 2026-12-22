@@ -4,9 +4,10 @@
 // legacy slice's headers, and the summary line, the run file and the exit status.
 import { describe, expect, it } from "vitest";
 import schemaJson from "../../../backend/src/row_store/schema.json";
-import { MIN_PAUSE_MS, run, slowness, slownessKey, summarise, type RunLine, type RunnerIo } from "../../scripts/synthetic-test";
+import { judgeBursts, MIN_PAUSE_MS, run, slowness, slownessKey, summarise, type RunLine, type RunnerIo } from "../../scripts/synthetic-test";
 import productionCatalogue from "../../scripts/synthetic/catalogue.json";
-import { generate, type Catalogue, type Schema } from "../../src/synthetic";
+import { generate, type Catalogue, type RequestLine, type Schema } from "../../src/synthetic";
+import { burstRole } from "../../src/synthetic/generate";
 import { isPipelinePath } from "../../src/synthetic/routes";
 import sampleCatalogue from "./sample-catalogue.json";
 
@@ -327,11 +328,8 @@ describe("the synthetic test's runner", () => {
     expect(http.out.join("\n")).not.toContain("pipeline paths sent to the server");
 
     const bursts = standIns();
-    expect(await run([...ARGS, "--part", "bursts"], bursts.io)).toBe(0);
+    await run([...ARGS, "--part", "bursts"], bursts.io);
     expect(bursts.calls.every((c) => c.side === "worker")).toBe(true);
-    expect(bursts.calls.filter((c) => c.path === "/v3/matches").length).toBe(165);
-    expect(bursts.calls.filter((c) => c.headers["user-agent"] === "statbotics-synthetic-test/1 second-client").length).toBe(100);
-    expect(bursts.out.at(-1)).toContain("bursts 5/5 within");
 
     const idle = standIns();
     const start = idle.now();
@@ -341,6 +339,219 @@ describe("the synthetic test's runner", () => {
     expect(asked[2].at - asked[1].end).toBeGreaterThanOrEqual(10 * 60_000);
     expect(asked[4].at - asked[3].end).toBeGreaterThanOrEqual(10 * 60_000);
     expect(idle.now() - start).toBeGreaterThanOrEqual(20 * 60_000);
+  });
+
+  // The stand-ins answer at once; here each request stays in flight some turns of the event
+  // loop (a burst's own requests 8, the second client's 1), so the requests sent together are
+  // seen together and the second client asks several lookups during each burst, and every
+  // answer of the test address carries the row store's timing headers, as one the row store
+  // made does.
+  const inFlightStandIns = (opts: Parameters<typeof standIns>[0] = {}) => {
+    const store: Record<string, string> = { "x-row-store-rows-read": "1" };
+    const s = standIns({ handler: (side, path, query, n) => ({ ...notFound(side, path, query, n), headers: side === "worker" ? store : {} }), ...opts });
+    const inFlight = new Map<string, number>();
+    const most = new Map<string, number>();
+    let all = 0;
+    let mostAll = 0;
+    const answer = s.io.fetch;
+    s.io.fetch = async (input, init) => {
+      const agent = new Headers(init?.headers).get("user-agent") as string;
+      inFlight.set(agent, (inFlight.get(agent) ?? 0) + 1);
+      most.set(agent, Math.max(most.get(agent) ?? 0, inFlight.get(agent) as number));
+      const app = agent.includes("app-client");
+      if (app) mostAll = Math.max(mostAll, ++all);
+      const turns = agent.endsWith("second-client") ? 1 : 8;
+      for (let t = 0; t < turns; t++) await new Promise((resolve) => setTimeout(resolve, 0));
+      try {
+        return await answer(input, init);
+      } finally {
+        inFlight.set(agent, (inFlight.get(agent) as number) - 1);
+        if (app) all -= 1;
+      }
+    };
+    return { ...s, most, mostApps: () => mostAll };
+  };
+
+  it("the bursts part: the bursting client and each app client within their limit of 4 in flight, the over-limit client all at once, the second client one at a time throughout", async () => {
+    const s = inFlightStandIns();
+    expect(await run([...ARGS, "--part", "bursts"], s.io)).toBe(1);
+    const by = (agent: string) => s.calls.filter((c) => c.headers["user-agent"] === agent);
+    expect(by("statbotics-synthetic-test/1").length).toBe(165);
+    for (let k = 1; k <= 4; k++) {
+      expect(by(`statbotics-synthetic-test/1 app-client-${k}`).length).toBe(10);
+      expect(s.most.get(`statbotics-synthetic-test/1 app-client-${k}`)).toBe(4);
+    }
+    expect(by("statbotics-synthetic-test/1 over-limit-client").length).toBe(29);
+    expect(s.most.get("statbotics-synthetic-test/1")).toBe(4);
+    expect(s.most.get("statbotics-synthetic-test/1 over-limit-client")).toBe(29);
+    expect(s.most.get("statbotics-synthetic-test/1 second-client")).toBe(1);
+    // The app burst: the four app clients' requests in flight together, 4 each.
+    expect(s.mostApps()).toBe(16);
+    // Every answer its stated status at once and from the row store: six bursts hold; the
+    // over-limit client was refused nothing, which fails its burst.
+    expect(s.out.join("\n")).toContain("synthetic-test: not passed: the over-limit burst: no request of the over-limit client was refused");
+    expect(s.out.filter((l) => l.startsWith("synthetic-test: bursts: ")).length).toBe(7);
+    expect(s.out.at(-1), s.out.filter((l) => l.includes("not passed")).slice(0, 8).join("\n")).toContain("bursts 6/7 hold;");
+  });
+
+  it("a run's bursts are made from its start, so two runs ask different requests and a resume asks its run's; a burst written whole is not asked again", async () => {
+    const first = inFlightStandIns();
+    await run([...ARGS, "--part", "bursts"], first.io);
+    const later = inFlightStandIns({ start: INSIDE + 60_000 });
+    await run([...ARGS, "--part", "bursts"], later.io);
+    const asked = (s: { calls: Call[] }) => new Set(s.calls.filter((c) => c.path !== "/v3/").map((c) => `${c.path}?${c.query}`));
+    const one = asked(first);
+    expect([...asked(later)].filter((x) => one.has(x))).toEqual([]);
+    // The run file cut after the first page burst, as a run that ended there leaves it.
+    const file = runFileOf(first.files);
+    const kept = first.files[file].split("\n").filter((t) => t !== "" && (!t.includes('"part":"bursts"') || burstRole(Number(JSON.parse(t).id.split("/")[1])).burst === 0));
+    const resumed = inFlightStandIns({ files: { [file]: kept.join("\n") + "\n" } });
+    await run([...ARGS, "--part", "bursts", "--resume", file], resumed.io);
+    const bursting = resumed.calls.filter((c) => c.headers["user-agent"] === "statbotics-synthetic-test/1");
+    expect(bursting.length).toBe(4 * 33);
+    expect(bursting.every((c) => one.has(`${c.path}?${c.query}`))).toBe(true);
+    const firstBurst = new Set(first.calls.filter((c) => c.headers["user-agent"] === "statbotics-synthetic-test/1").slice(0, 33).map((c) => `${c.path}?${c.query}`));
+    expect(bursting.some((c) => firstBurst.has(`${c.path}?${c.query}`))).toBe(false);
+  });
+
+  describe("the bursts part's verdict", () => {
+    const allLines = generate("production", sampleCatalogue as unknown as Catalogue, schemaJson as unknown as Schema);
+    const burstLines = allLines.filter((l) => l.part === "bursts");
+    const role = (r: { id: string }) => burstRole(Number(r.id.split("/")[1]));
+    const STORE: [string, string][] = [["x-row-store-rows-read", "1000"]];
+    // One answer: its status, its time, when it was sent from its burst's start, and whether
+    // the row store made it (else the cache gave it: no timing headers).
+    const answered = (l: RequestLine, status: number, ms: number, startedMs: number, store = true, burstAt = "2026-12-22T19:00:00.000Z"): RunLine => ({
+      id: l.id, part: "bursts", method: "GET", path: l.path, query: l.query, sides: "worker", a: null,
+      b: { status, headers: store ? STORE : [], sha256: "", headers_ms: ms, end_ms: ms }, class: "asked",
+      bulk: /(^|&)limit=1000(&|$)/.test(l.query), burst_at: burstAt, started_ms: startedMs,
+    });
+    // As the bursts would read on a Worker that keeps every line: the bursting client's pages
+    // 1.2 s, sent in rounds 1.2 s apart; the app clients' pages 1.2 s and team's matches 0.4 s; the
+    // over-limit client's requests alternately answered after 12 s and refused after 30.4 s;
+    // the second client's first 80 lookups, one every 0.4 s, 0.3 s each, the rest not asked.
+    const good = (): RunLine[] => {
+      const out: RunLine[] = [];
+      const seen = new Map<string, number>();
+      for (const l of burstLines) {
+        const { burst, client } = role(l);
+        const j = seen.get(`${burst} ${client}`) ?? 0;
+        seen.set(`${burst} ${client}`, j + 1);
+        if (client === "second") {
+          if (j < 80) out.push(answered(l, 200, 300, 400 * j));
+        } else if (client === "over-limit") out.push(j % 2 === 1 ? answered(l, 429, 30_400, 0) : answered(l, 200, 12_000, 0));
+        else out.push(answered(l, 200, /limit=1000/.test(l.query) ? 1_200 : 400, 1_200 * Math.floor(j / 16)));
+      }
+      return out;
+    };
+    // The records with the picked ones answered anew (status null: their own; ms null: their own).
+    const changed = (records: RunLine[], pick: (client: string, burst: number, r: RunLine) => boolean, status: number | null, ms: number | null, store = true) =>
+      records.map((r) => {
+        if (!pick(role(r).client, role(r).burst, r)) return r;
+        const l = burstLines.find((x) => x.id === r.id) as RequestLine;
+        return answered(l, status ?? r.b.status, ms ?? r.b.end_ms, r.started_ms ?? 0, store);
+      });
+    const firstOf = (client: string, burst: number) => good().find((r) => role(r).client === client && role(r).burst === burst) as RunLine;
+    const judge = (records: RunLine[]) => judgeBursts(records, burstLines, true);
+
+    it("a Worker that keeps every line: all seven bursts hold, each reported, and a run of the part passes", () => {
+      const v = judge(good());
+      expect(v.failures).toEqual([]);
+      expect(v.holds).toBe(7);
+      expect(v.report.length).toBe(7);
+      expect(v.report[0]).toBe(
+        "bursts: page burst 1: bursting client 33 pages within its limit of 4 in flight, 33 as stated, 33 from the row store, pages median 1.20 s, max 1.20 s, 0 over 5.00 s; " +
+          "second client 80 lookups, 80 from the row store, max 0.30 s, 99th 0.30 s, 0 refused, the last ending at 31.90 s of 3.60 s; holds",
+      );
+      expect(v.report[6]).toContain("over-limit client 29 requests at once, 15 × 200 (median 12.00 s, max 12.00 s, not judged), 14 × 429 after 30.40 s to 30.40 s;");
+      const s = summarise(good(), allLines, ["bursts"]);
+      expect([s.pass, s.failures]).toEqual([true, []]);
+      expect(s.line).toContain("bursts 7/7 hold;");
+    });
+
+    it("the bursting client: a page over 5 s, a page refused however fast, a page of another status, or a page not asked fails its burst", () => {
+      const p = firstOf("bursting", 0);
+      expect(judge(changed(good(), (_c, _b, r) => r.id === p.id, null, 5_200)).failures).toEqual(["page burst 1: 1 of the bulk pages over 5.00 s, the slowest 5.20 s"]);
+      const q = firstOf("bursting", 2);
+      expect(judge(changed(good(), (_c, _b, r) => r.id === q.id, 429, 50)).failures).toEqual([`page burst 3: the bursting client's ${q.id} answered 429, not 200 (refused within its limits)`]);
+      const five = judge(changed(good(), (_c, _b, r) => r.id === q.id, 500, 50));
+      expect([five.holds, five.failures]).toEqual([6, [`page burst 3: the bursting client's ${q.id} answered 500, not 200`]]);
+      const missing = judge(good().filter((r) => r.id !== p.id));
+      expect(missing.failures).toEqual(["page burst 1: 1 of its 33 own requests not asked"]);
+    });
+
+    it("an answer from the cache is judged by its time too; too few from the row store, of each kind, fails the burst", () => {
+      const pages = good().filter((r) => role(r).client === "bursting" && role(r).burst === 1).map((r) => r.id);
+      // Three of the 33 from the cache: the other 30 are enough. A slow one still fails.
+      expect(judge(changed(good(), (_c, _b, r) => pages.slice(0, 3).includes(r.id), null, 50, false)).failures).toEqual([]);
+      expect(judge(changed(good(), (_c, _b, r) => pages.slice(0, 1).includes(r.id), null, 9_000, false)).failures).toEqual(["page burst 2: 1 of the bulk pages over 5.00 s, the slowest 9.00 s"]);
+      expect(judge(changed(good(), (_c, _b, r) => pages.slice(0, 4).includes(r.id), null, 50, false)).failures).toEqual([
+        "page burst 2: only 29 of its 33 bulk pages came from the row store; at least 30 are needed to judge",
+      ]);
+      // The app burst: its 4 bulk pages all from the cache, though 36 of its 40 requests came from the row store.
+      expect(judge(changed(good(), (c, _b, r) => c === "app" && r.bulk, null, 50, false)).failures).toEqual([
+        "the app burst: only 0 of its 4 bulk pages came from the row store; at least 4 are needed to judge",
+      ]);
+      // The second client's lookups from the cache: never enough to judge.
+      const cached = judge(changed(good(), (c, b) => c === "second" && b === 3, null, null, false));
+      expect(cached.failures).toEqual(["page burst 4: only 0 of the second client's 80 lookups came from the row store; at least 72 are needed to judge"]);
+    });
+
+    it("the second client: one lookup over 2 s fails its burst, however many lookups the burst holds", () => {
+      // 150 lookups in the over-limit burst, one of them 15 s: the 99th percentile would leave it out.
+      const many = good().filter((x) => !(role(x).client === "second" && role(x).burst === 6));
+      const supply = burstLines.filter((l) => role(l).client === "second" && role(l).burst === 6).slice(0, 150);
+      const looked = supply.map((l, j) => answered(l, 200, j === 70 ? 15_000 : 300, 220 * j));
+      expect(judge([...many, ...looked]).failures).toEqual(["the over-limit burst: the second client's slowest lookup 15.00 s, over 2.00 s (99th 0.30 s)"]);
+      expect(judge([...many, ...looked.map((r) => ({ ...r, b: { ...r.b, end_ms: 300, headers_ms: 300 } }))]).failures).toEqual([]);
+    });
+
+    it("the second client: a lookup refused however fast, or of another status, a lookup over 2 s, or too few fail the burst, every burst included", () => {
+      const r = firstOf("second", 1);
+      expect(judge(changed(good(), (_c, _b, x) => x.id === r.id, 429, 40)).failures).toEqual([`page burst 2: the second client's ${r.id} answered 429, not 200 (refused within its limits)`]);
+      const zero = firstOf("second", 5);
+      expect(judge(changed(good(), (_c, _b, x) => x.id === zero.id, 0, 60_000)).failures).toEqual([`the app burst: the second client's ${zero.id} answered 0, not 200`]);
+      expect(judge(changed(good(), (c, b) => c === "second" && b === 0, null, 2_500)).failures).toEqual(["page burst 1: the second client's slowest lookup 2.50 s, over 2.00 s (99th 2.50 s)"]);
+      expect(judge(changed(good(), (c, b) => c === "second" && b === 6, null, 2_500)).failures).toContain("the over-limit burst: the second client's slowest lookup 2.50 s, over 2.00 s (99th 2.50 s)");
+      // A page burst in which the second client asked 3 lookups: too few to judge.
+      const few = good().filter((x) => !(role(x).client === "second" && role(x).burst === 2 && (x.started_ms as number) >= 3 * 400));
+      expect(judge(few).failures).toContain("page burst 3: only 3 of the second client's 3 lookups came from the row store; at least 5 are needed to judge");
+    });
+
+    it("the second client must keep asking until the burst's last answer: lookups that stop early fail the burst", () => {
+      // The over-limit burst's refusals end at 30.4 s; its second client stopped after 10 lookups (4.3 s).
+      const short = good().filter((x) => !(role(x).client === "second" && role(x).burst === 6 && (x.started_ms as number) >= 10 * 400));
+      expect(judge(short).failures).toContain("the over-limit burst: the second client's last lookup ended at 3.90 s, before the burst's last answer at 30.40 s");
+    });
+
+    it("the app burst: an app client's page over 5 s, its team's matches over 2 s at the 99th percentile, or one refused fails the burst", () => {
+      const page = good().find((x) => role(x).client === "app" && x.bulk) as RunLine;
+      expect(judge(changed(good(), (_c, _b, x) => x.id === page.id, null, 5_100)).failures).toEqual(["the app burst: 1 of the bulk pages over 5.00 s, the slowest 5.10 s"]);
+      expect(judge(changed(good(), (c, _b, x) => c === "app" && !x.bulk, null, 2_200)).failures).toEqual(["the app burst: the ordinary requests' 99th 2.20 s, over 2.00 s"]);
+      const look = good().find((x) => role(x).client === "app" && !x.bulk) as RunLine;
+      expect(judge(changed(good(), (_c, _b, x) => x.id === look.id, 429, 30)).failures).toEqual([`the app burst: an app client's ${look.id} answered 429, not 200 (refused within its limits)`]);
+    });
+
+    it("the over-limit client: a refusal after its 30 s is the expected one; one sooner, none, or another status fails", () => {
+      const o = firstOf("over-limit", 6);
+      expect(judge(changed(good(), (_c, _b, x) => x.id === o.id, 429, 30_000)).failures).toEqual([]);
+      expect(judge(changed(good(), (_c, _b, x) => x.id === o.id, 429, 29_500)).failures).toEqual([`the over-limit burst: the over-limit client's ${o.id} was refused after 29.50 s, before its 30.00 s in the limits' queue`]);
+      // Every request answered, however slowly: not judged by its time, but nothing was refused.
+      expect(judge(changed(good(), (c) => c === "over-limit", 200, 20_000)).failures).toEqual(["the over-limit burst: no request of the over-limit client was refused"]);
+      expect(judge(changed(good(), (_c, _b, x) => x.id === o.id, 503, 1_000)).failures).toEqual([`the over-limit burst: the over-limit client's ${o.id} answered 503, neither 200 nor 429`]);
+    });
+
+    it("a burst asked again is judged by its latest start", () => {
+      const older = changed(good(), (c, b) => c === "bursting" && b === 0, 429, 50).map((r) => (role(r).burst === 0 ? { ...r, burst_at: "2026-12-22T18:00:00.000Z" } : r));
+      expect(judge(older).holds).toBe(6);
+      expect(judge([...older, ...good().filter((r) => role(r).burst === 0)]).failures).toEqual([]);
+    });
+
+    it("an idle answer refused, however fast, is over its line", () => {
+      const idle = allLines.filter((l) => l.part === "idle").map((l, i) => ({ ...answered(l, i === 3 ? 429 : 200, 30, 0), part: "idle" as const }));
+      expect(summarise(idle, allLines, ["idle"]).failures).toEqual(["an idle answer over its line"]);
+      expect(summarise(idle.map((r) => ({ ...r, b: { ...r.b, status: 200 } })), allLines, ["idle"]).failures).toEqual([]);
+    });
   });
 
   // Meta reads: two with no publish, three with publish 4 open, then 4 in force.
@@ -508,14 +719,14 @@ describe("the synthetic test's runner", () => {
     expect(s.calls.some((c) => c.side === "server" || c.side === "public")).toBe(false);
     expect(s.out.at(-1)).toContain("legacy 264/264 equal");
     // Paced as side A is: after each answer of the legacy address, twice its time and at
-    // least MIN_PAUSE_MS before the next request, so the slice stays under the legacy zone's
-    // rate limiting rule (60 requests in 10 s from one address, which answered the unpaced
-    // slice 429 on Sun 2026-12-20).
+    // least MIN_PAUSE_MS before the next request, so the runner's client stays within the API
+    // Worker's limit of 600 requests a minute at the test address (each line asks it twice:
+    // forwarded and directly).
     for (let i = 1; i < legacy.length; i++) {
       const before = legacy[i - 1];
       expect(legacy[i].at - before.end).toBeGreaterThanOrEqual(Math.max(MIN_PAUSE_MS, 2 * (before.end - before.at)));
     }
-    for (const c of legacy) expect(legacy.filter((d) => d.at >= c.at && d.at < c.at + 10_000).length).toBeLessThanOrEqual(60);
+    for (const c of legacy) expect(2 * legacy.filter((d) => d.at >= c.at && d.at < c.at + 60_000).length).toBeLessThanOrEqual(600);
     // The token is in headers only: never printed, never in the run file.
     expect(s.out.join("\n")).not.toContain(COPY_TOKEN);
     expect(s.files[runFileOf(s.files)]).not.toContain(COPY_TOKEN);
@@ -536,7 +747,7 @@ describe("the synthetic test's runner", () => {
     expect(s.out.some((l) => l.startsWith("worker-defect seasons/"))).toBe(true);
     expect(s.out.at(-1)).toBe(
       "synthetic-test: 162 lines, 161 equal, 0 equal under ties, 0 order undefined at the server, 0 server defect, " +
-        "0 unstable (0 publish, 0 server varies), 1 Worker defect; 1 asked again; legacy 0/0 equal; bursts 0/0 within; " +
+        "0 unstable (0 publish, 0 server varies), 1 Worker defect; 1 asked again; legacy 0/0 equal; bursts 0/0 hold; " +
         "publishes 0 seen; stops 0; verdict fail",
     );
     // A pass exits 0.

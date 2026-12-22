@@ -5,12 +5,11 @@ import shutil
 import tempfile
 import threading
 import time
-from datetime import datetime
 from typing import Any, Dict, List, Optional, Set, Tuple, Type
 
 import duckdb
 
-from src import settings
+from src import clock, settings
 from src.db.models.main import Model, ModelORM
 from src.db.models.match import Match
 from src.db_duckdb.schema import PARQUET_PREFIX, SPECS, columns, from_row
@@ -624,7 +623,7 @@ def get_upcoming_matches(
     ordered, ``limit`` of them."""
     from src.site.noteworthy import upcoming_seasons  # src.site imports this module
 
-    curr_timestamp = int(datetime.now().timestamp()) - 60 * 5
+    curr_timestamp = int(clock.now().timestamp()) - 60 * 5
     if minutes == -1:
         minutes = 60 * 24 * 7
 

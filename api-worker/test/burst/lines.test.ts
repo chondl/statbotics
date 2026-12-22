@@ -38,7 +38,7 @@ const FACTS: lines.RequestFacts = {
   client: "0123456789abcdef",
   cached: false,
   colo: "EWR",
-  timing: { rows_read: 18_000, instance_age_ms: 71, idle_ms: 0, first: false, steps: 0, passes: 0, walk: null, turn: false },
+  timing: { rows_read: 18_000, instance_age_ms: 71, idle_ms: 0, first: false, steps: 0, passes: 0, walk: null, turn: false, run_reads_before: 3, run_rows_before: 52_000 },
   queueMs: null,
   address: "primary",
   size: "ordinary",
@@ -59,6 +59,8 @@ describe("the slow line", () => {
     await waitOnExecutionContext(ctx);
     const [miss, hit] = slowLines();
     expect(miss).toMatchObject({ client: "0123456789abcdef", in_force_ms: 900, store_ms: 1500, store_wait_ms: 2400, rows_read: 18_000 });
+    // The work of its run ahead of it, apart from its own (`rows_read`).
+    expect(miss).toMatchObject({ run_reads_before: 3, run_rows_before: 52_000 });
     expect(miss).not.toHaveProperty("query_ms");
     // A request the limits could not name has no client on its line (the failure is the
     // observer's, reported through lines.observeFailed).
@@ -86,14 +88,14 @@ describe("the client-limits line's latency", () => {
     const clock = new FakeClock(T0);
     const written: ClientLimitsLine[] = [];
     const q = new ClientLimits(clock, (l) => written.push(l));
-    for (const [durationMs, storeWaitMs] of [
-      [40, 10],
-      [80, 0],
-      [1500, 1400],
-      [6000, 5800],
-    ]) {
+    for (const [durationMs, storeWaitMs, bulk] of [
+      [40, 10, false],
+      [80, 0, false],
+      [1500, 1400, true],
+      [6000, 5800, true],
+    ] as const) {
       const e = await q.enter(ENTER);
-      q.leave(e.ticket as string, { durationMs, storeWaitMs });
+      q.leave(e.ticket as string, { durationMs, storeWaitMs, bulk });
     }
     clock.advance(INTERVAL_MS);
     q.close();
@@ -110,6 +112,13 @@ describe("the client-limits line's latency", () => {
       lat_max_s: 6,
       store_wait_ms_max: 5800,
       store_wait_ms_total: 7210,
+      // The bulk pages apart, for a verdict per size from this complete record.
+      answered_ordinary: 2,
+      answered_bulk: 2,
+      lat_bulk_b_2: 1,
+      lat_bulk_b_10: 1,
+      lat_bulk_b_0_05: 0,
+      lat_bulk_max_s: 6,
     });
     expect(a.lat_p50_s as number).toBeGreaterThan(0.05);
     expect(a.lat_p99_s as number).toBeLessThanOrEqual(6);
@@ -137,9 +146,37 @@ describe("the client-limits line's latency", () => {
     const written: ClientLimitsLine[] = [];
     const kept = new KeptLimits(state, clock, (l) => written.push(l));
     const e = await kept.enter(ENTER);
-    await kept.leave(e.ticket as string, { durationMs: 30, storeWaitMs: 0 });
+    await kept.leave(e.ticket as string, { durationMs: 30, storeWaitMs: 0, bulk: false });
     clock.advance(INTERVAL_MS);
     await kept.alarm();
-    expect(written[0].attributes).toMatchObject({ requests: 3, answered: 1, lat_b_0_05: 1 });
+    expect(written[0].attributes).toMatchObject({ requests: 3, answered: 1, lat_b_0_05: 1, answered_ordinary: 1, answered_bulk: 0 });
+  });
+
+  it("an interval kept before the split by size counts its earlier requests in neither size, so `answered` shows them", async () => {
+    const clock = new FakeClock(T0);
+    const store = new Map<string, unknown>();
+    const state: QueueState = {
+      storage: {
+        get: async <T>(k: string) => store.get(k) as T | undefined,
+        put: async <T>(k: string, v: T) => void store.set(k, v),
+        delete: async (k: string) => store.delete(k),
+        setAlarm: async () => undefined,
+      },
+      waitUntil: () => undefined,
+    };
+    // The earlier release's shape: latency counted, two requests answered, no size split.
+    store.set("interval", {
+      client: "c1", start: T0, requests: 2, maxInFlight: 1, maxPerMinute: 2, wouldWait: 0, wouldWaitMsMax: 0,
+      wouldWaitMsTotal: 0, wouldRefuseQueue: 0, wouldRefuseBudget: 0, ticketsDropped: 0, acting: false,
+      userAgent: "app/1", country: "US", asOrg: "none", answered: 2, latency: [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      latencyMaxMs: 40, slow: 0, storeWaitMsMax: 0, storeWaitMsTotal: 0,
+    });
+    const written: ClientLimitsLine[] = [];
+    const kept = new KeptLimits(state, clock, (l) => written.push(l));
+    const e = await kept.enter(ENTER);
+    await kept.leave(e.ticket as string, { durationMs: 3000, storeWaitMs: 0, bulk: true });
+    clock.advance(INTERVAL_MS);
+    await kept.alarm();
+    expect(written[0].attributes).toMatchObject({ answered: 3, answered_ordinary: 0, answered_bulk: 1, lat_bulk_b_5: 1 });
   });
 });

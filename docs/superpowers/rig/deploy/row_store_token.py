@@ -40,6 +40,24 @@ account's Worker scripts list before any is changed: `secret put` on an absent W
 a new one. It prints `copy-token: <created|exists|rotated>, set in statbotics-api-worker,
 statbotics-proxy, legacy statbotics-proxy`; a Worker's secret takes effect at once, so no ship
 need follow.
+
+The match-day rehearsal Worker's token: `make matchday-token [ROTATE=1]`
+(docs/superpowers/specs/2026-12-21-match-day-rehearsal-design.md, "The rehearsal Worker and its
+address"), the same script given `--account`, the one Google account granted the secret:
+
+  row_store_token.py --project P --secret matchday-row-store-token \\
+      --worker statbotics-api-worker-matchday --account statbotics-matchday --wrangler "…" [--rotate]
+
+It allows only the rehearsal token's own names: matchday.env's MATCHDAY_ROW_STORE_TOKEN_SECRET
+and MATCHDAY_ACCOUNT, and the Worker `statbotics-api-worker-matchday`; any other name is refused
+before anything runs. Without `--account`, a secret named `matchday-…` and the rehearsal Worker
+are refused. So the rehearsal's token can never be put into production's Worker nor production's
+token into the rehearsal's. Google's
+half is `deploy.sh matchday-token-secret`: made or rotated as above, granted to the account
+`--account` alone (never the compute account), the secret's policy read back naming no other
+member. Then, as above, the value is put into `--worker` as ROW_STORE_TOKEN when that Worker
+exists. It prints `row-store-token: <created|exists>, granted
+to <account> only, worker <set|absent>`.
 """
 import argparse
 import json
@@ -50,6 +68,7 @@ import subprocess
 import sys
 
 from http_reads import Reader, urlopen_transport
+from matchday_isolation import MATCHDAY_ENV, read_env
 
 API = "https://api.cloudflare.com/client/v4"
 TOKEN_VAR = "POPCORNPENGUINS_CLOUDFLARE_API_TOKEN"
@@ -61,6 +80,23 @@ COPY_SECRET = "COPY_TOKEN"
 DEPLOY_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "deploy.sh")
 SECRET_LINE = re.compile(r"^row-store-secret: (created|exists|rotated), granted$", re.M)
 COPY_LINE = re.compile(r"^copy-secret: (created|exists|rotated)$", re.M)
+# The rehearsal Worker, the ship's one rehearsal script name (matchday_worker.py).
+REHEARSAL_WORKER = "statbotics-api-worker-matchday"
+
+
+def rehearsal_names(matchday_env=MATCHDAY_ENV):
+    """The one secret, account and Worker of the rehearsal's token: matchday.env's
+    MATCHDAY_ROW_STORE_TOKEN_SECRET and MATCHDAY_ACCOUNT, and the rehearsal Worker."""
+    env = read_env(matchday_env)
+    return {"secret": env["MATCHDAY_ROW_STORE_TOKEN_SECRET"], "account": env["MATCHDAY_ACCOUNT"],
+            "worker": REHEARSAL_WORKER}
+
+
+def rehearsal_name(kind, name):
+    """`name` when it is the rehearsal token's own `kind` of name; exits naming it otherwise."""
+    if name != rehearsal_names()[kind]:
+        sys.exit(f"row-store-token: the {kind} '{name}' is not a name of the match-day rehearsal; refused")
+    return name
 
 
 def need(environ, name):
@@ -93,8 +129,8 @@ class Commands:
     def deploy_step(self, step, **settings):
         return self._call([DEPLOY_SH, step], f"deploy.sh {step}", env=dict(self.environ, **settings))
 
-    def gcloud(self, *args):
-        return self._call(["gcloud", "--project", self.project, *args], "gcloud " + " ".join(args))
+    def gcloud(self, *args, input=None):
+        return self._call(["gcloud", "--project", self.project, *args], "gcloud " + " ".join(args), input=input)
 
     def wrangler(self, *args, input=None, legacy=False):
         """wrangler on the primary account, or with `legacy` on the legacy account, whose
@@ -157,7 +193,17 @@ def main(argv=None, *, run=subprocess.run, transport=urlopen_transport, environ=
     ap.add_argument("--api", default=API, help=argparse.SUPPRESS)  # tests point it at a fake
     ap.add_argument("--rotate", action="store_true",
                     help="add a new value (for the row store's token, make ship must follow)")
+    ap.add_argument("--account", help="the one Google account granted the secret: the match-day rehearsal's token")
     a = ap.parse_args(argv)
+    if a.account is not None:
+        if a.proxy:
+            sys.exit("row-store-token: --account and --proxy name two different tokens; give one")
+        rehearsal_name("secret", a.secret)
+        rehearsal_name("worker", a.worker)
+        rehearsal_name("account", a.account)
+    elif a.secret.startswith("matchday-") or a.worker == REHEARSAL_WORKER:
+        sys.exit("row-store-token: the rehearsal's secrets and Worker are reached only with --account"
+                 " (make matchday-token); refused")
     token, account = need(environ, TOKEN_VAR), need(environ, ACCOUNT_VAR)
     if a.proxy:
         need(environ, LEGACY_TOKEN_VAR)
@@ -167,11 +213,19 @@ def main(argv=None, *, run=subprocess.run, transport=urlopen_transport, environ=
     if a.proxy:
         return copy_token(a, cmd, read, environ)
 
-    said = cmd.deploy_step("row-store-secret", PROJECT_ID=a.project, ROW_STORE_TOKEN_SECRET=a.secret,
-                           ROTATE="1" if a.rotate else "")
-    m = SECRET_LINE.search(said)
-    if not m:
-        sys.exit(f"row-store-token: deploy.sh row-store-secret did not say what it did: {said[-300:]!r}")
+    if a.account is not None:
+        said = cmd.deploy_step("matchday-token-secret", PROJECT_ID=a.project, MATCHDAY_TOKEN_SECRET=a.secret,
+                               MATCHDAY_TOKEN_ACCOUNT=a.account, ROTATE="1" if a.rotate else "")
+        m = re.search(rf"^matchday-token-secret: (created|exists|rotated), granted to {re.escape(a.account)} only$",
+                      said, re.M)
+        if not m:
+            sys.exit(f"row-store-token: deploy.sh matchday-token-secret did not say what it did: {said[-300:]!r}")
+    else:
+        said = cmd.deploy_step("row-store-secret", PROJECT_ID=a.project, ROW_STORE_TOKEN_SECRET=a.secret,
+                               ROTATE="1" if a.rotate else "")
+        m = SECRET_LINE.search(said)
+        if not m:
+            sys.exit(f"row-store-token: deploy.sh row-store-secret did not say what it did: {said[-300:]!r}")
     state = m.group(1)
 
     worker = "absent"
@@ -182,8 +236,11 @@ def main(argv=None, *, run=subprocess.run, transport=urlopen_transport, environ=
         cmd.wrangler("secret", "put", WORKER_SECRET, "--name", a.worker, input=latest)
         worker = "set"
 
-    print(f"row-store-token: {'created' if state == 'created' else 'exists'}, granted, worker {worker}")
-    if state == "rotated":
+    granted = "granted" if a.account is None else f"granted to {a.account} only"
+    print(f"row-store-token: {'created' if state == 'created' else 'exists'}, {granted}, worker {worker}")
+    if state == "rotated" and a.account is not None:
+        print("row-store-token: new version added; the rehearsal pipeline reads it when its next run deploys it")
+    elif state == "rotated":
         print("row-store-token: new version added; run `make ship` now: the service reads it only at its roll")
     return 0
 

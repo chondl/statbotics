@@ -1,9 +1,9 @@
 import calendar
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional, Set, Tuple, TypeVar, Union
 
 import src.tba.main as tba_main
-from src import failures
+from src import clock
 from src.data import trailing
 from src.data.utils import objs_type
 from src.db.models import ETag, Event, Team, TeamEvent, TeamYear, match_dict_to_objs
@@ -57,8 +57,8 @@ def in_event_window(start_date: str, end_date: str, today: str) -> bool:
     return start <= today <= end
 
 
-# An event's tba-unreadable failure clears 48 hours after its end (F2.3): the
-# end of its unsettled window. A partial cycle that passes over an event
+# An event's tba-unreadable failure clears once the event is settled (F2.3): the
+# end of its unsettled window, read on the calendar clock. A partial cycle that passes over an event
 # clears it during this many days after that, then stops asking.
 SETTLED_CLEAR_DAYS = 7
 
@@ -68,7 +68,7 @@ def _clear_settled(event_obj: Event) -> None:
     window = event_window(event_obj.start_date, event_obj.end_date)
     if window is None:
         return
-    now_ms = int(failures.now().timestamp() * 1000)
+    now_ms = clock.now_ms()
     if window[1] <= now_ms < window[1] + SETTLED_CLEAR_DAYS * 86_400_000:
         tba_main.clear_unreadable(event_obj.key)
 
@@ -138,9 +138,8 @@ def settle(status: EventStatus, settled: bool) -> EventStatus:
 
 
 def _now_ms() -> int:
-    """This module's clock (``datetime``, which tests replace), in ms. A
-    naive time is read as UTC."""
-    return calendar.timegm(datetime.now(timezone.utc).utctimetuple()) * 1000
+    """The calendar clock in whole seconds, as ms (tests set ``clock._wall_s``)."""
+    return calendar.timegm(clock.now().utctimetuple()) * 1000
 
 
 def settle_events(
@@ -194,10 +193,10 @@ def check_year_partial(
 
         start_date = datetime.strptime(event_obj.start_date, "%Y-%m-%d")
         end_date = datetime.strptime(event_obj.end_date, "%Y-%m-%d")
-        if start_date - timedelta(days=1) > datetime.now():
+        if start_date - timedelta(days=1) > clock.naive():
             continue
 
-        if end_date + timedelta(days=EVENT_END_GRACE_DAYS) < datetime.now():
+        if end_date + timedelta(days=EVENT_END_GRACE_DAYS) < clock.naive():
             continue
 
         key, event_time = event_obj.key, event_obj.time
@@ -241,7 +240,7 @@ def check_year_partial(
     # candidates FRESH — TBA etags are not content fingerprints, see
     # read_tba._probe_mode — and escalate once one would pass the filters.
     ingested = {event_obj.key for event_obj in event_objs}
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = clock.naive().strftime("%Y-%m-%d")
     raw_events = tba_main.answered(lambda: get_raw_offseason_events_tba(year_num))
     if isinstance(raw_events, tba_main.Unanswered):
         # Unjudged: TBA did not answer the events list readably. The fault is
@@ -264,7 +263,7 @@ def check_year_partial(
         # Mirror get_events' matchless-past drop: escalating for an event the
         # filters would still reject would loop a full recompute every cycle.
         end_date = datetime.strptime(raw_event["end_date"], "%Y-%m-%d")
-        if num_matches == 0 and (datetime.now() - end_date).days >= 1:
+        if num_matches == 0 and (clock.naive() - end_date).days >= 1:
             continue
         return True  # A dropped offseason event would now pass the filters
 
@@ -326,7 +325,7 @@ def process_year(
             new_etags_dict[new_etag_obj.pk()] = new_etag_obj
         return out, new_etag is not None and new_etag != prev_etag
 
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = clock.naive().strftime("%Y-%m-%d")
 
     teams_dict: Dict[int, Team] = {team.team: team for team in teams}
     team_first_event_dict: Dict[int, Tuple[OS, int]] = {}

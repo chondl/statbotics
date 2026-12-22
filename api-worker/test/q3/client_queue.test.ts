@@ -13,7 +13,9 @@ import {
   clientId,
   identify,
   KeptLimits,
+  lineOf,
   _resetForTests,
+  type Figures,
   type Admission,
   type ClientLimitsLine,
   type Entered,
@@ -33,7 +35,7 @@ const T0 = Date.UTC(2026, 11, 17, 18, 0, 0);
 const IP = "203.0.113.7";
 const UA = "scouting-app/2.1";
 // An answered request's latency, as the Worker gives it when the request leaves its queue.
-const ANSWERED: Latency = { durationMs: 40, storeWaitMs: 10 };
+const ANSWERED: Latency = { durationMs: 40, storeWaitMs: 10, bulk: false };
 
 type World = { clock: FakeClock; lines: ClientLimitsLine[]; cores: Map<string, ClientLimits>; env: LimitsEnv };
 
@@ -176,7 +178,18 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
     expect(held.map((a) => a.queueMs)).toEqual([0, 0, 0, 0, 0]);
     for (const a of held) await a.done(ANSWERED);
     endInterval(w);
-    expect(only(w)).toMatchObject({ requests: 5, max_in_flight: 5, would_wait: 1, would_refuse_queue: 0, acting: 0 });
+    expect(only(w)).toMatchObject({ requests: 5, max_in_flight: 5, would_wait: 1, would_refuse_queue: 0, acting: 0, limits_state: "queued" });
+  });
+
+  it("a request answered before its turn would have come counts as waited, its time not known", async () => {
+    const w = world("0");
+    const held: Admission[] = [];
+    for (let i = 0; i < 5; i++) held.push(await admitted(w, own()));
+    w.clock.advance(1_000);
+    await held[4].done(ANSWERED);
+    for (const a of held.slice(0, 4)) await a.done(ANSWERED);
+    endInterval(w);
+    expect(only(w)).toMatchObject({ requests: 5, would_wait: 1, would_wait_ms_max: 0, would_wait_ms_total: 0, limits_state: "queued" });
   });
 
   it("a request that would have waited past 30 s is counted `would_refuse_queue`", async () => {
@@ -200,8 +213,29 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
       would_refuse_queue: 1,
       would_wait_ms_max: 30_000,
       would_wait_ms_total: 59_000,
+      limits_state: "refused",
     });
     expect(w.clock.pending()).toBe(0);
+  });
+
+  it("the line says whether the client was at a limit: refused, queued, close (4 in flight, or 480 or more in a minute) or clear", () => {
+    const f: Figures = {
+      client: "c1", start: T0, requests: 10, maxInFlight: 3, maxPerMinute: 479, wouldWait: 0, wouldWaitMsMax: 0,
+      wouldWaitMsTotal: 0, wouldRefuseQueue: 0, wouldRefuseBudget: 0, ticketsDropped: 0, acting: true, userAgent: UA,
+      country: "US", asOrg: "none", answered: 10, latency: new Array<number>(12).fill(0), latencyMaxMs: 0, slow: 0,
+      storeWaitMsMax: 0, storeWaitMsTotal: 0, answeredOrdinary: 10, answeredBulk: 0,
+      latencyBulk: new Array<number>(12).fill(0), latencyBulkMaxMs: 0,
+    };
+    const states = [
+      f,
+      { ...f, maxInFlight: 4 },
+      { ...f, maxPerMinute: 480 },
+      { ...f, maxInFlight: 5, wouldWait: 1 },
+      { ...f, maxInFlight: 5, wouldWait: 1, wouldRefuseQueue: 1 },
+      { ...f, maxPerMinute: 601, wouldRefuseBudget: 1 },
+    ].map((x) => lineOf(x).attributes.limits_state);
+    expect(states).toEqual(["clear", "close", "close", "queued", "refused", "refused"]);
+    expect(lineOf({ ...f, maxInFlight: 4 }).message).toMatch(/; close$/);
   });
 
   it("a request that would wait sets no timer, so nothing keeps the queue object awake between requests", async () => {
@@ -315,6 +349,14 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
       lat_b_60: 0,
       lat_b_300: 0,
       lat_b_inf: 0,
+      // Whether it was at a limit, and its answered requests by size (none bulk).
+      limits_state: "clear",
+      answered_ordinary: 2,
+      answered_bulk: 0,
+      lat_bulk_max_s: 0,
+      ...Object.fromEntries(
+        ["b_0_05", "b_0_1", "b_0_25", "b_0_5", "b_1", "b_2", "b_5", "b_10", "b_30", "b_60", "b_300", "b_inf"].map((b) => [`lat_bulk_${b}`, 0]),
+      ),
     });
     expect(new TextEncoder().encode(String(b?.user_agent)).length).toBe(120);
     for (const line of w.lines) {
@@ -379,6 +421,68 @@ describe("with `LIMITS_ACT` 1 (built now, switched on in phase 3 by the owner's 
     await over.done(ANSWERED);
     endInterval(w);
     expect(only(w)).toMatchObject({ requests: 601, would_refuse_budget: 1, would_wait: 0, max_in_flight: 1 });
+  });
+
+  // The ship of Mon 2026-12-21: a burst 18 s before an interval's end, the interval closed by
+  // the alarm while requests still waited, then answers and 429s after it.
+  async function burstAcrossTheEnd(w: World, answerFirst: boolean): Promise<Admission[]> {
+    w.clock.advance(5 * 60_000 - 18_000);
+    const first: Admission[] = [];
+    for (let i = 0; i < 4; i++) first.push(await admitted(w, own()));
+    const waiting = [0, 1, 2].map(() => admitted(w, own()));
+    await queued(w, 3);
+    // The alarm at the interval's end.
+    w.clock.advance(18_000);
+    for (const c of w.cores.values()) c.close();
+    expect(w.lines).toHaveLength(1);
+    // 4 s into the next interval one of the four is answered and the first waiting starts
+    // (it waited 22 s); at 12 s the other two have waited 30 s and are refused.
+    w.clock.advance(4_000);
+    if (answerFirst) await first[0].done(ANSWERED);
+    await turn();
+    w.clock.advance(8_000);
+    const done = await Promise.all(waiting);
+    for (const a of [...first.slice(answerFirst ? 1 : 0), ...done]) await a.done(ANSWERED);
+    endInterval(w);
+    return done;
+  }
+
+  it("waits that cross an interval's end are counted, with the client's facts, in the interval in which they end", async () => {
+    const w = world("1");
+    const done = await burstAcrossTheEnd(w, true);
+    expect(done.map((a) => a.response?.status ?? 200)).toEqual([200, 429, 429]);
+    expect(w.lines).toHaveLength(2);
+    // The interval in which their waits ended: one waited 22 s, two waited 30 s and were refused.
+    const after = w.lines[1];
+    expect(after.message).toMatch(/; 3 waited \(at most 30 s\), 2 refused;/);
+    expect(after.attributes).toMatchObject({
+      requests: 0,
+      user_agent: UA,
+      acting: 1,
+      would_wait: 3,
+      would_wait_ms_max: 30_000,
+      would_wait_ms_total: 82_000,
+      would_refuse_queue: 2,
+      answered: 5,
+      limits_state: "refused",
+    });
+    // The interval in which they entered: 7 requests, 7 in flight, no wait ended yet.
+    expect(w.lines[0].attributes).toMatchObject({ requests: 7, max_in_flight: 7, would_wait: 0, would_refuse_queue: 0, acting: 1 });
+  });
+
+  it("refusals after an interval's end are counted even when no answer opened the next interval first", async () => {
+    const w = world("1");
+    const done = await burstAcrossTheEnd(w, false);
+    expect(done.map((a) => a.response?.status ?? 200)).toEqual([429, 429, 429]);
+    expect(w.lines).toHaveLength(2);
+    expect(w.lines[1].attributes).toMatchObject({
+      user_agent: UA,
+      acting: 1,
+      would_wait: 3,
+      would_wait_ms_total: 90_000,
+      would_refuse_queue: 3,
+      limits_state: "refused",
+    });
   });
 
   it("what the queue adds to a request is the admission's `queueMs`, the figure for the request's line", async () => {

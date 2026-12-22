@@ -99,6 +99,8 @@ class MakeCase(unittest.TestCase):
             ["git", ["rev-parse", "HEAD"], COMMIT + "\n", 0],
             ["gcloud", ["--format=json"], service_json(SERVICE_SETTINGS), 0],
             ["gcloud", ["--format=value(status.url)"], RUN_APP + "\n", 0],
+            # The project's number, in the rehearsal Worker's SERVER_ORIGIN (test_matchday_worker.py).
+            ["gcloud", ["projects", "describe"], "123456789\n", 0],
             ["gcloud", ["secrets", "versions", "access", "latest", "--secret", "r2-secret-access-key"], R2_SECRET, 0],
             ["gcloud", ["secrets", "versions", "access", "latest", "--secret", "r2-access-key-id"], "planted-key-id", 0],
         ]
@@ -138,7 +140,8 @@ class MakeCase(unittest.TestCase):
             env.pop(name, None)
         args = ["make", "-s", "-C", HERE, target, f"DEPLOY_DIR={self.checkout}", f"BACKEND_DIR={BACKEND}",
                 f"SHIP_LOG_DIR={self.logs}", f"SENTRY_DSN_SERVER={self.services.dsn('1')}",
-                f"SENTRY_DSN_PAGES={self.services.dsn('2')}", f"CF_API={self.services.cf_api}",
+                f"SENTRY_DSN_PAGES={self.services.dsn('2')}", f"SENTRY_DSN_MATCHDAY={self.services.dsn('3')}",
+                f"CF_API={self.services.cf_api}",
                 f"API_URL={self.services.url}", "WRANGLER=wrangler", "SITE_STATIC=site_static",
                 "SHIP_CHECK_CMD=ship_check", "FILES_CHECK_CMD=files_check", "CHECK_PREPARED_CMD=check_prepared",
                 "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe",
@@ -294,14 +297,45 @@ class Ship(MakeCase):
         with open(os.path.join(HERE, "ship.env")) as f:
             env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
         for name in settings_list("roll")[3:]:
-            if name != "BACKEND_URL":
+            if name not in ("BACKEND_URL", "ROW_STORE_SEND_BUDGET_S"):
                 self.assertIn(f"{name}={env[name]}", value.split(","))
+        # The send budget is the routing switch's: ship.env's switch names the proxy.
+        self.assertEqual(env["API_ADDRESSES_SERVED_BY"], "statbotics-proxy")
+        self.assertIn(f"ROW_STORE_SEND_BUDGET_S={env['ROW_STORE_SEND_BUDGET_S_PROXY']}", value.split(","))
         # BACKEND_URL is the server's own address, read from the service at the roll (phase
         # 3's step 0, interfaces 16.9), never an API address.
         self.assertIn(f"BACKEND_URL={RUN_APP}", value.split(","))
         for flag in ("--set-env-vars", "--clear-env-vars", "--remove-env-vars", "--set-secrets", "--env-vars-file"):
             self.assertNotIn(flag, args)
         self.assertNotIn("deploy", args)
+
+    def test_the_send_budget_follows_the_routing_switch_and_the_documents_state_the_true_lock_bound(self):
+        """The budget the roll and the jobs get is the switch's: today's 15 s while the server
+        answers API clients, the API Worker's figure once it does. A tick holds the pipeline for
+        at most its two sends' budgets (the cycle's publish, the payment) and the one read of the
+        tables and its digests a payment cannot cut short (READ_AND_DIGESTS_S, measured): the
+        documents state that bound for each value of the switch. Any other value of the switch
+        gives no budget, and the ship refuses it before anything changes."""
+        read_and_digests_s = 12  # the details file's slowest read (9 s) and digests (3 s)
+        with open(os.path.join(HERE, "ship.env")) as f:
+            env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+        with open(os.path.join(HERE, "DEPLOY.md")) as f:
+            deploy = f.read()
+        self.assertEqual(env["ROW_STORE_SEND_BUDGET_S_PROXY"], "15")
+        for name in ("ROW_STORE_SEND_BUDGET_S_PROXY", "ROW_STORE_SEND_BUDGET_S_API_WORKER"):
+            budget = float(env[name])
+            bound = f"{2 * budget + read_and_digests_s:g} s"
+            self.assertIn(f"about {bound} ({budget:g} + {budget:g} + {read_and_digests_s})", deploy)
+            self.assertIn(f"`{name}`, {budget:g} s a send; a tick holds the lock about {bound} at most", deploy)
+        self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S"), "15")
+        worker = "API_ADDRESSES_SERVED_BY=statbotics-api-worker"
+        self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S", worker), env["ROW_STORE_SEND_BUDGET_S_API_WORKER"])
+        self.assertIn("ROW_STORE_SEND_BUDGET_S=30", self.printed("JOB_ENV", worker).split("|"))
+        self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S", "API_ADDRESSES_SERVED_BY=elsewhere"), "")
+        rc, out, _ = self.make("ship", "ROW_STORE_SEND_BUDGET_S_PROXY=fifteen")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("must be a number of seconds above 0", out)
+        self.assertFalse([c for c in self.calls("gcloud") if "update" in c["args"]])
 
     def test_the_roll_s_update_secrets_names_equal_list_roll_secrets(self):
         # The row store's token is attached by the roll, so the first ship that needs
@@ -332,6 +366,17 @@ class Ship(MakeCase):
         self.assertEqual([c for c in self.calls("gcloud") if c["args"][:2] in (["builds", "submit"], ["run", "services"])
                           and "update" in c["args"]], [])
         self.assertFalse(self.calls("wrangler"))
+
+    def test_the_roll_is_refused_when_the_production_service_holds_a_rehearsal_setting(self):
+        for name in ("CLOCK_PLAN", "TBA_URL", "CURRENT_SEASON"):
+            with self.subTest(name):
+                open(self.log, "w").close()
+                self.answer("gcloud", ["--format=json"], service_json(SERVICE_SETTINGS + [name]))
+                rc, out, _ = self.make("ship")
+                self.assertNotEqual(rc, 0)
+                self.assertIn(f"rehearsal setting on the production service: {name}", out)
+                self.assertEqual(out.splitlines()[-1], "ship: failed (settings-check)")
+                self.assertFalse(self.calls("wrangler"))
 
     def test_files_check_asks_the_new_build_s_files_at_the_site(self):
         p = subprocess.run(["make", "-s", "-C", HERE, "--eval", "print-files-check: ; @echo $(FILES_CHECK_CMD)",
@@ -443,7 +488,8 @@ class Ship(MakeCase):
                                  env_extra={"CLOUDFLARE_API_TOKEN": "legacy-token",
                                             "CLOUDFLARE_ACCOUNT_ID": "LEGACY_ACCOUNT"})
         self.assertEqual(rc, 0, out + err)
-        [deploy] = [c for c in self.api_worker_calls() if "deploy" in c["args"]]
+        # The rehearsal Worker's deploy, the one with --config, is test_matchday_worker.py's.
+        [deploy] = [c for c in self.api_worker_calls() if "deploy" in c["args"] and "--config" not in c["args"]]
         sha = lambda v: hashlib.sha256(v.encode()).hexdigest()
         self.assertEqual(deploy["env"], {"CLOUDFLARE_API_TOKEN": sha(CF_TOKEN),
                                          "CLOUDFLARE_ACCOUNT_ID": sha("ACCOUNT_ID")})
@@ -453,8 +499,9 @@ class Ship(MakeCase):
         # the service at the ship, which the copy comparison asks again on a difference.
         # Phase 3's step 0: the probes' switches gone, the test address passed.
         self.assertEqual(given, [f"RELEASE_COMMIT:{COMMIT}", f"SENTRY_DSN:{self.services.dsn('1')}",
-                                 "LIMITS_ACT:0", f"SERVER_ORIGIN:{RUN_APP}",
-                                 "TEST_ADDRESS:api-test-statbotics.popcornpenguins.com"])
+                                 "LIMITS_ACT:1", f"SERVER_ORIGIN:{RUN_APP}",
+                                 "TEST_ADDRESS:api-test-statbotics.popcornpenguins.com",
+                                 "WORKER_NAME:statbotics-api-worker"])
         self.assertNotIn(CF_TOKEN, json.dumps(args))
 
     def test_deploy_api_worker_fails_when_the_server_s_own_address_cannot_be_read(self):
@@ -1089,10 +1136,16 @@ class Phase3Targets(MakeCase):
         self.assertEqual(pairs["--server-url"], RUN_APP)
         self.assertEqual(pairs["--base-url"], self.services.url)
 
-    def test_synthetic_test_reads_the_quiet_window_then_runs_the_runner_with_the_four_addresses(self):
+    def test_synthetic_test_checks_the_stated_window_then_runs_the_runner_in_it_with_the_four_addresses(self):
         fakes.fake_bin(self.bin, "node")
-        self.answer("sentry_setup", ["quiet-hours"], "hour lines\nquiet-hours: 01:00 to 07:00 PT\n")
-        for extra in ((), ("PART=http-legacy", "RESUME=/tmp/run.jsonl")):
+        # Whatever window quiet-hours names as the quietest, the run's window is the setting.
+        self.answer("sentry_setup", ["quiet-hours"], "hour lines\nquiet-hours: the quietest 6 hours: 19:00 to 01:00 PT\n"
+                    "quiet-hours: the window 11:00 to 17:00 PT holds: 19:00 to 01:00 PT has 90 requests a day"
+                    " fewer, within the day-to-day noise of 2,288\n")
+        run_file = os.path.join(self.tmp, "run.jsonl")
+        with open(run_file, "w") as f:
+            f.write('{"window": "11-17", "time": "2026-12-22T19:00:00.000Z"}\n')
+        for extra in ((), ("PART=http-legacy", f"RESUME={run_file}")):
             rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup", *extra)
             self.assertEqual(rc, 0, out + err)
             args = self.calls("node")[-1]["args"]
@@ -1103,38 +1156,53 @@ class Phase3Targets(MakeCase):
             self.assertEqual(pairs["--legacy"], "https://api-statbotics.iterativerefinement.com")
             self.assertEqual(pairs["--worker"], "https://api-test-statbotics.popcornpenguins.com")
             self.assertEqual(pairs["--catalogue"], f"{self.checkout}/api-worker/scripts/synthetic/catalogue.json")
-            self.assertEqual(pairs["--window"], "01-07")
+            self.assertEqual(pairs["--window"], "11-17")
             # The runner reads the tokens it sends from Google's secret store of this project
             # (settled at the phase 3 join).
             self.assertEqual(pairs["--project"], "statbotics-staging")
             if extra:
-                self.assertEqual((pairs["--part"], pairs["--resume"]), ("http-legacy", "/tmp/run.jsonl"))
+                self.assertEqual((pairs["--part"], pairs["--resume"]), ("http-legacy", run_file))
             else:
                 self.assertNotIn("--part", args)
                 self.assertNotIn("--resume", args)
-        self.assertEqual([c["args"] for c in self.calls("sentry_setup")][0],
-                         ["quiet-hours", "--days", "7", "--hours", "6"] + QUIET_LOGS)
+        # The legacy slice asks no server: no window was checked for it.
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")],
+                         [["quiet-hours", "--days", "7", "--window", "11-17"] + QUIET_LOGS])
         # The Worker's packages are installed first, so its pinned tsx is there.
         self.assertLess(self.index("yarn", "install"), self.index("node"))
 
-    def test_synthetic_test_takes_the_window_from_a_quiet_line_with_a_tail(self):
+    def test_a_resume_checks_and_runs_in_the_window_its_run_recorded(self):
+        # The setting moved to 21-03 after the run started in 11-17: the resume checks 11-17,
+        # the window its runner keeps to, and gives the runner the same.
         fakes.fake_bin(self.bin, "node")
-        self.answer("sentry_setup", ["quiet-hours"], "quiet-hours: 21:00 to 03:00 PT; not sharp: 12:00 to 18:00 PT"
-                    " has 28 requests a day more, under the day-to-day noise of 1,760\n", 0)
-        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup")
+        self.answer("sentry_setup", ["quiet-hours"], "quiet-hours: the window 11:00 to 17:00 PT holds\n")
+        run_file = os.path.join(self.tmp, "run.jsonl")
+        with open(run_file, "w") as f:
+            f.write('{"window": "11-17", "time": "2026-12-22T19:00:00.000Z"}\n{"stop": "synthetic-test"}\n')
+        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup", "SYNTHETIC_WINDOW=21-03", f"RESUME={run_file}")
         self.assertEqual(rc, 0, out + err)
-        self.assertEqual(self.pairs(self.calls("node")[-1]["args"])["--window"], "21-03")
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [["quiet-hours", "--days", "7", "--window", "11-17"] + QUIET_LOGS])
+        self.assertEqual(self.pairs(self.calls("node")[-1]["args"])["--window"], "11-17")
+        # A recorded window that does not hold stops the resume before the runner.
+        self.answer("sentry_setup", ["quiet-hours"], "quiet-hours: the window 11:00 to 17:00 PT does not hold\n", 1)
+        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup", "SYNTHETIC_WINDOW=21-03", f"RESUME={run_file}")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(len(self.calls("node")), 1)
+        # A run file that records no window stops it too.
+        with open(run_file, "w") as f:
+            f.write('{"stop": "synthetic-test"}\n')
+        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup", f"RESUME={run_file}")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(len(self.calls("node")), 1)
 
-    def test_synthetic_test_without_a_quiet_window_runs_nothing(self):
+    def test_synthetic_test_runs_nothing_when_the_stated_window_does_not_hold(self):
+        # quiet-hours exits 1 when another window is quieter by more than the day-to-day noise,
+        # or when it cannot read or judge the hours.
         fakes.fake_bin(self.bin, "node")
-        self.answer("sentry_setup", ["quiet-hours"], "quiet-hours: no summary lines\n", 1)
+        self.answer("sentry_setup", ["quiet-hours"], "quiet-hours: the window 11:00 to 17:00 PT does not hold\n", 1)
         rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup")
         self.assertNotEqual(rc, 0)
-        self.assertFalse(self.calls("node"))
-        self.answer("sentry_setup", ["quiet-hours"], "nothing like a window\n", 0)
-        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup")
-        self.assertNotEqual(rc, 0)
-        self.assertIn("no quiet window", out + err)
+        self.assertIn("does not hold", out + err)
         self.assertFalse(self.calls("node"))
 
     def test_synthetic_catalogue_runs_the_script_against_the_server_s_own_address(self):
@@ -1152,7 +1220,7 @@ class Phase3Targets(MakeCase):
         for target, extra in (("cutover-report", ("AT=2026-12-20T18:00:00Z",)),
                               ("cutover-report", ("AT=2026-12-20T18:00:00Z", "BEFORE_HOURS=48", "AFTER_HOURS=1",
                                                   "MIN_REQUESTS=10", "MIN_SAMPLE=20")),
-                              ("quiet-hours", ()), ("quiet-hours", ("DAYS=3", "HOURS=4"))):
+                              ("quiet-hours", ()), ("quiet-hours", ("DAYS=3",))):
             rc, out, err = self.make(target, "SENTRY_SETUP=sentry_setup", *extra)
             self.assertEqual(rc, 0, out + err)
         self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [
@@ -1160,8 +1228,8 @@ class Phase3Targets(MakeCase):
              "--min-requests", "100", "--min-sample", "100"],
             ["cutover-report", "--at", "2026-12-20T18:00:00Z", "--before-hours", "48", "--after-hours", "1",
              "--min-requests", "10", "--min-sample", "20"],
-            ["quiet-hours", "--days", "7", "--hours", "6"] + QUIET_LOGS,
-            ["quiet-hours", "--days", "3", "--hours", "4"] + QUIET_LOGS])
+            ["quiet-hours", "--days", "7", "--window", "11-17"] + QUIET_LOGS,
+            ["quiet-hours", "--days", "3", "--window", "11-17"] + QUIET_LOGS])
         rc, out, err = self.make("cutover-report", "SENTRY_SETUP=sentry_setup")
         self.assertNotEqual(rc, 0)
         self.assertIn("AT=", out + err)

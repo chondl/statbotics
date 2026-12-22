@@ -28,8 +28,9 @@ then clears from every source's record, whichever source recorded it.
 import json
 import os
 import re
+import time
 from pathlib import Path
-from typing import Any, Callable, Optional, Tuple, TypeVar, Union
+from typing import Any, Callable, Dict, Optional, Tuple, TypeVar, Union
 
 import requests
 from requests import Session
@@ -39,7 +40,9 @@ from src.tba import cache as tba_cache
 from src.tba import evidence
 from src.tba.utils import dump_cache, load_cache
 
-read_prefix = "https://www.thebluealliance.com/api/v3/"
+# The address every TBA read starts with: the setting TBA_URL, TBA's own address when
+# unset (production); a malformed value stops the import naming the setting.
+read_prefix = settings.tba_url()
 
 # Local pickle-cache root. Resolved once at import; override via TBA_CACHE_DIR.
 TBA_CACHE_DIR = settings.tunable("TBA_CACHE_DIR")
@@ -94,16 +97,29 @@ class TBAFault(Exception):
         status: Optional[int],
         raw: bytes = b"",
         headers: Optional[Any] = None,
+        cause: Optional[str] = None,
+        elapsed_s: Optional[float] = None,
     ) -> None:
-        super().__init__(f"TBA answered {status or 'nothing'} for {path}")
+        unanswered = "" if cause is None else f" ({cause} after {elapsed_s} s)"
+        super().__init__(f"TBA answered {status or 'nothing'} for {path}{unanswered}")
         self.path = path
         self.status = status
         self.raw = raw
         self.headers = evidence.answer_headers(headers)
+        # A read with no answer (_get_tba): what kind of fault, and how long it took.
+        self.cause = cause
+        self.elapsed_s = elapsed_s
 
     @property
     def subject(self) -> Optional[str]:
         return subject_of(self.path)
+
+    def log_attrs(self) -> Dict[str, Any]:
+        """The attributes of its note's log line: a read with no answer gives
+        its ``cause`` and ``elapsed_s``; an answer gives none."""
+        if self.cause is None:
+            return {}
+        return {"cause": self.cause, "elapsed_s": self.elapsed_s}
 
 
 class TBAUnavailable(TBAFault):
@@ -166,12 +182,30 @@ def _get_tba(
     # session headers for this call only, so the shared session is never
     # left carrying a stale If-None-Match.
     headers = {} if etag is None else {"If-None-Match": etag}
+    started = _monotonic()
     try:
         response = session.get(read_prefix + url, headers=headers, timeout=TIMEOUT_S)
     except requests.RequestException as e:
         failures.count("tba_fault")
-        raise TBAUnavailable(url, None) from e
+        elapsed_s = round(_monotonic() - started, 3)
+        raise TBAUnavailable(url, None, cause=unanswered_cause(e), elapsed_s=elapsed_s) from e
     return read_answer(url, response, etag)
+
+
+# The clock a read is timed by (tests set it).
+_monotonic = time.monotonic
+
+
+def unanswered_cause(e: requests.RequestException) -> str:
+    """Why a read had no answer: ``slow-answer`` when TBA took the request and
+    did not answer within TIMEOUT_S (a read time-out), ``connection`` when no
+    connection was made or it broke (a connect time-out, a name not found, a
+    reset, TLS), else the exception's class name."""
+    if isinstance(e, requests.ReadTimeout):
+        return "slow-answer"
+    if isinstance(e, requests.ConnectionError):
+        return "connection"
+    return type(e).__name__
 
 
 def record(fault: TBAFault) -> None:
@@ -180,7 +214,7 @@ def record(fault: TBAFault) -> None:
     also kept as evidence (F2.5)."""
     run = failures.current()
     if fault.kind in failures.KINDS_NOTE:
-        run.note(fault.kind, fault.subject)
+        run.note(fault.kind, fault.subject, attrs=fault.log_attrs())
         return
     run.fail(fault.kind, fault.subject)
     if isinstance(fault, TBAUnreadable):

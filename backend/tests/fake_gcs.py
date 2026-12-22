@@ -87,6 +87,17 @@ class FakeBlob:
             raise NotFound(f"No such object: {self.name}#{self.generation}")
         return self.bucket.history[key]
 
+    def reload(self) -> None:
+        """The object's metadata read again: its live generation (the API's table index
+        sync reads it before choosing a download); a missing object raises NotFound."""
+        if self.name not in self.bucket.objects:
+            raise NotFound(f"No such object: {self.name}")
+        self.generation = self.bucket.generation_of(self.name)
+
+    def download_to_filename(self, filename: str) -> None:
+        with open(filename, "wb") as f:
+            f.write(self.download_as_bytes())
+
     @property
     def md5_hash(self) -> Optional[str]:
         data = self.bucket.objects.get(self.name)

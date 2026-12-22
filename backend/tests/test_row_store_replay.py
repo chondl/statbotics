@@ -20,7 +20,7 @@ import requests
 
 import src.data.tba as data_tba
 import src.google.storage as storage
-import src.tba.read_tba as read_tba
+from src import clock as calendar_clock
 from src.data import trailing, wins
 from src.data.avg import process_year as process_year_avg
 from src.data.epa.main import process_year as process_year_epa
@@ -63,15 +63,10 @@ def _serve(fake):
 def season(tmp_path_factory):
     """The season as the tables hold it after its last event: ingested, then rated."""
 
-    class Frozen(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return INGESTED
-
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(trailing, "trailing_window_open", lambda now=None: True)
-        mp.setattr(read_tba, "datetime", Frozen)
-        mp.setattr(data_tba, "datetime", Frozen)
+        # The calendar clock held at INGESTED (naive, UTC).
+        mp.setattr(calendar_clock, "_wall_s", lambda: INGESTED.replace(tzinfo=timezone.utc).timestamp())
         fake = FakeTBA.install(mp, tmp_path_factory.mktemp("tba"))
         _serve(fake)
         _, objs = data_tba.process_year(SEASON, [], create_objs(SEASON), partial=False, cache=False)

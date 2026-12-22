@@ -15,6 +15,7 @@ from functools import lru_cache
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 from zoneinfo import available_timezones
 
+from src import clock
 from src.data import trailing
 from src.data.invariants import Invariant, InvariantResult
 from src.data.utils import objs_type
@@ -39,13 +40,15 @@ def _result(name: str, failing: List[str], noted: Iterable[str] = ()) -> Results
     """The contract's Invariant returns a list; each check here gives one."""
     failing = sorted(set(failing))
     return [
-        InvariantResult(name, len(failing), failing[:MAX_EXAMPLES], tuple(sorted(set(noted))))
+        InvariantResult(
+            name, len(failing), failing[:MAX_EXAMPLES], tuple(sorted(set(noted))), tuple(failing)
+        )
     ]
 
 
 def _now_ms() -> int:
-    """The checks' clock, in ms (tests replace it)."""
-    return int(datetime.now(timezone.utc).timestamp() * 1000)
+    """The checks' clock, the calendar clock in ms (tests replace it)."""
+    return clock.now_ms()
 
 
 def _settled_offseason(event: Event, now_ms: int) -> bool:

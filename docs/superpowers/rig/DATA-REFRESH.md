@@ -123,8 +123,10 @@ call the same `run.app` address.
 **The tick pays the row store's live debts.** After its probe, while it holds
 the pipeline lock, each tick sends the row store the rows whose inputs changed
 that the ledger of owed rows holds for the current season, the trailing season
-while its window is open and the teams table, within `ROW_STORE_SEND_BUDGET_S`
-(15 s), its read of the tables included, stopping at the first payment that fails.
+while its window is open and the teams table, within one `ROW_STORE_SEND_BUDGET_S`
+(the routing switch's send budget: 15 s while the server answers API clients, 30 s once
+the API Worker does; DEPLOY.md §3, "The send budget"), its read of the tables included,
+stopping at the first payment that fails.
 Rows owed only because a release rebuilt them are paid by the season's next
 publishes and the daily sweep, never by a tick; a tick that finds the lock held
 pays nothing, and the debt's age keeps counting. A tick that scheduled a cycle pays

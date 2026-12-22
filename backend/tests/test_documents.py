@@ -148,7 +148,9 @@ MAKE_COMMAND = re.compile(r"(?:`|^|\$ |&& |\b[A-Z][A-Z0-9_]*=\S* )make ([a-z][a-
 
 
 def _make_targets() -> set[str]:
-    return set(re.findall(r"^([a-zA-Z][a-zA-Z0-9_-]*):", MAKEFILE.read_text(), re.M))
+    # The Makefile and the match-day rehearsal's targets it includes (matchday.mk).
+    text = MAKEFILE.read_text() + (MAKEFILE.parent / "matchday.mk").read_text()
+    return set(re.findall(r"^([a-zA-Z][a-zA-Z0-9_-]*):", text, re.M))
 
 
 def test_no_document_names_a_removed_make_target():

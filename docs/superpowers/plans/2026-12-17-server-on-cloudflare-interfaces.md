@@ -213,12 +213,21 @@ row store. Base: `{ROW_STORE_URL}/_row-store/{store}`.
   retry the Python guard does not flag); each call answered only on a later try counts
   `row_store_retries`. 401, 400, 404 and 409 are never retried.
 - **The budget**: one publish step, from its start, takes at most
-  `ROW_STORE_SEND_BUDGET_S` (15 s) inside the server: the last-sent record's reads, the
-  input digests, building the rows, the calls, waits and pauses, and the check. Each
+  `ROW_STORE_SEND_BUDGET_S` inside the server: the last-sent record's reads, the
+  input digests, building the rows, the calls, waits and pauses, and the check. The
+  setting is required, with no default in production, and every roll sets it from the
+  routing switch: 15 s at `statbotics-proxy`, 30 s at `statbotics-api-worker`. A tick's two
+  sends (its cycle's publish and its payment) and the one read of the tables and digests a
+  payment cannot cut short hold the pipeline for at most about 42 s and 72 s (DEPLOY.md §3,
+  "The send budget"). Each
   call's time-out is the smaller of `ROW_STORE_TIMEOUT_S` and what is left of the budget,
   no call starts once it is spent, and no rows are built unless building them (at the
-  slowest build so far), their batch, the commit and the check's calls still fit. Why
-  15 s: the largest publish the design foresees (week 1, about 20,000 rows) is about 5 s
+  slowest build so far), their batch and the commit still fit, each at the slowest call of
+  this budget so far; the check's calls are not kept back while sending, and a check that
+  does not fit after a complete send is skipped with the note `row-store-behind`. A tick's
+  payment begins a later entry's read only while more is left than this tick's slowest read
+  of the same kind. Nothing is kept from one budget to the next. Why
+  15 s while the server answers API clients: the largest publish the design foresees (week 1, about 20,000 rows) is about 5 s
   of paced writes, so a healthy send stays well inside it, and a dead or slow row store
   holds the server's process for no longer than a third of a slow partial run (51 s) once
   per publish. Building is inside it because a publish builds only the rows that changed
@@ -479,8 +488,22 @@ class RowStore extends DurableObject {
   read(req: ReadRequest): Promise<ReadAnswer>;
 }
 type ReadAnswer = { status: number; body: string; timing: StoreTiming };
-type StoreTiming = { rows_read: number; instance_age_ms: number; idle_ms: number | null; first: boolean };
+type StoreTiming = {
+  rows_read: number; instance_age_ms: number; idle_ms: number | null; first: boolean;
+  steps: number; passes: number; walk: string | null; turn: boolean;
+  run_reads_before: number; run_rows_before: number;
+};
 ```
+
+`run_reads_before` and `run_rows_before` (Mon 2026-12-21): the reads that ended ahead of
+this one and the rows they read. A run is the reads the object handles without its clock
+moving: they count the reads its run ended before it arrived (exact, the clock does not
+move within a run), and every read that ended between its arrival and its end, which for a
+list page that first yields, a stepped read and a read waiting for the turn is the work it
+waited behind. So a read's wait behind others is told apart from its own work
+(`rows_read`); `burst/yield.test.ts` holds it for pages sent together. Both go on the request's slow line beside `rows_read`
+(`w1/store_timing.test.ts`, `burst/lines.test.ts`); `make limits-table` reads them per burst
+(the waves).
 
 `StoreTiming`: `rows_read`, the rows SQLite read for the query (the object's clock does not
 move during a query, so its time cannot be measured inside the object: "Settled after the
@@ -616,8 +639,16 @@ at the interval's end (an alarm): `event: "client-limits"`, `client`, `user_agen
 `max_in_flight`, `max_per_minute` (the queue object's own count, every isolate's),
 `would_wait`, `would_wait_ms_max` and `would_wait_ms_total` (how long they waited, or
 would have), `would_refuse_queue` (waited past 30 s), `would_refuse_budget` (past 600 a
-minute), `tickets_dropped` (a ticket not left within 10 minutes), `acting` (`LIMITS_ACT`).
-No line holds an IP address. Tickets are random ids. `make limits-table [HOURS=72]` prints clients by how near each came to a
+minute), `tickets_dropped` (a ticket not left within 10 minutes), `acting` (`LIMITS_ACT`),
+(a request counts in `requests` in the interval it entered in; its wait, with its time and
+any refusal, in the interval in which the wait ended, and an answer in the interval it was
+made in, so a burst near an interval's end has the next interval's line, with the client's
+user agent, `acting` and place, even when that interval holds no request of its own),
+`limits_state` (Mon 2026-12-21; the first that holds: `refused`, a 429; `queued`, a request
+waited; `close`, `max_in_flight` 4 or `max_per_minute` 480 or more; `clear`), and with the
+latency figures `answered_ordinary`, `answered_bulk`, `lat_bulk_max_s` and the bulk pages'
+buckets `lat_bulk_*` (an interval kept over the deploy that brought them counts its earlier
+requests in `answered` and in neither size). No line holds an IP address. Tickets are random ids. `make limits-table [HOURS=72]` prints clients by how near each came to a
 limit: the largest of `max_in_flight / 4` and `max_per_minute / 600` first.
 
 ### 8.5 Copy lines (phase 2)
@@ -1325,9 +1356,13 @@ Swagger UI and ReDoc from the address FastAPI's pages name, as the server's do.
   `MIN_REQUESTS` a day before `AT`, its requests a day after, and `fell to none` where it
   did; then the `refused` lines after `AT` whose family, status and keys no `refused` line
   of the bake holds. Lines with `synthetic` are left out of the latency blocks only.
-- **`make quiet-hours [DAYS=7] [HOURS=6]`** runs `sentry_setup.py quiet-hours --days …
-  --hours …`: the server's public requests per Pacific hour from its summary lines, and the
-  quietest window of `HOURS` consecutive hours, printed as `quiet-hours: HH:00 to HH:00 PT`.
+- **`make quiet-hours [DAYS=7]`** runs `sentry_setup.py quiet-hours --days …
+  --window $(SYNTHETIC_WINDOW)`: the server's public requests per Pacific hour from its
+  summary lines, the quietest window as long as `SYNTHETIC_WINDOW` (`quiet-hours: the
+  quietest 6 hours: HH:00 to HH:00 PT`), the window's public requests an hour beside the
+  most the run asks, then whether `SYNTHETIC_WINDOW` holds (`quiet-hours:
+  the window … holds` or `is the quietest; it holds`, exit 0; `does not hold` or `cannot be
+  judged`, exit 1), by the rule of the synthetic test document's "Hours".
 
 ### 16.8 The publish step from phase 3
 
@@ -1382,7 +1417,7 @@ Swagger UI and ReDoc from the address FastAPI's pages name, as the server's do.
 | `reprocess-curr-year`, `update-curr-year`, `tba-sweep`, `refresh-teams`, `update-icons` | the same paths at the server's own address (`SERVER_URL_READ`) | D3 |
 | `sentry-setup` | `--failure-check-url https://$(API_DOMAIN)/v3/data/failures` | D3 |
 | `api-worker-check` | `--address https://$(TEST_ADDRESS) --commit … --served-by $(API_ADDRESSES_SERVED_BY) --api-host $(API_DOMAIN) --legacy-host $(LEGACY_API_DOMAIN)` | D3 |
-| `make synthetic-test [PART=…] [RESUME=<run file>]` | `make quiet-hours`' window, then `node --import tsx api-worker/scripts/synthetic-test.ts --server <the server's own address, SERVER_URL_READ> --public https://$(API_DOMAIN) --legacy https://$(LEGACY_API_DOMAIN) --worker https://$(TEST_ADDRESS) --catalogue api-worker/scripts/synthetic/catalogue.json --window <HH-HH> [--part …] [--resume …]` | `Makefile` line D3, script S1 |
+| `make synthetic-test [PART=…] [RESUME=<run file>]` | `make quiet-hours`' check of `SYNTHETIC_WINDOW`, then `node --import tsx api-worker/scripts/synthetic-test.ts --server <the server's own address, SERVER_URL_READ> --public https://$(API_DOMAIN) --legacy https://$(LEGACY_API_DOMAIN) --worker https://$(TEST_ADDRESS) --catalogue api-worker/scripts/synthetic/catalogue.json --window $(SYNTHETIC_WINDOW) [--part …] [--resume …]` | `Makefile` line D3, script S1 |
 | `make synthetic-catalogue` | the same script with `--make-catalogue`, reading the server's own address, read-only | `Makefile` line D3, script S1 |
 | `make cutover-report` | 16.7 | `Makefile` line D3, reader L1 |
 | `make outside-callers SINCE=<ISO>` | `python3 deploy/outside_callers.py --since …`: `gcloud logging read` of the service's request logs, read-only, for `/v3/data/` and `/v3/site/update_curr_year` since `SINCE`; one line per remote network (Cloudflare's addresses, Google's, other) and user agent with its count, the pipeline's, Cloud Scheduler's and the rig's user agents marked; every request from Cloudflare's addresses named an outside caller | D3 |
@@ -1874,8 +1909,9 @@ and read-only requests to both API addresses and the test address afterwards (ke
 - **The synthetic test** leaves out the server's `age` when its `cf-cache-status` is `HIT`
   and the API Worker's side has none (`classify.ts`, `cacheAge`): the seconds Cloudflare's
   cache has held the server's answer at a cache-eligible path, which no answer the API
-  Worker makes carries. Its legacy slice is paced as side A is, under the legacy zone's
-  rate limiting rule (the synthetic test document, "Pacing").
+  Worker makes carries. Its legacy slice is paced as side A is, so the runner's client stays
+  within the API Worker's own limits (the synthetic test document, "Pacing"); the legacy
+  zone's rate limiting rule was deleted Mon 2026-12-21 12:16 PT.
 
 ### Settled for list reads in steps
 
