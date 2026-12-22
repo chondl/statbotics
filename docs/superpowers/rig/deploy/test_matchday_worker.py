@@ -268,6 +268,9 @@ class ShipTarget(test_ship_target.MakeCase):
             # before the rehearsal Worker was tried.
             self.assertTrue([c for c in self.calls("gcloud") if "update" in c["args"]])
             self.index("site_static", "shipped")
+            # Production's verification ran in full before the rehearsal Worker was tried.
+            for verified in ("failure-init", "api-worker-check", "ship-check", "check-prepared", "failure-check"):
+                self.assertLess(out.index(f"== {verified}"), out.index("== deploy-matchday-worker"), verified)
             self.answers.pop(0)
 
     def test_matchday_token_gives_the_script_the_rehearsal_s_names_and_account(self):
