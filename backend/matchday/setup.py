@@ -5,14 +5,18 @@ and the empty state"), run as `python -m matchday.setup` under the account
 This module deletes by design, so it deletes only in the three rehearsal buckets. `empty`
 and `copy` refuse, before deleting or writing anything, any bucket whose name is not the one
 `matchday.env` gives for its place (`NAMES`); production's buckets and the inputs bucket are
-never among them, so no mistake of a caller empties them. The account the job runs under
-adds a second wall: it can write and delete only in the rehearsal's buckets.
+never among them, so no mistake of a caller empties them. A second wall stands behind each:
+for the Google bucket the account the job runs under, which can write and delete only in the
+rehearsal's Google bucket; for the two R2 buckets `site_store.R2Mirror`, which in a process
+given `CURRENT_SEASON` opens no R2 bucket but the rehearsal's two (the R2 key is the
+account's and reaches every bucket, so it is no wall).
 
 `NAMES` holds `matchday.env`'s three names, read from `matchday/matchday.env`, which the
 image holds with the rest of `backend/`.
 
 The job's settings: `PROD=True`, `CURRENT_SEASON` (the copy's seasons end before it),
-`R2_ACCOUNT_ID` and the rehearsal R2 key (`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`).
+`R2_ACCOUNT_ID` and the rehearsal's R2 key (`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, from
+the secrets `matchday-r2-*`).
 
 A bucket's name is read where its client keeps it: google-cloud-storage's `Bucket.name` for
 the rehearsal bucket, `site_store.R2Mirror.bucket` for the two R2 buckets (the suite's fakes
@@ -68,6 +72,8 @@ def _check(place: str, name: Optional[str]) -> None:
     # the job that deletes reach a bucket that is not the rehearsal's.
     if not NAMES[place].startswith("statbotics-matchday"):
         raise Refused(f"matchday.env names {NAMES[place]!r} for the {place} bucket, not a statbotics-matchday name")
+    if NAMES[place] == _ENV["MATCHDAY_INPUTS_BUCKET"]:
+        raise Refused(f"matchday.env names the inputs bucket {NAMES[place]!r} for the {place} bucket")
     if name != NAMES[place]:
         raise Refused(
             f"matchday setup refuses the {place} bucket {name!r}: matchday.env names {NAMES[place]!r}"
@@ -180,7 +186,8 @@ def copy(production: Any, rehearsal: Any) -> List[str]:
 
 def _open(production: str, rehearsal: str, site: str, private: str) -> Any:
     """Production's bucket (read) and the rehearsal's three, through the job's own
-    credentials: Google's for the two Google buckets, the rehearsal R2 key for R2."""
+    credentials: Google's for the two Google buckets, the rehearsal's R2 key for R2, each R2
+    bucket refused by `R2Mirror` unless it is the rehearsal's."""
     from google.cloud import storage as gcs
 
     from src import settings

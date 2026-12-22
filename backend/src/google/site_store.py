@@ -83,6 +83,28 @@ class RecordConflict(Exception):
     """A conditional put lost: the object changed since it was read."""
 
 
+class ForeignBucket(Exception):
+    """A request through an R2Mirror's client named a bucket other than the mirror's own."""
+
+
+def _held_to(bucket: str) -> Callable[..., None]:
+    """A botocore `before-parameter-build` handler refusing any request whose `Bucket`, or
+    whose `CopySource`'s bucket, is not `bucket`."""
+
+    def refuse_others(params: Dict[str, Any], **kwargs: Any) -> None:
+        named = []
+        if "Bucket" in params:
+            named.append(params["Bucket"])
+        if "CopySource" in params:
+            source = params["CopySource"]
+            named.append(source["Bucket"] if isinstance(source, dict) else str(source).lstrip("/").split("/", 1)[0])
+        foreign = [b for b in named if b != bucket]
+        if foreign:
+            raise ForeignBucket(f"R2 request refused: the client of {bucket!r} names {foreign[0]!r}")
+
+    return refuse_others
+
+
 def r2_key(key: str) -> str:
     return key + SUFFIX
 
@@ -172,14 +194,20 @@ class FakeMirror:
 
 
 class R2Mirror:
-    """The S3 API of one R2 bucket."""
+    """The S3 API of one R2 bucket: the one place any process opens an R2 bucket
+    (``tests/test_r2_openers.py`` holds it). Its bucket is fixed when it is made.
+
+    In a process given the match-day rehearsal's settings, a bucket that is not one of the
+    rehearsal's two R2 buckets is refused here (``settings.rehearsal_r2_bucket``), before
+    the client is made: the rehearsal's R2 key reaches every bucket of the account, so this
+    refusal, not the key, keeps the rehearsal out of production's buckets."""
 
     def __init__(self, account_id: str, key_id: str, secret: str, bucket: str) -> None:
+        self._bucket = settings.rehearsal_r2_bucket(bucket)
         import boto3  # only the r2 mode needs it
         from botocore.config import Config
 
-        self.bucket = bucket
-        self.client = boto3.client(
+        self._client = boto3.client(
             "s3",
             endpoint_url=f"https://{account_id}.r2.cloudflarestorage.com",
             aws_access_key_id=key_id,
@@ -200,7 +228,18 @@ class R2Mirror:
         # Every call, its time and its retries are counted in the run lines.
         from src.failures import figures
 
-        figures.count_r2(self.client)
+        figures.count_r2(self._client)
+        # Every request made through this client is held to the bucket the guard passed: a
+        # call naming another bucket, as `Bucket` or in a `CopySource`, is refused before it
+        # is built, so before any network call. The mirror's own calls name only its bucket.
+        # The handler holds the bucket the guard passed, not the attribute, so nothing set on
+        # the mirror later can widen it.
+        self._client.meta.events.register("before-parameter-build.s3", _held_to(self._bucket))
+
+    @property
+    def bucket(self) -> str:
+        """The bucket this client was made for; it cannot be changed after the guard."""
+        return self._bucket
 
     def put(
         self,
@@ -218,7 +257,7 @@ class R2Mirror:
             extra["IfNoneMatch"] = "*"
         for attempt in range(SAME_KEY_TRIES):
             try:
-                self.client.put_object(
+                self._client.put_object(
                     Bucket=self.bucket,
                     Key=key,
                     Body=data,
@@ -227,7 +266,7 @@ class R2Mirror:
                     **extra,
                 )
                 return
-            except self.client.exceptions.ClientError as e:
+            except self._client.exceptions.ClientError as e:
                 status = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
                 if extra and status in (409, 412):
                     raise RecordConflict(f"{key}: {e}") from e
@@ -251,13 +290,13 @@ class R2Mirror:
 
     def get_tagged(self, key: str) -> Optional[Tuple[bytes, str]]:
         try:
-            answer = self.client.get_object(Bucket=self.bucket, Key=key)
-        except self.client.exceptions.NoSuchKey:
+            answer = self._client.get_object(Bucket=self.bucket, Key=key)
+        except self._client.exceptions.NoSuchKey:
             return None
         return answer["Body"].read(), answer["ETag"]
 
     def copy(self, src: str, dst: str, cache_control: str) -> None:
-        self.client.copy_object(
+        self._client.copy_object(
             Bucket=self.bucket,
             Key=dst,
             CopySource={"Bucket": self.bucket, "Key": src},
@@ -268,14 +307,14 @@ class R2Mirror:
 
     def get(self, key: str) -> Optional[bytes]:
         try:
-            return self.client.get_object(Bucket=self.bucket, Key=key)["Body"].read()
-        except self.client.exceptions.NoSuchKey:
+            return self._client.get_object(Bucket=self.bucket, Key=key)["Body"].read()
+        except self._client.exceptions.NoSuchKey:
             return None
 
     def delete(self, keys: List[str]) -> None:
         for i in range(0, len(keys), DELETE_BATCH):
             batch = keys[i : i + DELETE_BATCH]
-            answer = self.client.delete_objects(
+            answer = self._client.delete_objects(
                 Bucket=self.bucket,
                 Delete={"Objects": [{"Key": k} for k in batch], "Quiet": True},
             )
@@ -285,7 +324,7 @@ class R2Mirror:
 
     def list(self, prefix: str) -> List[Tuple[str, Optional[datetime]]]:
         out: List[Tuple[str, Optional[datetime]]] = []
-        paginator = self.client.get_paginator("list_objects_v2")
+        paginator = self._client.get_paginator("list_objects_v2")
         for page in paginator.paginate(Bucket=self.bucket, Prefix=prefix):
             for obj in page.get("Contents") or []:
                 out.append((obj["Key"], obj.get("LastModified")))

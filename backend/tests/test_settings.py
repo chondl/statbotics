@@ -322,12 +322,26 @@ def _full_production():
     return env
 
 
+def _rehearsal_production():
+    """Production mode with the rehearsal's own buckets, row store and Sentry project, as the
+    rehearsal's parts are given them: what the isolation guard (test_rehearsal_guards.py)
+    requires of a process given a rehearsal setting."""
+    from matchday.names import env_values
+
+    n = env_values()
+    return {**_full_production(), "GCS_BUCKET": n["MATCHDAY_GCS_BUCKET"], "R2_BUCKET": n["MATCHDAY_R2_BUCKET"],
+            "R2_PRIVATE_BUCKET": n["MATCHDAY_R2_PRIVATE_BUCKET"], "ROW_STORE_URL": n["MATCHDAY_ROW_STORE_URL"],
+            "SENTRY_DSN": f"https://key@o1.ingest.us.sentry.io/{n['MATCHDAY_SENTRY_PROJECT_ID']}"}
+
+
 def _import(code, **env):
-    """Run `code` in a new interpreter with production's settings and `env`."""
+    """Run `code` in a new interpreter with production's settings, the rehearsal's own names
+    when `env` holds a rehearsal setting, and `env`."""
+    base = _rehearsal_production() if set(env) & set(settings.REHEARSAL_SETTINGS) else _full_production()
     return subprocess.run(
         [sys.executable, "-c", code],
         cwd=BACKEND,
-        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **_full_production(), **env},
+        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **base, **env},
         capture_output=True,
         text=True,
     )
@@ -377,7 +391,7 @@ def test_a_bad_current_season_stops_the_import_and_the_check():
     assert got.returncode != 0
     assert "BadSetting: CURRENT_SEASON: '2O26'" in got.stderr
     for kind in ("server", "job"):
-        checked = _settings_cli("--check", kind, env={**_full_production(), "CURRENT_SEASON": "2028"})
+        checked = _settings_cli("--check", kind, env={**_rehearsal_production(), "CURRENT_SEASON": "2028"})
         assert checked.returncode == 1
         assert checked.stdout.splitlines() == [
             "bad setting: CURRENT_SEASON: '2028' is not a season from 2002 to 2027"
@@ -413,7 +427,7 @@ def test_a_bad_tba_url_stops_the_import_and_the_check():
     got = _import("import src.tba.main", TBA_URL=bad)
     assert got.returncode != 0
     assert f"BadSetting: TBA_URL: '{bad}'" in got.stderr
-    checked = _settings_cli("--check", "server", env={**_full_production(), "TBA_URL": bad})
+    checked = _settings_cli("--check", "server", env={**_rehearsal_production(), "TBA_URL": bad})
     assert checked.returncode == 1
     assert checked.stdout.splitlines() == [
         f"bad setting: TBA_URL: '{bad}' is not an http or https address ending in /api/v3/"
@@ -421,7 +435,7 @@ def test_a_bad_tba_url_stops_the_import_and_the_check():
 
 
 def test_a_good_clock_plan_passes_the_check():
-    env = {**_full_production(), "CLOCK_PLAN": GOOD_PLAN, "CURRENT_SEASON": "2026",
+    env = {**_rehearsal_production(), "CLOCK_PLAN": GOOD_PLAN, "CURRENT_SEASON": "2026",
            "TBA_URL": "https://stand-in.example/api/v3/"}
     assert _settings_cli("--check", "server", env=env).returncode == 0
 
@@ -435,7 +449,7 @@ def test_a_good_clock_plan_passes_the_check():
 def test_bad_clock_plan_refused_by_check_server(plan):
     """A malformed plan stops the server before it starts (the start command runs the
     check before gunicorn), with a line naming the setting."""
-    checked = _settings_cli("--check", "server", env={**_full_production(), "CLOCK_PLAN": plan})
+    checked = _settings_cli("--check", "server", env={**_rehearsal_production(), "CLOCK_PLAN": plan})
     assert checked.returncode == 1
     assert checked.stdout == ""
     assert checked.stderr.startswith("bad setting: CLOCK_PLAN: ")
@@ -443,7 +457,7 @@ def test_bad_clock_plan_refused_by_check_server(plan):
 
 
 def test_the_check_names_every_bad_setting_and_every_missing_one():
-    env = {k: v for k, v in _full_production().items() if k != "GCS_BUCKET"}
+    env = {k: v for k, v in _rehearsal_production().items() if k != "GCS_BUCKET"}
     env.update(CURRENT_SEASON="1999", TBA_URL="nowhere", CLOCK_PLAN="{}")
     checked = _settings_cli("--check", "server", env=env)
     assert checked.returncode == 1

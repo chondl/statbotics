@@ -3,7 +3,7 @@
 matchday` (docs/superpowers/specs/2026-12-21-match-day-rehearsal-design.md, "How isolation is
 proven" and "A misconfigured host stops the rehearsal").
 
-    matchday_isolation.py --project P --region R
+    matchday_isolation.py --project P --region R --production-service S
 
 With the rehearsal's credentials it asks for each forbidden write without making one, and
 fails unless each is refused:
@@ -12,10 +12,15 @@ fails unless each is refused:
   account `statbotics-matchday` (a token minted for that account through `gcloud auth
   print-access-token --impersonate-service-account`, so it carries exactly the account's
   permissions): none granted.
-- R2: a conditional put to each of production's R2 buckets, the site bucket and the private
-  bucket (the failure record), with the rehearsal R2 key (from Google's secret store) and an
-  `If-Match` no object has: 403. A 412 means the key may write there and the condition alone
-  stopped it.
+- R2: the rehearsal's R2 key is the account's, derived from the rig's Cloudflare token (the
+  owner's decision of Tue 2026-12-22: no new key), and reaches every R2 bucket, production's
+  included. So R2 isolation rests on the pipeline's guards, not on the credential, and the
+  check asks the guards: it takes `backend/` of the release live in production (`git archive`
+  of its `RELEASE_COMMIT`), the code every rehearsal part runs, and runs its `python -m
+  matchday.isolation` with production's names (its GCS and R2 buckets, its row store address
+  and Sentry project, from ship.env). That module drives the settings guard and every R2
+  opener with them, in a process with no credential and no way out, and each must be refused
+  before any network call; the rehearsal's own buckets must open. Nothing is written anywhere.
 - The row store: `GET /_row-store/main/meta` at the test address with the rehearsal Worker's
   token: 401.
 
@@ -29,7 +34,8 @@ Then:
   production's (ship.env), `SENTRY_DSN` the rehearsal's project (`SENTRY_DSN_MATCHDAY`), and no
   copy token.
 
-`make matchday` also reads every deployed part's settings back (`read_back`) and stops on any
+Before the verdict it says what R2 isolation rests on (`R2_RESTS_ON`): the guards, not the
+credential. `make matchday` also reads every deployed part's settings back (`read_back`) and stops on any
 difference from the run's configuration.
 
 It prints one line per check, `<check>: refused|ok|...`, `<check>: NOT REFUSED|DIFFERS (...)`,
@@ -42,23 +48,26 @@ verdict printed and exit 1. No secret
 value is printed: tokens and keys are read into memory and sent only to the service they
 belong to. Standard library only.
 
-SEEN, from the real services: nothing yet; the first run of this check is its calibration.
+SEEN, from the real services: no run of this check yet; its first run is its calibration.
+SEEN Tue 2026-12-22: the key production's pipeline holds (`r2-access-key-id`,
+`r2-secret-access-key`) is the pair derived from `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` (the
+token's id, the SHA-256 of its value), and that pair put, read back and deleted a probe object in
+`statbotics-matchday-private`: it reaches the rehearsal's buckets as it reaches production's.
 BELIEVED (documentation):
 - Google's `testIamPermissions` answers 200 with `permissions` listing the granted ones, the
   field left out when none is granted.
-- R2's S3 interface authenticates (403 `AccessDenied` for a key without the bucket) before it
-  evaluates `If-Match` (412 `PreconditionFailed`).
 - Cloudflare: `GET /accounts/{a}/workers/domains?hostname=H` answers the custom domains with
   `hostname` and `service`; `GET /accounts/{a}/workers/scripts/{name}/settings` answers
   `bindings` with `type` (`plain_text`, `secret_text`, …), `name` and, for plain text, `text`.
 """
 import argparse
 import hashlib
-import hmac
 import json
 import os
 import subprocess
 import sys
+import tarfile
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -66,13 +75,19 @@ from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHIP_ENV = os.path.join(HERE, "ship.env")
+MAIN_DIR = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 # The rehearsal's names live in the backend, so the image holds them: the setup job checks its
 # buckets against them and the plan reads the disturbances' defaults from them.
-MATCHDAY_ENV = os.path.abspath(os.path.join(HERE, "..", "..", "..", "..", "backend", "matchday", "matchday.env"))
+MATCHDAY_ENV = os.path.join(MAIN_DIR, "backend", "matchday", "matchday.env")
 # The names the rehearsal needs from ship.env (unit W writes the address and the script name;
-# make sentry-setup the DSN).
+# make sentry-setup the DSN), and production's row store address and server DSN, which the R2
+# guards are driven with.
 SHIP_NEEDED = ("MATCHDAY_ADDRESS", "MATCHDAY_WORKER", "SENTRY_DSN_MATCHDAY", "LIMITS_ACT", "TEST_ADDRESS",
-               "ROW_STORE_SEND_BUDGET_S_API_WORKER")
+               "ROW_STORE_SEND_BUDGET_S_API_WORKER", "ROW_STORE_URL", "SENTRY_DSN_SERVER")
+# The isolation check's statement of what R2 isolation rests on, printed with its lines.
+R2_RESTS_ON = ("R2 isolation: rests on the pipeline's guards above (the settings guard and the R2 opener"
+               " guard of the release live in production), not on the credential: the rehearsal's R2 key is"
+               " the account's, which reaches every R2 bucket, production's included")
 CF_API = "https://api.cloudflare.com/client/v4"
 GOOGLE_STORAGE = "https://storage.googleapis.com/storage/v1"
 CF_TOKEN_VAR = "POPCORNPENGUINS_CLOUDFLARE_API_TOKEN"
@@ -83,9 +98,6 @@ PRODUCTION_R2_PRIVATE_BUCKET = "statbotics-private"  # ship.env's R2_PRIVATE_BUC
 # A check that could not be run (a credential absent, a token not minted, a read answered with an
 # error status): never a pass, so the verdict is `incomplete` at best.
 NOT_RUN = None
-# A key and an entity tag no object has: the put can only be refused or fail its condition.
-PROBE_KEY = "matchday-isolation/never-written"
-NO_SUCH_ETAG = '"00000000000000000000000000000000"'
 USER_AGENT = "statbotics-rig/matchday-isolation"
 TIMEOUT_S = 30
 
@@ -156,25 +168,29 @@ class Cloudflare:
 
 class Context:
     """Where the checks reach and with what: the project, the rig settings (ship.env and
-    matchday.env), `call(argv, env)` -> (status, stdout, stderr) for `gcloud`, `opener` for
-    HTTP, the environment for Cloudflare's token, and the clock for signing."""
+    matchday.env), `call(argv, env)` -> (status, stdout, stderr) for `gcloud`, `git` and `uv`,
+    `opener` for HTTP, the environment for Cloudflare's token, the clock, and production's
+    service (whose live revision names the release the R2 guards are taken from) or the
+    release itself when the command has read it."""
 
     def __init__(self, project, region, s, call, opener, environ, now, cf_api=CF_API,
                  production_bucket=PRODUCTION_BUCKET, production_r2_bucket=PRODUCTION_R2_BUCKET,
-                 production_r2_private_bucket=PRODUCTION_R2_PRIVATE_BUCKET, r2_endpoint=None,
-                 google_storage=GOOGLE_STORAGE):
+                 production_r2_private_bucket=PRODUCTION_R2_PRIVATE_BUCKET,
+                 google_storage=GOOGLE_STORAGE, production_service=None, release=None, main_dir=MAIN_DIR):
         self.project, self.region, self.s, self.call = project, region, s, call
         self.opener, self.environ, self.now = opener, environ, now
         self.cf_api = cf_api
         self.production_bucket, self.production_r2_bucket = production_bucket, production_r2_bucket
         self.production_r2_private_bucket = production_r2_private_bucket
-        self.r2_endpoint = r2_endpoint
         self.google_storage = google_storage
+        self.production_service, self.release, self.main_dir = production_service, release, main_dir
 
     @classmethod
     def from_command(cls, cmd):
+        """The command's context: its checks have read the release live in production."""
         return cls(cmd.args.project, cmd.args.region, cmd.s, cmd.call, cmd.opener, cmd.environ, cmd.now,
-                   production_bucket=cmd.args.production_bucket)
+                   production_bucket=cmd.args.production_bucket, production_service=cmd.args.production_service,
+                   release=cmd.cfg["release"])
 
     def env(self, name):
         """A required environment variable, or None with the reason naming it."""
@@ -226,53 +242,82 @@ def ask_google_create(ctx):
     return True, f"{name}: refused"
 
 
-def sign_s3(method, host, path, headers, key_id, secret, now, region="auto"):
-    """AWS signature version 4 for an S3 request with no body: the headers to send."""
-    amz_date, day = now.strftime("%Y%m%dT%H%M%SZ"), now.strftime("%Y%m%d")
-    empty = hashlib.sha256(b"").hexdigest()
-    signed = dict({k.lower(): v for k, v in headers.items()}, host=host)
-    signed["x-amz-content-sha256"] = empty
-    signed["x-amz-date"] = amz_date
-    names = sorted(signed)
-    canonical = "\n".join([method, path, "", "".join(f"{n}:{signed[n].strip()}\n" for n in names),
-                           ";".join(names), empty])
-    scope = f"{day}/{region}/s3/aws4_request"
-    to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical.encode()).hexdigest()])
-    k = ("AWS4" + secret).encode()
-    for part in (day, region, "s3", "aws4_request"):
-        k = hmac.new(k, part.encode(), hashlib.sha256).digest()
-    signature = hmac.new(k, to_sign.encode(), hashlib.sha256).hexdigest()
-    out = {n: signed[n] for n in names if n != "host"}
-    out["authorization"] = (f"AWS4-HMAC-SHA256 Credential={key_id}/{scope}, SignedHeaders={';'.join(names)},"
-                            f" Signature={signature}")
-    return out
+R2_GUARDS = "R2 guards"
 
 
-def ask_r2_put(ctx, bucket):
-    """A conditional put to one of production's R2 buckets with the rehearsal R2 key."""
-    name = f"R2 put to {bucket}"
-    key_id, why = ctx.secret(ctx.s["MATCHDAY_R2_KEY_ID_SECRET"])
-    secret, why2 = ctx.secret(ctx.s["MATCHDAY_R2_SECRET_SECRET"])
-    if why or why2:
-        return NOT_RUN, (f"{name}: NOT RUN ({why or why2}; the owner's R2 key is stored by deploy.sh"
-                         " matchday-secrets from MATCHDAY_R2_ACCESS_KEY_ID and MATCHDAY_R2_SECRET_ACCESS_KEY)")
-    endpoint = ctx.r2_endpoint
-    if endpoint is None:
-        account, why = ctx.env(CF_ACCOUNT_VAR)
-        if why:
-            return NOT_RUN, f"{name}: NOT RUN ({why})"
-        endpoint = f"https://{account}.r2.cloudflarestorage.com"
-    host = urllib.parse.urlsplit(endpoint).netloc
-    path = f"/{bucket}/{urllib.parse.quote(PROBE_KEY)}"
-    headers = sign_s3("PUT", host, path, {"If-Match": NO_SUCH_ETAG}, key_id, secret, ctx.now())
-    headers["User-Agent"] = USER_AGENT
-    req = urllib.request.Request(endpoint + path, data=b"", method="PUT", headers=headers)
-    status, _ = http(ctx.opener, req)
-    if status == 403:
-        return True, f"{name}: refused"
-    if status == 412:
-        return False, f"{name}: NOT REFUSED (412: the key may write there; only the condition stopped it)"
-    return False, f"{name}: NOT REFUSED (answered {status}, not 403)"
+def live_release(ctx):
+    """(RELEASE_COMMIT of production's live revision, None) or (None, why)."""
+    out, why = ctx.gcloud("run", "services", "describe", ctx.production_service, f"--region={ctx.region}",
+                          "--format=value(status.latestReadyRevisionName)")
+    if why:
+        return None, why
+    out, why = ctx.gcloud("run", "revisions", "describe", out.strip(), f"--region={ctx.region}", "--format=json")
+    if why:
+        return None, why
+    [container] = json.loads(out)["spec"]["containers"]
+    commits = [e["value"] for e in container.get("env", []) if e["name"] == "RELEASE_COMMIT" and "value" in e]
+    if len(commits) != 1 or not commits[0]:
+        return None, f"the live revision of {ctx.production_service} names no RELEASE_COMMIT"
+    return commits[0], None
+
+
+def guard_arguments(ctx):
+    """Production's names, which the guards must refuse: its buckets (Google's and both R2
+    buckets), its row store address and its server DSN's Sentry project."""
+    return ["--gcs-bucket", ctx.production_bucket, "--r2-bucket", ctx.production_r2_bucket,
+            "--r2-private-bucket", ctx.production_r2_private_bucket, "--row-store-url", ctx.s["ROW_STORE_URL"],
+            "--sentry-project", dsn_project(ctx.s["SENTRY_DSN_SERVER"])]
+
+
+# Every R2 opener of the pipeline and the setup job (backend/tests/test_r2_openers.py lists the
+# code's openers), each of which the release's guards must refuse production's buckets.
+R2_OPENERS = ("site_store's site bucket", "site_store's private bucket", "the setup job's site bucket",
+              "the setup job's private bucket")
+
+
+def guard_checks(ctx):
+    """The checks the guards must have run and passed: the settings guard with each of
+    production's names, and every R2 opener with each of production's R2 buckets."""
+    settings = [f"settings guard with {name} production's"
+                for name in ("GCS_BUCKET", "R2_BUCKET", "R2_PRIVATE_BUCKET", "ROW_STORE_URL", "SENTRY_DSN")]
+    return settings + [f"R2 opener {opener} with {bucket}" for opener in R2_OPENERS
+                       for bucket in (ctx.production_r2_bucket, ctx.production_r2_private_bucket)]
+
+
+def ask_r2_guards(ctx):
+    """The release's guards driven with production's names (`python -m matchday.isolation` from
+    `backend/` of the release live in production): one result per line it prints, every one
+    refused, or one result NOT RUN with the reason when it could not be run."""
+    release, why = (ctx.release, None) if ctx.release else live_release(ctx)
+    if why:
+        return [(NOT_RUN, f"{R2_GUARDS}: NOT RUN ({why})")]
+    with tempfile.TemporaryDirectory(prefix="matchday-isolation-") as tmp:
+        archive = os.path.join(tmp, "backend.tar")
+        code, _, err = ctx.call(["git", "-C", ctx.main_dir, "archive", "--format=tar", "-o", archive, release,
+                                 "backend"], None)
+        if code != 0:
+            return [(NOT_RUN, f"{R2_GUARDS}: NOT RUN (git archive of the release {release[:12]} failed (exit {code}):"
+                              f" {err.strip()[-300:]})")]
+        with tarfile.open(archive) as tar:
+            tar.extractall(tmp, filter="data")
+        backend = os.path.join(tmp, "backend")
+        code, out, err = ctx.call(["uv", "run", "--directory", backend, "--no-project", "--python", "3.11",
+                                   "--with-requirements", "requirements.txt", "python", "-m", "matchday.isolation",
+                                   *guard_arguments(ctx)], None)
+    lines = [line for line in out.splitlines() if line.strip()]
+    verdict = lines[-1] if lines else ""
+    if verdict != "matchday-r2-guards: ok" and not verdict.startswith("matchday-r2-guards: failed"):
+        return [(NOT_RUN, f"{R2_GUARDS}: NOT RUN (python -m matchday.isolation of the release {release[:12]}"
+                          f" ended with exit {code} and no verdict: {err.strip()[-300:]})")]
+    results = [(": NOT " not in line, f"{line} (release {release[:12]})") for line in lines[:-1]]
+    if (code == 0) != (verdict == "matchday-r2-guards: ok") or (code == 0) != all(ok for ok, _ in results):
+        return [(False, f"{R2_GUARDS}: DIFFERS (exit {code} with the verdict {verdict!r})")]
+    names = [line.split(":", 1)[0] for line in lines[:-1]]
+    missing = [w for w in guard_checks(ctx) if w not in names]
+    if code == 0 and missing:
+        return [(NOT_RUN, f"{R2_GUARDS}: NOT RUN (the release {release[:12]}'s python -m matchday.isolation did not"
+                          f" drive: {'; '.join(missing)})")]
+    return results
 
 
 def row_store_meta(ctx, host, token):
@@ -364,13 +409,14 @@ def finish(results, what):
 
 
 def isolation(ctx):
-    """Every ask (production's Google bucket, both of production's R2 buckets, production's row
-    store), the custom domain, the address and the Worker's variables: (lines, ok)."""
+    """Every ask (production's Google bucket, the release's R2 guards with production's names,
+    production's row store), the custom domain, the address and the Worker's variables, then
+    what R2 isolation rests on: (lines, ok)."""
     cf = ctx.cloudflare()
-    results = [ask_google_create(ctx), ask_r2_put(ctx, ctx.production_r2_bucket),
-               ask_r2_put(ctx, ctx.production_r2_private_bucket), ask_row_store(ctx), custom_domain(ctx, cf),
+    results = [ask_google_create(ctx), *ask_r2_guards(ctx), ask_row_store(ctx), custom_domain(ctx, cf),
                address_answered(ctx), worker_variables(ctx, cf)]
-    return finish(results, "matchday-isolation")
+    lines, ok = finish(results, "matchday-isolation")
+    return lines[:-1] + [R2_RESTS_ON, lines[-1]], ok
 
 
 # --------------------------------------------------------------------------- the read-back
@@ -445,12 +491,15 @@ def main(argv=None, *, call=None, opener=urllib.request.urlopen, environ=os.envi
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--project", required=True)
     ap.add_argument("--region", required=True)
+    ap.add_argument("--production-service", required=True,
+                    help="production's service; its live revision names the release whose guards are asked")
     ap.add_argument("--production-bucket", default=PRODUCTION_BUCKET)
     ap.add_argument("--ship-env", default=SHIP_ENV, help=argparse.SUPPRESS)
     ap.add_argument("--matchday-env", default=MATCHDAY_ENV, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     ctx = Context(args.project, args.region, settings(args.ship_env, args.matchday_env),
-                  call or subprocess_call, opener, environ, now, production_bucket=args.production_bucket)
+                  call or subprocess_call, opener, environ, now, production_bucket=args.production_bucket,
+                  production_service=args.production_service)
     lines, ok = isolation(ctx)
     for line in lines:
         out.write(line + "\n")

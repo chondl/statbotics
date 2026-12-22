@@ -1225,6 +1225,25 @@ A value that is set and malformed raises `BadSetting` naming the setting where i
 line naming each. Nothing in `backend/src` imports the rehearsal's own code
 (`backend/matchday`).
 
+**The rehearsal's isolation guards.** The rehearsal's R2 key is the account's (the owner's
+decision of Tue 2026-12-22: no new key) and reaches every R2 bucket, production's included,
+so isolation from production's R2 buckets rests on two guards in `src/settings.py`, not on
+the credential. A process given any of the three settings above is a rehearsal process. The
+settings guard (`rehearsal_problems`, applied by `--check` and by
+`refuse_outside_the_rehearsal()` at the import of `src.constants`): in production mode each
+of `GCS_BUCKET`, `R2_BUCKET`, `R2_PRIVATE_BUCKET`, `ROW_STORE_URL` and `SENTRY_DSN` (by its
+project) that is set must be the rehearsal's own, as `backend/matchday/matchday.env` names
+it (read as data). The R2 guard (`rehearsal_r2_bucket`): `site_store.R2Mirror`, the one place
+any process makes an R2 client, refuses every bucket but the rehearsal's two before the
+client is made, and its `bucket` cannot be changed after. Its client (`_client`, private)
+carries a botocore `before-parameter-build.s3` handler holding the bucket the guard passed:
+any request naming another `Bucket`, or another bucket in a `CopySource`, raises
+`site_store.ForeignBucket` before it is built, in production and in the rehearsal alike. A
+new way to open R2 must go
+through `R2Mirror`: `tests/test_r2_openers.py` fails on any other boto3 or botocore import,
+any other R2 address and any `R2Mirror(...)` not on its list. With no rehearsal setting
+neither guard reads anything (`tests/test_rehearsal_guards.py`, "production is unchanged").
+
 ## GCS / Deployment
 
 - Production is a single Cloud Run container serving all three routers. Deploys go through `make ship` — see [DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md); never hand-roll `gcloud`.

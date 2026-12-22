@@ -8,12 +8,14 @@ Its steps, in order; the first that fails stops the command with
 `matchday: stopped at <step>: <why>` and exit 1, and nothing after it runs:
 
 1. `checks`: the recording and the traffic file exist in the inputs bucket; the rehearsal's
-   secrets exist (the R2 pair named by the variables the owner's key is stored from); the
-   release live in production holds `backend/matchday` and the four production changes;
+   secrets exist (the R2 pair `deploy.sh matchday-secrets` derives from the rig's Cloudflare
+   token among them); the release live in production holds `backend/matchday`, the four
+   production changes and the isolation guards;
    `make matchday-local` held the whole day's volume figures for that release; the rehearsal
    Worker is at that release.
-2. `isolation`: matchday_isolation.py's asks (each forbidden write refused), the custom
-   domain check and the rehearsal Worker's variables.
+2. `isolation`: matchday_isolation.py's asks (each forbidden write refused, the release's R2
+   guards refusing production's names), the custom domain check and the rehearsal Worker's
+   variables.
 3. `plan`: the day's window, the clock plan and the disturbances computed from the recording
    (backend `matchday.plan`), held: its `start_wall` a day ahead, so the rehearsal clock stays
    at the window's start until the step `start`.
@@ -169,7 +171,10 @@ def image_digest(revision):
 def pipeline_settings(revision, s, cfg):
     """The rehearsal pipeline's settings: every one of the live revision's but the design's
     table. A production secret the table does not replace stops it, because the rehearsal's
-    account must hold no production credential."""
+    parts read only the secrets named `matchday-*`. One of them, the R2 pair, holds the
+    account's R2 key, the same key production's pipeline holds: what keeps the rehearsal out of
+    production's R2 buckets is the pipeline's guards (`src/settings.py`), which the isolation
+    check asks."""
     plain, secrets = revision_settings(revision)
     others = sorted(set(secrets) - set(SECRET_REPLACED) - set(PLAIN_REPLACED))
     if others:
@@ -385,6 +390,12 @@ RELEASE_HOLDS = (
     ("backend/src/settings.py", "CURRENT_SEASON"),
     ("backend/src/settings.py", "TBA_URL"),
     ("api-worker/src/cache.ts", "WORKER_NAME"),
+    # The isolation guards the rehearsal's R2 access rests on, and the module the isolation
+    # check drives them with (design, "How isolation is proven").
+    ("backend/src/settings.py", "def rehearsal_problems("),
+    ("backend/src/constants.py", "settings.refuse_outside_the_rehearsal()"),
+    ("backend/src/google/site_store.py", "settings.rehearsal_r2_bucket(bucket)"),
+    ("backend/matchday/isolation.py", None),
 )
 
 
@@ -411,9 +422,7 @@ def step_checks(cmd):
     r2 = [s["MATCHDAY_R2_KEY_ID_SECRET"], s["MATCHDAY_R2_SECRET_SECRET"]]
     if not set(r2) <= held:
         raise Stop("the rehearsal's R2 key is not stored (secrets " + ", ".join(sorted(set(r2) - held)) + "):"
-                   " the owner makes the key limited to " + s["MATCHDAY_R2_BUCKET"] + " and "
-                   + s["MATCHDAY_R2_PRIVATE_BUCKET"] + ", then deploy.sh matchday-secrets stores it from"
-                   " MATCHDAY_R2_ACCESS_KEY_ID and MATCHDAY_R2_SECRET_ACCESS_KEY")
+                   " deploy.sh matchday-secrets derives it from POPCORNPENGUINS_CLOUDFLARE_API_TOKEN and stores it")
     others = [n for n in (s["MATCHDAY_TBA_KEY_SECRET"], s["MATCHDAY_ROW_STORE_TOKEN_SECRET"]) if n not in held]
     if others:
         raise Stop(f"secret(s) {', '.join(others)} absent (deploy.sh matchday-secrets; make matchday-token)")

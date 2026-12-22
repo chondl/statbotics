@@ -44,10 +44,14 @@ def revision():
 
 
 def names():
+    """matchday.env and ship.env's rehearsal names: the address and the DSN's project are the
+    ones the pipeline's isolation guard accepts (test_matchday_rig.py holds matchday.env's copy
+    of each equal to ship.env's)."""
     s = iso.read_env(iso.MATCHDAY_ENV)
     s.update({"MATCHDAY_ADDRESS": "api-matchday-statbotics.popcornpenguins.com",
               "MATCHDAY_WORKER": "statbotics-api-worker-matchday",
-              "SENTRY_DSN_MATCHDAY": "https://k@o1.ingest.us.sentry.io/9", "ROW_STORE_SEND_BUDGET_S_API_WORKER": "30"})
+              "SENTRY_DSN_MATCHDAY": f"https://k@o1.ingest.us.sentry.io/{s['MATCHDAY_SENTRY_PROJECT_ID']}",
+              "ROW_STORE_SEND_BUDGET_S_API_WORKER": "30"})
     return s
 
 
@@ -75,6 +79,19 @@ def starts(part, code):
     done = subprocess.run([sys.executable, "-c", code], cwd=BACKEND, env=environment(part),
                           capture_output=True, text=True, check=False)
     assert done.returncode == 0, f"{part['name']}: {done.stdout}{done.stderr}"
+
+
+def test_a_part_given_production_s_bucket_does_not_start():
+    # The isolation guard refuses the rig's own specification with one setting production's.
+    s, cfg, rev = names(), config(), revision()
+    pipeline = mc.pipeline_spec(rev, s, cfg)
+    for setting, value in (("R2_BUCKET", "statbotics-site"), ("R2_PRIVATE_BUCKET", "statbotics-private"),
+                           ("GCS_BUCKET", "statbotics-staging-site")):
+        part = dict(pipeline, env=dict(pipeline["env"], **{setting: value}))
+        done = subprocess.run([sys.executable, "-m", "src.settings", "--check", "server"], cwd=BACKEND,
+                              env=environment(part), capture_output=True, text=True, check=False)
+        assert done.returncode == 1
+        assert done.stdout.startswith(f"bad setting: {setting}: {value!r} is not the rehearsal's"), done.stdout
 
 
 def test_each_part_starts_with_the_settings_the_rig_gives_it():

@@ -87,6 +87,22 @@ class RecordedCalls(unittest.TestCase):
         self.assertEqual(len(op.seen), 2)
 
 
+    def test_the_derived_key_is_the_token_s_id_and_the_sha256_of_its_value(self):
+        # The pair production's pipeline holds (seen Tue 2026-12-22), which the rehearsal stores
+        # under its own names: the id from token verify, the secret computed with no call.
+        import hashlib
+        op = RecordedOpener("token-verify.json")
+        r2 = api(None, op)
+        self.assertEqual(r2.derived_key("id"), "TOKEN_ID")
+        self.assertEqual(r2.derived_key("secret"), hashlib.sha256(TOKEN.encode()).hexdigest())
+        self.assertEqual([s[0] for s in op.seen], ["GET /client/v4/user/tokens/verify"])
+        self.assertEqual(op.seen[0][1]["Authorization"], f"Bearer {TOKEN}")
+        line = "GET /client/v4/user/tokens/verify"
+        for body in (b'{"success": true, "result": {"id": "TOKEN_ID", "status": "disabled"}}',
+                     b'{"success": false, "errors": [{"code": 1000}]}'):
+            with self.assertRaises(r2_api.R2Error):
+                api(None, RecordedOpener(extra={line: (200, {}, body)})).derived_key("id")
+
     def test_put_and_delete_read_the_recorded_write_answers(self):
         op = RecordedOpener("object-put.json", "object-delete.json")
         r2 = api("statbotics-private", op)
