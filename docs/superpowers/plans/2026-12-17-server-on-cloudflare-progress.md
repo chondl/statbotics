@@ -213,6 +213,126 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## The match-day rehearsal made ready, Mon 2026-12-21
+
+From 18:35 to 18:55 PT on release `21b71946` (the primary checkout), following
+[DEPLOY.md §12](../rig/deploy/DEPLOY.md#12-the-match-day-rehearsal) and
+[the rehearsal plan](2026-12-21-match-day-rehearsal-plan.md). Not done: the local run's
+figures (it ran out of memory), the services and jobs (they are made only inside `make
+matchday`), the R2 key (the owner's), the real run.
+
+**The local rehearsal** (`make matchday-local DAY=2026-03-21`): **did not finish; no volume
+figure was produced.** First `make matchday-fetch DAY=2026-03-21` stopped at once:
+`OSError: Project was not passed and could not be determined from the environment`
+(`backend/matchday/fetch.py` makes `storage.Client()` with no project, and the target
+names none; the rig's other local Google targets pass `GOOGLE_CLOUD_PROJECT`). Run again
+with `GOOGLE_CLOUD_PROJECT=statbotics-staging` on the command line: `1514 recorded paths
+and 163 of production's objects`, 410 MB in the local folder. Then `make matchday-local`,
+18:38 PT: the setup (`emptied … kept=162`, `seasons=2002-2025 copied=162 of 162`), the
+morning (`snapshot-absent`, the full cycle, `row-store-differs` on `row_store/matches/2026`
+twice, as the plan's verification section expects of each morning), and the fill of every
+season, each table `equal=yes`, `RUN job-row-store-fill finished in 349 s … (notes:
+memory-high)`. Then the container's memory limit (12 GiB) killed the process (`make` exit
+137) as the day's ticks began. The machine's memory record counted two kills by the
+memory limit during the run: this process, and one earlier whose victim is not known. The process held
+5.2 GB three minutes in and 11.6 GB at nine, during the fill. The harness runs every part in
+one process: the fake production and rehearsal buckets (every past season's tables, twice),
+the fake row store holding every row of 25 seasons after the fill, and the pipeline's own
+state; the slice (four events) never met this. Fixing it is a change to the harness or a
+larger machine, either before `make matchday`, whose checks require the record
+`held-21b71946….json` that only a whole local run that holds every bound writes.
+
+**Resources created**, each by its rig step, every name read in the step first; none
+existed before but the inputs bucket, the Worker, its address and the Sentry project:
+
+| Step | Created |
+|---|---|
+| `deploy.sh matchday-buckets` | Google bucket `statbotics-matchday` (private); R2 buckets `statbotics-matchday-site`, `statbotics-matchday-private` |
+| `deploy.sh matchday-accounts` | accounts `statbotics-matchday`, `statbotics-matchday-setup`; their roles on `statbotics-matchday` and `statbotics-matchday-inputs` (runs/ only for writing); `statbotics-matchday-setup` reads production's bucket (the one role on a production resource, by design); the operator may mint `statbotics-matchday`'s tokens |
+| `make matchday-token` | secret `matchday-row-store-token`, granted to `statbotics-matchday` only; set as the rehearsal Worker's `ROW_STORE_TOKEN` (`row-store-token: created, granted to statbotics-matchday only, worker set`) |
+| `deploy.sh matchday-secrets` | secret `matchday-tba-key`, granted to both accounts; then stopped: `ERROR: $MATCHDAY_R2_ACCESS_KEY_ID $MATCHDAY_R2_SECRET_ACCESS_KEY not set` |
+
+The buckets, accounts and secrets steps refuse any name outside `statbotics-matchday…` and
+`matchday-…` (`matchday_name`); the token step refuses production's secret and Worker by name
+instead (`row_store_token.py`). No service or job exists: `deploy.sh matchday-services` and
+`matchday-jobs` read the specification that `make matchday` writes during a run, so they
+were not run, and neither was `matchday-scale-down` (nothing to scale).
+
+**The isolation check** (`make matchday-isolation`), 18:47 PT:
+
+- `google create on statbotics-staging-site: refused`
+- `R2 put to statbotics-site: NOT ASKED` (the secret `matchday-r2-access-key-id` has no version: the owner's key)
+- `row store at api-test-statbotics.popcornpenguins.com: refused`
+- `custom domain api-matchday-statbotics.popcornpenguins.com: ok (names statbotics-api-worker-matchday)`
+- `row store at api-matchday-statbotics.popcornpenguins.com: ok`
+- `the Worker statbotics-api-worker-matchday's variables: ok`
+- `matchday-isolation: failed (R2 put to statbotics-site)`
+
+Its first run, two minutes after the accounts were made, also said `google create …: NOT
+ASKED` (`iam.serviceAccounts.getAccessToken` denied); the token role had not yet taken
+effect. No ask was accepted. Read beside it, read-only: the rehearsal's accounts are granted
+no production secret (`row-store-token`, `tba-auth-key` and the two R2 secrets name the
+compute account alone) and production's compute account no `matchday-*` secret; but
+`statbotics-matchday` may read and list production's bucket (`testIamPermissions`:
+`storage.objects.get`, `storage.objects.list`), because that bucket is readable by anyone
+until `blobs-retire`, and production's compute account, an editor of the project, may write
+`statbotics-matchday` (project editors own every bucket). The check asks neither, nor
+anything of production's private R2 bucket (the failure record) or production's token at the
+rehearsal address.
+
+**Standing cost** with nothing running: about 0.12 US dollars a month, the two secret
+versions at Google's list price of 0.06 a version a month; the rehearsal
+buckets are empty; the inputs bucket holds 74 MB (under a cent a month); accounts cost
+nothing; the rehearsal Worker and its empty row store run only on a request.
+
+**What waits for the owner**:
+
+1. The R2 key. In Cloudflare's dashboard, account "Popcorn Penguins": R2, then Manage API
+   tokens, then Create API token; permission **Object Read & Write**; **Apply to specific
+   buckets only**: `statbotics-matchday-site` and `statbotics-matchday-private`. Then, in the
+   control directory on the Mac, `make secret-set SCOPE=statbotics
+   NAME=MATCHDAY_R2_ACCESS_KEY_ID` (the token's Access Key ID) and `make secret-set
+   SCOPE=statbotics NAME=MATCHDAY_R2_SECRET_ACCESS_KEY` (its Secret Access Key), and a new
+   agent shell.
+2. The local run's memory (above): a harness change or a larger machine; not the owner's
+   step, but nothing on the real infrastructure runs until it holds.
+
+`make matchday DAY=2026-03-21` today stops first, naming the secrets and the variables:
+`matchday: stopped at checks: the rehearsal's R2 key is not stored (secrets
+matchday-r2-access-key-id, matchday-r2-secret-access-key) … from MATCHDAY_R2_ACCESS_KEY_ID
+and MATCHDAY_R2_SECRET_ACCESS_KEY`.
+
+**The order of the first real run**: (1) `make matchday-local DAY=2026-03-21` holds every
+bound on the live release (fetch first, with the project named); (2) `./deploy.sh
+matchday-secrets` from a shell holding the key; (3) `make matchday-isolation`, every line
+refused or ok; (4) `make matchday DAY=2026-03-21`, which runs the checks, the isolation
+check, the plan, deploys the services and jobs, reads them back, makes the starting data,
+runs the day, compares and reports, and scales the stand-in down; (5) `deploy.sh
+matchday-scale-down` if a run stops before its own.
+
+**The 500 at the rehearsal address**: the code is right and the plan was wrong. Its public
+routes answer `500 {"detail":"Internal Server Error"}` (checked 18:45 PT on `/v3/team/254`;
+`/v3/data/update_curr_year` 404) because the row store holds no committed publish, so
+`queries.ts` throws on `curr_year`. The interfaces (section 7.2) make a request the row store
+fails or raises a 500 with one Sentry error, as the server's route errors are, and
+`api-worker/test/w1/routes.test.ts` holds that case; the production Worker runs the same
+code, and production's server answers a season it has no tables for with a 500
+(`TableMissing`), never "no rows". A 404 says the client asked for something not held; an
+empty store is the writer's absence, which must stay visible. The first run's fill commits a
+publish before any client request, so nothing needs to ship. The plan's ship 2 line is
+corrected in PR 145.
+
+**Calibration of the stand-in**: not run. The plan lists no calibration before the first
+run; DEPLOY.md and the design run it when the stand-in is extended or evidence disagrees.
+
+**Documents corrected**, PR 145 (`docs/matchday-ready`, unmerged): the plan's ship 2 check
+(500, not 404); DEPLOY.md §12, the token step's refusal, the two reaches the isolation check
+does not ask, and why its lines may say `NOT ASKED`.
+
+**Created outside the repository**: the buckets, accounts, roles and secrets in the table
+above; the rehearsal Worker's `ROW_STORE_TOKEN`; the local folder of `make matchday-fetch`
+(410 MB, kept: `make matchday-local` reads it). Removed: the run's temporary folders.
+
 ## The ship of PR 144 on Mon 2026-12-21
 
 **Shipped alone**, the twelfth ship of the build, after the ship of PR 143 was `ship: ok`
