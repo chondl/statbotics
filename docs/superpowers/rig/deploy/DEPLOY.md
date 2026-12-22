@@ -1092,21 +1092,30 @@ call. `make info` and `make failure-check` read the API address.
   addresses, Google's, other) and user agent with its count, the pipeline's, Cloud
   Scheduler's and the rig's user agents marked. A request from Cloudflare's addresses came
   through a proxy and is named an outside caller whatever its user agent; any fails it.
-- `make synthetic-test [PART=<part>] [RESUME=<run file>]`: reads the quiet window from
-  `make quiet-hours` (the six quietest Pacific hours of the last 7 days, the synthetic
-  test's and the rig's own requests left out by their user agents in the server's request
-  logs; a `not sharp` tail when a rival window is within the day-to-day noise), then runs the
-  synthetic test against the server's own address, both API addresses and the test address
-  ([the synthetic test](../../plans/2026-12-17-server-on-cloudflare-synthetic-test.md)); its
-  run file goes to `synthetic-runs/` beside the Makefile (ignored by git), its first line the
-  window the run started in, which a resume keeps to.
+- `make synthetic-test [PART=<part>] [RESUME=<run file>]`: checks the window, the stated
+  setting `SYNTHETIC_WINDOW` in the Makefile (Pacific hours, `11-17`), with `make
+  quiet-hours`, and starts nothing when it does not hold; then runs the synthetic test
+  against the server's own address, both API addresses and the test address in that window
+  ([the synthetic test](../../plans/2026-12-17-server-on-cloudflare-synthetic-test.md),
+  "Hours"); its run file goes to `synthetic-runs/` beside the Makefile (ignored by git), its
+  first line the window the run started in, which a resume keeps to: with `RESUME=` that
+  recorded window is the one checked and given to the runner. `PART=` a part that runs
+  at any hour (`http-legacy`, `bursts`, `idle`, which ask no server, and `publish`, which
+  asks it one paced request a publish) checks no window.
   `make synthetic-catalogue` makes its catalogue once from the server's own address.
 - `make cutover-report AT=<ISO> [BEFORE_HOURS=72] [AFTER_HOURS=24] [MIN_REQUESTS=100]
   [MIN_SAMPLE=100]`: the server's latency, 4xx and 5xx over the hours before `AT` beside the
   API Worker's on copies and, after `AT`, at the API addresses, with the verdicts against
   2 s (ordinary) and 5 s (bulk pages), and the user agents that stopped asking.
-  `make quiet-hours [DAYS=7] [HOURS=6]` prints the server's public requests per Pacific hour and
-  the quietest window.
+  `make quiet-hours [DAYS=7]` prints the server's public requests per Pacific hour over the
+  last `DAYS` days (the synthetic test's and the rig's own requests left out by their user
+  agents in the server's request logs), the quietest window as long as `SYNTHETIC_WINDOW`,
+  the window's requests an hour beside the most the run asks, and whether `SYNTHETIC_WINDOW`
+  holds: it holds unless the two windows' mean daily difference is over the noise of the
+  mean (their standard deviation over the square root of the days), or the latest whole
+  day's difference is past the earlier days' mean by more than 2 of their standard
+  deviations; when it does not hold, or cannot be judged (fewer than 2 whole days), it exits
+  1 and a person moves `SYNTHETIC_WINDOW`.
 
 ### After a rebuild
 

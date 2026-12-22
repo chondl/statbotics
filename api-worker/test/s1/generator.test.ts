@@ -9,6 +9,8 @@ import fixtureCatalogue from "../../scripts/synthetic/fixture-catalogue.json";
 import { ROUTES } from "../../src/routes";
 import { generate, partCounts, type Catalogue, type RequestLine, type Schema } from "../../src/synthetic";
 import { isPipelinePath, SYNTHETIC_ROUTES } from "../../src/synthetic/routes";
+import { appClientAgent, burstRole, CLIENT_IN_FLIGHT, OVER_LIMIT_CLIENT_AGENT, QUEUE_WAIT_MS, SECOND_CLIENT_AGENT } from "../../src/synthetic/generate";
+import { CAP_IN_FLIGHT, QUEUE_WAIT_MS as LIMITS_QUEUE_WAIT_MS } from "../../src/limits";
 import sampleCatalogue from "./sample-catalogue.json";
 
 const schema = schemaJson as unknown as Schema;
@@ -35,7 +37,7 @@ const DOCUMENT: Record<string, number> = {
   entities: 60,
   http: 270,
   "http-legacy": 260,
-  bursts: 265,
+  bursts: 2434,
   idle: 6,
   publish: 26,
 };
@@ -61,7 +63,7 @@ describe("the synthetic test's generator", () => {
       entities: 46,
       http: 268,
       "http-legacy": 264,
-      bursts: 265,
+      bursts: 2434,
       idle: 6,
       publish: 26,
     });
@@ -171,8 +173,8 @@ describe("the synthetic test's generator", () => {
       bursts: new Set(["user-agent"]),
     };
     for (const l of production()) {
-      // A walk's page names its walk; a line of the publish part the status it must answer.
-      const keys = Object.keys(l).filter((k) => k !== "walk" && !(k === "status" && l.part === "publish"));
+      // A walk's page names its walk; a line of the publish or bursts part the status it must answer.
+      const keys = Object.keys(l).filter((k) => k !== "walk" && !(k === "status" && (l.part === "publish" || l.part === "bursts")));
       expect(keys.sort()).toEqual(["headers", "id", "method", "part", "path", "query", "sides"]);
       for (const [name] of l.headers) {
         expect(allowed[l.part]?.has(name), `${l.id} ${name}`).toBe(true);
@@ -201,8 +203,61 @@ describe("the synthetic test's generator", () => {
     const lettered = new Set(sample.teams.lettered.map((t) => `/v3/team/${t}`));
     expect(publish.filter((l) => lettered.has(l.path)).length).toBeGreaterThan(0);
     for (const l of publish) expect(l.status, l.id).toBe(lettered.has(l.path) ? 404 : 200);
-    // No line of another part states one.
-    expect(production().filter((l) => l.part !== "publish").every((l) => l.status === undefined)).toBe(true);
+    // No line of another part states one, but the bursts part's (below).
+    expect(production().filter((l) => l.part !== "publish" && l.part !== "bursts").every((l) => l.status === undefined)).toBe(true);
+  });
+
+  it("the bursts part: five page bursts, the app burst and the over-limit burst, each with the second client's supply of lookups", () => {
+    const lines = production();
+    const bursts = lines.filter((l) => l.part === "bursts");
+    const agent = (l: RequestLine) => l.headers.find(([k]) => k === "user-agent")?.[1];
+    const count = new Map<string, number>();
+    bursts.forEach((l, i) => {
+      const { burst, client, app } = burstRole(i);
+      const key = `${burst} ${client}${app === undefined ? "" : ` ${app}`}`;
+      count.set(key, (count.get(key) ?? 0) + 1);
+      if (client === "bursting") {
+        // The runner's own user agent; each page states 200.
+        expect([agent(l), l.status, /(^|&)limit=1000(&|$)/.test(l.query)], l.id).toEqual([undefined, 200, true]);
+      } else if (client === "app") {
+        expect([agent(l), l.status], l.id).toEqual([appClientAgent(app as number), 200]);
+      } else if (client === "second") {
+        // A team's matches in a season: a list, 200 whatever the team.
+        expect([agent(l), l.status, l.path], l.id).toEqual([SECOND_CLIENT_AGENT, 200, "/v3/matches"]);
+      } else {
+        // Judged by the over-limit rule (200 or 429), so no status stated.
+        expect([agent(l), l.status], l.id).toEqual([OVER_LIMIT_CLIENT_AGENT, undefined]);
+      }
+    });
+    for (let n = 0; n < 5; n++) expect([count.get(`${n} bursting`), count.get(`${n} second`)]).toEqual([33, 300]);
+    for (let a = 0; a < 4; a++) expect(count.get(`5 app ${a}`)).toBe(10);
+    expect([count.get("5 second"), count.get("6 over-limit"), count.get("6 second")]).toEqual([300, 29, 400]);
+    const app = bursts.filter((_, i) => burstRole(i).client === "app");
+    expect([app.filter((l) => l.path === "/v3/team_years").length, app.filter((l) => l.path === "/v3/matches").length]).toEqual([4, 36]);
+    const over = bursts.filter((_, i) => burstRole(i).client === "over-limit");
+    expect(over.filter((l) => /limit=100&/.test(l.query) && !/year=/.test(l.query)).length).toBe(9);
+    expect(over.filter((l) => /limit=1000&/.test(l.query)).length).toBe(20);
+    // No request of the bursts part is asked twice, nor by another part, so within a run the
+    // cache holds none of them.
+    const asked = (ls: RequestLine[]) => ls.map((l) => `${l.path}?${l.query}`);
+    expect(new Set(asked(bursts)).size).toBe(bursts.length);
+    const others = new Set(asked(lines.filter((l) => l.part !== "bursts")));
+    expect(asked(bursts).filter((x) => others.has(x))).toEqual([]);
+    expect(() => burstRole(bursts.length)).toThrow(/no line/);
+  });
+
+  it("the bursts part's requests differ from run to run, and only that part's", () => {
+    const one = generate("production", sample, schema, 29_440_000);
+    const next = generate("production", sample, schema, 29_440_001);
+    const asked = (ls: RequestLine[]) => new Set(ls.filter((l) => l.part === "bursts").map((l) => `${l.path}?${l.query}`));
+    const first = asked(one);
+    expect([...asked(next)].filter((x) => first.has(x))).toEqual([]);
+    expect(JSON.stringify(one.filter((l) => l.part !== "bursts"))).toBe(JSON.stringify(production().filter((l) => l.part !== "bursts")));
+  });
+
+  it("the limits the bursts part is built around are the API Worker's", () => {
+    expect(CLIENT_IN_FLIGHT).toBe(CAP_IN_FLIGHT);
+    expect(QUEUE_WAIT_MS).toBe(LIMITS_QUEUE_WAIT_MS);
   });
 
   it("isPipelinePath sees a pipeline path however it is written", () => {

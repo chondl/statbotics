@@ -720,9 +720,10 @@ burst-measure: ## One measured burst at the test address (at most 33 in flight; 
 
 # ---------------------- THE CUTOVER (phase 3, interfaces 16.9) ----------------------
 # The synthetic test (its script is api-worker/scripts/synthetic-test.ts; DEPLOY.md §3, "The
-# cutover"): the quiet window of the last 7 days' six quietest Pacific hours from
-# `quiet-hours`, then the runner against the server's own address, the two API addresses and
-# the test address. Its run file goes to synthetic-runs/ beside this Makefile (ignored by
+# cutover"): `quiet-hours` checks the stated window SYNTHETIC_WINDOW (on a resume, the window
+# the run file records) against the last 7 days, and stops the target when another window is
+# quieter past the noise (the synthetic test document, "Hours"); then the runner against the
+# server's own address, the two API addresses and the test address, in that window. Its run file goes to synthetic-runs/ beside this Makefile (ignored by
 # git). synthetic-catalogue makes the catalogue once from the server's own address.
 # cutover-report and quiet-hours read the API latency lines from Sentry. outside-callers
 # reads the server's request logs for the pipeline's paths. legacy-forward-check is the
@@ -730,18 +731,26 @@ burst-measure: ## One measured burst at the test address (at most 33 in flight; 
 # Worker under requests (its record and route made once by `deploy.sh route-test-address`).
 # The server's request logs, from which quiet-hours leaves out the synthetic test's and the rig's own requests.
 QUIET_HOURS_LOGS = --project $(PROJECT_ID) --service $(API_SERVICE) --region $(REGION)
+# The Pacific hours in which the synthetic test asks the server (the synthetic test document,
+# "Hours"): a stated setting, moved by a person when `quiet-hours` says it does not hold.
+SYNTHETIC_WINDOW = 11-17
+# The parts that run at any hour, so no window is checked for them: those that ask no
+# server, and publish, which asks the server one paced request a publish.
+SYNTHETIC_ANY_HOUR_PARTS = http-legacy bursts idle publish
+# A resumed run keeps the window its run file's first line records; that window is the one
+# checked. The run file's path is the repository's, as the runner reads it.
+SYNTHETIC_RUN_WINDOW = python3 -c 'import json, os, sys; print(json.loads(open(os.path.join(sys.argv[1], sys.argv[2])).readline())["window"])' $(API_WORKER_DIR)/..
 SYNTHETIC_CATALOGUE = $(API_WORKER_DIR)/scripts/synthetic/catalogue.json
 OUTSIDE_CALLERS_PY = python3 $(RIG_DIR)/outside_callers.py
 ROUTE_FLIP_CHECK_PY = python3 $(RIG_DIR)/route_flip_check.py
 ROUTE_TEST_DOMAIN ?= api-route-test-statbotics.popcornpenguins.com
 
 .PHONY: synthetic-test synthetic-catalogue cutover-report quiet-hours outside-callers legacy-forward-check route-flip-check
-synthetic-test: ## The synthetic test against the server and the API Worker, in the quiet window. Usage: make synthetic-test [PART=<part>] [RESUME=<run file>]
+synthetic-test: ## The synthetic test against the server and the API Worker, in SYNTHETIC_WINDOW. Usage: make synthetic-test [PART=<part>] [RESUME=<run file>]
 	@set -e; \
-	quiet=$$($(SENTRY_SETUP) quiet-hours --days 7 --hours 6 $(QUIET_HOURS_LOGS)); \
-	printf '%s\n' "$$quiet"; \
-	window=$$(printf '%s\n' "$$quiet" | sed -n 's/^quiet-hours: \([0-9][0-9]\):00 to \([0-9][0-9]\):00 PT\(;.*\)\{0,1\}$$/\1-\2/p'); \
-	test -n "$$window" || { echo "ERROR: no quiet window in the output of quiet-hours" >&2; exit 1; }; \
+	window=$(SYNTHETIC_WINDOW); \
+	$(if $(RESUME),window=$$($(SYNTHETIC_RUN_WINDOW) $(RESUME)); echo "synthetic-test: resuming in the window its run recorded: $$window";) \
+	$(if $(filter $(PART),$(SYNTHETIC_ANY_HOUR_PARTS)),echo "synthetic-test: PART=$(PART) runs at any hour; no window is checked";,$(SENTRY_SETUP) quiet-hours --days 7 --window $$window $(QUIET_HOURS_LOGS);) \
 	server_url=$$($(SERVER_URL_READ)); $(SERVER_URL_REQUIRE); \
 	$(API_WORKER_DEPS_CMD) >/dev/null; \
 	cd $(API_WORKER_DIR); \
@@ -761,8 +770,8 @@ cutover-report: ## The latency, 4xx and 5xx of the server over the bake beside t
 	$(SENTRY_SETUP) cutover-report --at $(AT) --before-hours $(or $(BEFORE_HOURS),72) --after-hours $(or $(AFTER_HOURS),24) \
 	  --min-requests $(or $(MIN_REQUESTS),100) --min-sample $(or $(MIN_SAMPLE),100)
 
-quiet-hours: ## The server's public requests per Pacific hour and the quietest window. Usage: make quiet-hours [DAYS=7] [HOURS=6]
-	$(SENTRY_SETUP) quiet-hours --days $(or $(DAYS),7) --hours $(or $(HOURS),6) $(QUIET_HOURS_LOGS)
+quiet-hours: ## The server's public requests per Pacific hour, the quietest window, and whether SYNTHETIC_WINDOW holds. Usage: make quiet-hours [DAYS=7]
+	$(SENTRY_SETUP) quiet-hours --days $(or $(DAYS),7) --window $(SYNTHETIC_WINDOW) $(QUIET_HOURS_LOGS)
 
 outside-callers: ## Who called the pipeline's paths at the server since SINCE, by network and user agent (read-only). Usage: make outside-callers SINCE=<ISO>
 	@test -n "$(SINCE)" || { echo "ERROR: set SINCE=<ISO>, e.g. make outside-callers SINCE=2026-12-18T17:00:00Z" >&2; exit 1; }
