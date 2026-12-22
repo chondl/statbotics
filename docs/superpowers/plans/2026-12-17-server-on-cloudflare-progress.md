@@ -213,6 +213,46 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Season 2010 processed again, Mon 2026-12-21 night
+
+The failure check had failed since Thu 2026-12-17 with `job-tba-sweep failed
+health-check-failed 2010` (The Blue Alliance lists 6 of the 8 alliances of `2010hi`). The
+eighth ship's list of known health-check failures (`backend/src/data/known_health_failures.json`)
+takes effect only when season 2010 is processed again, which the nightly sweep would reach
+about Sun 2027-01-10. On release `21b71946`, nothing shipped, no code and no `ship.env` changed.
+
+**What `make reprocess-year YEAR=2010` does, from the code.** It writes a one-hour pause
+window, pauses the five scheduled jobs, and runs a Cloud Run job of `:latest` calling
+`src.data.main.reprocess_year(2010)`, the same function the sweep calls when a season
+changed: the season ingested again from the stored TBA answers (`load_teams_tba` and
+`process_year(..., cache=True)`; no conditional GETs of its own, unlike the sweep), its
+Parquet, its pages through `year_epoch.publish_past_year` (a page that differs moves the
+season to a new year epoch at new addresses; unchanged pages write nothing), its record
+and Events order files and icon sheets (fixed addresses, written only when the bytes
+differ), its row-store rows, the health checks, then the chained full current-season
+re-render and team refresh. On every exit it resumes the jobs and deletes the window. It
+runs as the source `job-reprocess`, whose successful run for 2010 ends the visibility of
+the sweep's 2010 failure (`failures._visible`, rule `season-reprocessed`). Nothing in it is
+larger than the sweep's own reprocess of a changed season, and no prepared file changes
+other than by the rules the sweep already follows.
+
+**The run.** Started 21:46 PT, the job ran 21:47 to 21:50 PT (156 s), make exit 0.
+
+- Job log: `HEALTH KNOWN invariant playoff_team_without_alliance year=2010 events=2010hi`,
+  no `HEALTH FAIL`; run line `job-reprocess finished in 156 s: season 2010: 709 files
+  written (notes: health-check-noted)`, note `health-check-noted 2010hi`. `YEAR EPOCH 2010
+  unchanged epoch=6`: no 2010 page was written; the 709 files are the chained
+  current-season re-render.
+- `make failure-check` 21:50 PT: `failure-check: ok`.
+- `make runs HOURS=2`: `job-reprocess 1 1 0 0 156 s`; its row-store step `row-store-behind
+  0`, `row-store-owed 15 min 0, 26 h 0`; no `row-store-failed` or `row-store-differs`.
+- `make check-prepared`: `check-prepared: ok (10500 files)`.
+- `make smoke`: `OK: 10/10 checks passed`.
+- Scheduler jobs after the run: all five `ENABLED`.
+- Sentry STATBOTICS-SERVER-A at 21:51 PT: still open (last event Thu 12-17 06:44 PT); at
+  21:59 PT `make sentry-open`: `sentry-open: nothing open`. The uptime monitor recovered by
+  itself once its call to the failure check answered 200.
+
 ## The night of Mon 2026-12-21: measurements on the twelfth ship
 
 Read Mon 2026-12-21 21:07 to 21:45 PT on release `21b71946` (the twelfth ship, live since
