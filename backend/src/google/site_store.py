@@ -439,6 +439,11 @@ def mirror_get(key: str) -> Optional[bytes]:
     return _backend().get(r2_key(key))
 
 
+def read_index() -> Optional[bytes]:
+    """The index (``manifest.bin``) as R2 holds it now; None when absent."""
+    return _backend().get(INDEX_KEY)
+
+
 def index_etag() -> Optional[str]:
     """The ETag of the index (``manifest.bin``) as R2 holds it now; None when absent."""
     got = _backend().get_tagged(INDEX_KEY)

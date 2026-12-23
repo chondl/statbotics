@@ -47,6 +47,36 @@ def test_same_inputs_difference_recorded_and_repaired(monkeypatch, tmp_path, row
     assert differences(mine_rows, theirs_rows) == [] and differences(mine_files, theirs_files) == []
 
 
+def test_computed_right_never_written_is_found(monkeypatch, tmp_path, row_store, failures_seen):
+    """A file the watcher computed right whose writes all failed differs from what is
+    published (the site bucket), though its frozen digest is the nightly pass's own; a file
+    the season no longer renders (an event TBA dropped, still named, as the tick's publish
+    keeps it) is no difference."""
+    from src.google import site_store
+
+    sl = Slice(monkeypatch, tmp_path, row_store)
+    start, _ = sl.day_window()
+    sl.at(start + timedelta(hours=3))
+    w = sl.watcher()
+    put = site_store.mirror_put
+
+    def refusing(key, data, cache_control):
+        if key.startswith("v2/event/2026arli."):
+            raise site_store.MirrorWriteError(f"R2 put {key} failed")
+        put(key, data, cache_control)
+
+    monkeypatch.setattr(site_store, "mirror_put", refusing)
+    with sl.running(w):
+        w.rebuild()
+        w.cycle()
+        w.drain()
+        w.files.planned["event/2026gone"] = "0" * 12  # handed over once, no longer rendered
+        w.freeze()
+    with failures.run("watcher-nightly", long=True):
+        result, _, _, _ = nightly.check(w.store, [SEASON], SEASON)
+    assert result.differs == ["event/2026arli"]
+
+
 def test_team_list_change_found_at_night_reaches_the_cycle(monkeypatch, tmp_path, row_store, failures_seen):
     """The team fields the tick's full cycle publishes: each cycle runs ``post_process``
     and the prune over every season's team years (career figures, normalised EPA), and

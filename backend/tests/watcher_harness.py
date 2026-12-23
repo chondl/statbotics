@@ -187,6 +187,7 @@ class Slice:
         monkeypatch.setattr(clock, "_wall_s", lambda: self.now.timestamp())
         monkeypatch.setenv("ROW_STORE_RECORDS", "r2")
         monkeypatch.setenv("ROW_STORE_URL", ROW_STORE_URL)
+        monkeypatch.setenv("ROW_STORE_TOKEN", "row-store-token-for-tests")
         session = requests.Session()
         session.mount(tba_main.read_prefix, self.stand_in)
         monkeypatch.setattr(tba_main, "session", session)
