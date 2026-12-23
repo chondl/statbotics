@@ -94,7 +94,8 @@ def test_late_without_cycles(monkeypatch, private):
 # shows these and nothing more until a watcher is configured to run (WATCHER_RUNS).
 PRODUCTION_SOURCES = [
     "tick", "cycle-current", "cycle-trailing", "job-blob-collection", "job-tba-sweep",
-    "job-team-refresh", "job-icon-update", "job-reprocess", "job-row-store-fill", "job-replay", "api",
+    "job-team-refresh", "job-icon-update", "job-reprocess", "job-row-store-fill", "job-replay",
+    "job-season-figures-fill", "api",
 ]
 
 

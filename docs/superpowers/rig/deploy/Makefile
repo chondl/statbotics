@@ -596,6 +596,39 @@ fill-events-order: require-YEAR ## Write past seasons' Events order files from t
 	  --cpu 2 --memory $(API_MEMORY) --task-timeout 3600 --max-retries 0; \
 	$(GC) run jobs execute $(FILL_EVENTS_ORDER_JOB_NAME) --region $(REGION) --wait
 
+# The season figures files of past seasons as a Cloud Run job
+# (src.site.season_figures_fill, source job-season-figures-fill; the season-file
+# design, "The fill"): every past season with matches (2002 on without 2021, and
+# 2026 once its trailing window has closed), or YEAR. Each season is checked first
+# (every stored normalised EPA reproduced from the table built from the stored
+# EPAs); a season that passes gets hist/<epoch>/season_figures/<season> under its
+# current year epoch where absent, a season that fails is named and not written,
+# and the job then fails. CHECK_ONLY=1 checks and writes nothing.
+#
+# No pause: the fill takes no pipeline lock and writes neither manifest.json,
+# manifest.bin nor any year epoch, and writes only names no page has read. A
+# recompute meanwhile moves its season to a new epoch, whose files include its own
+# season figures file; the fill's copy under the older epoch is then read by no one.
+SEASON_FIGURES_FILL_JOB ?= statbotics-season-figures-fill
+SEASON_FIGURES_FILL_ARGS = ^@@@^-m@@@src.site.season_figures_fill$(if $(YEAR),@@@--year@@@$(YEAR))$(if $(filter 1,$(CHECK_ONLY)),@@@--check-only)
+
+.PHONY: fill-season-figures
+fill-season-figures: ## Check and write past seasons' season figures files from the stored tables, as a Cloud Run job. Usage: make fill-season-figures [YEAR=2019] [CHECK_ONLY=1]
+	@set -e; \
+	case "$(YEAR)" in ''|[12][0-9][0-9][0-9]) ;; *) echo "ERROR: YEAR must be a season (e.g. 2019) or unset, not '$(YEAR)'" >&2; exit 1;; esac; \
+	$(REQUIRE_JOB_SETTINGS); \
+	echo "Filling season figures files$(if $(YEAR), for $(YEAR)) as a Cloud Run job..."; \
+	if $(GC) run jobs describe $(SEASON_FIGURES_FILL_JOB) --region $(REGION) >/dev/null 2>&1; then \
+	  $(GC) run jobs delete $(SEASON_FIGURES_FILL_JOB) --region $(REGION) --quiet; \
+	fi; \
+	$(GC) run jobs create $(SEASON_FIGURES_FILL_JOB) \
+	  --image $(IMAGE_API) --region $(REGION) \
+	  --set-env-vars "^|^$(JOB_ENV)|RELEASE_COMMIT=$(RELEASE)" \
+	  --set-secrets "$(JOB_SECRETS)" \
+	  --command python --args "$(SEASON_FIGURES_FILL_ARGS)" \
+	  --cpu 2 --memory $(API_MEMORY) --task-timeout 3600 --max-retries 0; \
+	$(GC) run jobs execute $(SEASON_FIGURES_FILL_JOB) --region $(REGION) --wait
+
 # ------------------------------- THE ROW STORE --------------------------------
 # The row store behind the API Worker (DEPLOY.md §3, "The row store"; §6).
 #
