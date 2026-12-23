@@ -1,0 +1,46 @@
+# The starter of the match-day watcher, under the rehearsal's names
+# (docs/superpowers/specs/2026-12-23-match-day-watcher-design.md, "Where it runs").
+# No [vars] here: every setting is passed at deploy (src/settings.ts lists them, none has a
+# default), and its secrets TBA_AUTH_KEY and PURGE_TOKEN are Worker secrets.
+name = "statbotics-watcher-matchday"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+# One Durable Object per watcher instance (WatcherInstance) owns its container under the
+# `durable_object` scheduling policy (public beta): the object picks the image and the size
+# at each start (src/machine.ts). The container entry names the image by its digest in
+# Cloudflare's registry, which exists only once the image is pushed, so the deploy adds it to
+# the configuration it writes from this file, as
+#
+#   [[containers]]
+#   class_name = "WatcherInstance"
+#   scheduling_policy = "durable_object"
+#   [containers.images.watcher]
+#   image = "registry.cloudflare.com/<account>/statbotics-watcher-matchday@sha256:<digest>"
+#
+# and this file, which the suite runs from, holds none: the local runtime under test runs no
+# container (the suite's machines are fakes).
+
+[[durable_objects.bindings]]
+name = "GRANT"
+class_name = "Grant"
+
+[[durable_objects.bindings]]
+name = "INSTANCE"
+class_name = "WatcherInstance"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Grant", "WatcherInstance"]
+
+[[r2_buckets]]
+binding = "PRIVATE"
+bucket_name = "statbotics-matchday-private"
+
+# A backstop that arms the grant's alarm after a deploy; the alarm re-arms itself.
+[triggers]
+crons = ["* * * * *"]
+
+[observability]
+enabled = true

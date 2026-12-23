@@ -33,6 +33,9 @@ export default defineConfig({
           LIMITS_ACT: "0",
           SERVER_ORIGIN: "https://server.statbotics.invalid",
           COPY_TOKEN: "copy-token-for-tests",
+          // Production's value until the watcher's cutover; test/row_store/holder.test.ts
+          // calls the Worker with "required" too.
+          ROW_STORE_HOLDER: "none",
         },
         outboundService: () => {
           throw new Error("outbound fetch refused in the API Worker's tests");
