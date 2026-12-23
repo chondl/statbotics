@@ -156,11 +156,16 @@ def test_the_watcher_s_lines_are_read_in_their_one_form_and_copied_whole():
         watcher_lines.parse_seen('{"path": "x"}')
 
     from src.google.site_store import FakeMirror
+    from src.watcher import journal
 
+    # The watcher writes each cycle's lines as a part of its own; the copy joins them in
+    # the order written, whatever order they are listed in.
     private, inputs = FakeMirror(), FakeBucket()
-    private.put("watcher/2026/seen.jsonl", seen, "no-store")
+    later = b'{"path": "event/2026arli/rankings", "seen_ms": 8}\n'
+    private.put(journal.part_key(2026, journal.SEEN, 8, 2), later, "no-store")
+    private.put(journal.part_key(2026, journal.SEEN, 5, 1), seen, "no-store")
     assert watcher_lines.copy(private, inputs, "r", 2026) == ["seen.jsonl"]
-    assert inputs.objects["runs/r/seen.jsonl"] == seen and "runs/r/written.jsonl" not in inputs.objects
-    private.put("watcher/2026/written.jsonl", b'{"row": 1}\n', "no-store")
+    assert inputs.objects["runs/r/seen.jsonl"] == seen + later and "runs/r/written.jsonl" not in inputs.objects
+    private.put(journal.part_key(2026, journal.WRITTEN, 7, 1), b'{"row": 1}\n', "no-store")
     with pytest.raises(ValueError):
         watcher_lines.copy(private, inputs, "r", 2026)

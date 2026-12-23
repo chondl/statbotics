@@ -22,18 +22,28 @@ def figure(one: int, many: int, scores: int) -> float:
 
 
 def test_slice_writes_within_figures(monkeypatch, tmp_path, row_store):
+    from src.watcher import answers as answers_mod
+
     sl = Slice(monkeypatch, tmp_path, row_store)
     start, _ = sl.day_window()
     sl.at(start + timedelta(hours=3))
     w = sl.watcher()
     cycles = []
+    own = [0]
+    get = answers_mod.get
+
+    def counted(path, etag):
+        own[0] += 1
+        return get(path, etag)
+
+    monkeypatch.setattr(answers_mod, "get", counted)
     with sl.running(w):
         w.rebuild()
         w.cycle()  # the first writes every difference from an empty start: not a publish
         w.drain()
         for _ in range(6):
             sl.move(300)
-            asked = len(sl.stand_in.asks)
+            asked, own_asked = len(sl.stand_in.asks), own[0]
             rows, written, files, class_a = w.rows.upserted, w.rows.rows_written, w.files.files_written, w.files.class_a
             figures = w.cycle()
             w.drain()
@@ -44,6 +54,8 @@ def test_slice_writes_within_figures(monkeypatch, tmp_path, row_store):
                 "files": w.files.files_written - files,
                 "class_a": w.files.class_a - class_a,
                 "asks": len(sl.stand_in.asks) - asked,
+                # Asks the season's ingest made itself (paths the watcher does not hold).
+                "ingest_asks": len(sl.stand_in.asks) - asked - (own[0] - own_asked),
             })
     assert sum(c["scores"] for c in cycles) >= 2
     for c in cycles:
@@ -53,5 +65,8 @@ def test_slice_writes_within_figures(monkeypatch, tmp_path, row_store):
         assert c["files"] <= figure(FILES_ONE, FILES_23, c["scores"]), c
         assert c["class_a"] <= c["files"] + 2 * INDEX_AND_LIVE, c
         # Two events play: the list, their matches and team lists, then rankings and
-        # alliances of those that changed, and the ingest's own reads of each held path.
-        assert c["asks"] <= 120, c
+        # alliances of those that changed.
+        assert c["asks"] <= 20, c
+        # The rebuild asked every path the ingest reads (the offseason probes' among them),
+        # so the ingest asks TBA nothing in a cycle.
+        assert c["ingest_asks"] == 0, c

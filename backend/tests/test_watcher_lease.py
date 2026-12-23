@@ -70,6 +70,49 @@ def test_no_write_without_right(monkeypatch):
     assert len(w.rows.batches) == written and not grant.held(clock.ms())
 
 
+def test_own_records_conflict_is_lease_lost(monkeypatch, failures_seen):
+    """A part of the watcher's record of seen and written changes, or its freeze, met by
+    another writer's version: ``watcher-lease-lost`` (another watcher holds the right),
+    and this watcher writes nothing more; a watcher not holding the right freezes nothing
+    (the call answers 409, and the grant asks the holder)."""
+    from src.watcher.server import Calls, answer
+
+    clock = wf.Clock(monkeypatch, T0.timestamp())
+    w, tba = wf.world(monkeypatch, wf.two_events())
+    with wf.running(w):
+        w.rebuild()
+        w.cycle()
+        w.drain()
+        assert w.freeze() is not None
+        key = next(k for k in w.store.objects if k.endswith("frozen.json.zst"))
+        w.store.objects[key] = (b"another watcher's freeze", "elsewhere")
+        assert w.freeze() is None and w.lost()
+        assert answer(w, Calls(), "POST", "/freeze", b"")[0] == 409
+    assert ("watcher", "fail", "watcher-lease-lost", "watcher/frozen") in failures_seen
+
+    w2, tba2 = wf.world(monkeypatch, wf.two_events())
+    original = w2.store.write
+
+    def taken(key, body, if_match):
+        if "/seen/" in key:
+            raise wf.FakeStore.StoreConflict(key)
+        return original(key, body, if_match)
+
+    w2.store.write = taken
+    with wf.running(w2):
+        w2.rebuild()
+        w2.cycle()
+        w2.drain()
+        assert w2.lost()
+        batches = len(w2.rows.batches)
+        tba2.answers["event/2026aaa/matches"][0] = wf.match("2026aaa", 1, wf.A_TEAMS, 40)
+        clock.move(30)
+        w2.cycle()
+        w2.drain()
+    assert ("watcher", "fail", "watcher-lease-lost", "watcher/seen") in failures_seen
+    assert len(w2.rows.batches) == batches
+
+
 def test_publish_carries_the_holder(row_store, monkeypatch):
     """A publish opened by a watcher holding the grant's right carries its number, which
     the row store's holder check compares; the plain process's carries none."""

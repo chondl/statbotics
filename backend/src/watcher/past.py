@@ -14,9 +14,9 @@ A copy that is absent stops the start: every rating would regress to the rookie 
 import os
 import tempfile
 from collections import defaultdict
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Set
 
-from src.db.models import TeamYear
+from src.db.models import Event, TeamYear
 from src.db_duckdb import main as duck
 from src.db_duckdb.schema import SPECS
 
@@ -38,21 +38,66 @@ def parse(raw: bytes) -> List[TeamYear]:
         return duck._query(model_cls, orm, f"read_parquet('{path}')", [], [])  # type: ignore[return-value]
 
 
-class Past:
-    """The past seasons' team years by season, then by team."""
+def parse_events(raw: bytes) -> List[Event]:
+    """Every event of an events Parquet file, in the file's order."""
+    model_cls, orm = SPECS["events"]
+    with tempfile.TemporaryDirectory(prefix="watcher-past-") as folder:
+        path = os.path.join(folder, "events.parquet")
+        with open(path, "wb") as f:
+            f.write(raw)
+        return duck._query(model_cls, orm, f"read_parquet('{path}')", [], [])  # type: ignore[return-value]
 
-    def __init__(self, by_year: Dict[int, Dict[int, TeamYear]]) -> None:
+
+class Past:
+    """The past seasons' inputs (``seed_copy``): team years by season, then by team; every
+    past event in season order; the teams with a past team event; the past record
+    summaries and whether the All time pair is started; the home listing's last season."""
+
+    def __init__(
+        self,
+        by_year: Dict[int, Dict[int, TeamYear]],
+        events: Optional[List[Event]] = None,
+        team_event_teams: Optional[Set[int]] = None,
+        summaries: Optional[Dict[int, Dict[str, Any]]] = None,
+        all_time_started: bool = False,
+        prev_season: Optional[Dict[str, Any]] = None,
+    ) -> None:
         self.by_year = by_year
+        self.events = events or []
+        self.team_event_teams = team_event_teams or set()
+        self.summaries = summaries or {}
+        self.all_time_started = all_time_started
+        self.prev_season = prev_season or {"last_champions": None, "last_top": []}
 
     @classmethod
     def read(cls, store: Any) -> "Past":
-        got = store.read(KEY)
-        if got is None:
-            raise PastMissing(f"{KEY} is absent: run a past season's reprocess to write it")
+        import json
+        import zlib
+
+        from src.watcher import seed_copy
+
+        def required(key: str) -> bytes:
+            got = store.read(key)
+            if got is None:
+                raise PastMissing(f"{key} is absent: run the past seasons' copy (python -m src.watcher.seed_copy)")
+            return got.body
+
         by_year: Dict[int, Dict[int, TeamYear]] = defaultdict(dict)
-        for ty in parse(got.body):
+        for ty in parse(required(KEY)):
             by_year[ty.year][ty.team] = ty
-        return cls(dict(by_year))
+        summaries: Dict[int, Dict[str, Any]] = {}
+        for year in seed_copy.past_seasons():
+            got = store.read(seed_copy.records_key(year))
+            if got is not None:
+                summaries[year] = json.loads(zlib.decompress(got.body))
+        return cls(
+            dict(by_year),
+            events=parse_events(required(seed_copy.PAST_EVENTS_KEY)),
+            team_event_teams=set(json.loads(required(seed_copy.TEAM_EVENT_TEAMS_KEY))),
+            summaries=summaries,
+            all_time_started=store.read(seed_copy.ALL_TIME_STARTED_KEY) is not None,
+            prev_season=json.loads(required(seed_copy.PREV_SEASON_KEY)),
+        )
 
     def seed(self, year: int, live: Dict[int, Dict[int, TeamYear]]) -> Dict[int, Dict[int, TeamYear]]:
         """The four seasons before ``year`` the ratings start from; a live season among

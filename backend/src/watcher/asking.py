@@ -66,6 +66,27 @@ def alliances_path(key: str) -> str:
     return f"event/{key}/alliances"
 
 
+def districts_path(year: int) -> str:
+    return f"districts/{year}"
+
+
+def every_path(events: List[Dict[str, Any]]) -> List[Ask]:
+    """Every event path the season's ingest reads, without condition: the rebuild's asks,
+    and the nightly pass's (matches first)."""
+    keys = sorted(e["key"] for e in events)
+    asks = [Ask(matches_path(k), False) for k in keys]
+    for k in keys:
+        asks += [Ask(teams_path(k), False), Ask(rankings_path(k), False), Ask(alliances_path(k), False)]
+    return asks
+
+
+def district_team_asks(districts: Any) -> List[Ask]:
+    """Each district's team list (the ingest reads them for the team years' districts)."""
+    if not isinstance(districts, list):
+        return []
+    return [Ask(f"district/{d['key']}/teams", False) for d in districts if isinstance(d, dict) and "key" in d]
+
+
 def event_of(path: str) -> Optional[str]:
     """The event a path is about (``event/2026casf/matches`` -> ``2026casf``)."""
     parts = path.split("/")

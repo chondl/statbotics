@@ -20,7 +20,7 @@ from typing import Any, List, Optional
 import src.constants as constants
 from src import clock, failures, settings
 from src.failures import sentry
-from src.watcher import asking, nightly, season
+from src.watcher import asking, nightly, season  # noqa: F401
 from src.watcher.answers import Answers
 from src.watcher.config import GRANT_NONE, PORT, Settings
 from src.watcher.files import Files

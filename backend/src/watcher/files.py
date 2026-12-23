@@ -24,14 +24,19 @@ mirror's own tries as built); the index is not written for it, and its digest go
 to the one published, so the next cycle writes it.
 """
 
+import re
 import threading
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import src.constants as constants
 from src import clock, failures
+from src.data import trailing
+from src.data.locations import FIRST_PLACES_YEAR
+from src.site import events_order_publish, home, records_files, records_publish
 from src.data.utils import nan_safe_eq, objs_type
 from src.db.models import Team, TeamYear
 from src.google import site_store, storage
@@ -187,15 +192,171 @@ def other_upcoming(objs: Optional[objs_type], now_s: float) -> List[Tuple[Dict[s
     return out
 
 
+def same_season(objs: objs_type, prev_objs: Optional[objs_type]) -> bool:
+    """Whether no object of the season changed since ``prev_objs``."""
+    return prev_objs is not None and all(
+        nan_safe_eq(list(objs[i].values()) if i else objs[0], list(prev_objs[i].values()) if i else prev_objs[0])
+        for i in range(5)
+    )
+
+
 def render_trailing(year: int, objs: objs_type, teams: List[Team], prev_objs: Optional[objs_type], out: storage.Rendered) -> None:
     """A trailing live season's files, as its trailing publish renders them, when any of
     its objects changed."""
-    if prev_objs is not None and all(
-        nan_safe_eq(list(objs[i].values()) if i else objs[0], list(prev_objs[i].values()) if i else prev_objs[0])
-        for i in range(5)
-    ):
+    if same_season(objs, prev_objs):
         return
     storage.render_site_blobs(year, objs, teams, live=True, out=out)
+
+
+# --- the fixed-name files and events/all ----------------------------------------------
+#
+# What the tick's publish writes beside the files its index names, from the same objects
+# (src/data/main.py publish_curr_year and the trailing publish): the home files
+# (src/site/home.py publish_home, current season), each live season's record files and,
+# once the All time pair is started, its two files (src/site/records_publish.py), each
+# live season's Events order files (src/site/events_order_publish.py), and events/all
+# (every season's events, past ones from the copy). Fixed-name files are written at their
+# own address (``site_store.mirror_put``), outside the index, and purged when written.
+
+HOME_PATHS = [home.LISTING, home.LIVE]
+_FIXED = re.compile(r"^(home/|records/|team_to_events/\d{4}$|event_places/\d{4}$)")
+
+
+def is_fixed(path: str) -> bool:
+    """A fixed-name prepared file: written at its own address, not named by the index."""
+    return _FIXED.match(path) is not None
+
+
+def fixed_cache(path: str) -> str:
+    if path.startswith("home/"):
+        return home.HOME_CACHE
+    if path.startswith("records/"):
+        return records_publish.RECORDS_CACHE
+    return events_order_publish.EVENTS_ORDER_CACHE
+
+
+@dataclass
+class Inputs:
+    """What a cycle renders from beside the season's own objects: the published teams (after
+    post_process and the prune), the teams last rendered, the past seasons, the past team
+    years by team, every live season's objects and each live season's EPA seed."""
+
+    teams: List[Team]
+    prev_teams: Optional[List[Team]]
+    past: Any
+    past_by_team: Dict[int, List[TeamYear]]
+    live: Dict[int, objs_type]
+    seeds: Dict[int, Dict[int, Dict[int, TeamYear]]]
+
+
+def all_events(past: Any, live: Dict[int, objs_type]) -> List[Any]:
+    """Every season's events in the tables' order: past seasons as copied, then each live
+    season's in its table's order (``parquet.build_parquet``: the objects' order)."""
+    out = list(past.events)
+    for year in sorted(live):
+        out += list(live[year][2].values())
+    return out
+
+
+def home_files(objs: objs_type, teams: List[Team], stored: Dict[str, Any], prev_season: Dict[str, Any]) -> Dict[str, Any]:
+    """The two home files as ``home.publish_home`` writes them over ``stored`` (the files as
+    last written): the listing with its ``changed_at`` kept while it is unchanged, the live
+    file with ``checked_at`` now and ``changed_at`` kept while its events are unchanged."""
+    import orjson
+
+    now = clock.now()
+    stamp = now.isoformat()
+    starts = [e.start_date for e in objs[2].values()]
+    last = prev_season if not starts or now.date().isoformat() < min(starts) else None
+    listing = home.build_listing(objs, teams, now.date(), None, lambda y: last)
+    events = home.build_live_events(objs, list(listing["events"]))
+    old_listing = stored.get(home.LISTING)
+    old_body = dict(old_listing or {})
+    old_body.pop("changed_at", None)
+    if old_listing is None or old_body != orjson.loads(orjson.dumps(listing)):
+        listing_out = {"year": listing["year"], "changed_at": stamp, **listing}
+    else:
+        listing_out = old_listing
+    old_live = stored.get(home.LIVE)
+    same = old_live is not None and old_live.get("events") == orjson.loads(orjson.dumps(events))
+    live = {
+        "year": listing["year"],
+        "changed_at": old_live.get("changed_at") if same and old_live else stamp,
+        "checked_at": stamp,
+        "events": events,
+        "unsettled": listing["unsettled"],
+    }
+    return {home.LISTING: listing_out, home.LIVE: live}
+
+
+def render_fixed(
+    year: int, objs: objs_type, prev_objs: Optional[objs_type], inputs: Inputs, stored: Dict[str, Any],
+    summaries: Dict[int, Any], out: storage.Rendered,
+) -> None:
+    """The season's fixed-name files and, for the current season, events/all and the home
+    files, into ``out``; each live season's record summary into ``summaries``."""
+    changed = not same_season(objs, prev_objs)
+    if year == constants.CURR_YEAR:
+        # Both small, and the live home file changes at every publish (``checked_at``).
+        out.one("events/all", lambda: storage._read_all_events(all_events(inputs.past, inputs.live)))
+
+        def home_now() -> Dict[str, Any]:
+            built = home_files(objs, inputs.teams, stored, inputs.past.prev_season)
+            stored.update(built)
+            return built
+
+        out.many(HOME_PATHS, home_now)
+    if changed:
+        names = records_files.paths(year) + [records_files.summary_key(year)]
+        out.many(names, lambda: records_files.season_files(objs, True, inputs.seeds[year]))
+        if records_files.summary_key(year) in out.files:
+            summaries[year] = orjson_loads(out.files.pop(records_files.summary_key(year)))
+        out.one(events_order_publish.team_to_events_path(year), lambda: events_order_publish.team_to_events_file(objs, True))
+        if year >= FIRST_PLACES_YEAR:
+            out.one(events_order_publish.event_places_path(year), lambda: events_order_publish.event_places_file(objs, True))
+    if inputs.past.all_time_started and year == constants.CURR_YEAR:
+        held = {**inputs.past.summaries, **summaries}
+        by_num = {t.team: t for t in inputs.teams}
+
+        def all_time() -> Dict[str, Any]:
+            missing = [y for y in records_publish.seasons() if y not in held]
+            if missing:
+                raise records_publish.SeasonsMissing(f"no team records for seasons {missing}")
+            live = [y for y in held if trailing.is_live_year(y)]
+            return records_files.all_time_files([held[y] for y in records_publish.seasons()], by_num, live)
+
+        out.many(records_files.ALL_TIME_PATHS, all_time)
+
+
+def render_whole(year: int, inputs: Inputs, summaries: Dict[int, Any]) -> storage.Rendered:
+    """Every prepared file of ``year`` rendered from nothing published (the nightly pass);
+    ``summaries`` gathers the live seasons' record summaries, rendered oldest first."""
+    out = storage.Rendered(Manifest())
+    objs = inputs.live[year]
+    if year == constants.CURR_YEAR:
+        others = [o for y, o in sorted(inputs.live.items()) if y != year]
+        upcoming = other_upcoming(others[0] if others else None, clock.now().timestamp())
+        render_current(year, objs, inputs.teams, inputs.past_by_team, None, None, {}, upcoming, out)
+    else:
+        render_trailing(year, objs, inputs.teams, None, out)
+    render_fixed(year, objs, None, inputs, {}, summaries, out)
+    return out
+
+
+def fixed_paths(year: int) -> List[str]:
+    """Every fixed-name file a cycle of ``year`` may write."""
+    out = records_files.paths(year) + events_order_publish.paths(year)
+    if year == constants.CURR_YEAR:
+        out += HOME_PATHS + list(records_files.ALL_TIME_PATHS)
+    return out
+
+
+def orjson_loads(data: bytes) -> Any:
+    import zlib
+
+    import orjson
+
+    return orjson.loads(zlib.decompress(data))
 
 
 class Files:
@@ -208,19 +369,35 @@ class Files:
         self.manifest_etag: Optional[str] = None
         # logical path -> the content digest last handed over (planned) and published
         self.planned: Dict[str, str] = {}
+        # fixed-name path -> the content digest at its address (the published state)
+        self.fixed: Dict[str, str] = {}
+        # The home files as last written (home_files keeps their stamps from them).
+        self.home_stored: Dict[str, Any] = {}
+        # Each live season's record summary, for the All time pair.
+        self.summaries: Dict[int, Any] = {}
         self.lost = False
         self.files_written = 0
         self.class_a = 0
 
-    def load(self) -> None:
-        """The private manifest object, read at the start and again at a handover."""
+    def load(self, years: Optional[List[int]] = None) -> None:
+        """The private manifest object and the fixed-name files of the live seasons
+        (``years``), read at the start and again at a handover."""
         got = self.store.read(manifest_key(constants.CURR_YEAR))
+        fixed: Dict[str, bytes] = {}
+        for year in years or [constants.CURR_YEAR]:
+            for path in fixed_paths(year):
+                data = site_store.mirror_get(path)
+                if data is not None:
+                    fixed[path] = data
         with self._lock:
             if got is None:
                 self.manifest, self.manifest_etag = Manifest(), None
             else:
                 self.manifest, self.manifest_etag = Manifest.from_json(got.body), got.etag
             self.planned = {p: self.manifest.hash_for(p) or "" for p in self.manifest.blobs}
+            self.fixed = {p: content_hash(d) for p, d in fixed.items()}
+            self.planned.update(self.fixed)
+            self.home_stored = {p: orjson_loads(fixed[p]) for p in HOME_PATHS if p in fixed}
 
     def published(self) -> Dict[str, str]:
         with self._lock:
@@ -230,24 +407,22 @@ class Files:
         with self._lock:
             return storage.Rendered(deepcopy(self.manifest))
 
-    def render(
-        self,
-        year: int,
-        objs: objs_type,
-        teams: List[Team],
-        prev_objs: Optional[objs_type],
-        prev_teams: Optional[List[Team]],
-        past_by_team: Dict[int, List[TeamYear]],
-        other_objs: Optional[objs_type],
-    ) -> Dict[str, bytes]:
+    def render(self, year: int, prev_objs: Optional[objs_type], inputs: Inputs) -> Dict[str, bytes]:
         """The season's files whose objects changed (every file when ``prev_objs`` is
-        None), those whose content differs from the one last handed over."""
+        None), its fixed-name files, and for the current season events/all and the home
+        files: those whose content differs from the one last handed over."""
         out = self.rendered()
+        objs = inputs.live[year]
         if year == constants.CURR_YEAR:
-            others = other_upcoming(other_objs, clock.now().timestamp())
-            render_current(year, objs, teams, past_by_team, prev_objs, prev_teams, self.published(), others, out)
+            others = [o for y, o in sorted(inputs.live.items()) if y != year]
+            upcoming = other_upcoming(others[0] if others else None, clock.now().timestamp())
+            render_current(
+                year, objs, inputs.teams, inputs.past_by_team, prev_objs, inputs.prev_teams,
+                self.published(), upcoming, out,
+            )
         else:
-            render_trailing(year, objs, teams, prev_objs, out)
+            render_trailing(year, objs, inputs.teams, prev_objs, out)
+        render_fixed(year, objs, prev_objs, inputs, self.home_stored, self.summaries, out)
         return self.changed(out)
 
     def changed(self, out: storage.Rendered) -> Dict[str, bytes]:
@@ -269,17 +444,18 @@ class Files:
     def write(self, batch: Batch) -> Outcome:
         """Upload the batch's files, then the index, the manifest object and the purge
         (the writer's thread)."""
-        files: Dict[str, bytes] = batch.items
+        fixed = {p: d for p, d in batch.items.items() if is_fixed(p)}
+        files: Dict[str, bytes] = {p: d for p, d in batch.items.items() if not is_fixed(p)}
         with self._lock:
             prev = deepcopy(self.manifest)
         plan = plan_uploads(files, prev, clock.now().isoformat())
         logical_of = {key: logical for logical, key in plan.blob_updates.items()}
+        jobs = {key: (key, data, site_store.IMMUTABLE_CACHE) for key, data in plan.uploads.items()}
+        jobs.update({path: (path, data, fixed_cache(path)) for path, data in fixed.items()})
+        logical_of.update({path: path for path in fixed})
         failed: Set[str] = set()
         with ThreadPoolExecutor(max_workers=site_store.COPY_WORKERS) as pool:
-            futures = {
-                key: pool.submit(site_store.mirror_put, key, data, site_store.IMMUTABLE_CACHE)
-                for key, data in plan.uploads.items()
-            }
+            futures = {key: pool.submit(site_store.mirror_put, *job) for key, job in jobs.items()}
         for key, future in futures.items():
             error = future.exception()
             if error is None:
@@ -287,42 +463,51 @@ class Files:
             if not isinstance(error, site_store.MirrorWriteError):
                 raise error
             # The mirror's own tries are spent: the file is recorded and left out of the
-            # index; pages keep its last version until the next cycle writes it.
+            # index (a fixed-name file keeps its last copy); pages keep its last version
+            # until the next cycle writes it.
             record("write-failed", logical_of[key])
             failed.add(logical_of[key])
         for logical in failed:
-            plan.blob_updates.pop(logical)
-        uploaded = len(plan.uploads) - len(failed)
+            plan.blob_updates.pop(logical, None)
+        written_keys = [k for k in jobs if logical_of[k] not in failed]
+        uploaded = len(written_keys)
         failures.count("files_written", uploaded)
-        failures.count("bytes_written", sum(len(d) for k, d in plan.uploads.items() if logical_of[k] not in failed))
-        new = deepcopy(prev)
-        plan.apply(new)
-        new.cycle = clock.now().isoformat()
-        now_ms = clock.now_ms()
-        bucket = R2Read()
-        before_live = site_store.desired_live_copies(
-            prev.blobs, site_store._live_events(prev, now_ms, bucket), constants.CURR_YEAR, now_ms
-        ) if prev.blobs else {}
-        if not self._index(new, bucket):
-            return self._settle(batch, set(), set(files), {"purged": False, "class_a": uploaded})
-        after_live = site_store.desired_live_copies(
-            new.blobs, site_store._live_events(new, now_ms, bucket), constants.CURR_YEAR, now_ms
-        )
-        if not self._keep_manifest(new):
-            return self._settle(batch, set(), set(files), {"purged": False, "class_a": uploaded})
-        live_written = sorted(
-            {p for p, key in after_live.items() if before_live.get(p) != key} | (set(before_live) - set(after_live))
-        )
-        written = {p for p in files if p not in failed}
+        failures.count("bytes_written", sum(len(jobs[k][1]) for k in written_keys))
+        fixed_written = sorted(p for p in fixed if p not in failed)
+        with self._lock:
+            for p in fixed_written:
+                self.fixed[p] = content_hash(fixed[p])
+        live_written: List[str] = []
+        indexed = bool(files)
+        if indexed:
+            new = deepcopy(prev)
+            plan.apply(new)
+            new.cycle = clock.now().isoformat()
+            now_ms = clock.now_ms()
+            bucket = R2Read()
+            before_live = site_store.desired_live_copies(
+                prev.blobs, site_store._live_events(prev, now_ms, bucket), constants.CURR_YEAR, now_ms
+            ) if prev.blobs else {}
+            if not self._index(new, bucket):
+                return self._settle(batch, set(fixed_written), set(files) | failed, {"purged": False, "class_a": uploaded})
+            after_live = site_store.desired_live_copies(
+                new.blobs, site_store._live_events(new, now_ms, bucket), constants.CURR_YEAR, now_ms
+            )
+            if not self._keep_manifest(new):
+                return self._settle(batch, set(fixed_written), set(files) | failed, {"purged": False, "class_a": uploaded})
+            live_written = sorted(
+                {p for p, key in after_live.items() if before_live.get(p) != key} | (set(before_live) - set(after_live))
+            )
+        written = {p for p in batch.items if p not in failed}
         extra: Dict[str, Any] = {
-            "class_a": uploaded + 1 + len(live_written),
+            "class_a": uploaded + (1 + len(live_written) if indexed else 0),
             "live": live_written,
             "purged": None,
         }
-        if self.grant.purges and self.data_url is not None:
-            urls = [f"{self.data_url}/{INDEX_KEY}"] + [
+        if self.grant.purges and self.data_url is not None and (indexed or fixed_written):
+            urls = ([f"{self.data_url}/{INDEX_KEY}"] if indexed else []) + [
                 f"{self.data_url}/{site_store.live_key(p)}" for p in live_written
-            ]
+            ] + [f"{self.data_url}/{site_store.r2_key(p)}" for p in fixed_written]
             extra["urls"] = urls
             extra["purged"] = self.grant.purge(urls) == 200
         return self._settle(batch, written, failed, extra)
@@ -358,7 +543,8 @@ class Files:
             for path in failed:
                 data = batch.items[path]
                 if self.planned.get(path) == content_hash(data):
-                    self.planned[path] = self.manifest.hash_for(path) or ""
+                    published = self.fixed.get(path) if is_fixed(path) else self.manifest.hash_for(path)
+                    self.planned[path] = published or ""
             self.files_written += len(written)
             self.class_a += int(extra.get("class_a", 0))
         return Outcome(batch=batch, written=written, failed=failed, done_ms=clock.now_ms(), extra=extra)

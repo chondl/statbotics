@@ -123,12 +123,99 @@ def copy_past_seasons() -> Dict[str, int]:
     return counts
 
 
+# --- the other past inputs of the watcher's prepared files ------------------------------
+#
+# What the tick's publish reads of past seasons, beside their team years, for the prepared
+# files it writes (src/google/storage.py write_objs, src/site/records_publish.py,
+# src/site/home.py, src/data/main.py publish_curr_year):
+#
+# - ``watcher/parquet/past/events.parquet``: every past season's events table in one, for
+#   ``events/all`` (the tick reads every season's events from its tables);
+# - ``watcher/past/team_event_teams.json``: the teams with a team event in any past season,
+#   for the prune of teams with no event (``prune_teams``, which ``teams/all``, the team
+#   files and the teams table follow);
+# - ``watcher/records/{year}``: each past season's record summary as the tick keeps it
+#   (``state/records/{year}``), and ``watcher/records/all_time_started`` when the tick has
+#   started the All time pair, for the All time record files;
+# - ``watcher/home/prev_season.json``: the season before the current one's champions and top
+#   teams (``home.prev_season``), which the home listing shows until the season starts.
+
+PAST_EVENTS_KEY = "watcher/parquet/past/events.parquet"
+TEAM_EVENT_TEAMS_KEY = "watcher/past/team_event_teams.json"
+RECORDS_PREFIX = "watcher/records/"
+ALL_TIME_STARTED_KEY = RECORDS_PREFIX + "all_time_started"
+PREV_SEASON_KEY = "watcher/home/prev_season.json"
+
+
+def records_key(year: int) -> str:
+    return f"{RECORDS_PREFIX}{year}"
+
+
+def _table_path(base: str, year: int, table: str) -> Optional[str]:
+    path = os.path.join(base, PARQUET_PREFIX, str(year), f"{table}.parquet")
+    if not os.path.isdir(os.path.dirname(path)):
+        return None
+    if not os.path.exists(path):
+        store_calls.record("read-failed", f"{PARQUET_PREFIX}/{year}/{table}.parquet")
+        raise SeedTableMissing(f"the table index has season {year} but no {table} table")
+    return path
+
+
+def copy_past_inputs() -> Dict[str, int]:
+    """Copy the past inputs above; returns the counts ``written`` and ``unchanged``."""
+    import json
+
+    import orjson
+
+    from src.db_duckdb import main as db_duckdb
+    from src.google import storage
+    from src.site import home
+    from src.site.records_files import summary_key
+    from src.site.records_publish import ALL_TIME_STARTED
+
+    base, _ = db_duckdb.snapshot()
+    counts = {"written": 0, "unchanged": 0}
+
+    def put(key: str, body: bytes) -> None:
+        counts["written" if _put(key, body) else "unchanged"] += 1
+
+    events: List[pa.Table] = []
+    teams: set = set()
+    for year in past_seasons():
+        path = _table_path(base, year, "events")
+        if path is not None:
+            events.append(pq.read_table(path))
+        path = _table_path(base, year, "team_events")
+        if path is not None:
+            teams |= set(pq.read_table(path, columns=["team"]).column("team").to_pylist())
+    if events:
+        put(PAST_EVENTS_KEY, combined(events))
+    else:
+        from src.db.models.event import EventORM
+        from src.google import parquet
+
+        put(PAST_EVENTS_KEY, parquet.table_bytes(parquet.arrow_table([], EventORM)))
+    put(TEAM_EVENT_TEAMS_KEY, json.dumps(sorted(teams)).encode("utf-8"))
+    bucket = storage._bucket()
+    for year in past_seasons():
+        blob = bucket.get_blob(summary_key(year))
+        if blob is not None:
+            put(records_key(year), blob.download_as_bytes())
+    marker = bucket.get_blob(ALL_TIME_STARTED)
+    if marker is not None:
+        put(ALL_TIME_STARTED_KEY, marker.download_as_bytes())
+    put(PREV_SEASON_KEY, orjson.dumps(home.prev_season(constants.CURR_YEAR)))
+    print(f"SEED COPY past inputs written={counts['written']} unchanged={counts['unchanged']}")
+    return counts
+
+
 def main() -> None:
     from src.failures import sentry
 
     sentry.init()
     with failures.run("job-reprocess", long=True):
         copy_past_seasons()
+        copy_past_inputs()
 
 
 if __name__ == "__main__":

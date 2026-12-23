@@ -14,6 +14,8 @@ from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, Tuple
 
+from src import clock
+
 # How long a call waits for the cycle's thread to take it (a cycle of week 1 is under
 # 90 s, believed): past it the call answers 503 and the grant asks again.
 CALL_WAIT_S = 300.0
@@ -63,8 +65,14 @@ def answer(watcher: Any, calls: Calls, method: str, path: str, body: bytes, wait
     if path == "/freeze":
         if not watcher.ready:
             return 503, {"ready": False}
-        done = calls.put(watcher.freeze)
-        return 200, {"written": done.result(timeout=wait_s)}
+        if watcher.lost() or not watcher.grant.held(clock.now_ms()):
+            return 409, {"detail": "this watcher does not hold the write right"}
+        written = calls.put(watcher.freeze).result(timeout=wait_s)
+        if written is None:
+            # Not the holder of the write right, or it was found lost: the grant asks the
+            # watcher that holds it.
+            return 409, {"detail": "this watcher does not hold the write right"}
+        return 200, {"written": written}
     return 404, {"detail": f"no {method} {path}"}
 
 

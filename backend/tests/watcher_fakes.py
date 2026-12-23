@@ -184,7 +184,8 @@ class FakeFiles(_Sink):
         super().__init__()
         self.purged = purges
 
-    def render(self, year: int, objs: Any, teams: Any, prev: Any, prev_teams: Any, past: Any, other: Any) -> Dict[str, Any]:
+    def render(self, year: int, prev: Any, inputs: Any) -> Dict[str, Any]:
+        objs = inputs.live[year]
         values = {f"event/{k}": str(sorted((m.key, m.score) for m in objs[4].values() if m.event == k)) for k in objs[2]}
         values[f"events/{year}"] = str(sorted(objs[2]))
         # Season-wide figures: every team's file and the season list carry the total.
@@ -294,5 +295,6 @@ def world(monkeypatch: Any, answers: Dict[str, Any], s: Optional[Settings] = Non
         compute=compute,
         load_teams=lambda answers: [],
         team_pages=lambda: [],
+        published_teams=lambda teams, live, past: teams,
     )
     return w, tba

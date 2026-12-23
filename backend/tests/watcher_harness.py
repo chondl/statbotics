@@ -47,12 +47,12 @@ from src.google import parquet, site_store, storage
 from src.google.publish import Manifest, content_hash
 from src.row_store import rows as rs
 from src.watcher import files as files_mod
-from src.watcher import season, store
+from src.watcher import season, seed_copy, store
 from src.watcher.answers import Answers
 from src.watcher.config import GRANT_NONE, Settings
 from src.watcher.files import Files
 from src.watcher.grant import Alone
-from src.watcher.past import KEY as PAST_KEY, Past
+from src.watcher.past import Past
 from src.watcher.rows import HolderClient, Rows
 from src.watcher.watcher import Watcher
 from tests.fake_gcs import FakeBucket
@@ -125,9 +125,10 @@ class StandIn(BaseAdapter):
         return None
 
 
-def past_season(rec: Recording) -> bytes:
+def past_season(rec: Recording) -> None:
     """One past season, 2025, for every team of the slice's team pages, each with a
-    made-up normalised EPA (as the contained rehearsal's synthesized season)."""
+    made-up normalised EPA (as the contained rehearsal's synthesized season), written to
+    the pipeline's tables in Google's storage (the fake) by the pipeline's own writer."""
     teams: Dict[int, Team] = {}
     for path in rec.paths():
         if path.startswith("teams/"):
@@ -143,7 +144,7 @@ def past_season(rec: Recording) -> bytes:
         for n, t in sorted(teams.items())
     }
     objs = (Year(year=year), team_years, {}, {}, {}, {})
-    return parquet.build_parquet(year, objs, list(teams.values())).uploads[f"parquet/{year}/team_years.parquet"]
+    parquet.write_parquet(year, objs, list(teams.values()))
 
 
 class Slice:
@@ -156,13 +157,34 @@ class Slice:
         self.now = datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc)
         self.shift_by = timedelta(0)
         self.stand_in = StandIn(self.rec, dist or quiet(), lambda: self.shift_by)
-        for module, name in ((constants, "CURR_YEAR"),):
-            monkeypatch.setattr(module, name, SEASON)
+        import src.data.epa.main as epa_main
+        import src.data.teams as data_teams
+        import src.data.wins as data_wins
         import src.db.models.team_year as model_team_year
         import src.site.team_year as site_team_year
+        from src.db_duckdb import main as duck
 
-        monkeypatch.setattr(model_team_year, "CURR_YEAR", SEASON)
-        monkeypatch.setattr(site_team_year, "CURR_YEAR", SEASON)
+        # The season in force, where it is read at call time and where a module copies it.
+        for module in (constants, model_team_year, site_team_year, epa_main, data_wins, data_teams):
+            monkeypatch.setattr(module, "CURR_YEAR", SEASON)
+        # The tick's tables, read afresh at every read from what the index of this test's
+        # bucket names (the real sync reads the index the client transcodes from gzip,
+        # which the fake bucket does not).
+        self.table_dirs = 0
+
+        def tables_dir() -> str:
+            self.table_dirs += 1
+            base = tmp_path / f"tables{self.table_dirs}"
+            manifest = storage.read_manifest()
+            for logical, key in ({} if manifest is None else manifest.blobs).items():
+                if logical.startswith("parquet/"):
+                    path = base / logical
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(self.gcs.blob(key).download_as_bytes())
+            base.mkdir(parents=True, exist_ok=True)
+            return str(base)
+
+        monkeypatch.setattr(duck, "_sync", tables_dir)
         monkeypatch.setattr(clock, "_wall_s", lambda: self.now.timestamp())
         monkeypatch.setenv("ROW_STORE_RECORDS", "r2")
         monkeypatch.setenv("ROW_STORE_URL", ROW_STORE_URL)
@@ -171,7 +193,10 @@ class Slice:
         monkeypatch.setattr(tba_main, "session", session)
         monkeypatch.setattr(tba_main, "TBA_CACHE_DIR", str(tmp_path / "tba"))
         self.gcs = FakeBucket()
-        monkeypatch.setattr(storage, "_bucket", lambda: self.gcs)
+        from src.google import snapshot
+
+        for module in (storage, parquet, snapshot):
+            monkeypatch.setattr(module, "_bucket", lambda: self.gcs)
         url = ROW_STORE_URL
 
         def new_session() -> requests.Session:
@@ -182,7 +207,13 @@ class Slice:
         from src.row_store import client as rc
 
         monkeypatch.setattr(rc, "new_session", new_session)
-        store.write(PAST_KEY, past_season(self.rec), None)
+        # The past season in the tick's tables, then the reprocess job's copy of the past
+        # inputs into the private bucket, as production makes it.
+        past_season(self.rec)
+        with failures.run("job-reprocess", long=True):
+            seed_copy.copy_past_seasons()
+            seed_copy.copy_past_inputs()
+        self.tick_mirror = site_store.FakeMirror()
         self.run: Optional[failures.Run] = None
 
     # --- the clock ------------------------------------------------------------------
@@ -223,28 +254,38 @@ class Slice:
 
     # --- the comparison -------------------------------------------------------------
 
-    def tick_publish(self, answers: Answers, past: Past) -> Tuple[Dict[str, str], Dict[str, str]]:
-        """The tick's whole-season publish of these answers: ``table/key`` -> row hash and
-        logical path -> content digest (the four Upcoming files left out: they follow the
-        clock of their render)."""
-        teams = season.load_teams(answers)
-        with season.serving(answers):
-            with failures.run("cycle-current", long=True):
-                teams, objs = data_main.process_year(
-                    SEASON, False, False, False, teams, create_objs(SEASON), past.seed(SEASON, {})
-                )
-        tables = rs.with_boards(SEASON, objs, rs.build_rows(SEASON, objs, teams))
+    def tick_publish(self, answers: Answers, past: Any = None) -> Tuple[Dict[str, str], Dict[str, str]]:
+        """The tick's own full cycle of these answers (``data_main._update_curr_year_held``:
+        its reader over TBA's session, the rating steps, ``post_process``, the prune and
+        ``publish_curr_year``), into its own site bucket: every row it sends
+        (``table/key`` -> hash) and every prepared file a page reads (``prepared``). Run
+        twice, so its tables, which ``events/all`` and the prune read, are its own."""
+        sent: List[Any] = []
+
+        def publish_rows(year: int, objs: Any, teams: Any, **kwargs: Any) -> bool:
+            sent.append((year, objs, teams))
+            return True
+
+        self.monkeypatch.setattr(data_main, "publish_rows", publish_rows)
+        watcher_mirror = site_store.FAKE
+        site_store.FAKE = self.tick_mirror
+        try:
+            with season.serving(answers):
+                for _ in range(2):
+                    with failures.run("cycle-current", long=True):
+                        data_main._update_curr_year_held(False, False)
+            manifest = storage.read_manifest()
+        finally:
+            site_store.FAKE = watcher_mirror
+        year, objs, teams = sent[-1]
+        tables = rs.with_boards(year, objs, rs.build_rows(year, objs, teams))
         rows = {f"{t}/{k}": r.h for t, table in tables.items() for k, r in table.items()}
-        out = storage.Rendered(Manifest())
-        with failures.run("cycle-current", long=True):
-            files_mod.render_current(SEASON, objs, teams, past.by_team([SEASON]), None, None, {}, [], out)
-        upcoming = set(storage.UPCOMING_PATHS.values())
-        files = {p: content_hash(d) for p, d in out.files.items() if p not in upcoming}
-        return rows, files
+        assert manifest is not None
+        return rows, prepared(self.tick_mirror, manifest)
 
     def published(self) -> Tuple[Dict[str, str], Dict[str, str]]:
         """What the watcher published: the row store's rows of the season and the teams,
-        and every file the private manifest names, as the site bucket holds it."""
+        and every prepared file a page reads (``prepared``)."""
         held = self.row_store.stores["main"].rows
         rows = {
             f"{t}/{k}": r["h"]
@@ -254,15 +295,38 @@ class Slice:
         }
         got = store.read(files_mod.manifest_key(SEASON))
         manifest = Manifest() if got is None else Manifest.from_json(got.body)
-        upcoming = set(storage.UPCOMING_PATHS.values())
-        files: Dict[str, str] = {}
-        for logical, key in manifest.blobs.items():
-            if logical in upcoming:
-                continue
-            data = site_store.mirror_get(key)
-            assert data is not None, f"the index names {key}, which the bucket does not hold"
-            files[logical] = content_hash(data)
-        return rows, files
+        return rows, prepared(site_store.FAKE, manifest)
+
+
+# Stamps of when a file was written or checked, not of what it holds: the home files'.
+STAMPS = ("changed_at", "checked_at")
+
+
+def prepared(mirror: Any, manifest: Manifest) -> Dict[str, str]:
+    """Every prepared file a page reads from a site bucket, path -> content digest: each
+    file its index names (the tables, ``parquet/…``, which no page reads, left out), each
+    fixed-name file, each live copy. The home files are compared without their stamps,
+    and the four Upcoming files are the same at the same clock."""
+    import json
+    import zlib
+
+    out: Dict[str, str] = {}
+    for logical, key in manifest.blobs.items():
+        if logical.startswith("parquet/"):
+            continue
+        data = mirror.get(site_store.r2_key(key))
+        assert data is not None, f"the index names {key}, which the bucket does not hold"
+        out[logical] = content_hash(data)
+    for key, data in mirror.objects.items():
+        name = key[: -len(site_store.SUFFIX)] if key.endswith(site_store.SUFFIX) else key
+        if files_mod.is_fixed(name):
+            if name.startswith("home/"):
+                body = {k: v for k, v in json.loads(zlib.decompress(data)).items() if k not in STAMPS}
+                data = json.dumps(body, sort_keys=True).encode()
+            out[name] = content_hash(data)
+        elif name.startswith(site_store.LIVE_PREFIX) and key != site_store.RECORD_KEY:
+            out[name] = content_hash(data)
+    return out
 
 
 def differences(mine: Dict[str, str], theirs: Dict[str, str]) -> List[str]:

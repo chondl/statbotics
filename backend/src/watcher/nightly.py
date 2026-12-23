@@ -84,13 +84,20 @@ def check(store: Any, years: List[int], curr: int) -> Tuple[Result, Dict[int, ob
     frozen = [read_frozen(store, y) for y in years]
     answers = held_answers(frozen)
     past = Past.read(store)
-    teams = season.load_teams(answers)
     computed: Dict[int, objs_type] = {}
+    season_teams: Dict[int, List[Team]] = {}
+    seeds: Dict[int, Any] = {}
     for year in sorted(years):
         live = {y: {ty.team: ty for ty in o[1].values()} for y, o in computed.items()}
-        teams, computed[year] = season.compute_season(year, answers, teams, past.seed(year, live))
+        seeds[year] = past.seed(year, live)
+        season_teams[year], computed[year] = season.compute_season(year, answers, season.load_teams(answers), seeds[year])
+    teams = season.published_teams(season_teams[curr], computed, past)
     result = Result()
-    for f in frozen:
+    # Files that follow the clock of their render: the Upcoming files and the home files'
+    # stamps. They are not compared.
+    timed = set(storage.UPCOMING_PATHS.values()) | set(files_mod.HOME_PATHS)
+    summaries: Dict[int, Any] = {}
+    for f in sorted(frozen, key=lambda f: f.year):
         objs = computed[f.year]
         rows = whole(f.year, objs, teams if f.year == curr else None)
         tables: Set[str] = {k.split("/", 1)[0] for k in set(rows) ^ set(f.rows)}
@@ -99,19 +106,13 @@ def check(store: Any, years: List[int], curr: int) -> Tuple[Result, Dict[int, ob
             subject = send.subject(table, f.year)
             result.differs.append(subject)
             failures.current().fail("watcher-differs", subject)
-        out = storage.Rendered(Manifest())
-        if f.year == curr:
-            others = [y for y in years if y != curr]
-            files_mod.render_current(
-                curr, objs, teams, past.by_team(years), None, None, {}, files_mod.other_upcoming(
-                    computed.get(others[0]) if others else None, 0.0
-                ), out,
-            )
-        else:
-            files_mod.render_trailing(f.year, objs, teams, None, out)
-        upcoming = set(storage.UPCOMING_PATHS.values())
-        mine = {p: content_hash(d) for p, d in out.files.items() if p not in upcoming}
-        theirs = {p: d for p, d in f.files.items() if p not in upcoming and _of(p, f.year, curr)}
+        inputs = files_mod.Inputs(
+            teams=teams if f.year == curr else season_teams[f.year], prev_teams=None, past=past,
+            past_by_team=past.by_team(years), live=computed, seeds=seeds,
+        )
+        out = files_mod.render_whole(f.year, inputs, summaries)
+        mine = {p: content_hash(d) for p, d in out.files.items() if p not in timed}
+        theirs = {p: d for p, d in f.files.items() if p not in timed and _of(p, f.year, curr)}
         for path in sorted(set(mine) | set(theirs)):
             if mine.get(path) != theirs.get(path):
                 result.differs.append(path)
@@ -132,19 +133,14 @@ def new_answers(frozen_answers: Answers, years: List[int], now_ms: int) -> Dict[
     """Every event of each live season asked afresh, without condition; the paths whose
     body differs from the frozen answer, with their digests."""
     fresh = Answers()
-    asks: List[Ask] = []
+    # TBA's team list and each season's districts and their team lists, which the cycle
+    # does not ask (they change a few times a season): a change reaches the watcher here.
+    asks: List[Ask] = [Ask(p, False) for p in season.team_pages()]
     for year in years:
-        asks.append(Ask(asking.events_path(year), False))
+        asks += [Ask(asking.events_path(year), False), Ask(asking.districts_path(year), False)]
         events = frozen_answers.data(asking.events_path(year)) or []
-        for e in events if isinstance(events, list) else []:
-            key = e.get("key") if isinstance(e, dict) else None
-            if key:
-                asks += [
-                    Ask(asking.matches_path(key), False),
-                    Ask(asking.teams_path(key), False),
-                    Ask(asking.rankings_path(key), False),
-                    Ask(asking.alliances_path(key), False),
-                ]
+        asks += asking.every_path([e for e in events if isinstance(e, dict) and e.get("key")])
+        asks += asking.district_team_asks(frozen_answers.data(asking.districts_path(year)))
     fresh.ask(asks, now_ms)
     out: Dict[str, str] = {}
     for path, held in fresh.held.items():

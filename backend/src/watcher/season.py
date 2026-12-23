@@ -14,7 +14,7 @@ session's own transport, as the tick's reader asks it.
 """
 
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Tuple
+from typing import Any, Dict, Iterator, List, Tuple  # noqa: F401
 
 import requests
 from requests.adapters import BaseAdapter
@@ -92,6 +92,23 @@ def load_teams(answers: Answers) -> List[Team]:
     """Every team, by the tick's reader, from the held team pages."""
     with serving(answers):
         return load_teams_tba(cache=False)
+
+
+def published_teams(teams: List[Team], live: Dict[int, objs_type], past: Any) -> List[Team]:
+    """The teams the current season publishes (``teams/all``, the team files, the teams
+    table), as the tick's full cycle makes them (``src/data/main.py``
+    ``_update_curr_year_held`` and ``publish_curr_year``): ``post_process`` over every
+    season's team years (past seasons from the copy, live ones from their computation),
+    then the prune of teams with no team event in any season."""
+    from src.data.main import post_process
+    from src.data.teams import prune_teams
+
+    all_team_years: Seed = {y: dict(tys) for y, tys in past.by_year.items() if y not in live}
+    for y, objs in live.items():
+        all_team_years[y] = {ty.team: ty for ty in objs[1].values()}
+    teams = post_process(teams, all_team_years)
+    event_teams = set(past.team_event_teams) | {te.team for objs in live.values() for te in objs[3].values()}
+    return prune_teams(teams, event_teams)
 
 
 def compute_season(

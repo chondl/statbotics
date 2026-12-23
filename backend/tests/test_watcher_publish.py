@@ -102,6 +102,49 @@ def test_week1_files_first(monkeypatch):
     ]
 
 
+def test_record_parts_one_per_cycle(monkeypatch):
+    """Each cycle writes its own lines of the record of seen and written changes as a new
+    part, never rewriting an earlier one, so a cycle's writes do not grow with the day;
+    the parts joined in order are the whole record."""
+    from src.watcher import journal
+
+    clock = wf.Clock(monkeypatch, T0)
+    w, tba = wf.world(monkeypatch, wf.two_events())
+    writes = []
+    original = w.store.write
+
+    def write(key, body, if_match):
+        writes.append((key, body, if_match))
+        return original(key, body, if_match)
+
+    w.store.write = write
+    with wf.running(w):
+        w.rebuild()
+        for n in range(1, 5):
+            tba.answers["event/2026aaa/matches"][0] = wf.match("2026aaa", 1, wf.A_TEAMS, 10 * n)
+            clock.move(30)
+            w.cycle()
+            w.drain()
+    seen = [(k, b, m) for k, b, m in writes if k.startswith(journal.prefix(2026, journal.SEEN))]
+    assert len(seen) == 4 and len({k for k, _, _ in seen}) == 4 and all(m is None for _, _, m in seen)
+    assert all(b.count(b"\n") <= 4 for _, b, _ in seen)  # a cycle's own lines only
+    parts = journal.read(_Listing(w.store), 2026, journal.SEEN)
+    assert b"".join(parts) == b"".join(b for _, b, _ in seen)
+
+
+class _Listing:
+    """The fake store's objects with the bucket surface `journal.read` reads."""
+
+    def __init__(self, store):
+        self.store = store
+
+    def list(self, prefix):
+        return [(k, None) for k in sorted(self.store.objects) if k.startswith(prefix)]
+
+    def get(self, key):
+        return self.store.objects[key][0]
+
+
 def test_newer_value_replaces_pending():
     """A newer batch takes the same key out of every batch still waiting; the one in flight
     finishes first. So a writer never writes an older value after a newer one."""
@@ -178,10 +221,12 @@ def test_renders_only_changed_files(monkeypatch, tmp_path, row_store):
         w.drain()
         everything = built[-1]
         written = w.files.files_written
-        w.cycle()  # nothing new: the Upcoming files alone are rendered, nothing written
+        w.cycle()  # nothing new: only the files that follow the clock are rendered
         w.drain()
-        assert built[-1] == {p for p in everything if p.startswith("upcoming_matches")}
-        assert w.files.files_written == written
+        timed = {"events/all", "home/listing", "home/live"}
+        assert built[-1] == {p for p in everything if p.startswith("upcoming_matches") or p in timed}
+        # and only the home's live file is written, its checked_at moved (as the tick does)
+        assert w.files.files_written == written + 1
         sl.move(900)
         w.cycle()
         w.drain()
@@ -269,10 +314,18 @@ def test_purge_list(monkeypatch, tmp_path, row_store):
         sl.move(900)
         w.cycle()
         w.drain()
-    assert first and all(urls[0] == f"{data}/manifest.bin" for urls in purges)
+    # The index first, whenever a batch wrote it; a batch of fixed-name files alone names those.
+    assert first and all(urls[0] == f"{data}/manifest.bin" or f"{data}/manifest.bin" not in urls for urls in purges)
+    assert any(f"{data}/home/live.bin" in urls for urls in purges)
+    from src.watcher.files import is_fixed
+
     for urls in purges:
         assert all(u.startswith(f"{data}/") for u in urls)
-        assert all(u == f"{data}/manifest.bin" or u.startswith(f"{data}/live/") for u in urls)
+        names = [u[len(data) + 1 :] for u in urls]
+        assert all(
+            n == "manifest.bin" or n.startswith("live/") or (n.endswith(".bin") and is_fixed(n[: -len(".bin")]))
+            for n in names
+        ), names
         assert len(urls) <= 100
     later = purges[len(first):]
     assert any(f"{data}/live/event/2026arli.bin" in urls for urls in later)

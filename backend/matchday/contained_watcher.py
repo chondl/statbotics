@@ -65,7 +65,7 @@ from matchday.conductor import Answer, Conductor, Config, WatcherRun
 from matchday.load.changes import FileReader, edge_get
 from matchday.recording import Recording
 from matchday.stand_in import timeline
-from matchday.watcher_lines import SEEN, WRITTEN, key
+from src.watcher import journal
 
 START_WALL = datetime(2027, 1, 5, 16, 0, tzinfo=timezone.utc)
 ADDRESS = "api-matchday.contained.invalid"
@@ -188,6 +188,9 @@ class StubWatcher:
         self.files: Dict[str, str] = {}  # each file's digest last written
         self.seen: List[str] = []
         self.written: List[str] = []
+        # How many lines of each are in parts already.
+        self.seen_parted = [0]
+        self.written_parted = [0]
         self.running = True
         self.ready_at = 0.0
         self.starter = starter
@@ -240,8 +243,14 @@ class StubWatcher:
                 changed.add(path.split("/")[1])
         wrote = self._write(sorted(changed), now)
         if wrote:
-            self.private.put(key(self.season, SEEN), ("\n".join(self.seen) + "\n").encode(), "no-store")
-            self.private.put(key(self.season, WRITTEN), ("\n".join(self.written) + "\n").encode(), "no-store")
+            # This cycle's new lines, a part of their own (src/watcher/journal.py).
+            at_ms = int(now * 1000)
+            for name, lines, done in ((journal.SEEN, self.seen, self.seen_parted),
+                                      (journal.WRITTEN, self.written, self.written_parted)):
+                if len(lines) > done[0]:
+                    part = ("\n".join(lines[done[0]:]) + "\n").encode()
+                    self.private.put(journal.part_key(self.season, name, at_ms, self.cycles), part, "no-store")
+                    done[0] = len(lines)
         elif self.starter and self.stretch:
             self.running = False  # its answers' changes are written: the starter stops it again
 
@@ -381,8 +390,8 @@ def run(day: date, recording: str, pipeline: str, fast: bool) -> Dict[str, Any]:
     site.bucket, private.bucket = setup.NAMES["site"], setup.NAMES["private"]
     rehearsal = FakeBucket()
     rehearsal.name = setup.NAMES["rehearsal"]
-    for name in (f"watcher/{season}/saved_point.pkl.zst", f"watcher/{season}/written.jsonl",
-                 f"watcher/{season}/seen.jsonl", f"watcher/{season}/manifest.json",
+    for name in (f"watcher/{season}/saved_point.pkl.zst", journal.part_key(season, journal.WRITTEN, 1, 1),
+                 journal.part_key(season, journal.SEEN, 1, 1), f"watcher/{season}/manifest.json",
                  f"state/row_store/main/{season}/matches.json", "state/row_store/main/owed.json",
                  "watcher/parquet/past/team_years.parquet", f"watcher/parquet/{season - 1}/team_years.parquet",
                  f"watcher/parquet/{season}/matches.parquet", "failures/watcher.json"):

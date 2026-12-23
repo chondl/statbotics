@@ -23,8 +23,18 @@ def assert_equal(sl: Slice, w) -> None:
     w.drain()
     mine_rows, mine_files = sl.published()
     theirs_rows, theirs_files = sl.tick_publish(w.answers, w.past)
-    assert mine_rows and mine_files
-    assert differences(mine_rows, theirs_rows) == []
+    # Every family of the tick's publish is in the comparison: a file the watcher never
+    # writes would be a difference, not something unseen.
+    families = {
+        "teams/all", "events/all", f"events/{SEASON}", "team_to_events", f"team_years/{SEASON}",
+        f"noteworthy_matches/{SEASON}", "home/listing", "home/live", f"records/{SEASON}/holders",
+        f"team_to_events/{SEASON}", f"event_places/{SEASON}", "event/2026arli",
+        "upcoming_matches.limit=20.metric=predicted_time",
+    }
+    assert families <= set(theirs_files)
+    assert any(p.startswith("live/") for p in theirs_files) and any(p.startswith("team/") for p in theirs_files)
+    assert {k.split("/")[0] for k in theirs_rows} == {"year", "events", "team_years", "team_events", "matches", "teams"}
+    assert [(k, mine_rows.get(k), theirs_rows.get(k)) for k in differences(mine_rows, theirs_rows)] == []
     assert differences(mine_files, theirs_files) == []
 
 

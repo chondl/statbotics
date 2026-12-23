@@ -1,14 +1,16 @@
 """The watcher's own record of a run (the watcher's design details, "Interfaces between the
-units", the watcher and the rehearsal): `watcher/{year}/seen.jsonl`, one line per change
-first seen (`path`, the TBA path, and `seen_ms`), and `watcher/{year}/written.jsonl`, one line
-per row committed (`row`, `{table}/{key}`, and `committed_ms`) or prepared file made readable
-at its fixed address (`path`, its logical path, and `purged_ms`: when the purge of its live
-copy or of the index naming it was accepted, or, in a run with no starter to purge, when that
-fixed address was written).
+units", the watcher and the rehearsal; its format in `src/watcher/journal.py`): `seen`, one
+line per change first seen (`path`, the TBA path, and `seen_ms`), and `written`, one line per
+row committed (`row`, `{table}/{key}`, and `committed_ms`) or prepared file made readable at
+its fixed address (`path`, its logical path, and `purged_ms`: when the purge of its live copy
+or of the index naming it was accepted, or, in a run with no starter to purge, when that
+fixed address was written). The watcher writes each cycle's lines as a part of its own,
+`watcher/{year}/seen/…jsonl` and `watcher/{year}/written/…jsonl`.
 
-The watcher keeps both in the rehearsal's private bucket. After the day the command copies
-them, as they stand, into the run's observations (`runs/{run}/seen.jsonl`,
-`runs/{run}/written.jsonl` in the inputs bucket), which the report reads:
+The watcher keeps both in the rehearsal's private bucket. After the day the command joins
+each one's parts in the order written and copies them into the run's observations
+(`runs/{run}/seen.jsonl`, `runs/{run}/written.jsonl` in the inputs bucket), which the report
+reads:
 
   python -m matchday.watcher_lines --run RUN --inputs BUCKET --season 2026
 
@@ -27,9 +29,20 @@ SEEN = "seen.jsonl"
 WRITTEN = "written.jsonl"
 
 
-def key(year: int, name: str) -> str:
-    """The object in the private bucket the watcher writes `name` to."""
-    return f"watcher/{year}/{name}"
+def parts_of(name: str) -> str:
+    """The watcher's record (`src/watcher/journal.py`) a copied file is made of."""
+    from src.watcher import journal
+
+    return {SEEN: journal.SEEN, WRITTEN: journal.WRITTEN}[name]
+
+
+def read_parts(private: Any, year: int, name: str) -> Optional[bytes]:
+    """The watcher's parts of `name` (`seen.jsonl`, `written.jsonl`) of `year` joined in the
+    order written; None when it wrote none."""
+    from src.watcher import journal
+
+    parts = journal.read(private, year, parts_of(name))
+    return b"".join(parts) if parts else None
 
 
 @dataclass(frozen=True)
@@ -97,11 +110,14 @@ def copy(private: Any, inputs: Any, run: str, year: int) -> List[str]:
     bucket does not hold is not copied, and is named in what the command prints."""
     from matchday.observations import run_prefix
 
+    from src.watcher import journal
+
     copied = []
     for name in (SEEN, WRITTEN):
-        body: Optional[bytes] = private.get(key(year, name))
+        body = read_parts(private, year, name)
         if body is None:
-            print(f"matchday-watcher-lines: the private bucket holds no {key(year, name)}", flush=True)
+            print(f"matchday-watcher-lines: the private bucket holds no part under "
+                  f"{journal.prefix(year, parts_of(name))}", flush=True)
             continue
         # Read whole before it is kept, so a line of another form stops the copy here.
         (parse_seen if name == SEEN else parse_written)(body.decode("utf-8"))
