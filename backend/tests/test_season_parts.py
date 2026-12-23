@@ -98,7 +98,9 @@ def test_a_team_with_no_season_entry_has_no_row():
 
 
 def test_every_part_the_top_100_file_and_the_season_list_carry_the_season_windows():
-    out = lists()
+    # The 11 team figures parts `season_lists` builds beside them carry no windows (the
+    # season-file contract; tests/test_season_file_writers.py).
+    out = {p: b for p, b in lists().items() if not p.startswith("team_figures/")}
     windows = [
         [1804154400000, 1804680000000],  # 2027casj and 2027aaa merged
         [1822298400000, 1822824000000],  # 2027cc

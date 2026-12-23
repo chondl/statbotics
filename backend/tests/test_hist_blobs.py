@@ -185,6 +185,9 @@ def test_render_site_blobs_matches_backfill_blobs_rendering():
     rendered.pop(f"noteworthy_matches/{YEAR}")
     # Added for page load (page-load contract 3.1): the season's top-100 file.
     rendered.pop(f"team_years/{YEAR}.limit=100.metric=epa")
+    # Added by the season-file design: the season figures file, checked in
+    # tests/test_season_file_writers.py.
+    rendered.pop(f"season_figures/{YEAR}")
 
     prefix = historical_key(HIST_EPOCH, "")
     expected = {
@@ -216,6 +219,9 @@ def test_render_matches_previous_hist_bytes():
     rendered = storage.render_site_blobs(YEAR, objs, teams)
     rendered.pop(f"noteworthy_matches/{YEAR}")
     rendered.pop(f"team_years/{YEAR}.limit=100.metric=epa")
+    # New for every past year with the season-file design, checked in
+    # tests/test_season_file_writers.py.
+    rendered.pop(f"season_figures/{YEAR}")
 
     assert {p: hashlib.sha256(d).hexdigest() for p, d in rendered.items()} == expected
 
