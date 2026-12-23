@@ -1,4 +1,3 @@
-from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
 from src.constants import EPS
@@ -12,8 +11,12 @@ from src.models.epa.constants import (
 from src.models.epa.math import EPARating, inv_unit_sigmoid
 
 
-@lru_cache(maxsize=None)
 def get_constants(year: Year) -> Tuple[int, float, float]:
+    """The season's team count per alliance, score mean and spread, from ``year`` as it
+    stands. Not cached: a ``Year`` is equal to and hashes as any other of its season
+    (``Model.__eq__`` compares keys), and the averaging step changes it in place, so a
+    cache keyed by it gave a process that computes a season more than once the first
+    computation's averages."""
     num_teams = 2 if year.year <= 2004 else 3
     curr_mean = year.no_foul_mean or year.score_mean or 0
     curr_sd = year.score_sd or 0

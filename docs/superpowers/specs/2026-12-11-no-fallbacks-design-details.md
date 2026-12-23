@@ -59,6 +59,11 @@ while it stands; a note is always a Sentry log line (F13.2).
 | `row-store-behind` | a publish stopped at its time budget with rows still to build or send, owed on the ledger of what is owed and paid by the next publish of the season or the daily sweep (its log line gives the count), or a complete send that left no time for its check | note |
 | `row-store-owed` | rows of a season (or the teams) owed to the row store for over 26 hours: the daily sweep, which pays every debt, has not paid it; the subject is `row_store/{year}` or `row_store/teams` | failure |
 | `run-slow`, `memory-high`, `store-retrying`, `collection-backlog` | a run crossed a leading indicator's threshold ([the run lines design](2026-12-15-pipeline-run-lines-design.md), "Leading indicators"); its log line is sent once while the note stands | note, dropped after 7 days |
+| `watcher-behind` | the match-day watcher committed a change's rows more than 270 s, or purged its files more than 235 s, after the change appeared at TBA ([the watcher design](2026-12-23-match-day-watcher-design.md)); the subject is `match/{key}` | failure |
+| `watcher-differs` | the watcher's nightly pass found a row or file the watcher computed or published differently from the whole season computed from the same answers; the subject is the table (`row_store/{table}/{year}`) or the file | failure |
+| `watcher-blind` | every ask the watcher made about an event went unanswered for 145 s, or a changed path the starter named still differed 145 s after the start; the subject is the event | failure |
+| `watcher-lease-lost` | a conditional write of the watcher's (the row store's records, the ledger, the private manifest) met another writer's version; never re-read and re-applied, the watcher stops writing | failure |
+| `purge-failed` | Cloudflare did not accept the starter's purge of the fixed addresses a cycle wrote; source `starter` | failure |
 | `api-slow` | in a five-minute interval the public API's 90th percentile was over 5 s, with at least 10 requests ([the API latency lines design](2026-12-15-api-latency-lines-design.md), "The leading indicator `api-slow`"); recorded against the source `api`, outside any run; its log line is sent once while the note stands | note, dropped after 7 days |
 
 Every failure's Sentry title comes from `failures.TITLES` and every leading indicator's note's log
