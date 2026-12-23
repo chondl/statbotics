@@ -220,6 +220,8 @@ def check_title(item: "Item") -> str:
     src = SOURCES.get(item.source)
     if item.reason == "late" and src is not None:
         late = src.late
+        if late["rule"] == "calendar-age":
+            return f"Starter late: the grant has written no calendar for {late['seconds']} s"
         if late["rule"] == "watch-day":
             return (
                 f"Watcher late: {item.source} has finished no cycle for "
@@ -253,8 +255,10 @@ ALERTED_KEY = "failures/_alerted.json"
 # until_ms], ...], ...}``, the watch windows of every event of the live seasons on the
 # calendar clock, with the grant's state beside them (the shape:
 # tests/data/watcher_grant_contract.json). The failure check judges the watcher's lateness
-# (the rule ``watch-day``) only inside one. The starter's own failures and notes are its
-# record, ``failures/starter.json``, read like every source's.
+# (the rule ``watch-day``) only inside one, and the starter's (the rule ``calendar-age``) by
+# the calendar's ``written_ms``: the grant writes it every cycle, so an old one is a grant
+# that stopped. The starter's own failures and notes are its record,
+# ``failures/starter.json``, read like every source's.
 CALENDAR_KEY = "watcher/calendar.json"
 CONTENT_TYPE = "application/json"
 
@@ -503,8 +507,10 @@ def _parse_calendar(raw: bytes) -> Dict[str, Any]:
             isinstance(w, list) and len(w) == 2 and all(isinstance(x, int) and not isinstance(x, bool) for x in w)
             for w in windows
         )
+        and isinstance(obj.get("written_ms"), int)
+        and not isinstance(obj.get("written_ms"), bool)
     ):
-        raise RecordUnreadable(f"{CALENDAR_KEY}: not a schema {SCHEMA} object with watch_windows")
+        raise RecordUnreadable(f"{CALENDAR_KEY}: not a schema {SCHEMA} object with watch_windows and written_ms")
     return obj
 
 
@@ -1463,12 +1469,14 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
             ok_by_season[season] = _later(ok_by_season.get(season), t)
 
     windows: List[List[int]] = []
-    if any(s.late.get("rule") == "watch-day" for s in SOURCES.values()):
+    calendar_written: Optional[datetime] = None
+    if any(s.late.get("rule") in ("watch-day", "calendar-age") for s in SOURCES.values()):
         c_state, calendar = _state(CALENDAR_KEY, _parse_calendar)
         if c_state == "unreadable":
             failing.append(Item("calendar", "record-unreadable", None, None, None))
         elif calendar is not None:
             windows = calendar["watch_windows"]
+            calendar_written = datetime.fromtimestamp(calendar["written_ms"] / 1000, tz=timezone.utc)
 
     def watch_day(at: datetime) -> bool:
         # The windows are on the calendar clock, as the grant reads it (the rehearsal clock
@@ -1515,6 +1523,10 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
             ]
             if pending:
                 late_at = min(pending) + timedelta(minutes=src.late["minutes"])
+        elif rule == "calendar-age" and calendar_written is not None:
+            # The grant writes the calendar at every cycle, on the wall clock: one older than
+            # the rule's seconds is a grant that stopped cycling. No calendar is no starter.
+            late_at = calendar_written + timedelta(seconds=src.late["seconds"])
         elif rule == "watch-day" and finished is not None and watch_day(now):
             # The watcher's run finishes a step at every cycle (``Run.checkpoint``).
             late_at = parse_iso(finished) + timedelta(seconds=src.late["seconds"])

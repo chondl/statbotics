@@ -26,5 +26,5 @@
    "late": {"rule": "watch-day", "seconds": 145, "minutes": 1560}, "visible": {"minutes": 15}},
   {"name": "watcher-nightly", "job": null,
    "late": {"rule": "no-finish", "minutes": 1560}, "visible": {"minutes": 1560}},
-  {"name": "starter", "job": null, "late": {"rule": "never"}, "visible": {"minutes": 60}}
+  {"name": "starter", "job": null, "late": {"rule": "calendar-age", "seconds": 150}, "visible": {"minutes": 60}}
 ]}

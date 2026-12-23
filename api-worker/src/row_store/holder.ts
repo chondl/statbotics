@@ -11,6 +11,9 @@ import type { Env } from "../types";
 
 export type HolderMode = "required" | "none";
 
+// The code of the older holder's refusal, which the watcher reads as its write right lost.
+export const HOLDER_OLDER = "holder-older";
+
 // The setting's value; any other is a fault of the deploy, named.
 export function holderMode(env: Env): HolderMode {
   const value = env.ROW_STORE_HOLDER;
@@ -28,6 +31,6 @@ export function checkHolder(mode: HolderMode, body: Record<string, unknown>, hig
   }
   const holder = body.holder;
   if (typeof holder !== "number" || !Number.isInteger(holder) || holder < 1) throw new Refused(400, "bad field: holder");
-  if (highest !== null && holder < highest) throw new Refused(409, `holder ${holder} is older than ${highest}`);
+  if (highest !== null && holder < highest) throw new Refused(409, `holder ${holder} is older than ${highest}`, HOLDER_OLDER);
   return highest === null ? holder : Math.max(highest, holder);
 }

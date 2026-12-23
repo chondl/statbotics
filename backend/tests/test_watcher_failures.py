@@ -58,7 +58,8 @@ def test_behind_while_unwritten(monkeypatch, failures_seen):
 def _calendar(private, windows):
     private.put(
         failures.CALENDAR_KEY,
-        json.dumps({"schema": 1, "watch_windows": windows}).encode(),
+        # As the grant writes it, at T0 (its age judges the source `starter`, not tested here).
+        json.dumps({"schema": 1, "watch_windows": windows, "written_ms": int(T0.timestamp() * 1000)}).encode(),
         site_store.PRIVATE_CACHE,
         "application/json",
     )

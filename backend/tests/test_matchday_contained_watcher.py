@@ -133,12 +133,13 @@ def test_the_job_control_cancels_running_executions_and_runs_the_job():
         JobControl("p", "r", "statbotics-api", http, "agent")
 
 
-def test_the_starter_control_calls_only_for_the_restart():
-    http = Calls({"POST https://starter.example/rehearsal/restart": ok()})
+def test_the_starter_control_calls_the_starter_for_each_action():
+    http = Calls({f"POST https://starter.example/rehearsal/{a}": ok() for a in ("stop", "start", "restart")})
     control = StarterControl("https://starter.example/", "tok", http, "agent")
-    assert control("stop")[0] is None and control("start")[0] is None and http.calls == []
     assert control("restart") == (200, "the starter asked to stop the running instance")
-    assert http.calls[0][2]["authorization"] == "Bearer tok"
+    assert control("stop")[0] == 200 and control("start")[0] == 200
+    assert [u for _, u, _ in http.calls] == [f"https://starter.example/rehearsal/{a}" for a in ("restart", "stop", "start")]
+    assert all(h["authorization"] == "Bearer tok" for _, _, h in http.calls)
 
 
 # -- the watcher's lines ----------------------------------------------------------------------

@@ -9,7 +9,7 @@ they are held to give, so a route, body, status or shape changed on one side alo
 contained test on that side."""
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -17,9 +17,10 @@ import pytest
 from src import failures, settings
 from src.google import site_store
 from src.row_store import record
+from src.row_store.client import RowStoreRefused
 from src.row_store.rows import Row
 from src.row_store.schema import version as schema_version
-from src.watcher import asking, server
+from src.watcher import asking, files, server
 from src.watcher.config import GRANT_STARTER
 from src.watcher.grant import Grant, report_nightly
 from src.watcher.rows import HolderClient, HolderOlder, Rows
@@ -38,10 +39,17 @@ def test_the_grant_client_sends_and_reads_as_written():
     written, each answer read to the outcome it means (a 409 renewal loses the right)."""
     exchanges = [x for x in GRANT["watcher_to_grant"]["exchanges"] if x["client"] is not None]
     pending = list(exchanges)
+    data_url = GRANT["container_env"]["WATCHER_DATA_URL"]
+
+    def urls_of(x):
+        # The list as the watcher's files build it (files.purge_urls: the index, each live
+        # copy written, each fixed-name file written), at the data address the grant gives.
+        return files.purge_urls(data_url, x["indexed"], x["live_paths"], x["fixed_paths"])
 
     def post(path, body):
         x = pending.pop(0)
-        assert (path, body) == (x["path"], x["body"])
+        sent = x["body"] if x["body"] is not None else {"urls": urls_of(x)}
+        assert (path, body) == (x["path"], sent)
         return x["status"], x["answer"]
 
     grant = Grant(GRANT["watcher_instance"], post=post)
@@ -56,12 +64,10 @@ def test_the_grant_client_sends_and_reads_as_written():
             assert grant.renew() is (x["status"] == 200)
             assert grant.held(now) is (x["status"] == 200)
         elif x["client"] == "purge":
-            data_url = GRANT["container_env"]["WATCHER_DATA_URL"]
-            # The addresses as the watcher's files build them (files.Files: the index, then
-            # each live copy written), at the data address the grant gives the container.
-            urls = [f"{data_url}/{site_store.INDEX_KEY}"] + [f"{data_url}/{site_store.live_key(p)}" for p in x["live_paths"]]
-            assert urls == x["body"]["urls"]
-            assert grant.purge(urls) == 200
+            urls = urls_of(x)
+            if x["body"] is not None:
+                assert urls == x["body"]["urls"]
+            assert grant.purge(urls) == x["status"]
     assert pending == []
 
 
@@ -77,6 +83,34 @@ def test_the_nightly_report_sends_as_written():
     changed = exchanges[0]["body"]["paths"]
     report_nightly(GRANT["nightly_to_grant"]["differs"], changed, post=post)
     assert sent == [(x["path"], x["body"]) for x in exchanges]
+
+
+def test_the_conductor_s_controls_are_sent_and_read_as_written():
+    """The conductor's controls on the rehearsal's starter: each request as written (route,
+    bearer token), each status read as the control's outcome, which rule 6 takes as the
+    evidence of the stopped stretch."""
+    from matchday.control import StarterControl
+
+    c = GRANT["rehearsal_controls"]
+    sent = []
+
+    class _Answer:
+        def __init__(self, status):
+            self.status = status
+
+    exchanges = [x for x in c["exchanges"] if x["auth"]]
+    pending = list(exchanges)
+
+    def http(method, url, headers, timeout):
+        x = pending.pop(0)
+        sent.append((method, url, headers["authorization"]))
+        return _Answer(x["status"])
+
+    control = StarterControl("https://starter.test/", c["token"], http, "agent")
+    for x in exchanges:
+        assert control(x["action"])[0] == x["status"]
+    assert sent == [("POST", f"https://starter.test/rehearsal/{x['action']}", f"Bearer {c['token']}") for x in exchanges]
+    assert pending == []
 
 
 class _Watcher:
@@ -150,6 +184,29 @@ def test_the_watch_windows_are_judged_on_the_calendar_clock(private, monkeypatch
         run.checkpoint()
 
 
+def test_a_grant_that_stopped_writing_its_calendar_is_the_starter_late(private, monkeypatch):
+    """The grant writes the calendar at every cycle (30 s); one older than the rule's
+    seconds (on the wall clock, whatever the calendar clock) is the source ``starter`` late,
+    whether or not the day is a watch day. No calendar at all (no starter has run, as in
+    production before the cutover) is no lateness."""
+    c = GRANT["calendar"]
+    written = datetime.fromtimestamp(c["body"]["written_ms"] / 1000, tz=timezone.utc)
+    seconds = failures.SOURCES["starter"].late["seconds"]
+    at = [written]
+    monkeypatch.setattr(failures, "now", lambda: at[0])
+    late = lambda: [i.reason for i in failures.verdict(at[0]).failing if i.source == "starter"]  # noqa: E731
+    at[0] = written + timedelta(seconds=seconds + 1)
+    assert late() == []  # no calendar written
+    body = {**c["body"], "watch_windows": []}  # no watch day
+    private.put(failures.CALENDAR_KEY, json.dumps(body).encode(), site_store.PRIVATE_CACHE, "application/json")
+    at[0] = written + timedelta(seconds=seconds)
+    assert late() == []
+    at[0] = written + timedelta(seconds=seconds + 1)
+    assert late() == ["late"]
+    item = next(i for i in failures.verdict(at[0]).failing if i.source == "starter")
+    assert failures.check_title(item) == f"Starter late: the grant has written no calendar for {seconds} s"
+
+
 def test_the_starter_record_is_read_as_written(private, monkeypatch):
     """The source ``starter``'s record parses as every source's does, and its failure
     counts at the failure check while it is visible."""
@@ -190,15 +247,31 @@ def _client(holder, status, answer):
 
 def test_the_publish_openings_are_sent_and_read_as_written():
     for o in HOLDER["openings"]:
-        body = {**o["body"], "schema": schema_version()}
+        body = {**o["body"], "schema": o["body"]["schema"] or schema_version()}
         meta = {k: v for k, v in body.items() if k not in ("source", "holder")}
         c = _client(o["holder"], o["status"], o.get("answer", {"publish": 1, "in_force": 0}))
         if o["client"] == "lease-lost":
             with pytest.raises(HolderOlder):
                 c.begin("watcher", meta)
+        elif o["client"] == "refused":
+            # Refused for another reason: not the lost right.
+            with pytest.raises(RowStoreRefused) as refused:
+                c.begin("watcher", meta)
+            assert not isinstance(refused.value, HolderOlder)
         else:
             assert c.begin("watcher", meta) == 1
         assert c._session.sent == [("POST", "http://row-store.test/_row-store/main/publish", body)]
+
+
+def test_the_lost_right_is_read_by_its_code_not_its_wording():
+    """A 409 at the opening whose detail reads like the older holder's but carries no code is
+    a refusal; the code alone says the right is lost."""
+    o = next(o for o in HOLDER["openings"] if o["client"] == "lease-lost")
+    meta = {k: v for k, v in {**o["body"], "schema": schema_version()}.items() if k not in ("source", "holder")}
+    c = _client(o["holder"], 409, {"detail": o["answer"]["detail"]})
+    with pytest.raises(RowStoreRefused) as refused:
+        c.begin("watcher", meta)
+    assert not isinstance(refused.value, HolderOlder)
 
 
 def test_an_older_holder_refused_is_lease_lost(failures_seen):

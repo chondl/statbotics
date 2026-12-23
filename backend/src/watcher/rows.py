@@ -19,7 +19,6 @@ A publish carries the holder's number when the watcher holds the right from the 
 gone and the watcher stops).
 """
 
-import re
 import threading
 from copy import deepcopy
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
@@ -50,9 +49,10 @@ class HolderOlder(RowStoreRefused):
     (409 ``holder n is older than m``): this watcher's write right is gone."""
 
 
-# The row store's refusal of an older holder (api-worker/src/row_store/holder.ts), as the
-# client words a 4xx: tests/data/row_store_holder_contract.json holds both sides to it.
-HOLDER_OLDER = re.compile(r"^POST /publish: answered 409 .*holder \d+ is older than \d+")
+# The row store's refusal of an older holder (api-worker/src/row_store/holder.ts): a 409
+# whose answer carries this code, read by the code, never by the wording;
+# tests/data/row_store_holder_contract.json holds both sides to it.
+HOLDER_OLDER = "holder-older"
 
 
 class HolderClient(RowStoreClient):
@@ -67,7 +67,7 @@ class HolderClient(RowStoreClient):
         try:
             return super().begin(source, meta if n is None else {**meta, "holder": n})
         except RowStoreRefused as e:
-            if n is not None and HOLDER_OLDER.match(str(e)):
+            if n is not None and e.status == 409 and e.code == HOLDER_OLDER:
                 raise HolderOlder(str(e)) from e
             raise
 

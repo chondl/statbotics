@@ -9,10 +9,14 @@ it (None when no answer came, or when no call is made) and what was asked.
   Cloud Run's interface (`run.googleapis.com/v2`) with the conductor's own account's token
   from the metadata server. With no starter, nothing asks TBA while the job is stopped.
 - `StarterControl` (`PIPELINE=watcher-cloudflare`, the rehearsal's containers through the
-  starter): the stopped stretch is the grant's calendar for the rehearsal, which marks it as
-  without play, so `stop` and `start` make no call; `restart` asks the starter to stop the
-  running instance (`POST {starter}/rehearsal/restart`, the starter's rehearsal token), and
-  the grant starts a new one as after a host restart.
+  starter): `POST {starter}/rehearsal/{action}` with the starter's rehearsal token. The
+  stopped stretch is the grant's calendar for the rehearsal (`WITHOUT_PLAY`): `stop`, sent
+  once the stretch has begun, answers 200 when the grant has asked the watcher kept for the
+  watch day to stop (or none runs), and `start`, sent once it has ended, 200 when a watcher
+  runs again; either answers 409 when the grant's calendar is not yet past the edge.
+  `restart` stops the running instance at once, and the grant starts a new one as after a
+  host restart. The requests and answers are settled in
+  `backend/tests/data/watcher_grant_contract.json` ("rehearsal_controls").
 
 Every name is the rehearsal's own: a job not named `statbotics-matchday…` is refused before
 any call.
@@ -85,11 +89,15 @@ class StarterControl:
     def __init__(self, url: str, token: str, http: Callable, user_agent: str) -> None:
         self.url, self.token, self.http, self.user_agent = url.rstrip("/"), token, http, user_agent
 
+    SAID = {
+        "stop": "the starter asked to stop the watcher kept for the watch day (its calendar in the stretch without play)",
+        "start": "the starter asked to keep a watcher running (its calendar a watch day again)",
+        "restart": "the starter asked to stop the running instance",
+    }
+
     def __call__(self, action: str) -> Result:
-        if action in ("stop", "start"):
-            return None, f"{action}: the starter's calendar marks the stretch without play; no call"
-        if action == "restart":
-            answer = self.http("POST", f"{self.url}/rehearsal/restart",
-                               {"authorization": f"Bearer {self.token}", "user-agent": self.user_agent}, TIMEOUT_S)
-            return answer.status, "the starter asked to stop the running instance"
-        raise ValueError(f"control: no action {action!r}; the actions are {ACTIONS}")
+        if action not in ACTIONS:
+            raise ValueError(f"control: no action {action!r}; the actions are {ACTIONS}")
+        answer = self.http("POST", f"{self.url}/rehearsal/{action}",
+                           {"authorization": f"Bearer {self.token}", "user-agent": self.user_agent}, TIMEOUT_S)
+        return answer.status, self.SAID[action]

@@ -24,7 +24,9 @@ function answer(status: number, value: unknown): Response {
 
 // A row store method's answer: its value, or the refusal it answered.
 function done(value: unknown): Response {
-  if (isRefusal(value)) return answer(value.refused, { detail: value.detail });
+  if (isRefusal(value)) {
+    return answer(value.refused, value.code === undefined ? { detail: value.detail } : { detail: value.detail, code: value.code });
+  }
   return answer(200, value);
 }
 

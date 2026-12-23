@@ -33,7 +33,7 @@ describe("ROW_STORE_HOLDER required", () => {
     expect((await open({ ...BEGIN, holder: 3 })).status).toBe(200);
     expect((await open({ ...BEGIN, holder: 3 })).status).toBe(200);
     expect((await open({ ...BEGIN, holder: 4 })).status).toBe(200);
-    expect(await open({ ...BEGIN, holder: 3 })).toEqual({ status: 409, body: { detail: "holder 3 is older than 4" } });
+    expect(await open({ ...BEGIN, holder: 3 })).toEqual({ status: 409, body: { detail: "holder 3 is older than 4", code: "holder-older" } });
   });
 
   it("refuses a publish carrying no holder number, or one that is not a whole number from 1", async () => {

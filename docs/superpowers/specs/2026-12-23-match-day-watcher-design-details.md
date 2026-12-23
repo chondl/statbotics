@@ -168,13 +168,18 @@ The watcher holds the manifest object `publish_index` takes in memory and keeps 
 private bucket in place of Google's `manifest.json`.
 
 **The purge**: after each index write the watcher sends the starter the fixed addresses it
-changed (`manifest.bin` and the live copies written, at most about 56) and the starter
-purges them by URL at the zone, one request per cycle (at most 100 addresses a request;
-the Free plan allows 800 single-address purges a second). The edge copies' `max-age=60`
-stays as built. The starter refuses any address outside its own data address
-(`data-statbotics.popcornpenguins.com` for production, the rehearsal's own for the
-rehearsal). A purge that fails is recorded (`purge-failed`, source `starter`); the edge
-then serves the old copy for up to its 60 s, which `watcher-behind` sees. The zone's
+changed: `manifest.bin`, the live copies written and the fixed-name files written
+(`home/…`, `records/…`, `team_to_events/{year}`, `event_places/{year}`), each a file pages
+read at an address that does not change, with an edge copy of `max-age=60`, so each must be
+purged for the chain's "purge 5 s". The starter purges them by URL at the zone, in requests
+of at most 100 addresses (Cloudflare's limit a request; the Free plan allows 800
+single-address purges a second), usually one a cycle; a list over 100 (the first index write
+of a process, a resynchronisation) is sent in several. The edge copies' `max-age=60` stays
+as built. The starter refuses a list naming any other address, a versioned file or another
+data address (`data-statbotics.popcornpenguins.com` for production, the rehearsal's own for
+the rehearsal), whole. A purge that is refused, by the starter or by Cloudflare, is the
+failure `purge-failed` (source `starter`); the edge then serves the old copy for up to its
+60 s, which `watcher-behind` sees. The zone's
 answer to the deploy token lists `#cache_purge:edit` among its permissions (read Wed
 2026-12-23 with a GET of the zone; no purge was sent); the first purge of the rehearsal's
 data address confirms it.
@@ -260,7 +265,10 @@ written before it ends.
 
 **The write right**, which the code calls the lease, its number the holder number: the
 grant gives it with a number that only grows (`POST /lease`, held `WATCHER_LEASE_S`,
-renewed every `WATCHER_RENEW_S`). A watcher writes nothing without a held right. Three
+renewed every `WATCHER_RENEW_S`): the wall clock in milliseconds when the right is given, or
+one more than the last number if that is higher, so a grant made again (the rehearsal
+removes the starter at each run's end and start) still gives numbers above every one the
+row store has seen. A watcher writes nothing without a held right. Three
 guards stop an older holder: the right's expiry; the row store, which refuses a
 `POST /publish` carrying a holder number below the highest it has seen (409), for a Worker
 whose setting `ROW_STORE_HOLDER` is `required` (the rehearsal's watcher Worker at once,
@@ -355,9 +363,11 @@ container at the intercepted host `starter.internal`: `POST /lease {"instance": 
 `{"holder": n, "until_ms": t}` or 409 naming the holder; `POST /lease/renew {"instance": id,
 "holder": n}` `{"holder": n, "until_ms": t}`, or 409 when the right held is not this
 instance's number `n` or has run out (400 without a whole `holder`); `POST /purge {"urls":
-[...]}` `{"purged": k}` when Cloudflare accepted it, 403 naming the first address that is
-not `manifest.bin` or a live copy at the starter's own data address, 400 for an empty list
-or more than 100, 502 with Cloudflare's words when Cloudflare refused it. A request's
+[...]}` `{"purged": k}` when Cloudflare accepted every request (at most 100 addresses each,
+in order), 403 naming the first address that is not `manifest.bin`, a live copy or a
+fixed-name file at the starter's own data address, 400 for an empty list, 502 with
+Cloudflare's words (and which request of how many) when Cloudflare refused one; every answer
+but 200 is the failure `purge-failed`. A request's
 `instance` must be the container's own (the intercept fixes it), else 403. The right has no
 release call: it ends with the holder's container, which the grant sees end, or with its
 time. From the nightly pass only (403 from any other instance), `POST /changed {"paths":
@@ -383,7 +393,10 @@ writing still leaves the watch days it knew), `written_ms`, `calendar_ms` (the c
 clock, the rehearsal clock under `CLOCK_PLAN`), `release`, `cycle_s`, `live_seasons`,
 `watch_day`, `events` (a count per season), `undated` (events without two valid dates, asked
 every cycle), `watcher` (`instance`, `release`, `ready`, or null), `handing_over_from`,
-`holder`, `pending_paths`, `pending_resync` and `nightly` (`date`, `name`, `frozen`).
+`holder`, `pending_paths`, `pending_resync` and `nightly` (`date`, `name`, `frozen`). The
+failure check judges the source `starter` late (the rule `calendar-age`) when `written_ms` is
+older than 150 s on the wall clock, five cycles: a grant whose cycles fail writes none. No
+calendar at all (no starter has run) is no lateness.
 
 **The source `starter`'s record** (unit 6, read by the failure check like every source's):
 `failures/starter.json`, written when it changes, in the record's shape (`schema`, `source`,
@@ -391,7 +404,9 @@ every cycle), `watcher` (`instance`, `release`, `ready`, or null), `handing_over
 `first`, `last`, `count`, `detail`). Its failure is `purge-failed` (subject `purge`); its
 notes are `tba-limited`, `tba-unavailable`, `tba-status` (subject the path),
 `instance-ended` and a refused `/stop`, `/freeze`, `/changed` or `/resync` (`stop-refused`,
-…; subject the instance).
+…; subject the instance's role, `watcher` or `nightly`, the instance named in the detail).
+An unclean end clears once the next watcher is ready; a note not seen again for 24 hours
+leaves the record.
 
 **The settled requests and answers** are checked in as
 `backend/tests/data/watcher_grant_contract.json` (the routes both ways, bodies, statuses,
@@ -408,14 +423,22 @@ starter holds, required there and refused on any other (a rehearsal starter is o
 JSON `[["from", "to"]]` in UTC rehearsal-clock times, in which no day is a watch day, so the
 grant asks the stand-in and starts the watcher on a change; and the secret
 `STARTER_REHEARSAL_TOKEN`, made by the rig like the row store's token, the bearer token of
-`POST /rehearsal/restart`, which stops the running watcher's container at once (200
-`{"stopped": instance}`, 409 with none running, 401 without the token) so that the grant
-starts a new one at its next cycle, as after a host restart. A production starter answers
-that path 404.
+the conductor's three controls (401 without it): `POST /rehearsal/stop`, sent once the
+stretch has begun, 200 `{"stopped": instance or null}` when the grant has asked the watcher
+kept for the watch day to stop (as its own cycle does at the stretch's start; 502 when the
+watcher refused), and `POST /rehearsal/start`, sent once the stretch has ended, 200
+`{"watcher": instance}` with a watcher running again, each 409 naming the calendar's time
+when the grant's calendar is not yet past the edge (so the conductor sends each once its
+own rehearsal clock is a little past the edge, the two clocks being Cloudflare's and the
+conductor's); and `POST /rehearsal/restart`, which stops the running watcher's container at
+once (200 `{"stopped": instance}`, 409 with none running) so that the grant starts a new
+one at its next cycle, as after a host restart. Rule 6 takes the 200s of `stop` and `start`
+as its evidence. A production starter answers these paths 404.
 
 **The row store** (unit 6, `api-worker/src/row_store/`): `POST /publish` takes `"holder": n`
 when `ROW_STORE_HOLDER` is `required`, and answers 409 `{"detail": "holder n is older than
-m"}` below the highest seen, which the watcher records as `watcher-lease-lost` (subject
+m", "code": "holder-older"}` below the highest seen, which the watcher, reading the code and
+never the wording (another 409 at the opening is a refusal), records as `watcher-lease-lost` (subject
 `row_store/holder`) and stops; with `none` a body carrying `holder` is refused (400) and
 every other opening is as before. The watcher holding the right from the grant sends its
 holder number at the top level of the opening; the plain process sends none.
