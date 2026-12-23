@@ -1,0 +1,645 @@
+// The contained page-load measurement of the season-file build
+// (docs/superpowers/research/2026-12-23-season-file/page-load.md): the runner (run.js) pointed
+// at the page suite's fake site and data address (frontend/tests/pages), the earlier build's
+// pages over the `embedded` fixture files against the new build's over the `left_out` files,
+// every entry path of the design's table, `broadband` and `phone`, 7 runs a cell; then one
+// table of medians and interquartile ranges with each cell's verdict under the plan's pass
+// rule, the open case apart, and the compatibility pass.
+//
+//   node contained.mjs [--earlier <commit>] [--new <commit> | --new-out <dir>] [--runs 7]
+//                      [--profiles broadband,phone] [--cells id,id] [--export-cpus 0,1]
+//                      [--compat-only]
+//
+// --earlier defaults to the merge base of origin/cph-staging and HEAD (the build without the
+// readers). Each commit's test export is built once into .git/page-load-exports/<sha>/out
+// (PAGE_LOAD_CACHE moves it) and kept; --new-out takes an export already built for the fake
+// data address (frontend/out after `yarn test:pages`). Without --new or --new-out only the
+// earlier build is run (both fixture sets, and the compatibility pass).
+//
+// It is a measurement, not a test: it never fails by time. It exits non-zero only when it
+// could not measure (an export failed, a port was taken). Timings mean something only on an
+// otherwise idle processor; the table says so with the load average it started under.
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { loadavg } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = join(HERE, "../../../../..");
+const PAGES = join(REPO, "frontend/tests/pages");
+const RUN = require("./run.js");
+const { CONTAINED, CONTAINED_MOVES, OPEN_CASE, PROFILES } = require("./scenarios.js");
+
+const { DATA_ORIGIN, startFakeData } = await import(join(PAGES, "fakeData.mjs"));
+const { SITE_ORIGIN, SITE_RELEASE, startFakeSite } = await import(join(PAGES, "fakeSite.mjs"));
+const { SENTRY_DSN, startFakeSentry } = await import(join(PAGES, "fakeSentry.mjs"));
+const { launchBrowser } = await import(join(PAGES, "browser.mjs"));
+const { T0, makeFixtures, stateName } = await import(join(PAGES, "makeFixtures.mjs"));
+
+export const RUNS = 7;
+export const BUILD_STATE = { earlier: stateName("A", "embedded"), new: stateName("A", "left_out") };
+// The files the earlier build reads today: state A without the two new families.
+export const BASE_STATE = "A.base";
+const NEW_FAMILIES = /(^|\/)(season_figures|team_figures)\//;
+const IDLE_SET_KEY = "statbotics.idleSet.v1";
+const DRAWN_LIMIT_MS = 45000;
+const MEMORY_LIMIT = 11_000_000_000;
+
+// --- statistics and the pass rule ---
+
+// The q-quantile by linear interpolation between the sorted values (q in [0, 1]).
+export function quantile(values, q) {
+  const s = [...values].sort((a, b) => a - b);
+  if (!s.length) return null;
+  const at = (s.length - 1) * q;
+  const lo = Math.floor(at);
+  const hi = Math.ceil(at);
+  return s[lo] + (s[hi] - s[lo]) * (at - lo);
+}
+export const median = (v) => quantile(v, 0.5);
+export const iqr = (v) => (v.length ? quantile(v, 0.75) - quantile(v, 0.25) : null);
+
+// The plan's pass rule: the new build's median is at most the earlier build's median plus the
+// larger of the two interquartile ranges. A cell with a run not drawn fails.
+export function judge(earlier, next) {
+  const e = { median: median(earlier.times), iqr: iqr(earlier.times), runs: earlier.times.length, notDrawn: earlier.notDrawn };
+  const n = { median: median(next.times), iqr: iqr(next.times), runs: next.times.length, notDrawn: next.notDrawn };
+  if (e.notDrawn || n.notDrawn || e.median === null || n.median === null) return { earlier: e, new: n, bound: null, pass: false };
+  const bound = e.median + Math.max(e.iqr, n.iqr);
+  return { earlier: e, new: n, bound, pass: n.median <= bound };
+}
+
+// --- expected requests ---
+
+// One token of scenarios.js's `expect` lists as the R2 key the fake logs (without ".bin").
+export function resolveToken(token, state, fx) {
+  if (token === "manifest" || token.startsWith("live/") || /^(home|records|team_to_events|event_places)\//.test(token)) return token;
+  if (token.startsWith("v:")) return fx.keyOf(state, token.slice(2));
+  if (token.startsWith("part:")) return fx.partKeyOf(state, Number(token.slice(5)));
+  throw new Error(`unknown request token ${token}`);
+}
+
+// Compares the requests seen (keys, "key 404" when answered 404) with expected tokens; returns
+// { missing, unexpected } (both empty when the requests are as designed).
+export function compareRequests(seen, tokens, resolve) {
+  const left = [...seen];
+  const missing = [];
+  const take = (key, all) => {
+    let n = 0;
+    for (let i = left.length - 1; i >= 0; i--) {
+      if (left[i] === key) {
+        left.splice(i, 1);
+        n += 1;
+        if (!all) break;
+      }
+    }
+    return n;
+  };
+  const keyOf = (t) => {
+    const [tok, status] = t.split(" ");
+    return resolve(tok) + (status ? ` ${status}` : "");
+  };
+  // Required first, so an optional token never takes a required request's place.
+  for (const t of tokens.filter((t) => !t.startsWith("?") && !t.includes("|"))) {
+    if (!take(keyOf(t), false)) missing.push(t);
+  }
+  for (const t of tokens.filter((t) => t.includes("|") && !t.startsWith("?"))) {
+    const n = t.split("|").reduce((s, alt) => s + take(keyOf(alt), true), 0);
+    if (!n) missing.push(t);
+  }
+  for (const t of tokens.filter((t) => t.startsWith("?"))) {
+    for (const alt of t.slice(1).split("|")) take(keyOf(alt), true);
+  }
+  return { missing, unexpected: left };
+}
+
+// The tokens a build should send in one mode: the earlier build's, with what the new adds.
+// `raced`: a reload's mode (inside, after) may also send any request of the cold load, as
+// optional: when the store has not answered within its head start the read goes to the
+// network too (the store and the network race, frontend/CLAUDE.md), which a loaded or
+// throttled processor makes common.
+export function expectedOf(spec, build, raced = null) {
+  const pick = (s) => (build === "earlier" ? s.earlier : { before: [...s.earlier.before, ...s.added.before], after: [...s.earlier.after, ...s.added.after] });
+  const e = pick(spec);
+  if (!raced) return e;
+  const cold = pick(raced);
+  const extra = [...cold.before, ...cold.after].map((t) => (t.startsWith("?") ? t : "?" + t.replace(/ 404$/, "")));
+  const extra404 = [...cold.before, ...cold.after].filter((t) => t.endsWith(" 404")).map((t) => "?" + t);
+  return { before: [...e.before, ...extra, ...extra404], after: [...e.after, ...extra, ...extra404] };
+}
+
+// Which build an export is: the new build reads the season figures file.
+export function readsSeasonFigures(outDir) {
+  const dir = join(outDir, "_next/static/chunks");
+  const files = [];
+  const walk = (d) => {
+    for (const f of readdirSync(d, { withFileTypes: true })) {
+      if (f.isDirectory()) walk(join(d, f.name));
+      else if (f.name.endsWith(".js")) files.push(join(d, f.name));
+    }
+  };
+  walk(dir);
+  return files.some((f) => readFileSync(f, "utf8").includes("season_figures"));
+}
+
+// The fixture states the measurement serves: the page suite's, and the earlier build's files
+// of today (state A without the new families), for the compatibility pass.
+export async function containedStates() {
+  const fx = await makeFixtures();
+  const a = fx.states[BUILD_STATE.earlier];
+  fx.states[BASE_STATE] = {
+    objects: new Map([...a.objects].filter(([key]) => !NEW_FAMILIES.test(key))),
+    index: a.index,
+  };
+  return fx;
+}
+
+// --- one browser context, as the page suite opens it ---
+
+const DRAWN_HOOK = `(() => {
+  if (window.top !== window || !window.__perf) return;
+  const S = window.__perf;
+  let v = S.cdDom;
+  Object.defineProperty(S, "cdDom", {
+    enumerable: true,
+    get: () => v,
+    set: (x) => {
+      v = x;
+      if (x !== null && window.__ctDrawn) window.__ctDrawn();
+    },
+  });
+})();`;
+
+// The page's clock: Date (Date.now, new Date()) shifted by an offset kept in the tab's session
+// storage, so a reload keeps the clock the harness set; performance.now and every timer stay
+// real. Playwright's clock, which the page suite uses, also answers performance.now from its
+// own count, which runs on across the tab's documents: content drawn read from it is not the
+// time from the navigation.
+const CLOCK_KEY = "__containedClockOffset";
+const clockScript = (initialOffset) => `(() => {
+  const stored = sessionStorage.getItem(${JSON.stringify(CLOCK_KEY)});
+  const off = stored === null ? ${initialOffset} : Number(stored);
+  const D = Date;
+  const now = () => D.now() + off;
+  function ShiftedDate(...a) {
+    if (!new.target) return new D(now()).toString();
+    return a.length ? new D(...a) : new D(now());
+  }
+  ShiftedDate.prototype = D.prototype;
+  ShiftedDate.now = now;
+  ShiftedDate.parse = D.parse;
+  ShiftedDate.UTC = D.UTC;
+  window.Date = ShiftedDate;
+})();`;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const isIcon = (key) => /^(icons|icon_sheets)\//.test(key);
+
+// A context with the runner's recorder and profile, the idle set already run (as the page
+// suite opens it), the page clock at `clock`, and the data address's requests split at
+// content drawn.
+export async function openContext({ browser, data }, profile, pred, clock) {
+  const env = await RUN.setupIn(browser, profile, pred);
+  let drawnMark = null;
+  await env.context.exposeBinding("__ctDrawn", () => {
+    if (drawnMark === null) drawnMark = data.mark();
+  });
+  await env.context.addInitScript({ content: clockScript(clock - Date.now()) });
+  await env.context.addInitScript({ content: DRAWN_HOOK });
+  await env.context.addInitScript((key) => sessionStorage.setItem(key, "true"), IDLE_SET_KEY);
+  let startMark = 0;
+  return {
+    env,
+    // Sets the page's clock for its next document (a reload); the page must be on the site.
+    async setClock(ms) {
+      await env.page.evaluate(([k, off]) => sessionStorage.setItem(k, String(off)), [CLOCK_KEY, ms - Date.now()]);
+    },
+    begin() {
+      startMark = data.mark();
+      drawnMark = null;
+    },
+    // The data address's requests since begin(), before and after content drawn.
+    requests() {
+      const all = data.since(startMark);
+      const cut = drawnMark === null ? all.length : drawnMark - startMark;
+      const name = (e) => e.path.replace(/\.bin$/, "") + (e.search ? e.search.replace(/=[^&]*/g, "") : "") + (e.status === 404 ? " 404" : "");
+      const keep = (list) => list.filter((e) => !isIcon(e.path)).map(name).sort();
+      return { before: keep(all.slice(0, cut)), after: keep(all.slice(cut)) };
+    },
+    async later(ms) {
+      return (await env.page.evaluate(() => Date.now())) + ms;
+    },
+    close: () => env.context.close(),
+  };
+}
+
+// Waits for content drawn, then for the page's reads to end (the data address quiet for
+// 300 ms, at most 8 s): the background check of a settled copy starts at the page's second
+// idle moment after its read.
+async function drawnAndQuiet(ctx, data) {
+  const cd = await RUN.waitFor(ctx.env.page, "window.__perf && window.__perf.cd", DRAWN_LIMIT_MS);
+  const end = Date.now() + 8000;
+  await sleep(300);
+  while (Date.now() < end && !data.quiet(300)) await sleep(50);
+  return cd;
+}
+
+async function record(ctx, data, base, origin) {
+  const state = await RUN.pageState(ctx.env.page);
+  const P = state.perf || {};
+  const ok = P.cd != null;
+  const text = await ctx.env.page.evaluate(() => (window.__M() || document.body).innerText);
+  return { ...base, ok, cd: ok ? P.cd - (origin === "action" ? P.actionAt : 0) : null, requests: ctx.requests(), text, consoleErrors: ctx.env.consoleErrors.slice(0, 10) };
+}
+
+// One run of a load scenario: its modes in one context (cold, inside, after).
+export async function runLoad(env, sc, { profile, build, run, modes = Object.keys(sc.modes) }) {
+  const { data } = env;
+  const ctx = await openContext(env, profile, sc.pred, T0);
+  const out = [];
+  try {
+    for (const mode of modes) {
+      if (mode === "inside") await ctx.setClock(T0 + 30_000);
+      if (mode === "after") await ctx.setClock(await ctx.later(61_000));
+      ctx.begin();
+      try {
+        if (mode === "cold") await ctx.env.page.goto(SITE_ORIGIN + sc.path, { waitUntil: "commit", timeout: 60000 });
+        else await ctx.env.page.reload({ waitUntil: "commit", timeout: 60000 });
+      } catch (e) {
+        // A navigation that never committed is this run's result (its cell fails, not
+        // drawn); the context's later modes depend on it and are not run.
+        out.push({ cell: sc.id, mode, profile, build, run, ok: false, cd: null, error: String(e.message).split("\n")[0], requests: ctx.requests(), text: "" });
+        break;
+      }
+      await drawnAndQuiet(ctx, data);
+      out.push(await record(ctx, data, { cell: sc.id, mode, profile, build, run }, "load"));
+    }
+  } finally {
+    await ctx.close();
+  }
+  return out;
+}
+
+// `begin` marks the start of the cell's requests, just before the timer starts.
+async function chooseInMenu(page, instance, text, pred, begin) {
+  // In the main column: the header's search is a menu of teams too.
+  const input = page.locator(`#__next .min-h-screen > :nth-child(2) input[id^='react-select-${instance}-input']`).first();
+  await input.click();
+  await input.fill(text);
+  await page.locator(`[id^='react-select-${instance}-option']`).first().waitFor({ timeout: 10000 });
+  begin();
+  await page.evaluate((spec) => {
+    window.__perfArm(spec);
+    window.__perfStartNow();
+  }, pred);
+  await page.keyboard.press("Enter");
+}
+
+// A predicate that holds only at the address a move goes to: the source page of `ev-ev` is an
+// event page too, and the timer's first check runs before the router moves.
+export const atPath = (to, pred) => `__P(${JSON.stringify(to.split(/[?#]/)[0])}) && (${pred})`;
+
+async function step(page, mv, begin = () => {}) {
+  if (mv.step.kind === "route") {
+    begin();
+    await page.evaluate(
+      ({ spec, to }) => {
+        window.__perfArm(spec);
+        window.__perfStartNow();
+        window.next.router.push(to);
+      },
+      { spec: atPath(mv.step.to, mv.pred), to: mv.step.to }
+    );
+  } else if (mv.step.kind === "year") await chooseInMenu(page, "year-select", mv.step.label, mv.pred, begin);
+  else if (mv.step.kind === "team") await chooseInMenu(page, "team-select", mv.step.team, mv.pred, begin);
+  else throw new Error(`unknown step ${mv.step.kind}`);
+}
+
+// One run of a move: the source loaded cold (and the page it goes through), then the step,
+// timed from the step; a warm move does it all once, reloads 61 s on, and times the second.
+export async function runMove(env, mv, { profile, build, run }) {
+  const { data } = env;
+  const ctx = await openContext(env, profile, mv.fromPred, T0);
+  const page = ctx.env.page;
+  try {
+    const arrive = async () => {
+      if (mv.via) {
+        await page.evaluate(
+          ({ spec, to }) => {
+            window.__perfArm(spec);
+            window.__perfStartNow();
+            window.next.router.push(to);
+          },
+          { spec: mv.viaPred, to: mv.via }
+        );
+        await drawnAndQuiet(ctx, data);
+      }
+    };
+    await page.goto(SITE_ORIGIN + mv.from, { waitUntil: "commit", timeout: 60000 });
+    await drawnAndQuiet(ctx, data);
+    await arrive();
+    if (mv.warm) {
+      await step(page, mv);
+      await drawnAndQuiet(ctx, data);
+      await ctx.setClock(await ctx.later(61_000));
+      await page.evaluate((spec) => window.__perfArm(spec), mv.fromPred);
+      await page.reload({ waitUntil: "commit", timeout: 60000 });
+      await drawnAndQuiet(ctx, data);
+    }
+    await step(page, mv, () => ctx.begin());
+    await drawnAndQuiet(ctx, data);
+    return [await record(ctx, data, { cell: mv.id, mode: mv.warm ? "warm" : "move", profile, build, run }, "action")];
+  } catch (e) {
+    // A page that never arrived or a menu that never opened: this run fails its cell.
+    return [{ cell: mv.id, mode: mv.warm ? "warm" : "move", profile, build, run, ok: false, cd: null, error: String(e.message).split("\n")[0], requests: ctx.requests(), text: "" }];
+  } finally {
+    await ctx.close();
+  }
+}
+
+// --- builds ---
+
+function git(...args) {
+  return execFileSync("git", ["-C", REPO, ...args], { encoding: "utf8" }).trim();
+}
+
+// Kept exports live in the repository's common git folder: shared by every worktree, never
+// tracked, and on the checkout's file system, so node_modules can be hard-linked in.
+export function cacheRoot() {
+  return process.env.PAGE_LOAD_CACHE || join(git("rev-parse", "--path-format=absolute", "--git-common-dir"), "page-load-exports");
+}
+
+async function waitForMemory() {
+  for (;;) {
+    const used = Number(readFileSync("/sys/fs/cgroup/memory.current", "utf8"));
+    if (used <= MEMORY_LIMIT) return;
+    console.log(`memory in use ${(used / 1e9).toFixed(1)} GB, above ${MEMORY_LIMIT / 1e9} GB: waiting before the export`);
+    await sleep(30000);
+  }
+}
+
+// The test export of a commit for the fake data address, built once and kept: the commit's
+// frontend from git, this checkout's node_modules linked in (hard links), `yarn export` with
+// the page suite's six settings (frontend/tests/pages/run.mjs), then only `out/` is kept.
+export async function exportFor(commit, { cpus } = {}) {
+  const sha = git("rev-parse", `${commit}^{commit}`);
+  const dir = join(cacheRoot(), sha);
+  const out = join(dir, "out");
+  const marker = join(out, ".page-load-export");
+  const stamp = `${sha} ${DATA_ORIGIN}\n`;
+  if (existsSync(marker) && readFileSync(marker, "utf8") === stamp) return { sha, out };
+  const modules = join(REPO, "frontend/node_modules");
+  if (!existsSync(modules)) throw new Error(`no ${modules}: run yarn install in frontend first`);
+  await waitForMemory();
+  const src = join(dir, "src");
+  rmSync(src, { recursive: true, force: true });
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(src, { recursive: true });
+  const tarFile = join(dir, "src.tar");
+  git("archive", "--format=tar", "-o", tarFile, sha, "frontend");
+  execFileSync("tar", ["-xf", tarFile, "-C", src]);
+  rmSync(tarFile);
+  execFileSync("cp", ["-al", modules, join(src, "frontend/node_modules")]);
+  const settings = {
+    PROD: "False",
+    BACKEND_URL: "http://127.0.0.1:9/v3/site",
+    BUCKET_URL: DATA_ORIGIN,
+    RELEASE_COMMIT: SITE_RELEASE,
+    SENTRY_DSN,
+    SENTRY_REPORT_SHARE: "1",
+  };
+  const cmd = cpus ? ["taskset", ["-c", cpus, "yarn", "export"]] : ["yarn", ["export"]];
+  const t = Date.now();
+  const exp = spawnSync(cmd[0], cmd[1], { cwd: join(src, "frontend"), env: { ...process.env, ...settings }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (exp.status !== 0) {
+    process.stdout.write(exp.stdout.slice(-4000) + exp.stderr.slice(-4000));
+    throw new Error(`yarn export of ${sha} failed (exit ${exp.status}); its source is kept in ${src}`);
+  }
+  renameSync(join(src, "frontend/out"), out);
+  writeFileSync(marker, stamp);
+  rmSync(src, { recursive: true, force: true });
+  console.log(`export of ${sha.slice(0, 12)} for ${DATA_ORIGIN}: ${((Date.now() - t) / 1000).toFixed(0)} s, kept in ${out}`);
+  return { sha, out };
+}
+
+// --- the campaign ---
+
+function parseArgs(argv) {
+  const a = { runs: RUNS, profiles: ["broadband", "phone"], cells: null, compatOnly: false };
+  for (let i = 0; i < argv.length; i++) {
+    const k = argv[i];
+    const v = () => argv[++i];
+    if (k === "--earlier") a.earlier = v();
+    else if (k === "--new") a.next = v();
+    else if (k === "--new-out") a.nextOut = v();
+    else if (k === "--runs") a.runs = Number(v());
+    else if (k === "--profiles") a.profiles = v().split(",");
+    else if (k === "--cells") a.cells = v().split(",");
+    else if (k === "--export-cpus") a.cpus = v();
+    else if (k === "--compat-only") a.compatOnly = true;
+    else throw new Error(`unknown argument ${k}`);
+  }
+  for (const p of a.profiles) if (!PROFILES[p]) throw new Error(`no profile ${p}`);
+  return a;
+}
+
+const fmt = (v) => (v === null || v === undefined ? "-" : String(Math.round(v)));
+
+function cellTimes(records, cell, mode, profile, build) {
+  const rs = records.filter((r) => r.cell === cell && r.mode === mode && r.profile === profile && r.build === build);
+  return { times: rs.filter((r) => r.ok).map((r) => r.cd), notDrawn: rs.filter((r) => !r.ok).length };
+}
+
+function machineLine() {
+  const [q, p] = readFileSync("/sys/fs/cgroup/cpu.max", "utf8").trim().split(/\s+/);
+  const cpus = q === "max" ? "no quota" : `${Number(q) / Number(p)} CPUs`;
+  return `load average ${loadavg().map((x) => x.toFixed(1)).join(" ")}, ${cpus} in the container's quota`;
+}
+
+// The request lists of each cell's first run against the design's table.
+function requestLines(records, fx, cells) {
+  const lines = [];
+  for (const r of records.filter((r) => r.run === 1 && r.profile === records[0].profile)) {
+    const modes = cells.get(r.cell);
+    const spec = modes?.[r.mode];
+    if (!spec) continue;
+    const exp = expectedOf(spec, r.build, r.mode === "inside" || r.mode === "after" ? modes.cold : null);
+    const state = BUILD_STATE[r.build];
+    const resolve = (t) => resolveToken(t, state, fx);
+    for (const phase of ["before", "after"]) {
+      const d = compareRequests(r.requests[phase], exp[phase], resolve);
+      if (d.missing.length || d.unexpected.length) {
+        lines.push(`requests ${r.build} ${r.cell} ${r.mode} ${phase} content drawn: missing [${d.missing.join(", ")}] not in the design [${d.unexpected.join(", ")}]`);
+      }
+    }
+  }
+  return lines;
+}
+
+export function expectationsByCell() {
+  const m = new Map();
+  for (const sc of CONTAINED) m.set(sc.id, sc.modes);
+  for (const mv of CONTAINED_MOVES) m.set(mv.id, { [mv.warm ? "warm" : "move"]: mv.expect });
+  return m;
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const earlierRef = args.earlier ?? git("merge-base", "origin/cph-staging", "HEAD");
+  const earlier = await exportFor(earlierRef, { cpus: args.cpus });
+  let next = null;
+  if (args.nextOut) next = { sha: "given", out: args.nextOut };
+  else if (args.next) next = await exportFor(args.next, { cpus: args.cpus });
+  const outs = { earlier: earlier.out, new: next?.out };
+  if (next && !readsSeasonFigures(next.out)) console.log(`warning: the new build (${next.out}) reads no season figures file; is it the readers' build?`);
+  if (readsSeasonFigures(earlier.out)) console.log(`warning: the earlier build (${earlier.sha.slice(0, 12)}) reads the season figures file`);
+
+  const fx = await containedStates();
+  const data = await startFakeData(fx.states).catch((e) => {
+    if (e.code === "EADDRINUSE") throw new Error(`the fakes' port ${e.port} is taken: a page suite (yarn test:pages) or another measurement is running; run again when it ends`);
+    throw e;
+  });
+  const sentry = await startFakeSentry();
+  const browser = await launchBrowser();
+  RUN.setTarget({ site: SITE_ORIGIN, data: DATA_ORIGIN });
+  let site = null;
+  const useBuild = async (build) => {
+    if (site) await site.close();
+    site = await startFakeSite(outs[build]);
+  };
+  const env = { browser, data };
+  const records = [];
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const dir = join(HERE, "data/contained", stamp);
+  mkdirSync(dir, { recursive: true });
+  const keep = (rs) => {
+    for (const r of rs) {
+      records.push(r);
+      writeFileSync(join(dir, `${r.build}__${r.cell}__${r.mode}__${r.profile}__r${r.run}.json`), JSON.stringify(r, null, 1));
+    }
+  };
+  console.log(`contained page-load measurement: earlier ${earlier.sha.slice(0, 12)}, new ${next ? next.sha.slice(0, 12) : "none"}; ${machineLine()}`);
+  console.log("Timings are evidence only from an otherwise idle processor; on a loaded machine they are not.");
+  try {
+    const pick = (list) => (args.cells ? list.filter((c) => args.cells.includes(c.id)) : list);
+    const builds = next ? ["earlier", "new"] : ["earlier"];
+
+    // The compatibility pass: the earlier build over the `embedded` files draws every page
+    // with the values it draws over today's files.
+    await useBuild("earlier");
+    const compat = [];
+    for (const sc of pick(CONTAINED)) {
+      const got = {};
+      for (const state of [BUILD_STATE.earlier, BASE_STATE]) {
+        data.use(state);
+        const [r] = await runLoad(env, sc, { profile: "direct", build: "earlier", run: 0, modes: ["cold"] });
+        got[state] = r;
+      }
+      const a = got[BUILD_STATE.earlier];
+      const b = got[BASE_STATE];
+      compat.push({ cell: sc.id, same: a.ok && b.ok && a.text === b.text, drawn: a.ok && b.ok });
+    }
+    if (!args.compatOnly) {
+      // The earlier build over the `left_out` files, once: it cannot draw the pages whose
+      // old fields are gone; the line shows the measurement sees a page not drawn.
+      if (!next) {
+        data.use(BUILD_STATE.new);
+        for (const sc of pick(CONTAINED)) {
+          const [r] = await runLoad(env, sc, { profile: "direct", build: "earlier-on-left-out", run: 0, modes: ["cold"] });
+          console.log(`earlier build over the left_out files: ${sc.id} ${r.ok ? "drawn" : "not drawn"}`);
+        }
+      }
+      for (let run = 1; run <= args.runs; run++) {
+        for (const build of builds) {
+          await useBuild(build);
+          data.use(BUILD_STATE[build]);
+          for (const profile of args.profiles) {
+            for (const sc of pick(CONTAINED)) keep(await runLoad(env, sc, { profile, build, run }));
+            for (const mv of pick(CONTAINED_MOVES)) keep(await runMove(env, mv, { profile, build, run }));
+            if (!args.cells || args.cells.includes(OPEN_CASE.scenario)) {
+              data.waitMs(OPEN_CASE.key, OPEN_CASE.waitMs);
+              try {
+                const sc = CONTAINED.find((s) => s.id === OPEN_CASE.scenario);
+                const rs = await runLoad(env, sc, { profile, build, run, modes: [OPEN_CASE.mode] });
+                keep(rs.map((r) => ({ ...r, cell: "open-case" })));
+              } finally {
+                data.waitMs(OPEN_CASE.key, 0);
+              }
+            }
+          }
+        }
+        console.log(`run ${run} of ${args.runs} done`);
+      }
+    }
+    report({ records, compat, fx, args, builds, dir });
+  } finally {
+    if (site) await site.close();
+    await browser.close();
+    await sentry.close();
+    await data.close();
+  }
+}
+
+function report({ records, compat, fx, args, builds, dir }) {
+  const lines = [];
+  lines.push("");
+  lines.push(`Contained page-load measurement, ${machineLine()}.`);
+  lines.push("Timings are evidence only from an otherwise idle processor; on a loaded machine they are not.");
+  lines.push("Content drawn in ms (median, interquartile range in brackets); pass: new median <= earlier median + the larger IQR.");
+  lines.push("");
+  const cells = [];
+  for (const sc of CONTAINED) for (const mode of Object.keys(sc.modes)) cells.push([sc.id, mode]);
+  for (const mv of CONTAINED_MOVES) cells.push([mv.id, mv.warm ? "warm" : "move"]);
+  const head = ["cell", "mode", "profile", "earlier", "new", "bound", "verdict"];
+  const rows = [];
+  let failed = 0;
+  for (const profile of args.profiles) {
+    for (const [cell, mode] of cells) {
+      const e = cellTimes(records, cell, mode, profile, "earlier");
+      if (!e.times.length && !e.notDrawn) continue;
+      if (builds.includes("new")) {
+        const j = judge(e, cellTimes(records, cell, mode, profile, "new"));
+        if (!j.pass) failed += 1;
+        rows.push([cell, mode, profile, `${fmt(j.earlier.median)} (${fmt(j.earlier.iqr)})${j.earlier.notDrawn ? ` ${j.earlier.notDrawn} not drawn` : ""}`, `${fmt(j.new.median)} (${fmt(j.new.iqr)})${j.new.notDrawn ? ` ${j.new.notDrawn} not drawn` : ""}`, fmt(j.bound), j.pass ? "pass" : "FAIL"]);
+      } else {
+        rows.push([cell, mode, profile, `${fmt(median(e.times))} (${fmt(iqr(e.times))})${e.notDrawn ? ` ${e.notDrawn} not drawn` : ""}`, "-", "-", "-"]);
+      }
+    }
+  }
+  const widths = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
+  const line = (r) => r.map((c, i) => c.padEnd(widths[i])).join("  ").trimEnd();
+  lines.push(line(head));
+  for (const r of rows) lines.push(line(r));
+  lines.push("");
+  if (builds.includes("new")) lines.push(`${rows.length - failed} of ${rows.length} cells pass; a failing cell is run again on an idle processor (--cells <id>).`);
+  for (const r of records.filter((r) => r.error)) lines.push(`not measured: ${r.build} ${r.cell} ${r.mode} ${r.profile} run ${r.run}: ${r.error}`);
+  lines.push("");
+  lines.push(`The open case (not judged): the season figures file held ${OPEN_CASE.waitMs} ms on ${OPEN_CASE.scenario} ${OPEN_CASE.mode}.`);
+  for (const profile of args.profiles) {
+    for (const build of builds) {
+      const held = cellTimes(records, "open-case", OPEN_CASE.mode, profile, build);
+      const plain = cellTimes(records, OPEN_CASE.scenario, OPEN_CASE.mode, profile, build);
+      if (!held.times.length && !held.notDrawn) continue;
+      lines.push(`  ${build} ${profile}: held ${fmt(median(held.times))} (${fmt(iqr(held.times))}), not held ${fmt(median(plain.times))} (${fmt(iqr(plain.times))})`);
+    }
+  }
+  lines.push("");
+  const sameCount = compat.filter((c) => c.same).length;
+  lines.push(`Compatibility pass: the earlier build draws ${sameCount} of ${compat.length} pages with the same values over the embedded files as over today's.`);
+  for (const c of compat.filter((c) => !c.same)) lines.push(`  differs: ${c.cell}${c.drawn ? "" : " (not drawn)"}`);
+  const req = requestLines(records, fx, expectationsByCell());
+  lines.push(req.length ? "Requests not as the design's table says (first run of each cell):" : "Requests: every cell's first run as the design's table says.");
+  for (const l of req) lines.push(`  ${l}`);
+  lines.push(`Records: ${dir}`);
+  console.log(lines.join("\n"));
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
+}

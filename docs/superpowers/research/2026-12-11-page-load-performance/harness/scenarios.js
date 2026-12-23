@@ -126,10 +126,164 @@ const INSITE = [
   },
 ];
 
+// The contained cells (contained.mjs): every entry path of the season-file design's table
+// ("Every entry path", docs/superpowers/specs/2026-12-23-season-file-design-details.md),
+// over the page suite's fixture seasons (frontend/tests/pages/makeFixtures.mjs) at its clock
+// T0: 2027aaa unsettled, 2027bbb settled in the current season, 2024casj past, team 254 entered
+// in both 2027 events.
+//
+// A load scenario's modes, in one browser context, in this order:
+//   cold    a new context (empty store, cache and hints), the clock at T0;
+//   inside  a reload with the clock at T0 + 30 s: inside the fresh period, hint current;
+//   after   a reload with the page's clock 61 s on: past the fresh period, hint expired
+//           (for a settled or past page: its stored copy drawn, the background check after).
+// A move: the source page loaded cold, then the visitor's step (a router move, as a click on
+// a link makes it, or a choice in a menu), timed from the step. Compare's All Time chart is
+// drawn only once a team is chosen, so its cells are timed from the choice.
+//
+// `expect`: the requests the fake data address receives in each mode, before content drawn
+// and after it until the page is quiet, for the earlier build ("Today" in the design's table)
+// and what the new build adds ("Added"). Tokens:
+//   manifest           the index;
+//   live/<path>        the live copy of a logical path;
+//   v:<path>           the versioned or past-season (hist/) file a logical path resolves to;
+//   part:<start>       the team part file of the index's team_parts;
+//   "<token> 404"      answered 404;
+//   "?<token>"         may be sent (a race the design allows: the probe's versioned file once
+//                      its live copy has answered 200, a copy the browser's cache answers);
+//   "<a>|<b>"          at least one of them is sent.
+const SF = {
+  live: "live/season_figures/2027",
+  liveOrIndex: "live/season_figures/2027|v:season_figures/2027",
+  past: "v:season_figures/2024",
+  part0: "v:team_figures/2027.part=0",
+};
+const none = { before: [], after: [] };
+const same = (earlier) => ({ earlier, added: none });
+
+const CONTAINED_PRED = {
+  event: PRED.event,
+  match: PRED.match,
+  team: PRED.team,
+  home: PRED.home,
+  teams: PRED.teams,
+  events: PRED.events,
+  records: `__Pre('/records') && !!document.querySelector('[data-records-drawn]')`,
+  summary: `__Pre('/team/') && __T(/Years Summary/) && __M().querySelector('tbody tr')`,
+  compareTab: `__P('/compare') && !!__M().querySelector("input[id^='react-select-team-select-input']")`,
+  // The All Time chart always draws its baseline; a chosen team's line is a second line.
+  compareChart: `__P('/compare') && __M().querySelectorAll('svg path[fill="none"][stroke-width]').length >= 2`,
+};
+
+const liveEvent = (key) => ({
+  cold: {
+    earlier: { before: [`live/event/${key}`, "manifest"], after: [] },
+    added: { before: [SF.live], after: [] },
+  },
+  inside: same(none),
+  after: {
+    earlier: { before: [`live/event/${key}`], after: [] },
+    added: { before: [SF.live], after: [] },
+  },
+});
+
+// A settled or past page reloaded past the minute: its stored copy drawn, then the background
+// check reads the index (and nothing more while the index names the copy's address). A read
+// the store's head start let go to the network reads the index before content drawn instead,
+// and the check shares that read: the index in either phase (a token holds one phase, so
+// both are optional; the cold load already shows the index read).
+const settledReload = same({ before: ["?manifest"], after: ["?manifest"] });
+
+const pastEvent = (key) => ({
+  cold: {
+    earlier: { before: ["manifest", `v:event/${key}`], after: [] },
+    added: { before: [SF.past], after: [] },
+  },
+  inside: same(none),
+  after: settledReload,
+});
+
+const CONTAINED = [
+  { id: "event-live", path: "/event/2027aaa", pred: CONTAINED_PRED.event, modes: liveEvent("2027aaa"), note: "unsettled event", openCase: true },
+  { id: "match-live", path: "/match/2027aaa_qm1", pred: CONTAINED_PRED.match, modes: liveEvent("2027aaa"), note: "match of an unsettled event" },
+  {
+    id: "event-settled",
+    path: "/event/2027bbb",
+    pred: CONTAINED_PRED.event,
+    note: "settled event of a live season: the probe",
+    modes: {
+      cold: {
+        earlier: { before: ["live/event/2027bbb 404", "manifest", "v:event/2027bbb"], after: [] },
+        added: { before: [SF.live, "?v:season_figures/2027"], after: [] },
+      },
+      inside: same(none),
+      after: settledReload,
+    },
+  },
+  { id: "event-past", path: "/event/2024casj", pred: CONTAINED_PRED.event, modes: pastEvent("2024casj"), note: "past season's event" },
+  { id: "match-past", path: "/match/2024casj_qm1", pred: CONTAINED_PRED.match, modes: pastEvent("2024casj"), note: "past season's match" },
+  {
+    id: "team-254",
+    path: "/team/254",
+    pred: CONTAINED_PRED.team,
+    note: "current-season team page",
+    modes: {
+      cold: {
+        earlier: {
+          before: ["live/team_years/2027.part=0", "manifest", "part:0", "v:team/254", "live/event/2027aaa", "v:event/2027bbb"],
+          after: [],
+        },
+        // The season figures file with the event files, neither awaited (before or after
+        // content drawn); the team figures part once content is drawn.
+        added: { before: ["?" + SF.live, "?v:season_figures/2027"], after: ["?" + SF.live, "?v:season_figures/2027", SF.part0] },
+      },
+      inside: same(none),
+      after: {
+        earlier: { before: ["live/team_years/2027.part=0", "manifest", "live/event/2027aaa"], after: [] },
+        added: { before: ["?" + SF.live], after: ["?" + SF.live, "?" + SF.part0] },
+      },
+    },
+  },
+  // The cells that must not change, as a check.
+  { id: "home", path: "/", pred: CONTAINED_PRED.home, modes: { cold: same({ before: ["home/listing", "home/live"], after: [] }) } },
+  // The Teams page fetches the full season after content drawn.
+  { id: "teams", path: "/teams", pred: CONTAINED_PRED.teams, modes: { cold: same({ before: ["live/team_years/2027.limit=100.metric=epa"], after: ["manifest", "v:team_years/2027"] }) } },
+  { id: "events", path: "/events", pred: CONTAINED_PRED.events, modes: { cold: same({ before: ["manifest", "v:events/2027"], after: [] }) } },
+  { id: "records", path: "/records", pred: CONTAINED_PRED.records, modes: { cold: same({ before: ["records/2027/holders"], after: [] }) } },
+  { id: "team-254-2024", path: "/team/254/2024", pred: CONTAINED_PRED.team, modes: { cold: same({ before: ["manifest", "v:team/254/2024"], after: [] }) } },
+];
+
+// Moves: `from` loaded cold, then `step`. Step kinds: "route" (the page's router to `to`, as
+// a click on a link does), "year" (the team page's season menu), "team" (Compare's team menu).
+const CONTAINED_MOVES = [
+  { id: "ev-ev", from: "/event/2027aaa", fromPred: CONTAINED_PRED.event, step: { kind: "route", to: "/event/2027bbb" }, pred: CONTAINED_PRED.event,
+    expect: { earlier: { before: ["live/event/2027bbb 404", "v:event/2027bbb"], after: [] }, added: { before: ["?" + SF.live, "?v:season_figures/2027"], after: [] } } },
+  { id: "ev-match", from: "/event/2027aaa", fromPred: CONTAINED_PRED.event, step: { kind: "route", to: "/match/2027aaa_qm1" }, pred: CONTAINED_PRED.match, expect: same(none) },
+  { id: "match-ev", from: "/match/2027aaa_qm1", fromPred: CONTAINED_PRED.match, step: { kind: "route", to: "/event/2027aaa" }, pred: CONTAINED_PRED.event, expect: same(none) },
+  { id: "team-ev", from: "/team/254", fromPred: CONTAINED_PRED.team, step: { kind: "route", to: "/event/2027bbb" }, pred: CONTAINED_PRED.event,
+    expect: { earlier: none, added: { before: ["?" + SF.live, "?v:season_figures/2027"], after: [] } } },
+  { id: "team-summary", from: "/team/254", fromPred: CONTAINED_PRED.team, step: { kind: "year", label: "Summary" }, pred: CONTAINED_PRED.summary, expect: same(none) },
+  // The index is in hand before the choice (Compare read teams/all through it; the Teams page
+  // read it for the full season).
+  { id: "teams-compare", from: "/teams", fromPred: CONTAINED_PRED.teams, via: "/compare#all-time", viaPred: CONTAINED_PRED.compareTab, step: { kind: "team", team: "254" }, pred: CONTAINED_PRED.compareChart,
+    expect: { earlier: { before: ["part:0", "v:team/254"], after: [] }, added: { before: [SF.part0], after: [] } } },
+  // Compare cold: a new context opens Compare's All Time tab, then team 254 is chosen.
+  { id: "compare", from: "/compare#all-time", fromPred: CONTAINED_PRED.compareTab, step: { kind: "team", team: "254" }, pred: CONTAINED_PRED.compareChart,
+    expect: { earlier: { before: ["part:0", "v:team/254"], after: [] }, added: { before: [SF.part0], after: [] } } },
+  // Compare warm: the same, then a reload with the clock 61 s on and team 254 chosen again;
+  // the stored copies are drawn (the cell times the second choice).
+  { id: "compare-warm", from: "/compare#all-time", fromPred: CONTAINED_PRED.compareTab, step: { kind: "team", team: "254" }, pred: CONTAINED_PRED.compareChart, warm: true,
+    expect: same(none) },
+];
+
+// The open case: the season figures file's answer held 150 ms behind the event file's (an
+// edge miss on it alone), on the unsettled event's cold load.
+const OPEN_CASE = { scenario: "event-live", mode: "cold", key: "live/season_figures/2027.bin", waitMs: 150 };
+
 const PROFILES = {
   direct: null,
   broadband: { latency: 40, down: 50e6, up: 10e6, cpu: 1 },
   phone: { latency: 150, down: 9e6, up: 2e6, cpu: 4 },
 };
 
-module.exports = { SCENARIOS, ACTIONS, INSITE, PROFILES, PRED };
+module.exports = { SCENARIOS, ACTIONS, INSITE, PROFILES, PRED, CONTAINED, CONTAINED_MOVES, OPEN_CASE };
