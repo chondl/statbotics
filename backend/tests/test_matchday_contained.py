@@ -265,15 +265,18 @@ def test_slice_volume_figures(run):
     morning, day = publishes[0], [p for p in publishes if tick_of_publish(run, p)["stage"] != "morning"]
     files = {i: [f for f in t["finished"] if f["source"] == "cycle-current"] for i, t in enumerate(run["ticks"])}
 
-    # The morning's full cycle: every row of the season (four events, their 232 matches,
-    # 110 team events, 104 team years, the 114 teams the season's rosters and district list
+    # The morning's full cycle: every row of the season (five events, their 232 matches,
+    # 137 team events, 121 team years, the 128 teams the season's rosters and district list
     # name, the year) in one publish; its calls: the opening, a batch per table (none over
     # ROW_STORE_BATCH_ROWS), the commit; its prepared files: every file of a full cycle.
+    # 2026txman, which starts the week after the day, adds an event, its 27 team events, the
+    # team years and teams of its teams seen at no other event of the slice, and no match (its
+    # schedule is `[]` before its start).
     assert {t: v["upserts"] for t, v in morning["tables"].items()} == {
-        "year": 1, "events": 4, "team_years": 104, "team_events": 110, "matches": 232, "teams": 114}
+        "year": 1, "events": 5, "team_years": 121, "team_events": 137, "matches": 232, "teams": 128}
     assert sum(v["deletes"] for v in morning["tables"].values()) == 0
     assert morning["calls"] == 8
-    assert files[morning["tick"]][0]["files_written"] == 153
+    assert files[morning["tick"]][0]["files_written"] == 168
 
     # The day (`contained.per_publish`, which `make matchday-local` prints): one publish per
     # cycle a tick started (the slice's 20 on the suite's plan), none deleting a row (no match
@@ -289,13 +292,14 @@ def test_slice_volume_figures(run):
 
     # Rows upserted per publish: a scored match moves its own row, its event, the year, the
     # predictions of its teams' matches not yet played, and the team years and team events
-    # of every team whose rating, record or rank moved (44 rows a scored match over the
+    # of every team whose rating, record or rank moved (49 rows a scored match over the
     # slice: fewer publishes carry more scores each, and a team's rows move once a publish; the
-    # whole day's bound is 250 to 650, over a season of 3,700 teams). A publish with nothing
-    # scored sends nothing (a played match's time, a ranking that moved nothing) or a listing's
-    # and an alliance list's rows (one publish, 107).
+    # whole day's bound is 250 to 650, over a season of 3,700 teams; 2026txman's team events
+    # move with their teams' ratings). A publish with nothing scored sends nothing (a played
+    # match's time, a ranking that moved nothing) or a listing's and an alliance list's rows
+    # (one publish, 107).
     upserts = [f["upserts"] for f in figures]
-    assert sum(upserts) == 2_628 and max(upserts) == 230
+    assert sum(upserts) == 2_933 and max(upserts) == 273
     assert [n for s, n in zip(scored, upserts) if s == 0] == [0, 0, 107]
 
     # Row store calls per publish: the opening, a batch per table that changed (five with
@@ -304,9 +308,9 @@ def test_slice_volume_figures(run):
     assert sorted({f["calls"] for f in figures}) == [2, 6, 7]
 
     # Prepared files written per cycle: the event's, its matches' and its teams' files, the
-    # season files, the index; at most 137.
+    # season files, the index; at most 155.
     written = [f["files"] for f in figures]
-    assert sum(written) == 1_741 and max(written) == 137
+    assert sum(written) == 1_886 and max(written) == 155
 
 
 # ----------------------------------------------------------------------------- the empty state

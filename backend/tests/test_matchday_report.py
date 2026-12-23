@@ -664,3 +664,288 @@ def test_run_lines_missing_says_why():
     assert rl.read("statbotics-matchday", period, "t", "h", "o", refuse) == Missing(
         "Sentry answered 403 to page 1 of the finish lines")
     assert rl.read("absent", period, "t", "h", "o", refuse) == Missing("Sentry has no project absent")
+
+
+# -- the watcher's rules ------------------------------------------------------------------
+#
+# The watcher's design details, "The rehearsal's rules for the watcher": every change judged
+# from its appearance at the stand-in; rules 1 to 6 judged, rule 7 printed.
+
+WATCHER_INFO = replace(RUN_INFO, pipeline="watcher-cloudflare")
+SEEN_S, ROW_S, FILE_S, API_S, READ_S = 40.0, 100.0, 130.0, 150.0, 160.0
+
+
+def change(kind: str, key: str, m: float, *, stopped: bool = False, api_s: Any = API_S, file_s: Any = READ_S,
+           via: str = "live", at: str = "edge", event: str = "2026txhou") -> obs.Change:
+    appeared = W(m)
+    return obs.Change(kind=kind, key=key, event=event, appeared_wall=iso(appeared), appeared_rehearsal=iso(R(m)),
+                      stopped=stopped,
+                      api_wall=None if api_s is None else iso(appeared + timedelta(seconds=api_s)),
+                      file_wall=None if file_s is None else iso(appeared + timedelta(seconds=file_s)),
+                      file_via=via, file_at=at, api_polls=3, file_polls=3)
+
+
+def wrote(c: obs.Change, seen_s: float = SEEN_S, row_s: float = ROW_S, file_s: float = FILE_S):
+    """The watcher's lines for `c`: seen, its row committed, its file readable."""
+    t = int(utc_ms(c.appeared_wall))
+    return ([rp.Seen(rp.tba_path(c), t + int(seen_s * 1000))],
+            [rp.Written(rp.row_of(c), True, t + int(row_s * 1000)),
+             rp.Written(rp.file_of(c), False, t + int(file_s * 1000))])
+
+
+def utc_ms(text: str) -> float:
+    return rp.utc(text).timestamp() * 1000
+
+
+def watcher_good() -> Dict[str, Any]:
+    """A watcher run that passes rules 1 to 6: a score every five minutes, a correction, a
+    team list and a schedule posted at two events (one pair in the stopped stretch, read
+    through the index), each seen 40 s, committed 100 s and readable 130 s after it appeared,
+    in the API 150 s and in its file 160 s after it; the restart at minute 200."""
+    data = good()
+    changes = [change("score", f"2026txhou_qm{i}", m) for i, m in enumerate(TICK_MINUTES)]
+    changes.append(change("correction", "2026txhou_qm3", 17))
+    for kind, m, stopped in (("teams", 10, True), ("schedule", 20, True), ("teams", 100, False),
+                             ("schedule", 110, False)):
+        event = "2026txman" if stopped else "2026txfar"
+        changes.append(change(kind, event, m, stopped=stopped, via="index", event=event))
+    seen: List[Any] = []
+    written: List[Any] = []
+    for c in changes:
+        s, w = wrote(c)
+        seen += s
+        written += w
+    controls = [obs.Control(wall=iso(W(5)), rehearsal=iso(R(5)), action="stop", status=200, detail="cancelled 1"),
+                obs.Control(wall=iso(W(60)), rehearsal=iso(R(60)), action="start", status=200, detail="ran"),
+                obs.Control(wall=iso(W(200)), rehearsal=iso(R(200)), action="restart", status=200,
+                            detail="the starter's restart")]
+    return dict(run=WATCHER_INFO, ticks=[], scores=[], run_lines=[], requests=data["requests"],
+                publishes=data["publishes"], comparison=COMPARISON, changes=changes, controls=controls,
+                seen=seen, written=written, prepared_files=PREPARED_FILES)
+
+
+PREPARED_FILES = "prepared-files 2026 files=9902 differ=0 equal=yes\n"
+
+
+def test_watcher_rule_6_without_evidence_of_the_stop_has_no_verdict_never_a_pass():
+    """Review H2: a stretch the conductor did not stop with a call that answered (the
+    starter's calendar, no call made) proves nothing about the watcher being stopped."""
+    starter = [obs.Control(wall=iso(W(5)), rehearsal=iso(R(5)), action=a, status=None,
+                           detail=f"{a}: the starter's calendar marks the stretch without play; no call")
+               for a in ("stop", "start")]
+    report = watcher_run(controls=starter)
+    assert verdict(report, 6).state == "no verdict"
+    assert "evidence the watcher was stopped through the stretch (stop answered None; start answered None)" \
+           in out_line(report, "rule 6 ")
+    assert report.exit_status == 1 and report.lines[-1].startswith("matchday: no verdict (rule 6")
+    failed_stop = [replace(c, status=500) if c.action == "stop" else c for c in watcher_good()["controls"]]
+    assert verdict(watcher_run(controls=failed_stop), 6).state == "no verdict"
+
+
+def test_watcher_rule_1_never_counts_a_write_made_for_another_change():
+    """Review M7. Two scores at one event a minute apart: the first's sighting and its file's
+    write come after the second appeared. The second is judged from the sighting its own row
+    was built from (the last one before its row's commit), never from the first's; and a row
+    written only after the next change of that row appeared is not taken as this change's."""
+    hours = rp.Hours.of(WATCHER_INFO)
+    a = change("score", "2026txhou_qm1", 30)
+    b = change("score", "2026txhou_qm2", 31)
+    t = int(utc_ms(b.appeared_wall))
+    path = rp.tba_path(b)
+    seen = [rp.Seen(path, t + 10_000), rp.Seen(path, t + 200_000)]
+    written = [rp.Written(rp.row_of(a), True, t + 20_000), rp.Written("event/2026txhou", False, t + 30_000),
+               rp.Written(rp.row_of(b), True, t + 210_000), rp.Written("event/2026txhou", False, t + 240_000)]
+    v = rp.watcher_rule_1([b], seen, written, hours, rp.HOUR_KINDS)
+    # The file readable at 30 s was the first score's; the second's came at 240 s, past 235 s.
+    assert v.failed == ["2026txhou_qm2 at Tue 01-05 09:21 PT: event/2026txhou after 4 min 00 s"]
+    # A correction of the second score appears at minute 41; a commit of its row only after that
+    # is not the score's own.
+    fix = change("correction", "2026txhou_qm2", 41)
+    late = [rp.Written(rp.row_of(b), True, t + 660_000), rp.Written("event/2026txhou", False, t + 661_000)]
+    v = rp.watcher_rule_1([b, fix], [rp.Seen(path, t + 10_000), rp.Seen(path, t + 650_000)], late, hours,
+                          rp.HOUR_KINDS)
+    assert "2026txhou_qm2 at Tue 01-05 09:21 PT: matches/2026txhou_qm2 not written before its next change" \
+           " appeared" in v.failed
+
+
+def test_watcher_rule_4_holds_the_rows_and_the_files_to_the_reference_publish():
+    ok = watcher_run()
+    assert verdict(ok, 4).state == "pass"
+    assert out_line(ok, "rule 4 ").endswith("pass tables=11 equal=11; files=9902 differ=0")
+    bad = watcher_run(prepared_files="prepared-files 2026 files=9902 differ=2 equal=no\n"
+                                     "prepared-files-differs event/2026txhou\nprepared-files-differs home/live\n")
+    assert verdict(bad, 4).failed == ["file event/2026txhou differs", "file home/live differs"]
+    rows = watcher_run(comparison=COMPARISON.replace("2025 matches upserts=0 deletes=0 count=10 equal=yes",
+                                                     "2025 matches upserts=0 deletes=0 count=10 equal=no"))
+    assert verdict(rows, 4).failed == ["2025 matches not equal"]
+    assert verdict(watcher_run(prepared_files=""), 4).short == ["the reference printed no prepared files line of 2026"]
+    missing = watcher_run(prepared_files=rp.Missing("no runs/x/prepared_files.txt: the reference publish did not run"))
+    assert verdict(missing, 4).state == "no verdict"
+    assert "prepared files (no runs/x/prepared_files.txt" in out_line(missing, "rule 4 ")
+
+
+def watcher_run(**over: Any) -> rp.Report:
+    data = watcher_good()
+    data.update(over)
+    return rp.judge(rp.Inputs(**data), budget=False, pipeline=data["run"].pipeline)
+
+
+def verdict(report: rp.Report, rule: int) -> rp.Verdict:
+    return report.verdicts[rule]
+
+
+def test_watcher_run_passes_rules_1_to_6_and_prints_rule_7():
+    report = watcher_run()
+    assert {r: v.state for r, v in report.verdicts.items()} == {r: "pass" for r in range(1, 7)}
+    assert report.exit_status == 0 and report.lines[-1] == "matchday: pass"
+    assert out_line(report, "rule 1 ").endswith(
+        "pass changes=53 rows late=0 p50=1 min 40 s p90=1 min 40 s max=1 min 40 s;"
+        " files late=0 p50=2 min 10 s p90=2 min 10 s max=2 min 10 s")
+    assert "(score=48 correction=1 teams=2 schedule=2)" in out_line(report, "rule 3 ")
+    # Rule 7 is printed, never judged: the first write after the restart and the gap's changes.
+    seven = out_line(report, "rule 7 ")
+    assert "not judged" in seven and "first write after it 1 min 40 s later; changes in that gap 1" in seven
+    assert 7 not in report.verdicts
+    # The tick's report is not what judged it.
+    assert not any(x.startswith("figure ") for x in report.lines)
+
+
+def test_watcher_rule_1_rows_within_270_s_and_files_within_235_s():
+    c = change("score", "2026txhou_qm1", 30)
+    for row_s, file_s, ok in ((270, 235, True), (271, 235, False), (270, 236, False)):
+        seen, written = wrote(c, row_s=row_s, file_s=file_s)
+        v = rp.watcher_rule_1([c], seen, written, rp.Hours.of(WATCHER_INFO), rp.HOUR_KINDS)
+        assert (v.state == "pass") is ok, (row_s, file_s, v.text())
+    seen, written = wrote(c, row_s=271)
+    v = rp.watcher_rule_1([c], seen, written, rp.Hours.of(WATCHER_INFO), rp.HOUR_KINDS)
+    assert v.failed == ["2026txhou_qm1 at Tue 01-05 09:20 PT: matches/2026txhou_qm1 after 4 min 31 s"]
+
+
+def test_watcher_rule_1_counts_only_writes_after_the_watcher_saw_the_change():
+    hours = rp.Hours.of(WATCHER_INFO)
+    c = change("score", "2026txhou_qm1", 30)
+    t = int(utc_ms(c.appeared_wall))
+    # Its row committed before the watcher saw the change (another change's commit) does not
+    # count: the commit after the seen line does.
+    seen = [rp.Seen("event/2026txhou/matches", t + 200_000)]
+    written = [rp.Written("matches/2026txhou_qm1", True, t + 10_000), rp.Written("event/2026txhou", False, t + 5_000),
+               rp.Written("matches/2026txhou_qm1", True, t + 280_000), rp.Written("event/2026txhou", False, t + 230_000)]
+    v = rp.watcher_rule_1([c], seen, written, hours, rp.HOUR_KINDS)
+    assert v.failed == ["2026txhou_qm1 at Tue 01-05 09:20 PT: matches/2026txhou_qm1 after 4 min 40 s"]
+    # A change never seen, and one seen but never written, fail naming it.
+    v = rp.watcher_rule_1([c], [], written, hours, rp.HOUR_KINDS)
+    assert v.failed == ["2026txhou_qm1 at Tue 01-05 09:20 PT was never seen by the watcher"]
+    v = rp.watcher_rule_1([c], seen, written[:2], hours, rp.HOUR_KINDS)
+    assert len(v.failed) == 2 and all("never written after the watcher saw it" in f for f in v.failed)
+    # A posting is joined by its own path and row: the team list by `teams/simple` and its
+    # event's row; the schedule by `matches` and its first qualification match.
+    teams, schedule = change("teams", "2026txman", 30, event="2026txman"), change("schedule", "2026txman", 30,
+                                                                                  event="2026txman")
+    assert (rp.tba_path(teams), rp.row_of(teams)) == ("event/2026txman/teams/simple", "events/2026txman")
+    assert (rp.tba_path(schedule), rp.row_of(schedule)) == ("event/2026txman/matches", "matches/2026txman_qm1")
+
+
+def test_watcher_rule_3_every_change_in_the_api_within_300_s():
+    hours = rp.Hours.of(WATCHER_INFO)
+    assert rp.watcher_api([change("score", "a", 30, api_s=300)], hours, rp.HOUR_KINDS).state == "pass"
+    late = rp.watcher_api([change("teams", "2026txman", 30, api_s=301, event="2026txman")], hours, rp.HOUR_KINDS)
+    assert late.failed == ["2026txman team list at Tue 01-05 09:20 PT in the API after 5 min 01 s"]
+    ended = rp.watcher_api([change("score", "a", 30, api_s=None)], hours, rp.HOUR_KINDS)
+    assert ended.state == "fail" and ended.short == ["the API watch of a at Tue 01-05 09:20 PT ended at 30 minutes"]
+    # Outside the real-pace hours nothing is judged.
+    assert rp.watcher_api([change("score", "a", 245, api_s=900)], hours, rp.HOUR_KINDS).short == [
+        "no change appeared in the hours judged"]
+
+
+def test_watcher_rule_5_files_less_the_page_s_own_and_the_edge_s_minute_at_the_bucket():
+    hours = rp.Hours.of(WATCHER_INFO)
+    for via, at, bound in (("live", "edge", 270), ("index", "edge", 240), ("live", "bucket", 210),
+                           ("index", "bucket", 180)):
+        assert rp.watcher_files([change("score", "a", 30, file_s=bound, via=via, at=at)], hours,
+                                rp.HOUR_KINDS).state == "pass", (via, at)
+        v = rp.watcher_files([change("score", "a", 30, file_s=bound + 1, via=via, at=at)], hours, rp.HOUR_KINDS)
+        assert v.state == "fail" and len(v.failed) == 1, (via, at)
+
+
+def test_watcher_rule_6_judges_the_postings_of_the_stopped_stretch_alone():
+    data = watcher_good()
+    changes = list(data["changes"])
+    # A late posting outside the stretch fails rule 3, not rule 6.
+    changes[-1] = replace(changes[-1], api_wall=iso(rp.utc(changes[-1].appeared_wall) + timedelta(seconds=400)))
+    report = watcher_run(changes=changes)
+    assert verdict(report, 3).state == "fail" and verdict(report, 6).state == "pass"
+    # A late posting in the stretch fails both, its file as much as its API.
+    stopped = next(i for i, c in enumerate(changes) if c.stopped)
+    changes[stopped] = replace(changes[stopped],
+                               file_wall=iso(rp.utc(changes[stopped].appeared_wall) + timedelta(seconds=241)))
+    report = watcher_run(changes=changes)
+    assert verdict(report, 5).state == "fail" and verdict(report, 6).state == "fail"
+    assert report.lines[-1] == "matchday: fail (rule 3, 5, 6)"
+    # No posting in the stretch: too little evidence.
+    report = watcher_run(changes=[c for c in data["changes"] if not c.stopped])
+    assert verdict(report, 6).short == ["no change appeared in the hours judged"]
+
+
+def test_watcher_rule_7_prints_the_gap_and_its_changes_lateness():
+    data = watcher_good()
+    written = [w for w in data["written"] if not (utc_ms(iso(W(200))) <= w.at_ms <= utc_ms(iso(W(203))))]
+    lines = rp.watcher_rule_7(data["controls"], data["changes"], written)
+    # The writes of the score at minute 200 left out: the first after the restart is the next
+    # score's row, 6 min 40 s later, and both scores appeared in that gap.
+    assert lines == ["asked at Tue 01-05 12:10 PT (status 200); first write after it 6 min 40 s later;"
+                     " changes in that gap 2, latest to the API 2 min 30 s, latest to the files 2 min 40 s"]
+    assert rp.watcher_rule_7([], data["changes"], written) == ["no restart asked"]
+
+
+def test_watcher_run_with_a_file_missing_has_no_verdict_naming_it():
+    report = watcher_run(written=Missing("no runs/x/written.jsonl: the watcher's file was not copied"))
+    assert verdict(report, 1).state == "no verdict"
+    assert "rule 7 a restart, not judged: no figure (missing: written" in out_line(report, "rule 7 ")
+    assert report.lines[-1].startswith("matchday: no verdict (rule 1 missing an input")
+    assert report.exit_status == 1
+
+
+def on_the_rehearsal_clock(wall_ms: int) -> int:
+    """A wall time as the watcher stamps it: on the calendar clock (`clock.now_ms`; a stamp
+    written is a calendar reading), the rehearsal clock while the plan is in force."""
+    plan = rp.Hours.of(WATCHER_INFO).plan
+    return int(rp.rehearsal_time(plan, datetime.fromtimestamp(wall_ms / 1000, timezone.utc)).timestamp() * 1000)
+
+
+def test_watcher_lines_stamped_on_the_rehearsal_clock_are_judged_at_their_wall_times():
+    """The watcher's lines carry calendar times; the report maps each to the wall time at
+    which the rehearsal clock read it, through the run's plan, before rule 1 compares it with
+    the appearances (wall times). Read as wall times, every change was never seen."""
+    bucket = FakeBucket()
+    data = watcher_good()
+    obs.write_run(bucket, WATCHER_INFO)
+    bucket.put(f"runs/{RUN}/seen.jsonl", "".join(
+        f'{{"path": "{s.path}", "seen_ms": {on_the_rehearsal_clock(s.seen_ms)}}}\n' for s in data["seen"]).encode())
+    bucket.put(f"runs/{RUN}/written.jsonl", "".join(
+        (f'{{"row": "{w.name}", "committed_ms": {on_the_rehearsal_clock(w.at_ms)}}}\n' if w.row else
+         f'{{"path": "{w.name}", "purged_ms": {on_the_rehearsal_clock(w.at_ms)}}}\n') for w in data["written"]).encode())
+    inputs = rp.read_inputs(bucket, RUN, lambda period: [])
+    assert inputs.seen == data["seen"] and inputs.written == data["written"]
+
+
+def test_report_reads_a_watcher_run_s_inputs():
+    bucket = FakeBucket()
+    data = watcher_good()
+    obs.write_run(bucket, WATCHER_INFO)
+    for file in ("requests", "publishes", "changes", "controls"):
+        w = obs.PartWriter(bucket, RUN, file, lambda: 0.0)
+        for x in data[file]:
+            w.add(x)
+        w.flush()
+    bucket.put(f"runs/{RUN}/seen.jsonl", "".join(
+        f'{{"path": "{s.path}", "seen_ms": {on_the_rehearsal_clock(s.seen_ms)}}}\n' for s in data["seen"]).encode())
+
+    def no_lines(period):
+        raise AssertionError("a watcher run reads no tick lines")
+
+    inputs = rp.read_inputs(bucket, RUN, no_lines)
+    assert inputs.changes == data["changes"] and inputs.controls == data["controls"]
+    assert inputs.seen == data["seen"]
+    assert inputs.written == Missing(f"no runs/{RUN}/written.jsonl: the watcher's file was not copied")
+    assert rp.pipeline_of("watcher") == ("watcher", False)
+    assert rp.pipeline_of("watcher-cloudflare") == ("watcher-cloudflare", False)

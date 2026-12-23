@@ -1,7 +1,7 @@
 """The stand-in for TBA (the match-day rehearsal's design, "The stand-in"): what it serves at
 a moment, read from the slice of the 2026 recording, and how the HTTP service answers."""
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -10,8 +10,9 @@ from starlette.testclient import TestClient
 from matchday.recording import Recording
 from matchday.stand_in import disturb, timeline
 from matchday.stand_in.app import CACHE_CONTROL, StandIn, make_app
-from matchday.stand_in.timeline import Clump, Corrections, Disturbances, Slow
+from matchday.stand_in.timeline import Clump, Corrections, Disturbances, Posting, Postings, Slow
 from src.clock import Plan, Segment
+from src.settings import BadSetting
 
 SLICE = Path(__file__).parent / "data" / "matchday" / "2026-03-21"
 FAR = datetime(2020, 1, 1, tzinfo=timezone.utc)
@@ -236,3 +237,77 @@ def test_an_unanswered_read_is_held_past_the_time_out(rec):
         r = client.get("/api/v3/events/2026", headers=KEY)
     assert r.status_code == 504
     assert waits[-1] > 30  # past the pipeline's 30 s time-out
+
+
+# -- the posting scenario (the watcher's design details, "The stand-in's posting scenario") --
+
+POSTED = "2026txman"  # the slice's event that starts the week after the day
+TEAMS_AT = datetime(2026, 3, 21, 17, 10, tzinfo=timezone.utc)
+SCHEDULE_AT = datetime(2026, 3, 21, 17, 40, tzinfo=timezone.utc)
+
+
+def posting(dist=None):
+    base = dist or quiet()
+    return Disturbances(base.seed, base.clump, base.slow, base.corrections,
+                        Postings(TEAMS_AT - HOUR_, TEAMS_AT, (Posting(POSTED, TEAMS_AT, SCHEDULE_AT),)))
+
+
+HOUR_ = timedelta(hours=1)
+
+
+def at_seen(at):
+    """A moment from which every read sees `at`'s body (the edge age past)."""
+    return at + AGE + SECOND
+
+
+def test_a_posted_team_list_turns_from_empty_to_the_recorded_list(rec):
+    path = f"event/{POSTED}/teams/simple"
+    dist = posting()
+    assert served(rec, path, TEAMS_AT - SECOND, dist) == []
+    assert served(rec, path, at_seen(TEAMS_AT), dist) == recorded(rec, path)
+    # With no postings (the tick's runs) the recorded list all day.
+    assert served(rec, path, TEAMS_AT - SECOND) == recorded(rec, path)
+
+
+def test_a_posted_schedule_is_the_qualification_matches_unscored(rec):
+    path = f"event/{POSTED}/matches"
+    dist = posting()
+    assert served(rec, path, SCHEDULE_AT - SECOND, dist) == []
+    schedule = served(rec, path, at_seen(SCHEDULE_AT), dist)
+    quals = [m for m in recorded(rec, path) if m["comp_level"] == "qm"]
+    assert [m["key"] for m in schedule] == [m["key"] for m in quals] and len(schedule) == 54
+    assert all(m["alliances"]["red"]["score"] == -1 and m["post_result_time"] is None
+               and m["score_breakdown"] is None for m in schedule)
+    assert [m["alliances"]["red"]["team_keys"] for m in schedule] == [
+        m["alliances"]["red"]["team_keys"] for m in quals]
+    # Without postings an event before its start lists no match, as built.
+    assert served(rec, path, at_seen(SCHEDULE_AT)) == []
+
+
+def test_a_posted_team_list_keeps_its_first_etag(rec):
+    path = f"event/{POSTED}/teams/simple"
+    s, _ = stand_in(rec, TEAMS_AT - timedelta(minutes=5), posting())
+    with TestClient(make_app(s)) as client:
+        first = client.get(f"/api/v3/{path}", headers=KEY)
+        assert first.json() == []
+        s.wall.at = at_seen(TEAMS_AT)
+        filled = client.get(f"/api/v3/{path}", headers=KEY)
+        assert filled.json() == recorded(rec, path) and filled.headers["etag"] == first.headers["etag"]
+        # So an asker that sends the ETag is told nothing changed: team lists are asked without it.
+        assert client.get(f"/api/v3/{path}", headers={**KEY, "If-None-Match": first.headers["etag"]}
+                          ).status_code == 304
+
+
+def test_postings_read_back_and_list_their_appearances(rec):
+    dist = posting()
+    assert timeline.parse_disturbances(timeline.dump_disturbances(dist)) == dist
+    assert timeline.parse_disturbances(timeline.dump_disturbances(quiet())).postings is None
+    assert timeline.posting_appearances(dist) == [
+        timeline.PostingAppearance("teams", POSTED, TEAMS_AT, False),
+        timeline.PostingAppearance("schedule", POSTED, SCHEDULE_AT, False)]
+    assert timeline.posting_appearances(quiet()) == []
+    bad = json.loads(timeline.dump_disturbances(dist))
+    bad["postings"]["events"][0]["schedule_at"] = "2026-03-21T17:00:00Z"
+    with pytest.raises(BadSetting, match="posts its schedule before its team list"):
+        timeline.parse_disturbances(json.dumps(bad))
+    assert timeline.next_week_events(rec, date(2026, 3, 21)) == [POSTED]

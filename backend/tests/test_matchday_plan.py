@@ -56,3 +56,25 @@ def test_window_and_densest_hours(rec):
     assert timeline.parse_disturbances(timeline.dump_disturbances(dist)) == dist
     assert clock.rehearsal_time(plan, wall) == start
     assert clock.rehearsal_time(plan, plan.end_wall) == end
+    # The tick's runs carry no posting scenario.
+    assert dist.postings is None
+
+
+def test_a_watcher_run_s_postings_stopped_stretch_and_restart(rec):
+    wall = datetime(2027, 1, 5, 16, tzinfo=timezone.utc)
+    plan, dist = plan_mod.make_plan(rec, DAY, wall, watcher=True)
+    real_from, real_to = plan_mod.real_pace_hours(plan)
+    (stop_from, stop_to), restart = plan_mod.watcher_stretches((real_from, real_to))
+    # The stopped stretch is the first real-pace hour; the restart mid-afternoon, after the
+    # clump and slow hours.
+    assert (stop_from, stop_to) == (real_from, real_from + HOUR)
+    assert restart == real_from + timedelta(hours=3.5) and restart >= dist.slow.end
+    p = dist.postings
+    assert (p.stopped_from, p.stopped_to) == (stop_from, stop_to)
+    # The slice's one event of the next week posts its team list, then its schedule, inside
+    # the stopped stretch (the first event of the sorted list does), drawn from the seed.
+    (only,) = p.events
+    assert only.event == "2026txman" and stop_from <= only.teams_at <= only.schedule_at < stop_to
+    assert plan_mod.make_plan(rec, DAY, wall, watcher=True)[1] == dist
+    assert timeline.parse_disturbances(timeline.dump_disturbances(dist)) == dist
+    assert [a.stopped for a in timeline.posting_appearances(dist)] == [True, True]

@@ -297,8 +297,11 @@ class Ship(MakeCase):
         with open(os.path.join(HERE, "ship.env")) as f:
             env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
         for name in settings_list("roll")[3:]:
-            if name not in ("BACKEND_URL", "ROW_STORE_SEND_BUDGET_S"):
+            if name not in ("BACKEND_URL", "ROW_STORE_SEND_BUDGET_S", "ROW_STORE_RECORDS"):
                 self.assertIn(f"{name}={env[name]}", value.split(","))
+        # The tick keeps the row store's records in Google's storage, as it always has.
+        self.assertIn("ROW_STORE_RECORDS=google", value.split(","))
+        self.assertIn("ROW_STORE_RECORDS=google", self.printed("JOB_ENV").split("|"))
         # The send budget is the routing switch's: ship.env's switch names the proxy.
         self.assertEqual(env["API_ADDRESSES_SERVED_BY"], "statbotics-proxy")
         self.assertIn(f"ROW_STORE_SEND_BUDGET_S={env['ROW_STORE_SEND_BUDGET_S_PROXY']}", value.split(","))
@@ -501,7 +504,7 @@ class Ship(MakeCase):
         self.assertEqual(given, [f"RELEASE_COMMIT:{COMMIT}", f"SENTRY_DSN:{self.services.dsn('1')}",
                                  "LIMITS_ACT:1", f"SERVER_ORIGIN:{RUN_APP}",
                                  "TEST_ADDRESS:api-test-statbotics.popcornpenguins.com",
-                                 "WORKER_NAME:statbotics-api-worker"])
+                                 "WORKER_NAME:statbotics-api-worker", "ROW_STORE_HOLDER:none"])
         self.assertNotIn(CF_TOKEN, json.dumps(args))
 
     def test_deploy_api_worker_fails_when_the_server_s_own_address_cannot_be_read(self):
@@ -1077,16 +1080,48 @@ class RowStoreTargets(MakeCase):
                                          os.path.join(fixture, "requests_edge.txt")])
 
     def test_test_runs_test_api_worker_and_prints_its_time(self):
+        # The suite's second half runs the proxies' HTTP tests with node; faked like yarn, so the
+        # target is tested without the API Worker's packages installed in this checkout.
+        fakes.fake_bin(self.bin, "node")
         rc, out, err = self.make("test", "TEST_BACKEND=true", "TEST_FRONTEND=true", "TEST_DEPLOY=true",
-                                 "TEST_PAGES=true")
+                                 "TEST_PAGES=true", "TEST_WATCHER_STARTER=true")
         self.assertEqual(rc, 0, out + err)
         self.assertRegex(out, r"(?m)^test-api-worker: \d+ s$")
         self.assertEqual([c["args"][:2] for c in self.calls("yarn")], [["-s", "install"], ["-s", "vitest"]])
         self.assertIn("--frozen-lockfile", self.calls("yarn")[0]["args"])
+        self.assertEqual(self.calls("node")[0]["args"][:2], ["--test", "--test-reporter=dot"])
         self.answer("yarn", ["vitest"], "1 failed\n", 1)
         rc, out, _ = self.make("test-api-worker")
         self.assertNotEqual(rc, 0)
         self.assertRegex(out, r"test-api-worker: \d+ s \(FAILED\)")
+
+    def test_test_runs_the_watcher_starter_s_suite_and_fails_when_it_fails(self):
+        quiet = ("TEST_BACKEND=true", "TEST_FRONTEND=true", "TEST_DEPLOY=true", "TEST_PAGES=true",
+                 "TEST_API_WORKER=true")
+        rc, out, err = self.make("test", *quiet, "TEST_WATCHER_STARTER=true")
+        self.assertEqual(rc, 0, out + err)
+        self.assertRegex(out, r"(?m)^test-watcher-starter: \d+ s$")
+        rc, out, _ = self.make("test", *quiet, "TEST_WATCHER_STARTER=false")
+        self.assertNotEqual(rc, 0)
+        self.assertRegex(out, r"(?m)^test-watcher-starter: \d+ s \(FAILED\)$")
+        self.assertRegex(out, r"(?m)^test: \d+ s in all, FAILED$")
+
+    def test_test_watcher_runs_the_watcher_s_backend_tests_then_the_starter_s_suite(self):
+        fakes.fake_bin(self.bin, "uv")
+        rc, out, err = self.make("test-watcher", "TEST_WATCHER_STARTER=true")
+        self.assertEqual(rc, 0, out + err)
+        self.assertRegex(out, r"(?m)^test-watcher-backend: \d+ s\ntest-watcher-starter: \d+ s$")
+        [call] = self.calls("uv")
+        self.assertIn("pytest", call["args"])
+        # Every watcher test file of this checkout's backend, and no other.
+        want = sorted("tests/" + n for n in os.listdir(os.path.join(REPO, "backend", "tests"))
+                      if n.startswith("test_watcher_") and n.endswith(".py"))
+        self.assertTrue(want)
+        self.assertEqual([a for a in call["args"] if a.startswith("tests/")], want)
+        rc, out, _ = self.make("test-watcher", "TEST_WATCHER_BACKEND=false", "TEST_WATCHER_STARTER=true")
+        self.assertNotEqual(rc, 0)
+        self.assertRegex(out, r"test-watcher-backend: \d+ s \(FAILED\)")
+        self.assertRegex(out, r"(?m)^test-watcher-starter: \d+ s$")
 
 
 class Phase3Targets(MakeCase):

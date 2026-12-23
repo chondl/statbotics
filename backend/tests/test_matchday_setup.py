@@ -159,6 +159,26 @@ def test_empty_deletes_all_but_the_copy_list():
     assert buckets.site.objects == {} and buckets.private.objects == {}
 
 
+def test_a_watcher_run_keeps_every_key_of_the_past_seasons_copy():
+    """Everything the reprocess job's copy writes for the watcher (`src.watcher.seed_copy`:
+    the team years, the past events, the teams with a team event, the record summaries, the
+    All time marker, the previous season's home figures) survives a watcher run's empty
+    start; the watcher's own state does not."""
+    from src.watcher import past, seed_copy
+
+    copy = [seed_copy.PAST_KEY, seed_copy.PAST_EVENTS_KEY, seed_copy.TEAM_EVENT_TEAMS_KEY,
+            seed_copy.seed_key(2024), seed_copy.records_key(2024), seed_copy.ALL_TIME_STARTED_KEY,
+            seed_copy.PREV_SEASON_KEY, seed_copy.INDEX_HEADER_KEY]
+    assert past.KEY in copy
+    own = ["watcher/2026/saved_point.pkl.zst", "watcher/2026/manifest.json", "watcher/parquet/2026/matches.parquet",
+           "state/row_store/main/owed.json"]
+    buckets = left_by_an_earlier_run()
+    for key in copy + own:
+        buckets.private.put(key, b"x", "no-store")
+    setup.empty(buckets, [], setup.watcher_kept(2026))
+    assert sorted(buckets.private.objects) == sorted(copy)
+
+
 def wrong_names():
     """Each place given each name but its own: production's buckets, the inputs bucket,
     another place's rehearsal bucket, no name."""
@@ -286,3 +306,25 @@ def test_job_empties_and_copies(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "matchday-setup emptied statbotics-matchday=" in out
     assert "matchday-setup seasons=2024-2025 copied=" in out
+
+
+def test_google_only_puts_back_the_morning_and_leaves_what_the_watcher_wrote(monkeypatch, capsys):
+    """A watcher run's end, before its reference publish (`matchday.reference`): the Google
+    bucket holds the past seasons' copy and the morning's index alone again, and both R2
+    buckets keep every object the watcher wrote."""
+    made = {}
+
+    def open_buckets(production, rehearsal, site, private):
+        made["production"] = production_bucket(production)
+        made["buckets"] = left_by_an_earlier_run()
+        made["site"] = dict(made["buckets"].site.objects)
+        made["private"] = dict(made["buckets"].private.objects)
+        return made["production"], made["buckets"]
+
+    monkeypatch.setattr(setup, "_open", open_buckets)
+    setup.main(["--production", PRODUCTION[0], "--rehearsal", REHEARSAL, "--site", SITE, "--private", PRIVATE,
+                "--pipeline", "watcher-cloudflare", "--google-only"])
+    buckets = made["buckets"]
+    assert sorted(buckets.rehearsal.objects) == sorted(EXPECTED_COPY + ["manifest.json"])
+    assert buckets.site.objects == made["site"] and buckets.private.objects == made["private"]
+    assert "left as they are" in capsys.readouterr().out

@@ -1198,6 +1198,72 @@ it, while the server keeps the pipeline and this step.
   that mounts its own replaces it) and move the client's clock
   (`client._monotonic`, `client._sleep`).
 
+## The match-day watcher (`src/watcher/`)
+
+The process that replaces the tick in the rehearsal now and in production at the cutover
+([the design](../docs/superpowers/specs/2026-12-23-match-day-watcher-design.md)):
+`python -m src.watcher` (the cycle loop) and `python -m src.watcher --nightly`. No module of
+the tick imports it (`tests/test_watcher_isolation.py`). Until the cutover it runs only in the
+rehearsal: production sets no `WATCHER_RUNS` (`none`), so the server judges and shows no
+watcher source, and every roll and job sets `ROW_STORE_RECORDS=google`.
+
+- **It computes the whole season every cycle with the tick's own steps**
+  (`season.compute_season`): the tick's reader runs over the watcher's held answers, served
+  through `src.tba.main.session` (`season.serving`, the reader's force flag on), then
+  `apply_locations`, `avg`, `wins`, `epa`. No rating code is changed or patched.
+- **A long-running process meets state a short run never does.** `models/epa/init.py`
+  `get_constants` is `lru_cache`d on the `Year` (as upstream's and the tick's). A `Year`
+  hashes by its season and compares by every field (the attrs class's `__eq__`, ahead of
+  `Model.__eq__`), and every computation builds a new one, so each gets its own averages;
+  only the same object changed after it was cached would get older ones back, which no
+  computation does. The cache keeps every `Year` it is given, so the watcher empties it
+  before each computation (`season.compute_season`). The equivalence tests run many cycles
+  in one process so any carried state shows as a difference with the tick's publish.
+- **Tests**: `tests/watcher_fakes.py` (the cycle's rules in milliseconds, every part a
+  fake) and `tests/watcher_harness.py` (the recorded slice through the stand-in, the real
+  reader, rating code, renderers, row store protocol and store, compared with the tick's
+  whole-season publish).
+- **Failures**: kinds `watcher-behind`, `watcher-differs`, `watcher-blind`,
+  `watcher-lease-lost`, `purge-failed`; sources `watcher` (a run a UTC day; each cycle
+  writes the record through `Run.checkpoint`, and the rule `watch-day` judges it late after
+  145 s without a cycle inside a watch window of `watcher/calendar.json`), `watcher-nightly`
+  and `starter`. A writer thread records into the day's run through `failures.joined`.
+- `src/google/storage.py` reads `GCS_BUCKET` when it opens the bucket, not at import: the
+  watcher imports its renderers and holds no Google setting.
+- **The same prepared set as the tick's full cycle**: the index's files, `events/all`, the
+  home files, the record files, the Events order files, the live copies; and the teams as
+  `post_process` and the prune make them, every cycle (`season.published_teams`). Past
+  seasons' inputs come from the reprocess job's copy (`seed_copy.copy_past_inputs`). The
+  slice tests compare all of it, and every table, with the tick's own `_update_curr_year_held`.
+- **The past seasons' team years are held compactly** (`past.PastTeamYear`): only the
+  columns the team files, the EPA seed and `post_process` read, read straight from the
+  copy at the rebuild and the nightly pass. Every past season as `TeamYear` objects held
+  2,346 MB (52,351 team years, production's 2002 to 2025); as `PastTeamYear`, 55 MB. Do
+  not hand the watcher's state any reader that makes every season into objects
+  (`read_tables("team", …)`, `get_team_years`); `test_watcher_volume.py` "render does not
+  read past seasons" fails on one, and `test_watcher_publish.py` "held past seasons render
+  identical bytes" holds the two forms' files equal.
+- **The rebuild asks every path the ingest reads** (each event's four paths, the districts),
+  so a cycle's ingest asks TBA nothing; the nightly pass re-asks them with TBA's team list
+  and hands changes over.
+- **Uploads run in a process of their own** (`src/watcher/uploads.py`, `python -m
+  src.watcher.uploads`, started and stopped with the watcher): the files writer hands it each
+  batch's puts and waits for the answer, so the write order and coalescing stay the writer's;
+  it makes `WATCHER_UPLOAD_WORKERS` puts at a time (its R2 client keeps as many connections,
+  `site_store.POOL_CONNECTIONS`) and starts none after the moment the right allows, which the
+  watcher tells it at every change of the right. Its end is `UploadsDied` at the next
+  collect: the run fails and the watcher exits. Tests of the cycle use `Uploads(...,
+  separate=False)` (the same `run_batch` in the writer's thread, the fake bucket in memory);
+  `test_watcher_publish.py::test_uploads_in_own_process` runs the real process over a
+  folder bucket (`--folder`).
+- **A score's own batches go first**: a writer puts an own batch ahead of waiting
+  season-wide ones, and a season-wide row publish gives way at its next batch boundary
+  (`send.send_plan(give_way=…)`, committed; the rest waits again behind the own rows). The
+  watcher's row batches are `WATCHER_ROW_BATCH_ROWS` (at most the row store's 1,000) and
+  `WATCHER_ROW_PAUSE_S`.
+- `seen` and `written` are written a part per cycle (`src/watcher/journal.py`);
+  `matchday/watcher_lines.py` joins the parts.
+
 ## The calendar clock and the rehearsal's settings (`src/clock.py`)
 
 The pipeline reads the wall clock for two purposes

@@ -87,7 +87,7 @@ class Configuration(unittest.TestCase):
         # Its variables, all of them: the test address is its own address, its own Sentry project.
         self.assertEqual(c["vars"], {"TEST_ADDRESS": SHIP["MATCHDAY_ADDRESS"], "WORKER_NAME": SHIP["MATCHDAY_WORKER"],
                                      "RELEASE_COMMIT": "0" * 40, "LIMITS_ACT": SHIP["LIMITS_ACT"],
-                                     "SERVER_ORIGIN": ORIGIN, "SENTRY_DSN": DSN})
+                                     "SERVER_ORIGIN": ORIGIN, "SENTRY_DSN": DSN, "ROW_STORE_HOLDER": "none"})
         # No copy token: not a variable, and secrets are never in a configuration.
         self.assertNotIn("COPY_TOKEN", json.dumps(c))
         # The API Worker's classes and migrations, and the rest of its settings, as they are.
@@ -248,7 +248,8 @@ class ShipTarget(test_ship_target.MakeCase):
         self.assertEqual(config["vars"], {"TEST_ADDRESS": SHIP["MATCHDAY_ADDRESS"],
                                           "WORKER_NAME": "statbotics-api-worker-matchday",
                                           "RELEASE_COMMIT": test_ship_target.COMMIT, "LIMITS_ACT": SHIP["LIMITS_ACT"],
-                                          "SERVER_ORIGIN": ORIGIN, "SENTRY_DSN": self.services.dsn("3")})
+                                          "SERVER_ORIGIN": ORIGIN, "SENTRY_DSN": self.services.dsn("3"),
+                                          "ROW_STORE_HOLDER": "none"})
         self.assertEqual(config["main"], f"{worker}/src/index.ts")
         # The generated file is in the local runtime's folder, which git ignores, so the next
         # ship's check of uncommitted changes does not see it.

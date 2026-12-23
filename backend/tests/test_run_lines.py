@@ -140,7 +140,8 @@ def test_every_source_carries_its_figures_and_its_limit(run_lines, clock, source
     for name in figures.SOURCE_FIGURES[source]:
         assert finish[name] == 0, name
     limits = {"tick": 1800, "cycle-current": 1200, "cycle-trailing": 1200,
-              "job-reprocess": 3600, "job-row-store-fill": 3600, "job-replay": 21600}
+              "job-reprocess": 3600, "job-row-store-fill": 3600, "job-replay": 21600,
+              "watcher": 86400, "watcher-nightly": 1800, "starter": 60}
     assert finish["limit_s"] == limits.get(source, 1800)
 
 

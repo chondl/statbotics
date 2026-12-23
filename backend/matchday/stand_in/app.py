@@ -66,7 +66,9 @@ BELIEVED:
   `ranks.py`); a correction's wrong red score does not move them.
 - A correction changes only the red score (not `winning_alliance` nor the breakdown).
 - Rosters, the event list and the team list fixed through the day: the recording holds
-  today's rosters, and 2027 rookies in `teams/{page}`.
+  today's rosters, and 2027 rookies in `teams/{page}`. In a watcher run, the posting
+  scenario's events post their team list and then their qualification schedule each whole
+  at once, at times drawn from the seed (`timeline.Postings`).
 - The 401's body: TBA's documented error text.
 - Clumps, slowness and corrections: put in on purpose; the slow hour beside production's
   share of failed TBA reads (`matchday.env`).

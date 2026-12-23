@@ -32,6 +32,13 @@ Standard library only: the image's start command runs
   place an R2 bucket is opened, ``site_store.R2Mirror``, refuses any bucket
   but the rehearsal's two). With no rehearsal setting neither reads anything,
   and production behaves as before.
+- The match-day watcher's settings: ``ROW_STORE_RECORDS`` (``records_store``:
+  where the row store's last-sent records and ledger are kept, ``google`` or
+  ``r2``; required with no default in production: every roll and job sets
+  ``google``, the watcher's settings ``r2``), the
+  ``WATCHER_TUNABLES`` (``watcher_setting``), and ``REQUIRED_WATCHER``, which
+  ``--check watcher`` checks (with ``ROW_STORE_RECORDS=r2``) and ``--list
+  watcher`` prints with the tunables: what the grant passes at each start.
 """
 
 import os
@@ -70,6 +77,10 @@ REQUIRED_SERVICE: Tuple[str, ...] = (
     # The most one send to the row store may take (send_budget_s), set by every roll from
     # the routing switch (DEPLOY.md §3, "The row store"): no default in production.
     "ROW_STORE_SEND_BUDGET_S",
+    # Where the row store's last-sent records and ledger are kept (records_store): `google`
+    # for the tick and its jobs, set by every roll and every job's settings; no default in
+    # production.
+    "ROW_STORE_RECORDS",
 )
 REQUIRED_JOB: Tuple[str, ...] = tuple(
     n for n in REQUIRED_SERVICE if n not in ("BACKEND_URL", "RELEASE_COMMIT")
@@ -83,6 +94,7 @@ SET_BY_ROLL: Tuple[str, ...] = (
     # through an API address, whichever Worker answers the API addresses.
     "BACKEND_URL",
     "ROW_STORE_SEND_BUDGET_S",
+    "ROW_STORE_RECORDS",
 )
 # Attached by the roll's --update-secrets from Google's secret store.
 SET_BY_ROLL_SECRETS: Tuple[str, ...] = ("ROW_STORE_TOKEN",)
@@ -125,7 +137,85 @@ TUNABLE_DEFAULTS: Dict[str, str] = {
     "CLOCK_PLAN": "",
     # The address every TBA read starts with (src/tba/main.py, read through tba_url()).
     "TBA_URL": "https://www.thebluealliance.com/api/v3/",
+    # The watcher's intervals (the match-day watcher's design details, "Interfaces between
+    # the units"), read through watcher_setting(); tests set them small.
+    "WATCHER_CYCLE_S": "30",
+    "WATCHER_NEAR_DAYS": "7",
+    "WATCHER_MID_DAYS": "60",
+    "WATCHER_MID_S": "300",
+    "WATCHER_FAR_S": "1800",
+    "WATCHER_ENDED_S": "300",
+    # The write right lasts WATCHER_LEASE_S from its last renewal, renewed every
+    # WATCHER_RENEW_S from a thread of its own (src/watcher/grant.py): at most a third of
+    # the lease, so two renewals may go unanswered while writes go on.
+    "WATCHER_LEASE_S": "60",
+    "WATCHER_RENEW_S": "10",
+    "WATCHER_BLIND_S": "145",
+    # Where the match-day watcher is configured to run, for the failure check and /info
+    # (watcher_runs): `none` (production until the cutover: no watcher source is judged
+    # or shown), `plain` (the plain process: the source watcher), `starter` (the watcher
+    # in Cloudflare's containers: the sources watcher, watcher-nightly and starter).
+    "WATCHER_RUNS": "none",
+    # The cycle lines one watcher process sends in a UTC day at most (a day of 30 s
+    # cycles), apart from RUN_LINES_PER_DAY.
+    "WATCHER_CYCLE_LINES_PER_DAY": "2880",
+    # The files writer's uploads run in a process of their own, this many puts at a time
+    # (src/watcher/uploads.py): an upload is bound by R2's put time, not by the processor,
+    # so many at once; 128 to start, set from the measurement of 32, 64 and 128.
+    "WATCHER_UPLOAD_WORKERS": "128",
+    # The watcher's own row batches and the pause after each (the tick keeps
+    # ROW_STORE_BATCH_ROWS and ROW_STORE_PAUSE_S): at most the row store's 1,000 rows a
+    # batch (api-worker/src/row_store.ts, MAX_BATCH_ROWS); the tick's values until the timed
+    # sends of 500 and 1,000 rows a batch to the rehearsal's row store set them.
+    "WATCHER_ROW_BATCH_ROWS": "500",
+    "WATCHER_ROW_PAUSE_S": "0.05",
 }
+# The watcher's tunables, each passed by the grant at every start (`--list watcher`).
+WATCHER_TUNABLES: Tuple[str, ...] = (
+    "WATCHER_CYCLE_S",
+    "WATCHER_NEAR_DAYS",
+    "WATCHER_MID_DAYS",
+    "WATCHER_MID_S",
+    "WATCHER_FAR_S",
+    "WATCHER_ENDED_S",
+    "WATCHER_LEASE_S",
+    "WATCHER_RENEW_S",
+    "WATCHER_BLIND_S",
+    "WATCHER_CYCLE_LINES_PER_DAY",
+    "WATCHER_UPLOAD_WORKERS",
+    "WATCHER_ROW_BATCH_ROWS",
+    "WATCHER_ROW_PAUSE_S",
+)
+# Those that count whole days, lines, puts or rows; the rest are seconds above 0.
+WATCHER_WHOLE: Tuple[str, ...] = (
+    "WATCHER_NEAR_DAYS",
+    "WATCHER_MID_DAYS",
+    "WATCHER_CYCLE_LINES_PER_DAY",
+    "WATCHER_UPLOAD_WORKERS",
+    "WATCHER_ROW_BATCH_ROWS",
+)
+# The most a whole-number watcher setting may be: the row store refuses a batch of more
+# than 1,000 rows.
+WATCHER_MOST: Dict[str, int] = {"WATCHER_ROW_BATCH_ROWS": 1000}
+
+# What a watcher process must hold (`python3 -m src.settings --check watcher`): no Google
+# setting (the watcher keeps its state in the private R2 bucket and holds no Google
+# credential), and ROW_STORE_RECORDS, which must be r2.
+REQUIRED_WATCHER: Tuple[str, ...] = (
+    "PROD",
+    "TBA_AUTH_KEY",
+    "R2_ACCOUNT_ID",
+    "R2_ACCESS_KEY_ID",
+    "R2_SECRET_ACCESS_KEY",
+    "R2_BUCKET",
+    "R2_PRIVATE_BUCKET",
+    "SENTRY_DSN",
+    "RELEASE_COMMIT",
+    "ROW_STORE_URL",
+    "ROW_STORE_TOKEN",
+    "ROW_STORE_SEND_BUDGET_S",
+    "ROW_STORE_RECORDS",
+)
 # The tunables the roll sets from ship.env (`--list roll`), so changing one is
 # a one-line change to ship.env and a ship.
 ROLL_TUNABLES: Tuple[str, ...] = (
@@ -151,6 +241,7 @@ LOCAL_DEFAULTS: Dict[str, str] = {
     "ROW_STORE_URL": "http://localhost:8787",
     "ROW_STORE_TOKEN": "",
     "ROW_STORE_SEND_BUDGET_S": "15",
+    "ROW_STORE_RECORDS": "google",
 }
 # Settings that must be a number of seconds above 0 wherever they are set.
 SECONDS: Tuple[str, ...] = ("ROW_STORE_SEND_BUDGET_S",)
@@ -370,6 +461,85 @@ def send_budget_s() -> float:
     return seconds
 
 
+RECORDS_STORES: Tuple[str, ...] = ("google", "r2")
+
+
+def _records_problem(kind: str) -> Optional[str]:
+    """What is wrong with ``ROW_STORE_RECORDS`` for a process of ``kind``: a value that is
+    neither store; for the watcher, anything but ``r2`` (it holds no Google credential); for
+    the server and its jobs, ``r2`` (the tick keeps Google's storage). Unset or empty is
+    ``--check``'s ``missing setting`` line in production, not this one."""
+    value = os.environ.get("ROW_STORE_RECORDS")
+    if not value:
+        return None
+    if value not in RECORDS_STORES:
+        return f"ROW_STORE_RECORDS: {value!r} is not one of {', '.join(RECORDS_STORES)}"
+    if kind == "watcher" and value != "r2":
+        return f"ROW_STORE_RECORDS: {value!r}, but the watcher keeps the row store's records in R2 (r2)"
+    if kind != "watcher" and value == "r2":
+        return f"ROW_STORE_RECORDS: 'r2', but the {kind} keeps the row store's records in Google's storage"
+    return None
+
+
+def records_store() -> Literal["google", "r2"]:
+    """Where this process keeps the row store's last-sent records and ledger: the required
+    setting ``ROW_STORE_RECORDS``, ``google`` (the tick and its jobs, set by every roll and
+    job) or ``r2`` (the watcher, ``--check watcher``). Unset in production raises
+    ``MissingSetting``; in local mode (tests, local runs) it is ``google``. Any other value
+    raises ``BadSetting`` naming the setting."""
+    value = required("ROW_STORE_RECORDS")
+    if value == "google":
+        return "google"
+    if value == "r2":
+        return "r2"
+    raise BadSetting(f"ROW_STORE_RECORDS: {value!r} is not one of {', '.join(RECORDS_STORES)}")
+
+
+def _watcher_problem(name: str) -> Optional[str]:
+    value = tunable(name)
+    if name in WATCHER_WHOLE:
+        if not re.fullmatch(r"[1-9][0-9]*", value):
+            return f"{name}: {value!r} is not a whole number above 0"
+        most = WATCHER_MOST.get(name)
+        if most is not None and int(value) > most:
+            return f"{name}: {value} is more than {most}"
+        return None
+    if _seconds(value) is not None:
+        return None
+    return f"{name}: {value!r} is not a number of seconds above 0 in decimals"
+
+
+WATCHER_RUNS: Tuple[str, ...] = ("none", "plain", "starter")
+
+
+def _watcher_runs_problem() -> Optional[str]:
+    value = tunable("WATCHER_RUNS")
+    if value in WATCHER_RUNS:
+        return None
+    return f"WATCHER_RUNS: {value!r} is not one of {', '.join(WATCHER_RUNS)}"
+
+
+def watcher_runs() -> str:
+    """Where a watcher is configured to run (the tunable ``WATCHER_RUNS``): ``none``,
+    ``plain`` or ``starter``. Any other value raises ``BadSetting`` naming it (``--check``
+    refuses it before the server starts)."""
+    problem = _watcher_runs_problem()
+    if problem is not None:
+        raise BadSetting(problem)
+    return tunable("WATCHER_RUNS")
+
+
+def watcher_setting(name: str) -> float:
+    """One of ``WATCHER_TUNABLES``: seconds above 0, or a whole number above 0 for
+    ``WATCHER_WHOLE``. A malformed value raises ``BadSetting`` naming it."""
+    if name not in WATCHER_TUNABLES:
+        raise KeyError(f"not a watcher setting: {name}")
+    problem = _watcher_problem(name)
+    if problem is not None:
+        raise BadSetting(problem)
+    return float(tunable(name))
+
+
 def _malformed(names: Tuple[str, ...]) -> Tuple[str, ...]:
     """The ``SECONDS`` settings among these that are set and not a number of seconds above 0."""
     return tuple(n for n in names if n in SECONDS and os.environ.get(n) and _seconds(os.environ[n]) is None)
@@ -387,13 +557,19 @@ def _missing(names: Tuple[str, ...]) -> Tuple[str, ...]:
 
 
 def main(argv: Tuple[str, ...]) -> int:
-    if len(argv) == 2 and argv[0] == "--check" and argv[1] in ("server", "job"):
-        names = REQUIRED_SERVICE if argv[1] == "server" else REQUIRED_JOB
+    if len(argv) == 2 and argv[0] == "--check" and argv[1] in ("server", "job", "watcher"):
+        names = {"server": REQUIRED_SERVICE, "job": REQUIRED_JOB, "watcher": REQUIRED_WATCHER}[argv[1]]
         missing = _missing(names)
         malformed = () if missing == ("PROD",) else _malformed(names)
         for name in missing:
             print(f"missing setting: {name}")
-        bad = [p for p in (_season_problem(_code_season()), _tba_url_problem()) if p]
+        bad = [
+            p
+            for p in (_season_problem(_code_season()), _tba_url_problem(), _records_problem(argv[1]), _watcher_runs_problem())
+            if p
+        ]
+        if argv[1] == "watcher":
+            bad += [p for p in (_watcher_problem(n) for n in WATCHER_TUNABLES) if p]
         try:
             bad += rehearsal_problems()
         except BadSetting as e:
@@ -411,7 +587,7 @@ def main(argv: Tuple[str, ...]) -> int:
             sys.stdout.flush()
             sys.exit(f"bad setting: {e}")
         return 1 if missing or malformed or bad else 0
-    lists = ("service", "job", "roll", "roll-secrets")
+    lists = ("service", "job", "roll", "roll-secrets", "watcher")
     if len(argv) == 2 and argv[0] == "--list" and argv[1] in lists:
         if argv[1] == "service":
             by_roll = SET_BY_ROLL + SET_BY_ROLL_SECRETS
@@ -420,13 +596,16 @@ def main(argv: Tuple[str, ...]) -> int:
             names = REQUIRED_JOB
         elif argv[1] == "roll":
             names = SET_BY_ROLL + ROLL_TUNABLES
+        elif argv[1] == "watcher":
+            # What the grant passes a watcher at every start.
+            names = REQUIRED_WATCHER + WATCHER_TUNABLES
         else:
             names = SET_BY_ROLL_SECRETS
         print("\n".join(names))
         return 0
     print(
-        "usage: python3 -m src.settings --check server|job"
-        " | --list service|job|roll|roll-secrets"
+        "usage: python3 -m src.settings --check server|job|watcher"
+        " | --list service|job|roll|roll-secrets|watcher"
     )
     return 2
 

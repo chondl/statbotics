@@ -19,8 +19,8 @@ writes the rehearsal Worker's configuration as JSON (wrangler reads a `.json` co
 the script name W, one custom domain A and no other route, the API Worker's Durable Object
 classes and migrations (a script's namespaces are its own, so its row store is not
 production's), and its variables TEST_ADDRESS = A, WORKER_NAME = W, RELEASE_COMMIT,
-LIMITS_ACT, SERVER_ORIGIN and SENTRY_DSN, and nothing else: no copy token, so it refuses every
-copy. Its secret ROW_STORE_TOKEN is set by `make matchday-token`, never here.
+LIMITS_ACT, SERVER_ORIGIN, SENTRY_DSN and ROW_STORE_HOLDER (`none`), and nothing else: no copy
+token, so it refuses every copy. Its secret ROW_STORE_TOKEN is set by `make matchday-token`, never here.
 
 A Durable Object binding naming another script (`script_name`) would reach that script's row
 store: a wrangler.toml with one is refused, and the configuration written has none.
@@ -32,7 +32,11 @@ import re
 import sys
 
 # The variables the rehearsal Worker is given, all of them.
-VARS = ("TEST_ADDRESS", "WORKER_NAME", "RELEASE_COMMIT", "LIMITS_ACT", "SERVER_ORIGIN", "SENTRY_DSN")
+VARS = ("TEST_ADDRESS", "WORKER_NAME", "RELEASE_COMMIT", "LIMITS_ACT", "SERVER_ORIGIN", "SENTRY_DSN",
+        "ROW_STORE_HOLDER")
+# The row store's holder check (api-worker/src/row_store/holder.ts): `none`, as production's,
+# while the rehearsal's pipeline is the tick, which sends no holder number.
+ROW_STORE_HOLDER = "none"
 # What the API Worker's wrangler.toml holds that the rehearsal Worker keeps as it is.
 KEPT = ("compatibility_date", "workers_dev", "durable_objects", "migrations", "triggers", "observability")
 # What it holds that the rehearsal Worker sets for itself.
@@ -155,7 +159,8 @@ def config(wrangler_toml, name, address, release, limits_act, server_origin, sen
     for key in KEPT:
         out[key] = base[key]
     out["vars"] = {"TEST_ADDRESS": address, "WORKER_NAME": name, "RELEASE_COMMIT": release,
-                   "LIMITS_ACT": limits_act, "SERVER_ORIGIN": server_origin, "SENTRY_DSN": sentry_dsn}
+                   "LIMITS_ACT": limits_act, "SERVER_ORIGIN": server_origin, "SENTRY_DSN": sentry_dsn,
+                   "ROW_STORE_HOLDER": ROW_STORE_HOLDER}
     return out
 
 

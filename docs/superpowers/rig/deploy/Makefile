@@ -193,12 +193,16 @@ EXPORT_CMD = cd $(FRONTEND_DIR) && yarn install --frozen-lockfile --non-interact
 # ship.env's ROW_STORE_SEND_BUDGET_S_PROXY while the server answers API clients, its
 # ROW_STORE_SEND_BUDGET_S_API_WORKER once the API Worker does; empty for any other value of
 # the switch, which the ship refuses. The roll and every job are given it.
+# Where the server and its jobs keep the row store's last-sent records and ledger: Google's
+# storage, as the tick always has (`ROW_STORE_RECORDS`, required with no default; the
+# watcher's are in R2). The roll and every job are given it.
+ROW_STORE_RECORDS = google
 ROW_STORE_SEND_BUDGET_S = $(if $(filter statbotics-proxy,$(API_ADDRESSES_SERVED_BY)),$(ROW_STORE_SEND_BUDGET_S_PROXY),$(if $(filter statbotics-api-worker,$(API_ADDRESSES_SERVED_BY)),$(ROW_STORE_SEND_BUDGET_S_API_WORKER)))
 # The roll sets exactly the names `python3 -m src.settings --list roll` prints
 # (SET_BY_ROLL, then ROLL_TUNABLES: the API latency lines' settings, the run
 # lines' progress ceiling and the row store's batch and pause, from ship.env) and keeps
 # every other setting the service holds.
-ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET),ROW_STORE_URL=$(ROW_STORE_URL),BACKEND_URL=$$server_url,ROW_STORE_SEND_BUDGET_S=$(ROW_STORE_SEND_BUDGET_S),API_SLOW_S=$(API_SLOW_S),API_SUMMARY_S=$(API_SUMMARY_S),API_STALL_S=$(API_STALL_S),API_LINES_PER_DAY=$(API_LINES_PER_DAY),API_STALLS_PER_DAY=$(API_STALLS_PER_DAY),RUN_PROGRESS_LINES_PER_DAY=$(RUN_PROGRESS_LINES_PER_DAY),ROW_STORE_BATCH_ROWS=$(ROW_STORE_BATCH_ROWS),ROW_STORE_PAUSE_S=$(ROW_STORE_PAUSE_S)
+ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET),ROW_STORE_URL=$(ROW_STORE_URL),BACKEND_URL=$$server_url,ROW_STORE_SEND_BUDGET_S=$(ROW_STORE_SEND_BUDGET_S),ROW_STORE_RECORDS=$(ROW_STORE_RECORDS),API_SLOW_S=$(API_SLOW_S),API_SUMMARY_S=$(API_SUMMARY_S),API_STALL_S=$(API_STALL_S),API_LINES_PER_DAY=$(API_LINES_PER_DAY),API_STALLS_PER_DAY=$(API_STALLS_PER_DAY),RUN_PROGRESS_LINES_PER_DAY=$(RUN_PROGRESS_LINES_PER_DAY),ROW_STORE_BATCH_ROWS=$(ROW_STORE_BATCH_ROWS),ROW_STORE_PAUSE_S=$(ROW_STORE_PAUSE_S)
 # The secrets the roll attaches (`--list roll-secrets`; a test compares them):
 # the row store's token, from Google's secret store.
 ROLL_SECRETS = ROW_STORE_TOKEN=$(ROW_STORE_TOKEN_SECRET):latest
@@ -252,13 +256,14 @@ API_WORKER_DEPS_CMD = yarn --cwd $(API_WORKER_DIR) install --frozen-lockfile --n
   --cache-folder $(SHIP_YARN_CACHE)
 # Phase 2 adds the limits' switch (LIMITS_ACT of ship.env) and the server's own run.app
 # address (SERVER_ORIGIN, read from the service here), which the API Worker asks again when
-# a copy's answer differs from the server's.
+# a copy's answer differs from the server's. The match-day watcher adds the row store's holder
+# check, ROW_STORE_HOLDER, `none` (the tick sends no holder) until the watcher's cutover.
 DEPLOY_API_WORKER_CMD = origin=$$($(GC) run services describe $(API_SERVICE) --region $(REGION) \
   --format="value(status.url)") && { test -n "$$origin" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; \
   exit 1; }; } && $(PRIMARY_CF) $(API_WORKER_WRANGLER) deploy --compatibility-date $(WORKER_COMPATIBILITY_DATE) \
   --var RELEASE_COMMIT:$(RELEASE) \
   --var SENTRY_DSN:$(SENTRY_DSN_SERVER) --var LIMITS_ACT:$(LIMITS_ACT) --var SERVER_ORIGIN:$$origin \
-  --var TEST_ADDRESS:$(TEST_ADDRESS) --var WORKER_NAME:$(API_WORKER)
+  --var TEST_ADDRESS:$(TEST_ADDRESS) --var WORKER_NAME:$(API_WORKER) --var ROW_STORE_HOLDER:none
 # The match-day rehearsal's Worker (MATCHDAY_WORKER at MATCHDAY_ADDRESS, ship.env), from the
 # same source at the same commit, with the configuration matchday_worker.py writes from
 # api-worker/wrangler.toml (its own Durable Object namespaces, so its own row store; its own
@@ -487,7 +492,7 @@ REPROCESS_DRIVER = import src.db.models, src.data.main as dm; dm.reprocess_year(
 # (a test compares them), plain values in JOB_ENV and secrets in JOB_SECRETS.
 # A job of `:latest` also gets RELEASE_COMMIT=$(RELEASE), the release
 # `sentry.init` stamps on its events (the reprocess job and `sentry-test`).
-JOB_ENV = PROD=True|GCS_BUCKET=$(BUCKET_NAME)|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)|R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET)|SENTRY_DSN=$(SENTRY_DSN_SERVER)|ROW_STORE_URL=$(ROW_STORE_URL)|ROW_STORE_SEND_BUDGET_S=$(ROW_STORE_SEND_BUDGET_S)
+JOB_ENV = PROD=True|GCS_BUCKET=$(BUCKET_NAME)|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)|R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET)|SENTRY_DSN=$(SENTRY_DSN_SERVER)|ROW_STORE_URL=$(ROW_STORE_URL)|ROW_STORE_SEND_BUDGET_S=$(ROW_STORE_SEND_BUDGET_S)|ROW_STORE_RECORDS=$(ROW_STORE_RECORDS)
 JOB_SECRETS = TBA_AUTH_KEY=tba-auth-key:latest,R2_ACCESS_KEY_ID=$(R2_KEY_ID_SECRET):latest,R2_SECRET_ACCESS_KEY=$(R2_SECRET_SECRET):latest,ROW_STORE_TOKEN=$(ROW_STORE_TOKEN_SECRET):latest
 REQUIRE_JOB_SETTINGS = test -n "$(R2_ACCOUNT_ID)" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (R2_ACCOUNT_ID) is not set" >&2; exit 1; }; \
   test -n "$(SENTRY_DSN_SERVER)" || { echo "ERROR: SENTRY_DSN_SERVER is empty in ship.env (make sentry-setup writes it)" >&2; exit 1; }; \
@@ -1099,7 +1104,7 @@ sentry-test: ## Send one test error and one test log line from the server (a one
 
 # ---------------------------------- TESTS ------------------------------------
 # Every suite of the checkout this Makefile is in, each printing its total time.
-# `make test` runs all five (the page suite builds a test export, so it is the
+# `make test` runs all six (the page suite builds a test export, so it is the
 # slowest) and fails if any failed. Set UV_CACHE_DIR in the environment for a
 # private uv cache, YARN_CACHE_FOLDER for yarn's. The API Worker's suite installs
 # its packages from the lockfile first (a no-op when they match) and runs in
@@ -1132,12 +1137,33 @@ test-pages: ## Contained browser suite of the site's pages (builds a test export
 test-api-worker: ## The API Worker's suite (vitest in Cloudflare's local runtime)
 	@$(call timed,test-api-worker,$(TEST_API_WORKER))
 
-test: ## All five suites; prints each one's time and the total
+# The match-day watcher's starter (watcher-starter/): its type check and its vitest suite in
+# Cloudflare's local runtime. It installs no packages of its own: the API Worker's, the same
+# tools at the same versions, are installed there and linked.
+TEST_WATCHER_STARTER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen-lockfile --non-interactive \
+  && ln -sfn ../api-worker/node_modules $(MAIN_DIR)/watcher-starter/node_modules \
+  && cd $(MAIN_DIR)/watcher-starter && ../api-worker/node_modules/.bin/tsc --noEmit \
+  && ../api-worker/node_modules/.bin/vitest run
+# The watcher's own backend tests (every backend/tests/test_watcher_*.py, which the backend
+# suite also runs), for a quick run of the watcher alone.
+TEST_WATCHER_BACKEND = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.24.1 python -m pytest tests/test_watcher_*.py -q
+.PHONY: test-watcher-starter test-watcher
+test-watcher-starter: ## The match-day watcher's starter suite (vitest in Cloudflare's local runtime)
+	@$(call timed,test-watcher-starter,$(TEST_WATCHER_STARTER))
+
+test-watcher: ## The match-day watcher's backend tests and its starter's suite, each one's time
+	@fail=0; \
+	$(call timed,test-watcher-backend,$(TEST_WATCHER_BACKEND)) || fail=1; \
+	$(call timed,test-watcher-starter,$(TEST_WATCHER_STARTER)) || fail=1; \
+	exit $$fail
+
+test: ## All six suites; prints each one's time and the total
 	@t0=$$(date +%s); fail=0; \
 	$(call timed,test-backend,$(TEST_BACKEND)) || fail=1; \
 	$(call timed,test-frontend,$(TEST_FRONTEND)) || fail=1; \
 	$(call timed,test-deploy,$(TEST_DEPLOY)) || fail=1; \
 	$(call timed,test-api-worker,$(TEST_API_WORKER)) || fail=1; \
+	$(call timed,test-watcher-starter,$(TEST_WATCHER_STARTER)) || fail=1; \
 	$(call timed,test-pages,$(TEST_PAGES)) || fail=1; \
 	echo "test: $$(( $$(date +%s) - t0 )) s in all$$( [ $$fail = 0 ] || echo ', FAILED' )"; exit $$fail
 

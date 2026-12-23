@@ -1,0 +1,10 @@
+{
+  "name": "statbotics-watcher-starter",
+  "private": true,
+  "type": "module",
+  "description": "The match-day watcher's starter (docs/superpowers/specs/2026-12-23-match-day-watcher-design.md). It installs no packages of its own: `make test-watcher-starter` links the API Worker's, which are the same tools at the same versions.",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  }
+}

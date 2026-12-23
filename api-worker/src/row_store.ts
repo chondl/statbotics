@@ -9,6 +9,7 @@ import { ddl, indexedColumns, reconcile, SCHEMA, SIDE_TABLES, storedColumns } fr
 import { entriesOf, fillState, fillStep, keepEntries, servedTables, sideColumns } from "./side_index";
 import { listPlan, readList, takesTurn } from "./stepped";
 import * as lines from "./lines";
+import { checkHolder, holderMode, type HolderMode } from "./row_store/holder";
 import type { BeginBody, Env, Meta, ReadAnswer, ReadRequest, RowsBody, StoreName } from "./types";
 
 // The row store's clock for the answers that depend on the time (the Upcoming list); the
@@ -48,11 +49,14 @@ const BEGIN_FIELDS: [keyof BeginBody, "string" | "int" | "list"][] = [
   ["probe_year", "int"],
 ];
 
-// A call of the publish protocol refused: its status and the `detail` it answers.
+// A call of the publish protocol refused: its status and the `detail` it answers, and for a
+// refusal a client acts on by kind, the `code` it answers beside them (the older holder's,
+// row_store/holder.ts), so the client reads the kind without reading the wording.
 export class Refused extends Error {
   constructor(
     readonly status: number,
     readonly detail: string,
+    readonly code?: string,
   ) {
     super(`refused ${status}: ${detail}`);
   }
@@ -61,7 +65,7 @@ export class Refused extends Error {
 // A refusal as a row store method answers it. The methods answer a refusal rather than
 // throw it: a refused call is the caller's error, not a fault of the row store, and an
 // exception thrown across the object's boundary is logged as one.
-export type Refusal = { refused: number; detail: string };
+export type Refusal = { refused: number; detail: string; code?: string };
 
 export function isRefusal(value: unknown): value is Refusal {
   return typeof value === "object" && value !== null && "refused" in value;
@@ -71,7 +75,9 @@ function refusable<T>(f: () => T): T | Refusal {
   try {
     return f();
   } catch (err) {
-    if (err instanceof Refused) return { refused: err.status, detail: err.detail };
+    if (err instanceof Refused) {
+      return err.code === undefined ? { refused: err.status, detail: err.detail } : { refused: err.status, detail: err.detail, code: err.code };
+    }
     throw err;
   }
 }
@@ -296,11 +302,16 @@ export class RowStore extends DurableObject<Env> {
 
   async publishBegin(body: BeginBody): Promise<{ publish: number; in_force: number } | Refusal> {
     this.touch();
-    return this.written(() => refusable(() => this.begin(body)));
+    // The Worker's setting ROW_STORE_HOLDER (row_store/holder.ts); a value that is neither
+    // `required` nor `none` is a fault of the deploy, raised.
+    const holders = holderMode(this.env);
+    return this.written(() => refusable(() => this.begin(body, holders)));
   }
 
-  private begin(body: BeginBody): { publish: number; in_force: number } {
+  private begin(body: BeginBody, holders: HolderMode): { publish: number; in_force: number } {
     const begin = checkBegin(body);
+    const seen = this.getMeta("holder") as number | null;
+    const highest = checkHolder(holders, begin as unknown as Record<string, unknown>, seen);
     // A publish is opened only by a pipeline building rows for this row store's columns,
     // and only while every table has them (a table made with an older schema gains its
     // missing columns here and at the object's start).
@@ -315,6 +326,7 @@ export class RowStore extends DurableObject<Env> {
       this.setMeta("opened", n);
       this.setMeta("writing", n);
       this.setMeta("pending", Object.fromEntries(PENDING_KEYS.map((k) => [k, begin[k]])));
+      if (highest !== seen) this.setMeta("holder", highest);
     });
     return { publish: n, in_force: this.inForceNow() };
   }

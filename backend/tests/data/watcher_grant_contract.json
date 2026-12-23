@@ -1,0 +1,114 @@
+{
+  "about": "The settled contract between the match-day watcher (backend/src/watcher/) and its starter (watcher-starter/): the requests each side sends and the answers it gets, exactly. backend/tests/test_watcher_contract.py holds the watcher to it and watcher-starter/test/contract.test.ts the starter, so a change on either side fails a contained test until this file and the other side agree. A purge exchange names what the watcher wrote (`indexed`: manifest.bin; `live_paths`; `fixed_paths`, the fixed-name files) and the list it sends: its `body.urls`, or with `body` null the list built by the rule the explicit lists show (manifest.bin, then each live copy `live/{path}.bin`, then each fixed-name file `{path}.bin`, at the data address); `cloudflare` gives each request the starter sends Cloudflare, or `cloudflare_sizes` how many addresses each holds, in order (at most 100 a request). Holder numbers are the grant's wall-clock time in ms when it gives a new right, or one more than the last number if that is higher, so a grant made again never gives a number below one it gave before. The design: docs/superpowers/specs/2026-12-23-match-day-watcher-design-details.md, 'Interfaces between the units'.",
+  "data_address": "data-matchday-statbotics.popcornpenguins.com",
+  "watcher_instance": "watcher-aaaaaaaaaaaa-1",
+  "nightly_instance": "nightly-2026-03-21",
+  "container_env": {
+    "WATCHER_GRANT": "starter",
+    "WATCHER_INSTANCE": "watcher-aaaaaaaaaaaa-1",
+    "WATCHER_DATA_URL": "https://data-matchday-statbotics.popcornpenguins.com"
+  },
+  "watcher_to_grant": {
+    "start": "2026-03-21T18:00:00Z",
+    "events": [{"key": "2026casj", "start_date": "2026-03-20", "end_date": "2026-03-22"}],
+    "exchanges": [
+      {"client": "take", "advance_ms": 0, "path": "/lease", "body": {"instance": "watcher-aaaaaaaaaaaa-1"},
+       "status": 200, "answer": {"holder": 1774116000000, "until_ms": 1774116030000}},
+      {"client": "renew", "advance_ms": 10000, "path": "/lease/renew", "body": {"instance": "watcher-aaaaaaaaaaaa-1", "holder": 1774116000000},
+       "status": 200, "answer": {"holder": 1774116000000, "until_ms": 1774116040000}},
+      {"client": "purge", "advance_ms": 0, "path": "/purge", "indexed": true,
+       "live_paths": ["event/2026casj"], "fixed_paths": ["home/live", "records/2026/holders"],
+       "body": {"urls": ["https://data-matchday-statbotics.popcornpenguins.com/manifest.bin", "https://data-matchday-statbotics.popcornpenguins.com/live/event/2026casj.bin", "https://data-matchday-statbotics.popcornpenguins.com/home/live.bin", "https://data-matchday-statbotics.popcornpenguins.com/records/2026/holders.bin"]},
+       "status": 200, "answer": {"purged": 4},
+       "cloudflare": [{"files": ["https://data-matchday-statbotics.popcornpenguins.com/manifest.bin", "https://data-matchday-statbotics.popcornpenguins.com/live/event/2026casj.bin", "https://data-matchday-statbotics.popcornpenguins.com/home/live.bin", "https://data-matchday-statbotics.popcornpenguins.com/records/2026/holders.bin"]}]},
+      {"client": "purge", "advance_ms": 0, "path": "/purge", "indexed": true,
+       "live_paths": ["event/2026e000", "event/2026e001", "event/2026e002", "event/2026e003", "event/2026e004", "event/2026e005", "event/2026e006", "event/2026e007", "event/2026e008", "event/2026e009", "event/2026e010", "event/2026e011", "event/2026e012", "event/2026e013", "event/2026e014", "event/2026e015", "event/2026e016", "event/2026e017", "event/2026e018", "event/2026e019", "event/2026e020", "event/2026e021", "event/2026e022", "event/2026e023", "event/2026e024", "event/2026e025", "event/2026e026", "event/2026e027", "event/2026e028", "event/2026e029", "event/2026e030", "event/2026e031", "event/2026e032", "event/2026e033", "event/2026e034", "event/2026e035", "event/2026e036", "event/2026e037", "event/2026e038", "event/2026e039", "event/2026e040", "event/2026e041", "event/2026e042", "event/2026e043", "event/2026e044", "event/2026e045", "event/2026e046", "event/2026e047", "event/2026e048", "event/2026e049", "event/2026e050", "event/2026e051", "event/2026e052", "event/2026e053", "event/2026e054", "event/2026e055", "event/2026e056", "event/2026e057", "event/2026e058", "event/2026e059", "event/2026e060", "event/2026e061", "event/2026e062", "event/2026e063", "event/2026e064", "event/2026e065", "event/2026e066", "event/2026e067", "event/2026e068", "event/2026e069", "event/2026e070", "event/2026e071", "event/2026e072", "event/2026e073", "event/2026e074", "event/2026e075", "event/2026e076", "event/2026e077", "event/2026e078", "event/2026e079", "event/2026e080", "event/2026e081", "event/2026e082", "event/2026e083", "event/2026e084", "event/2026e085", "event/2026e086", "event/2026e087", "event/2026e088", "event/2026e089", "event/2026e090", "event/2026e091", "event/2026e092", "event/2026e093", "event/2026e094", "event/2026e095", "event/2026e096", "event/2026e097", "event/2026e098", "event/2026e099"], "fixed_paths": ["home/live"],
+       "body": null, "status": 200, "answer": {"purged": 102}, "cloudflare_sizes": [100, 2]},
+      {"client": "renew", "advance_ms": 30000, "path": "/lease/renew", "body": {"instance": "watcher-aaaaaaaaaaaa-1", "holder": 1774116000000},
+       "status": 409, "answer": {"detail": "instance watcher-aaaaaaaaaaaa-1 holds no write right", "holder": null}},
+      {"client": "take", "advance_ms": 0, "path": "/lease", "body": {"instance": "watcher-aaaaaaaaaaaa-1"},
+       "status": 200, "answer": {"holder": 1774116040000, "until_ms": 1774116070000}},
+      {"client": null, "advance_ms": 0, "path": "/lease/renew", "body": {"instance": "watcher-aaaaaaaaaaaa-1", "holder": 1774116000000},
+       "status": 409, "answer": {"detail": "the write right's holder is 1774116040000, not 1774116000000", "holder": 1774116040000}},
+      {"client": null, "advance_ms": 0, "path": "/lease/renew", "body": {"instance": "watcher-aaaaaaaaaaaa-1"},
+       "status": 400, "answer": {"detail": "holder must be the whole number of the right renewed"}},
+      {"client": null, "advance_ms": 0, "path": "/lease", "body": {"instance": "watcher-other-9"},
+       "status": 403, "answer": {"detail": "the request names instance watcher-other-9, not its own"}},
+      {"client": null, "advance_ms": 0, "path": "/purge", "body": {"urls": ["https://data-matchday-statbotics.popcornpenguins.com/team/254.json"]},
+       "status": 403, "answer": {"detail": "not a fixed address (manifest.bin, a live copy or a fixed-name file): https://data-matchday-statbotics.popcornpenguins.com/team/254.json"}}
+    ]
+  },
+  "nightly_to_grant": {
+    "start": "2026-03-21T09:59:30Z",
+    "differs": ["matches"],
+    "exchanges": [
+      {"client": "report_nightly", "from": "nightly", "path": "/changed",
+       "body": {"paths": {"event/2026casj/matches": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}},
+       "status": 200, "answer": {}},
+      {"client": "report_nightly", "from": "nightly", "path": "/resync", "body": {}, "status": 200, "answer": {}},
+      {"client": null, "from": "watcher", "path": "/resync", "body": {},
+       "status": 403, "answer": {"detail": "instance watcher-aaaaaaaaaaaa-1 is not the nightly pass"}},
+      {"client": null, "from": "nightly", "path": "/lease", "body": {"instance": "nightly-2026-03-21"},
+       "status": 409, "answer": {"detail": "instance nightly-2026-03-21 is not the one the grant has chosen to write", "holder": null}}
+    ]
+  },
+  "rehearsal_controls": {
+    "about": "The conductor's controls on the rehearsal's starter (backend/matchday/control.py, StarterControl): POST {starter}/rehearsal/{action} with the rehearsal token as a bearer token, in this order, each at its wall time (the rehearsal's starter here has no clock plan, so its calendar is the wall clock), the starter's settings plus without_play. The container of the first watcher ends between the stop and the start.",
+    "token": "rehearsal-token-for-tests",
+    "start": "2026-03-21T18:00:00Z",
+    "without_play": "[[\"2026-03-21T19:00:00Z\", \"2026-03-21T21:00:00Z\"]]",
+    "events": [{"key": "2026casj", "start_date": "2026-03-20", "end_date": "2026-03-22"}],
+    "exchanges": [
+      {"action": "stop", "at": "2026-03-21T18:00:30Z", "auth": true, "status": 409,
+       "answer": {"detail": "the calendar (2026-03-21T18:00:30.000Z) is not in a stretch without play"}},
+      {"action": "stop", "at": "2026-03-21T19:00:00Z", "auth": true, "status": 200, "answer": {"stopped": "watcher-aaaaaaaaaaaa-1"}},
+      {"action": "start", "at": "2026-03-21T20:00:00Z", "auth": true, "status": 409,
+       "answer": {"detail": "the calendar (2026-03-21T20:00:00.000Z) is not a watch day"}},
+      {"action": "start", "at": "2026-03-21T21:00:00Z", "auth": true, "status": 200, "answer": {"watcher": "watcher-aaaaaaaaaaaa-2"}},
+      {"action": "restart", "at": "2026-03-21T21:00:30Z", "auth": true, "status": 200, "answer": {"stopped": "watcher-aaaaaaaaaaaa-2"}},
+      {"action": "stop", "at": "2026-03-21T21:00:30Z", "auth": false, "status": 401, "answer": {"detail": "Not authenticated"}}
+    ]
+  },
+  "grant_to_container": [
+    {"method": "GET", "path": "/ready", "body": null, "status": 200},
+    {"method": "POST", "path": "/freeze", "body": null, "status": 200},
+    {"method": "POST", "path": "/changed", "body": {"paths": {"event/2026casj/matches": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}}, "status": 200},
+    {"method": "POST", "path": "/resync", "body": null, "status": 200},
+    {"method": "POST", "path": "/stop", "body": null, "status": 200}
+  ],
+  "calendar": {
+    "key": "watcher/calendar.json",
+    "at": "2026-03-21T18:00:00Z",
+    "events": [{"key": "2026casj", "start_date": "2026-03-20", "end_date": "2026-03-22"}, {"key": "2026nodate", "start_date": "", "end_date": ""}],
+    "body": {
+      "schema": 1,
+      "watch_windows": [[1773914400000, 1774267200000]],
+      "written_ms": 1774116000000,
+      "calendar_ms": 1774116000000,
+      "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cycle_s": 30,
+      "live_seasons": [2026],
+      "watch_day": true,
+      "events": {"2026": 2},
+      "undated": ["2026nodate"],
+      "watcher": {"instance": "watcher-aaaaaaaaaaaa-1", "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ready": false},
+      "handing_over_from": null,
+      "holder": null,
+      "pending_paths": 1,
+      "pending_resync": false,
+      "nightly": {"date": "2026-03-21", "name": null, "frozen": false}
+    }
+  },
+  "starter_record": {
+    "key": "failures/starter.json",
+    "cloudflare_answer": {"status": 403, "body": {"success": false, "errors": [{"code": 10000, "message": "Authentication error"}]}},
+    "body": {
+      "schema": 1, "source": "starter", "last_started": null, "last_finished": null,
+      "failures": [
+        {"kind": "purge-failed", "subject": "purge", "first": "2026-03-21T18:00:40Z", "last": "2026-03-21T18:00:40Z", "count": 2,
+         "detail": "Cloudflare answered 403: [{\"code\":10000,\"message\":\"Authentication error\"}]"}
+      ],
+      "notes": []
+    }
+  }
+}

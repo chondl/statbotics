@@ -69,6 +69,11 @@ DELETE_BATCH = 1000
 # to SAME_KEY_TRIES writes in all, then raised.
 SAME_KEY_WAIT_S = 1.5
 SAME_KEY_TRIES = 3
+# The connections an R2 client keeps open: one per put the process makes at a time, so
+# no put opens (and pays the handshake of) a connection the pool then discards. The
+# pipeline puts COPY_WORKERS at a time; the watcher's upload process sets it to its own
+# WATCHER_UPLOAD_WORKERS before its client is made (src/watcher/uploads.py).
+POOL_CONNECTIONS = 32
 
 # Entries in the last manifest.bin written by this process (its ``blobs``),
 # for the manifest_too_large health check; None before the first write.
@@ -81,6 +86,15 @@ class MirrorWriteError(Exception):
 
 class RecordConflict(Exception):
     """A conditional put lost: the object changed since it was read."""
+
+
+class LiveCopiesAfterIndexFailed(MirrorWriteError):
+    """`publish_index` with ``held``: the index was written (``index_etag``), the live copies
+    after it were not."""
+
+    def __init__(self, message: str, index_etag: Optional[str]) -> None:
+        super().__init__(message)
+        self.index_etag = index_etag
 
 
 class ForeignBucket(Exception):
@@ -136,7 +150,7 @@ class FakeMirror:
         content_type: str = CONTENT_TYPE,
         if_match: Optional[str] = None,
         if_none_match: bool = False,
-    ) -> None:
+    ) -> str:
         for hook in list(self.before_put):
             hook(key)
         with self._lock:
@@ -151,6 +165,7 @@ class FakeMirror:
             }
             self.created[key] = datetime.now(timezone.utc)
             self.puts.append(key)
+            return self.etag(key) or ""
 
     def copy(self, src: str, dst: str, cache_control: str) -> None:
         """A server-side copy with replaced metadata (S3 CopyObject,
@@ -215,7 +230,7 @@ class R2Mirror:
             region_name="auto",
             config=Config(
                 retries={"max_attempts": 5, "mode": "standard"},
-                max_pool_connections=32,
+                max_pool_connections=POOL_CONNECTIONS,
                 # A silent R2 must fail a gate tick's live-copy sync in seconds,
                 # not botocore's default minute per try.
                 connect_timeout=5,
@@ -249,7 +264,9 @@ class R2Mirror:
         content_type: str = CONTENT_TYPE,
         if_match: Optional[str] = None,
         if_none_match: bool = False,
-    ) -> None:
+    ) -> Optional[str]:
+        """A conditional put's new ETag, as R2 answered it (the next condition); None for
+        an unconditional put."""
         extra: Dict[str, str] = {}
         if if_match is not None:
             extra["IfMatch"] = if_match
@@ -257,7 +274,7 @@ class R2Mirror:
             extra["IfNoneMatch"] = "*"
         for attempt in range(SAME_KEY_TRIES):
             try:
-                self._client.put_object(
+                answer = self._client.put_object(
                     Bucket=self.bucket,
                     Key=key,
                     Body=data,
@@ -265,7 +282,7 @@ class R2Mirror:
                     CacheControl=cache_control,
                     **extra,
                 )
-                return
+                return str(answer["ETag"]) if extra else None
             except self._client.exceptions.ClientError as e:
                 status = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
                 if extra and status in (409, 412):
@@ -287,6 +304,7 @@ class R2Mirror:
 
                 figures.store_retried("r2")
                 time.sleep(SAME_KEY_WAIT_S)
+        raise AssertionError("unreachable: the last try returns or raises")
 
     def get_tagged(self, key: str) -> Optional[Tuple[bytes, str]]:
         try:
@@ -426,7 +444,18 @@ def mirror_get(key: str) -> Optional[bytes]:
     return _backend().get(r2_key(key))
 
 
-def publish_index(manifest: Any, bucket: Any = None) -> None:
+def read_index() -> Optional[bytes]:
+    """The index (``manifest.bin``) as R2 holds it now; None when absent."""
+    return _backend().get(INDEX_KEY)
+
+
+def index_etag() -> Optional[str]:
+    """The ETag of the index (``manifest.bin``) as R2 holds it now; None when absent."""
+    got = _backend().get_tagged(INDEX_KEY)
+    return None if got is None else got[1]
+
+
+def publish_index(manifest: Any, bucket: Any = None, held: Optional[Tuple[Optional[str]]] = None) -> Optional[str]:
     """Write the R2 index for a ``manifest.json`` just committed: the team
     part files it names that this process has not written yet, then
     ``manifest.bin``, then the live copies it changes. ``bucket`` is
@@ -438,7 +467,14 @@ def publish_index(manifest: Any, bucket: Any = None) -> None:
     follow-on files wait for the next cycle, which runs again because no
     snapshot was written. A live-copy sync that fails stops the cycle too,
     and is recorded as ``live-copy-behind`` once the copies have differed
-    for 15 minutes (``live_copies_failed``)."""
+    for 15 minutes (``live_copies_failed``).
+
+    ``held``: for a writer that holds the index alone (the match-day watcher), a one-item
+    tuple of the index's ETag as that writer last wrote or read it (None: absent). The
+    index is then written only over that version (``IfMatch``, or ``IfNoneMatch`` when
+    absent): another writer's index raises ``RecordConflict``, and nothing after it (the
+    live copies) is written. Returns the new index's ETag. Without it (the tick), the
+    index is written as it always was."""
     from src.google.store_calls import record
 
     global last_index_entries
@@ -458,8 +494,12 @@ def publish_index(manifest: Any, bucket: Any = None) -> None:
             record("write-failed", key)
             raise
         backend.written_parts.add(key)
+    etag: Optional[str] = None
     try:
-        _put(INDEX_KEY, index, INDEX_CACHE)
+        if held is None:
+            _put(INDEX_KEY, index, INDEX_CACHE)
+        else:
+            etag = _put_over(INDEX_KEY, index, INDEX_CACHE, held[0])
     except MirrorWriteError:
         record("write-failed", INDEX_KEY)
         raise
@@ -468,8 +508,23 @@ def publish_index(manifest: Any, bucket: Any = None) -> None:
         result = sync_live_copies(manifest, bucket=bucket)
     except MirrorWriteError as e:
         live_copies_failed(e)
+        if held is not None:
+            raise LiveCopiesAfterIndexFailed(str(e), etag) from e
         raise
     live_copies_synced(result)
+    return etag
+
+
+def _put_over(key: str, data: bytes, cache_control: str, etag: Optional[str]) -> str:
+    """Write ``key`` only over the version ``etag`` (None: only where absent); its new
+    ETag. Another version raises ``RecordConflict``; any other failure ``MirrorWriteError``."""
+    backend = _backend()
+    try:
+        return str(backend.put(key, data, cache_control, CONTENT_TYPE, if_match=etag, if_none_match=etag is None))
+    except (MirrorWriteError, RecordConflict):
+        raise
+    except Exception as e:
+        raise MirrorWriteError(f"R2 put {key} failed: {type(e).__name__}: {e}") from e
 
 
 # ------------------------------------------------------------- live copies

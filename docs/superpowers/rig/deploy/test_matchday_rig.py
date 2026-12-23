@@ -26,6 +26,7 @@ import json
 import os
 import re
 import select
+import signal
 import subprocess
 import sys
 import tarfile
@@ -205,7 +206,11 @@ class ServicesTest(unittest.TestCase):
             "TBA_URL": "https://statbotics-matchday-tba-x-uc.a.run.app/api/v3/",
             "ROW_STORE_URL": "https://api-matchday-statbotics.popcornpenguins.com",
             "BACKEND_URL": "https://statbotics-matchday-x-uc.a.run.app", "SENTRY_DSN": MATCHDAY_DSN,
-            "CURRENT_SEASON": "2026", "CLOCK_PLAN": config()["plan_text"], "ROW_STORE_SEND_BUDGET_S": "30"})
+            "CURRENT_SEASON": "2026", "CLOCK_PLAN": config()["plan_text"], "ROW_STORE_SEND_BUDGET_S": "30",
+            "ROW_STORE_RECORDS": "google", "WATCHER_RUNS": "none"})
+        # A watcher pipeline's server judges the watcher's sources where that watcher runs.
+        for pipeline_name, runs in (("watcher", "plain"), ("watcher-cloudflare", "starter")):
+            self.assertEqual(mc.pipeline_settings(revision(), s, {**config(), "pipeline": pipeline_name})[0]["WATCHER_RUNS"], runs)
         self.assertEqual(secrets, {
             "TBA_AUTH_KEY": "matchday-tba-key:latest", "R2_ACCESS_KEY_ID": "matchday-r2-access-key-id:latest",
             "R2_SECRET_ACCESS_KEY": "matchday-r2-secret-access-key:latest",
@@ -255,7 +260,8 @@ class ServicesTest(unittest.TestCase):
         self.assertEqual(mc.setup_args(s, cfg), ["--production", "statbotics-staging-site",
                                                  "--rehearsal", "statbotics-matchday",
                                                  "--site", "statbotics-matchday-site",
-                                                 "--private", "statbotics-matchday-private"])
+                                                 "--private", "statbotics-matchday-private",
+                                                 "--pipeline", "google"])
         self.assertEqual(mc.conductor_morning_args(cfg)[:2], ["morning", "--pipeline-url"])
         day = mc.conductor_day_args(s, cfg)
         self.assertEqual(day[0], "run")
@@ -603,8 +609,8 @@ class CommandTest(unittest.TestCase):
 
     def test_command_steps_in_order_and_stops(self):
         self.assertEqual([name for name, _ in mc.STEPS], [
-            "checks", "isolation", "plan", "deploy", "read-back", "starting data", "start", "day", "comparison",
-            "report"])
+            "checks", "isolation", "plan", "deploy", "read-back", "starting data", "start", "day", "watcher stop",
+            "reference", "comparison", "watcher lines", "report"])
         ran, said = [], []
 
         def step(name, fails=False, deploys=False):
@@ -630,10 +636,11 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(mc.run_steps(self.command(said), [step("checks"), step("report")]), 0)
         self.assertEqual(said, ["matchday: checks", "matchday: report", "matchday: done"])
 
-    def test_only_the_google_pipeline_is_built(self):
+    def test_a_pipeline_not_built_is_refused(self):
+        self.assertEqual(mc.PIPELINES, ("google", "watcher", "watcher-cloudflare"))
         cmd = self.command([])
         cmd.args.pipeline = "cloudflare"
-        with self.assertRaisesRegex(mc.Stop, "phase 4"):
+        with self.assertRaisesRegex(mc.Stop, "not one of google, watcher, watcher-cloudflare"):
             mc.step_checks(cmd)
 
     def test_without_the_r2_key_stored_the_checks_stop_naming_the_rig_s_step(self):
@@ -702,7 +709,7 @@ class CommandTest(unittest.TestCase):
 # The targets that run the rehearsal's code but reach nothing of Google, and why.
 LOCAL_ONLY = {"matchday-local": "reads matchday-fetch's local folder"}
 # Each target's required variables, set so that its first check passes.
-TARGET_VARS = ["DAY=2026-03-21", "RUN=r", "SEASON=2026", "FIRST=2026-03-21", "LAST=2026-03-21"]
+TARGET_VARS = ["DAY=2026-03-21", "RUN=r", "SEASON=2026", "FIRST=2026-03-21", "LAST=2026-03-21", "COMMIT=" + "c" * 40]
 
 
 def matchday_targets():
@@ -764,7 +771,8 @@ class GoogleProjectTest(unittest.TestCase):
         # other module it names runs in a Cloud Run job, inside the project.
         self.assertEqual(source.count('"uv"'), 1)
         local = set(re.findall(r'cmd\.backend\("-m", "(matchday\.\w+)"', source))
-        self.assertEqual(set(re.findall(r'"-m", "(matchday\.\w+)"', source)), local | {"matchday.compare"})
+        self.assertEqual(set(re.findall(r'"-m", "(matchday\.\w+)"', source)),
+                         local | {"matchday.compare", "matchday.watcher_lines", "matchday.reference"})
         self.assertEqual(local, {"matchday.plan", "matchday.report"})
         seen = []
         args = SimpleNamespace(day="2026-03-21", pipeline="google", project=PROJECT, region="us-central1",
@@ -899,9 +907,12 @@ class DeployStepsTest(unittest.TestCase):
         # environment), stored from standard input, granted to both accounts.
         self.log.write_text("")
         token = {"POPCORNPENGUINS_CLOUDFLARE_API_TOKEN": "planted-token-3"}
-        res = self.deploy("matchday-secrets", [[["secrets", "list"], "matchday-tba-key\n", 0], *derived], env=token)
+        res = self.deploy("matchday-secrets", [[["secrets", "list"], "matchday-tba-key\nmatchday-starter-token\n", 0],
+                                               *derived], env=token)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("matchday-tba-key exists", res.stdout)
+        # The starter's rehearsal token, made once, read by the conductor's account only.
+        self.assertIn("matchday-starter-token exists, granted to statbotics-matchday\n", res.stdout)
         self.assertIn("derived from POPCORNPENGUINS_CLOUDFLARE_API_TOKEN", res.stdout)
         self.assertEqual([c["args"] for c in self.calls("r2_api.py")], [["--derived-key", "id"],
                                                                          ["--derived-key", "secret"]])
@@ -983,6 +994,651 @@ class DeployStepsTest(unittest.TestCase):
         [update] = [c["args"] for c in self.calls()]
         self.assertEqual(update[1:5], ["run", "services", "update", "statbotics-matchday-tba"])
         self.assertIn("--min-instances=0", update)
+
+    def test_jobs_take_the_watcher_s_job_in_a_plain_process_run(self):
+        spec = mc.jobs_spec(revision(), settings(), config(pipeline="watcher"))
+        res = self.deploy("matchday-jobs", env=self.spec_file(spec))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        jobs = [c["args"] for c in self.calls() if c["args"][1:4] == ["run", "jobs", "deploy"]]
+        self.assertIn("statbotics-matchday-watcher", [j[4] for j in jobs])
+        bad = copy.deepcopy(spec)
+        bad["jobs"][3]["name"] = "statbotics-watcher"
+        self.log.write_text("")
+        res = self.deploy("matchday-jobs", env=self.spec_file(bad))
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual([c for c in self.calls() if c["args"][1:4] == ["run", "jobs", "deploy"]], [])
+
+    def test_watcher_stop_cancels_only_the_running_executions_of_the_job(self):
+        listed = json.dumps([{"metadata": {"name": "statbotics-matchday-watcher-abc"}, "status": {}},
+                             {"metadata": {"name": "statbotics-matchday-watcher-old"},
+                              "status": {"completionTime": "2027-01-05T10:00:00Z"}}])
+        res = self.deploy("matchday-watcher-stop", [[["jobs", "describe"], "statbotics-matchday-watcher\n", 0],
+                                                    [["executions", "list"], listed, 0]])
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        cancels = [c["args"] for c in self.calls() if c["args"][1:5] == ["run", "jobs", "executions", "cancel"]]
+        self.assertEqual([c[5] for c in cancels], ["statbotics-matchday-watcher-abc"])
+        self.assertTrue(all("--job=statbotics-matchday-watcher" in c["args"] for c in self.calls()
+                            if "list" in c["args"]))
+        # No such job (a run that never deployed it): nothing to cancel, and no failure.
+        self.log.write_text("")
+        res = self.deploy("matchday-watcher-stop", [[["jobs", "describe"], "", 1]])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("does not exist; nothing runs", res.stdout)
+        self.assertEqual([c for c in self.calls() if "cancel" in c["args"]], [])
+
+    def test_watcher_steps_refuse_before_any_call(self):
+        # The image needs its commit; the holder only its two values; a name that is not the
+        # rehearsal's stops every watcher step before Python or Cloudflare is reached.
+        res = self.deploy("watcher-image", env={"WATCHER_IMAGE_PY": str(self.bin / "r2_api.py")})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("COMMIT", res.stderr)
+        res = self.deploy("matchday-holder", env={"HOLDER": "maybe", "WATCHER_PY": str(self.bin / "r2_api.py")})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("HOLDER must be required or none", res.stderr)
+        env_file = self.root / "matchday.env"
+        env_file.write_text(MATCHDAY_ENV.read_text().replace(
+            "MATCHDAY_DATA_ADDRESS=data-matchday-statbotics.popcornpenguins.com",
+            "MATCHDAY_DATA_ADDRESS=data-statbotics.popcornpenguins.com"))
+        for step in ("matchday-data-address", "watcher-deploy", "watcher-image", "matchday-holder"):
+            res = self.deploy(step, env={"MATCHDAY_ENV_FILE": str(env_file), "COMMIT": "c" * 40, "HOLDER": "none",
+                                         "POPCORNPENGUINS_CLOUDFLARE_API_TOKEN": "t",
+                                         "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID": "a",
+                                         "WATCHER_PY": str(self.bin / "r2_api.py"),
+                                         "WATCHER_IMAGE_PY": str(self.bin / "r2_api.py")})
+            self.assertNotEqual(res.returncode, 0, step)
+            self.assertIn("'data-statbotics.popcornpenguins.com' is not a name of the match-day rehearsal",
+                          res.stderr, step)
+        self.assertEqual(self.calls("r2_api.py"), [])
+        # With the rehearsal's names each step hands its work to the Python that acts.
+        res = self.deploy("matchday-holder", env={"HOLDER": "required", "POPCORNPENGUINS_CLOUDFLARE_API_TOKEN": "t",
+                                                  "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID": "a",
+                                                  "WATCHER_PY": str(self.bin / "r2_api.py")})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual([c["args"] for c in self.calls("r2_api.py")], [["holder", "--value", "required"]])
+
+
+# --------------------------------------------------------------------------- the rehearsal's watcher
+import matchday_watcher as mw  # noqa: E402
+import watcher_image as wi  # noqa: E402
+
+IMAGE = "registry.cloudflare.com/acct/statbotics-watcher-matchday@sha256:" + "b" * 64
+
+
+def watcher_config(pipeline, **extra):
+    cfg = config(pipeline=pipeline, stopped=["2026-03-21T17:00:00Z", "2026-03-21T18:00:00Z"],
+                 restart="2026-03-21T20:30:00Z", zone_id="zone1",
+                 starter_url="https://statbotics-watcher-matchday.sub.workers.dev")
+    cfg.update(extra)
+    return cfg
+
+
+def watcher_cfg(pipeline):
+    return mc.watcher_cfg(watcher_config(pipeline), "acct", "c" * 40)
+
+
+class FakeCloudflare:
+    """Cloudflare's interface as the watcher's steps use it: a Worker's settings, an R2 bucket's
+    custom domains, the zone, the workers.dev subdomain. SEEN Wed 2026-12-23 with the deploy
+    token: the custom domain list's shape `{"domains": [{"domain", "status", "zoneId",
+    "enabled", …}]}`, the attach (POST) of the rehearsal's data address, the zone's id, and the
+    settings PATCH as a multipart `settings` part whose `inherit` bindings kept every other
+    binding of the rehearsal Worker (two Durable Object namespaces, a secret, six variables)."""
+
+    def __init__(self, bindings=None, domains=None, lose_on_patch=False):
+        self.bindings = bindings if bindings is not None else [
+            {"type": "plain_text", "name": "ROW_STORE_HOLDER", "text": "none"},
+            {"type": "plain_text", "name": "WORKER_NAME", "text": "statbotics-api-worker-matchday"},
+            {"type": "secret_text", "name": "ROW_STORE_TOKEN"},
+            {"type": "durable_object_namespace", "name": "ROW_STORE", "class_name": "RowStore"}]
+        self.domains = domains if domains is not None else []
+        self.lose_on_patch = lose_on_patch
+        self.requests = []
+
+    def __call__(self, req, timeout=None):
+        url = urllib.parse.urlsplit(req.full_url)
+        method, body = req.get_method(), req.data
+        self.requests.append((method, url.path, body, dict(req.header_items())))
+        if url.path.endswith("/settings") and method == "GET":
+            return self.ok({"bindings": self.bindings})
+        if url.path.endswith("/settings") and method == "PATCH":
+            boundary = req.get_header("Content-type").split("boundary=")[1]
+            part = body.split(f"--{boundary}".encode())[1].split(b"\r\n\r\n", 1)[1].rsplit(b"\r\n", 1)[0]
+            sent = json.loads(part)["bindings"]
+            kept = {b["name"]: b for b in self.bindings}
+            self.bindings = [kept[b["name"]] if b["type"] == "inherit" else b for b in sent]
+            if self.lose_on_patch:
+                self.bindings = [b for b in self.bindings if b["type"] != "durable_object_namespace"]
+            return self.ok({})
+        if url.path.endswith("/domains/custom") and method == "GET":
+            return self.ok({"domains": self.domains})
+        if url.path.endswith("/domains/custom") and method == "POST":
+            got = json.loads(body)
+            self.domains.append({"domain": got["domain"], "enabled": True, "zoneId": got["zoneId"],
+                                 "status": {"ownership": "pending", "ssl": "initializing"}})
+            return self.ok(self.domains[-1])
+        if url.path.endswith("/zones"):
+            return self.ok([{"id": "zone1", "name": "popcornpenguins.com"}])
+        if url.path.endswith("/workers/subdomain"):
+            return self.ok({"subdomain": "sub"})
+        if "/workers/scripts/" in url.path and method == "DELETE":
+            return self.ok(None)
+        if url.path.endswith("/containers/applications") and method == "GET":
+            return self.ok([{"id": "app1", "name": "statbotics-watcher-matchday"}, {"id": "app2", "name": "other"}])
+        if "/containers/applications/" in url.path and method == "DELETE":
+            return self.ok(None)
+        raise AssertionError("unexpected request " + method + " " + req.full_url)
+
+    @staticmethod
+    def ok(result):
+        return _Resp(200, json.dumps({"success": True, "result": result}).encode())
+
+
+class WatcherSettingsTest(unittest.TestCase):
+    def test_new_names_are_the_rehearsal_s_and_nothing_else_passes(self):
+        s = settings()
+        for key in ("MATCHDAY_WATCHER_JOB", "MATCHDAY_STARTER", "MATCHDAY_DATA_ADDRESS", "MATCHDAY_STARTER_TOKEN_SECRET"):
+            self.assertEqual(mw.watcher_name(s[key]), s[key])
+            self.assertNotIn(s[key], PRODUCTION_NAMES)
+        for name in ("statbotics-watcher", "data-statbotics.popcornpenguins.com", "statbotics-api-worker"):
+            with self.assertRaises(mw.Refused):
+                mw.watcher_name(name)
+        # The starter's name is the one its own configuration holds.
+        self.assertIn(f'name = "{s["MATCHDAY_STARTER"]}"', (Path(mc.MAIN_DIR) / "watcher-starter/wrangler.toml").read_text())
+
+    def test_a_watcher_gets_every_setting_check_watcher_names_and_its_records_in_r2(self):
+        s = settings()
+        listed = subprocess.run([sys.executable, "-m", "src.settings", "--list", "watcher"], capture_output=True,
+                                text=True, cwd=Path(mc.MAIN_DIR) / "backend", env={"PATH": os.environ["PATH"]},
+                                check=True).stdout.split()
+        for pipeline in ("watcher", "watcher-cloudflare"):
+            env, secrets = mw.watcher_settings(s, watcher_cfg(pipeline), pipeline)
+            self.assertLessEqual(set(listed), set(env) | set(secrets), pipeline)
+            self.assertEqual((env["ROW_STORE_RECORDS"], env["PROD"]), ("r2", "True"))
+            # A rehearsal process, with the rehearsal's own buckets, row store and Sentry project.
+            self.assertEqual(env["TBA_URL"], config()["stand_in_url"] + "/api/v3/")
+            self.assertEqual((env["CLOCK_PLAN"], env["CURRENT_SEASON"]), (config()["plan_text"], "2026"))
+            self.assertEqual((env["R2_BUCKET"], env["R2_PRIVATE_BUCKET"]),
+                             ("statbotics-matchday-site", "statbotics-matchday-private"))
+            self.assertEqual(env["ROW_STORE_URL"], s["MATCHDAY_ROW_STORE_URL"])
+            self.assertEqual(env["SENTRY_DSN"], MATCHDAY_DSN)
+            self.assertNotIn("GCS_BUCKET", env)
+            self.assertTrue(all(v.startswith("matchday-") for v in secrets.values()))
+        # The plain process takes WATCHER_GRANT none and neither of the other two; in a container
+        # the grant sets all three itself.
+        env, _ = mw.watcher_settings(s, watcher_cfg("watcher"), "watcher")
+        self.assertEqual(env["WATCHER_GRANT"], "none")
+        self.assertFalse({"WATCHER_INSTANCE", "WATCHER_DATA_URL"} & set(env))
+        env, _ = mw.watcher_settings(s, watcher_cfg("watcher-cloudflare"), "watcher-cloudflare")
+        self.assertFalse(set(mw.GRANT_SET) & set(env))
+        ts = (Path(mc.MAIN_DIR) / "watcher-starter/src/settings.ts").read_text()
+        self.assertIn('GRANT_SET = ["WATCHER_GRANT", "WATCHER_INSTANCE", "WATCHER_DATA_URL"]', ts)
+
+    def test_the_plain_process_is_a_job_of_the_rehearsal_sized_by_the_one_setting(self):
+        s = settings()
+        spec = mc.jobs_spec(revision(), s, watcher_config("watcher"))
+        names = [j["name"] for j in spec["jobs"]]
+        self.assertEqual(names[-1], "statbotics-matchday-watcher")
+        job = spec["jobs"][-1]
+        self.assertEqual(mw.parse_size(s["MATCHDAY_WATCHER_SIZE"]), (2, 6144, 8000))
+        self.assertIn("--cpu=2", job["flags"])
+        self.assertIn("--memory=6144Mi", job["flags"])
+        self.assertIn("--command=python,-m,src.watcher", job["flags"])
+        self.assertIn("--max-retries=0", job["flags"])
+        self.assertIn(f"--service-account=statbotics-matchday@{PROJECT}.iam.gserviceaccount.com", job["flags"])
+        self.assertIn("--args=--instance,statbotics-matchday-watcher", job["flags"])
+        self.assertEqual(job["env"]["RELEASE_COMMIT"], "c" * 40)
+        # Every part holding the R2 key is a rehearsal process (the guards act in it).
+        for part in spec["jobs"]:
+            if "R2_ACCESS_KEY_ID" in part["secrets"]:
+                self.assertTrue({"CLOCK_PLAN", "CURRENT_SEASON", "TBA_URL"} & set(part["env"]), part["name"])
+        # The tick's run has no watcher job; the containers' run neither, and its conductor holds
+        # the starter's token.
+        self.assertEqual(len(mc.jobs_spec(revision(), s, config())["jobs"]), 3)
+        cloud = mc.jobs_spec(revision(), s, watcher_config("watcher-cloudflare"))["jobs"]
+        self.assertEqual(len(cloud), 3)
+        self.assertEqual(cloud[0]["secrets"]["STARTER_REHEARSAL_TOKEN"], "matchday-starter-token:latest")
+        self.assertNotIn("STARTER_REHEARSAL_TOKEN", mc.jobs_spec(revision(), s, config())["jobs"][0]["secrets"])
+        with self.assertRaises(mw.Refused):
+            mw.parse_size("1x4096")
+
+    def test_the_starter_holds_every_container_setting_and_keeps_its_own(self):
+        s = settings()
+        v = mw.starter_vars(s, watcher_cfg("watcher-cloudflare"))
+        named = v["WATCHER_SETTING_NAMES"].split(",")
+        # settings.ts: each named setting is a variable or a secret of the Worker, and neither
+        # the purge token nor the rehearsal token is passed to a container.
+        self.assertLessEqual(set(named), set(v) | set(mw.STARTER_SECRETS))
+        for own in mw.STARTER_ONLY + mw.GRANT_SET:
+            self.assertNotIn(own, named)
+        # WATCHER_RENEW_S, a tunable passed to the container, is a Worker setting too.
+        self.assertIn("WATCHER_RENEW_S", named)
+        self.assertEqual(v["WATCHER_RENEW_S"], "10")
+        self.assertEqual(json.loads(v["WATCHER_INSTANCE_TYPE"]), {"vcpu": 2, "memoryMib": 6144, "diskMb": 8000})
+        self.assertEqual(json.loads(v["NIGHTLY_INSTANCE_TYPE"]), {"vcpu": 1, "memoryMib": 6144, "diskMb": 8000})
+        # The upload process's parallelism is passed to the container with the tunables.
+        self.assertEqual(v["WATCHER_UPLOAD_WORKERS"], "128")
+        self.assertIn("WATCHER_UPLOAD_WORKERS", named)
+        self.assertNotIn("WATCHER_INSTANCE", v)
+        self.assertEqual(json.loads(v["WITHOUT_PLAY"]), [["2026-03-21T17:00:00Z", "2026-03-21T18:00:00Z"]])
+        self.assertEqual((v["DATA_ADDRESS"], v["ZONE_ID"]), ("data-matchday-statbotics.popcornpenguins.com", "zone1"))
+        # The settings settings.ts requires of a rehearsal starter, each set.
+        for name in ("RELEASE_COMMIT", "CURRENT_SEASON", "TBA_URL", "WATCHER_CYCLE_S", "WATCHER_NEAR_DAYS",
+                     "WATCHER_MID_DAYS", "WATCHER_MID_S", "WATCHER_FAR_S", "WATCHER_ENDED_S", "WATCHER_LEASE_S",
+                     "NIGHTLY_INSTANCE_TYPE", "CLOCK_PLAN"):
+            self.assertTrue(v[name], name)
+        ts = (Path(mc.MAIN_DIR) / "watcher-starter/src/settings.ts").read_text()
+        for name in re.findall(r"^  ([A-Z][A-Z0-9_]+)\??: string;", ts, re.M):
+            self.assertTrue(name in v or name in mw.STARTER_SECRETS, name)
+
+    def test_the_starter_s_configuration_pins_the_image_and_refuses_another(self):
+        s = settings()
+        toml = Path(mc.MAIN_DIR) / "watcher-starter/wrangler.toml"
+        out = mw.starter_config(toml, IMAGE, "acct", {"A": "1"}, s)
+        self.assertEqual(out["containers"], [{"name": "statbotics-watcher-matchday", "class_name": "WatcherInstance",
+                                              "scheduling_policy": "durable_object",
+                                              "images": {"watcher": {"image": IMAGE}}}])
+        self.assertEqual((out["name"], out["workers_dev"], out["vars"]), ("statbotics-watcher-matchday", True, {"A": "1"}))
+        self.assertEqual(out["r2_buckets"], [{"binding": "PRIVATE", "bucket_name": "statbotics-matchday-private"}])
+        self.assertTrue(Path(out["main"]).is_file())
+        for bad in (IMAGE.replace("@sha256:" + "b" * 64, ":latest"), IMAGE.replace("statbotics-watcher-matchday", "x")):
+            with self.assertRaises(mw.Refused):
+                mw.starter_config(toml, bad, "acct", {}, s)
+        spoiled = Path(tempfile.mkdtemp()) / "wrangler.toml"
+        spoiled.write_text(toml.read_text().replace('"statbotics-matchday-private"', '"statbotics-private"'))
+        with self.assertRaisesRegex(mw.Refused, "statbotics-private"):
+            mw.starter_config(spoiled, IMAGE, "acct", {}, s)
+        spoiled.unlink()
+        spoiled.parent.rmdir()
+
+    def test_the_starter_s_secrets_are_read_never_printed(self):
+        s = settings()
+        read = []
+        values = mw.secret_values(s, PROJECT, environ={"POPCORNPENGUINS_CLOUDFLARE_API_TOKEN": "deploy-token"},
+                                  read=lambda name: read.append(name) or f"value-of-{name}")
+        self.assertEqual(set(values), set(mw.STARTER_SECRETS))
+        self.assertEqual(values["PURGE_TOKEN"], "deploy-token")
+        self.assertEqual(values["STARTER_REHEARSAL_TOKEN"], "value-of-matchday-starter-token")
+        self.assertTrue(all(n.startswith("matchday-") for n in read))
+
+
+class HolderTest(unittest.TestCase):
+    def cf(self, fake):
+        return mw.Cloudflare("CFTOKEN", "acct", fake, api="https://cf.invalid/client/v4")
+
+    def test_each_pipeline_s_holder_and_the_change_keeps_every_other_binding(self):
+        self.assertEqual(mw.HOLDER, {"google": "none", "watcher": "none", "watcher-cloudflare": "required"})
+        fake, said = FakeCloudflare(), []
+        mw.set_holder(self.cf(fake), "statbotics-api-worker-matchday", "required", say=said.append)
+        [patch] = [r for r in fake.requests if r[0] == "PATCH"]
+        self.assertTrue(patch[1].endswith("/workers/scripts/statbotics-api-worker-matchday/settings"))
+        boundary = patch[3]["Content-type"].split("boundary=")[1]
+        sent = json.loads(patch[2].split(f"--{boundary}".encode())[1].split(b"\r\n\r\n", 1)[1].rsplit(b"\r\n", 1)[0])
+        self.assertEqual(sent["bindings"], [
+            {"type": "plain_text", "name": "ROW_STORE_HOLDER", "text": "required"},
+            {"type": "inherit", "name": "WORKER_NAME"}, {"type": "inherit", "name": "ROW_STORE_TOKEN"},
+            {"type": "inherit", "name": "ROW_STORE"}])
+        self.assertEqual(said, ["holder: statbotics-api-worker-matchday ROW_STORE_HOLDER=required (was none;"
+                                " 4 bindings kept)"])
+        # Already the value: read only.
+        fake.requests.clear()
+        mw.set_holder(self.cf(fake), "statbotics-api-worker-matchday", "required", say=said.append)
+        self.assertEqual([r[0] for r in fake.requests], ["GET", "GET"])
+
+    def test_a_binding_lost_another_worker_or_value_is_refused(self):
+        with self.assertRaisesRegex(mw.Refused, "lost"):
+            mw.set_holder(self.cf(FakeCloudflare(lose_on_patch=True)), "statbotics-api-worker-matchday", "required",
+                          say=lambda _: None)
+        fake = FakeCloudflare()
+        for worker, value in (("statbotics-api-worker", "required"), ("statbotics-api-worker-matchday", "maybe")):
+            with self.assertRaises(mw.Refused):
+                mw.set_holder(self.cf(fake), worker, value)
+        self.assertEqual(fake.requests, [])
+        with self.assertRaisesRegex(mw.Refused, "no variable ROW_STORE_HOLDER"):
+            mw.set_holder(self.cf(FakeCloudflare(bindings=[])), "statbotics-api-worker-matchday", "none")
+
+    def test_the_run_takes_no_holder_through_the_fill_then_its_pipeline_s(self):
+        for pipeline, holder in (("google", "none"), ("watcher", "none"), ("watcher-cloudflare", "required")):
+            calls = []
+            cmd = CommandTest.command(None, [], call=lambda argv, env: calls.append((argv, env)) or (0, "", ""))
+            cmd.args.pipeline = pipeline
+            cmd.cfg.update(pipeline=pipeline, pipeline_url=config()["pipeline_url"],
+                           stand_in_url=config()["stand_in_url"])
+            mc.step_starting_data(cmd)
+            seen = [(a[2], e["HOLDER"] if "HOLDER" in e else None) if a[0] == "bash"
+                    else ("job", a[a.index("execute") + 1], a[-1]) for a, e in calls]
+            fill = next(i for i, x in enumerate(seen) if x[:2] == ("job", "statbotics-matchday-fill"))
+            # Review H3: before anything is emptied or filled, any watcher an earlier run left
+            # is stopped, whatever this run's pipeline.
+            self.assertEqual(seen[:2], [("matchday-watcher-stop", None), ("watcher-remove", None)], pipeline)
+            self.assertEqual(seen[2], ("matchday-holder", "none"), pipeline)
+            self.assertEqual(seen[-1], ("matchday-holder", holder), pipeline)
+            self.assertLess(0, fill)
+            seeded = [x for x in seen if x[0] == "job" and "src.watcher.seed_copy" in x[2]]
+            self.assertEqual(len(seeded), 0 if pipeline == "google" else 1, pipeline)
+            self.assertIn("--pipeline," + pipeline, [x[2] for x in seen if x[0] == "job"][0])
+
+
+class DataAddressAndReadyTest(unittest.TestCase):
+    def test_the_data_address_is_attached_once_to_the_rehearsal_s_site_bucket(self):
+        fake, said = FakeCloudflare(), []
+        cf = mw.Cloudflare("CFTOKEN", "acct", fake, api="https://cf.invalid/client/v4")
+        mw.data_address(cf, settings(), say=said.append)
+        posts = [r for r in fake.requests if r[0] == "POST"]
+        self.assertEqual([p[1] for p in posts], ["/client/v4/accounts/acct/r2/buckets/statbotics-matchday-site/domains/custom"])
+        self.assertEqual(json.loads(posts[0][2]), {"domain": "data-matchday-statbotics.popcornpenguins.com",
+                                                   "zoneId": "zone1", "enabled": True, "minTLS": "1.2"})
+        fake.requests.clear()
+        mw.data_address(cf, settings(), say=said.append)
+        self.assertEqual([r[0] for r in fake.requests], ["GET"])
+        self.assertNotIn("CFTOKEN", "\n".join(said))
+
+    def test_remove_deletes_the_starter_and_its_application_only(self):
+        fake, said = FakeCloudflare(), []
+        mw.remove(mw.Cloudflare("CFTOKEN", "acct", fake, api="https://cf.invalid/client/v4"), settings(), said.append)
+        deletes = [r[1] for r in fake.requests if r[0] == "DELETE"]
+        self.assertEqual(deletes, ["/client/v4/accounts/acct/workers/scripts/statbotics-watcher-matchday",
+                                   "/client/v4/accounts/acct/containers/applications/app1"])
+        self.assertEqual(said[0], "watcher-remove: Worker statbotics-watcher-matchday deleted")
+
+    def test_ready_is_the_grant_s_calendar_naming_a_ready_watcher(self):
+        class Bucket:
+            def __init__(self, answers):
+                self.answers = answers
+
+            def get(self, key):
+                assert key == "watcher/calendar.json"
+                return self.answers.pop(0)
+        now = [0.0]
+        clock, sleep = (lambda: now[0]), (lambda s: now.__setitem__(0, now[0] + s))
+        ready = json.dumps({"written_ms": 1, "watcher": {"instance": "w1", "release": "c", "ready": True}}).encode()
+        starting = json.dumps({"written_ms": 0, "watcher": {"instance": "w1", "release": "c", "ready": False}}).encode()
+        said = []
+        got = mw.wait_ready(Bucket([None, starting, ready]), 900, clock, sleep, said.append)
+        self.assertEqual(got["instance"], "w1")
+        self.assertEqual(now[0], 2 * mw.POLL_S)
+        now[0] = 0.0
+        with self.assertRaisesRegex(mw.Refused, "no ready watcher"):
+            mw.wait_ready(Bucket([starting] * 100), 30, clock, sleep, said.append)
+
+
+class WatcherCommandTest(unittest.TestCase):
+    def test_the_conductor_s_arguments_are_its_parser_s(self):
+        s = settings()
+        source = (Path(mc.MAIN_DIR) / "backend/matchday/conductor.py").read_text()
+        for pipeline, flags in (("watcher", ["--watcher-job", "--project", "--region"]),
+                                ("watcher-cloudflare", ["--starter", "--data-address"]), ("google", [])):
+            args = mc.conductor_watcher_args(s, watcher_config(pipeline))
+            self.assertEqual(args[0::2], flags)
+            for flag in flags:
+                self.assertIn(f'ru.add_argument("{flag}"', source)
+        self.assertEqual(mc.conductor_watcher_args(s, watcher_config("watcher"))[1], "statbotics-matchday-watcher")
+        self.assertEqual(mc.watcher_lines_args(s, watcher_config("watcher", run="r")),
+                         ["-m", "matchday.watcher_lines", "--run", "r", "--inputs", "statbotics-matchday-inputs",
+                          "--season", "2026"])
+        self.assertEqual(mc.SEED_COPY_ARGS, ["-m", "src.watcher.seed_copy"])
+        self.assertTrue((Path(mc.MAIN_DIR) / "backend/src/watcher/seed_copy.py").is_file())
+
+    def test_a_watcher_run_asks_the_release_for_the_watcher_and_the_plan_for_its_stretch(self):
+        for path, text in mc.WATCHER_HOLDS:
+            body = (Path(mc.MAIN_DIR) / path).read_text()
+            if text is not None:
+                self.assertIn(text, body, path)
+        out = json.dumps({"plan": {"start_wall": "x", "segments": []}, "disturbances": {}, "window": ["a", "b"],
+                          "real_pace_hours": ["c", "d"], "stopped": ["e", "f"], "restart": "g"})
+        seen = []
+        cmd = CommandTest.command(None, [], call=lambda argv, env: seen.append(argv) or (0, out, ""))
+        cmd.args.pipeline = "watcher-cloudflare"
+        cmd.cfg["recording"] = "gs://statbotics-matchday-inputs/recordings/2026/"
+        mc.step_plan(cmd)
+        self.assertIn("--watcher", seen[0])
+        self.assertEqual((cmd.cfg["stopped"], cmd.cfg["restart"]), (["e", "f"], "g"))
+
+    def test_the_start_deploys_the_starter_with_the_run_s_plan_and_stops_any_old_instance(self):
+        for status, stops in ((200, False), (409, False), (500, True)):
+            calls, specs = [], []
+
+            def call(argv, env):
+                calls.append(argv)
+                if argv[0] == "bash" and argv[2] == "watcher-deploy":
+                    specs.append(json.loads(Path(env["MATCHDAY_SPEC"]).read_text()))
+                if "secrets" in argv:
+                    return 0, "rehearsal-token\n", ""
+                return 0, "", ""
+
+            asked = []
+
+            def opener(req, timeout=None):
+                asked.append((req.get_method(), req.full_url, req.get_header("Authorization")))
+                if status >= 400:
+                    raise urllib.error.HTTPError(req.full_url, status, "x", {}, io.BytesIO(b"{}"))
+                return _Resp(status, b'{"stopped":"w1"}')
+
+            cmd = mc.Command(SimpleNamespace(day="2026-03-21", pipeline="watcher-cloudflare", project=PROJECT,
+                                             region="us-central1", production_service="statbotics-api",
+                                             production_bucket="statbotics-staging-site"), settings(), call, lambda: NOW, say=lambda _: None,
+                             opener=opener, environ={iso.CF_ACCOUNT_VAR: "acct"})
+            cmd.cfg.update(watcher_config("watcher-cloudflare", watcher_image=IMAGE))
+            if stops:
+                with self.assertRaisesRegex(mc.Stop, "restart answered 500"):
+                    mc.deploy_starter(cmd, "c" * 40)
+            else:
+                mc.deploy_starter(cmd, "c" * 40)
+            self.assertEqual(specs[0]["image"], IMAGE)
+            self.assertEqual(specs[0]["vars"]["CLOCK_PLAN"], config()["plan_text"])
+            self.assertEqual(asked, [("POST", "https://statbotics-watcher-matchday.sub.workers.dev/rehearsal/restart",
+                                      "Bearer rehearsal-token")])
+            self.assertNotIn("rehearsal-token", json.dumps(calls))
+
+    def test_the_deploy_takes_the_image_s_digest_from_the_build_s_output(self):
+        def call(argv, env):
+            if argv[0] == "bash" and argv[2] == "watcher-image":
+                return 0, f"building…\n{IMAGE}\nOK: watcher-image\n", ""
+            return 0, "OK\n", ""
+        cmd = mc.Command(SimpleNamespace(day="2026-03-21", pipeline="watcher-cloudflare", project=PROJECT,
+                                         region="us-central1", production_service="statbotics-api",
+                                         production_bucket="statbotics-staging-site"), settings(), call, lambda: NOW,
+                         say=lambda _: None, opener=FakeCloudflare(),
+                         environ={iso.CF_TOKEN_VAR: "CFTOKEN", iso.CF_ACCOUNT_VAR: "acct"})
+        mc.prepare_cloudflare(cmd, "c" * 40)
+        self.assertEqual(cmd.cfg["watcher_image"], IMAGE)
+        self.assertEqual((cmd.cfg["zone_id"], cmd.cfg["starter_url"]),
+                         ("zone1", "https://statbotics-watcher-matchday.sub.workers.dev"))
+        with self.assertRaisesRegex(mc.Stop, "no single image digest"):
+            mc.prepare_cloudflare(mc.Command(cmd.args, settings(), lambda a, e: (0, "OK: watcher-image\n", ""),
+                                             lambda: NOW, say=lambda _: None), "c" * 40)
+
+    def test_the_watcher_lines_are_copied_after_the_comparison_for_a_watcher_run_only(self):
+        names = [n for n, _ in mc.STEPS]
+        self.assertEqual(names.index("watcher lines"), names.index("comparison") + 1)
+        for pipeline, runs in (("google", 0), ("watcher", 1)):
+            calls = []
+            cmd = CommandTest.command(None, [], call=lambda argv, env: calls.append(argv) or (0, "", ""))
+            cmd.args.pipeline = pipeline
+            cmd.cfg.update(run="r")
+            mc.step_watcher_lines(cmd)
+            self.assertEqual(len(calls), runs, pipeline)
+            if runs:
+                self.assertIn("statbotics-matchday-fill", calls[0])
+                self.assertIn("--args=-m,matchday.watcher_lines,--run,r,--inputs,statbotics-matchday-inputs,"
+                              "--season,2026", calls[0])
+
+    def test_the_run_s_end_stops_what_it_started_whatever_the_outcome(self):
+        """Ended, failed, interrupted (SIGINT's KeyboardInterrupt, SIGTERM's SystemExit) or with
+        the stand-in's scale-down failing: the watcher's job or starter is stopped."""
+        def ending(how):
+            def step(cmd):
+                cmd.deployed = cmd.watcher_started = True
+                if how == "fails":
+                    raise mc.Stop("the job statbotics-matchday-run failed (exit 1)")
+                if how == "sigint":
+                    raise KeyboardInterrupt
+                if how == "sigterm":
+                    sys.exit("matchday: interrupted (SIGTERM)")
+            return [("start", step)]
+
+        for pipeline, stop in (("watcher", "matchday-watcher-stop"), ("watcher-cloudflare", "watcher-remove")):
+            for how in ("ends", "fails", "sigint", "sigterm", "scale-down fails"):
+                with self.subTest(pipeline=pipeline, how=how):
+                    steps = []
+
+                    def call(argv, env):
+                        if argv[0] == "bash":
+                            steps.append(argv[2])
+                            if how == "scale-down fails" and argv[2] == "matchday-scale-down":
+                                return 1, "", "denied"
+                        return 0, "", ""
+                    cmd = CommandTest.command(None, [], call)
+                    cmd.args.pipeline = pipeline
+                    if how == "ends":
+                        self.assertEqual(mc.run_steps(cmd, ending(how)), 0)
+                    else:
+                        with self.assertRaises((SystemExit, KeyboardInterrupt, mc.Stop)):
+                            mc.run_steps(cmd, ending(how))
+                    self.assertEqual(steps, ["matchday-scale-down", stop])
+        # Nothing of the watcher started (the tick's run, or a watcher run stopped before its
+        # start): nothing to stop.
+        steps = []
+        cmd = CommandTest.command(None, [], lambda argv, env: steps.append(argv[2]) or (0, "", ""))
+        cmd.args.pipeline = "watcher"
+        mc.run_steps(cmd, [("deploy", lambda c: setattr(c, "deployed", True))])
+        self.assertEqual(steps, ["matchday-scale-down"])
+
+    def test_sigterm_ends_the_command_through_its_cleanup(self):
+        before = signal.getsignal(signal.SIGTERM)
+        try:
+            mc.stop_on_sigterm()
+            with self.assertRaises(SystemExit) as stopped:
+                os.kill(os.getpid(), signal.SIGTERM)
+            self.assertIn("SIGTERM", str(stopped.exception.code))
+        finally:
+            signal.signal(signal.SIGTERM, before)
+
+    def test_a_watcher_run_s_reference_puts_back_google_then_publishes_and_goes_on(self):
+        for pipeline, code in (("watcher-cloudflare", 0), ("watcher", 1), ("google", 0)):
+            calls, said = [], []
+
+            def call(argv, env):
+                calls.append(argv)
+                return (code if "matchday.reference" in " ".join(argv) else 0), "", "files differ"
+            cmd = CommandTest.command(None, said, call)
+            cmd.args.pipeline = pipeline
+            cmd.cfg.update(run="r", pipeline=pipeline)
+            mc.step_reference(cmd)
+            if pipeline == "google":
+                self.assertEqual(calls, [])
+                continue
+            setup, ref = calls
+            self.assertIn("statbotics-matchday-setup", setup)
+            self.assertTrue(setup[-1].startswith("--args=--production,") and setup[-1].endswith(",--google-only"))
+            self.assertIn("statbotics-matchday-fill", ref)
+            self.assertIn("--args=-m,matchday.reference,--run,r,--inputs,statbotics-matchday-inputs,--season,2026", ref)
+            self.assertEqual(any("exit 1" in line for line in said), code == 1)
+
+    def test_a_watcher_run_needs_the_starter_s_token_stored(self):
+        def call(argv, env):
+            if "secrets" in argv:
+                return 0, "matchday-tba-key\nmatchday-row-store-token\nmatchday-r2-access-key-id\n" \
+                          "matchday-r2-secret-access-key\n", ""
+            return 0, "", ""
+        cmd = CommandTest.command(None, [], call)
+        cmd.args.pipeline = "watcher-cloudflare"
+        with self.assertRaisesRegex(mc.Stop, "matchday-starter-token absent"):
+            mc.step_checks(cmd)
+
+
+FAKE_TOOL = r'''#!/usr/bin/env python3
+import json, os, sys, tarfile
+args = sys.argv[1:]
+name = os.path.basename(sys.argv[0])
+with open(os.environ["FAKE_LOG"], "a") as f:
+    f.write(json.dumps({"cmd": name, "args": args}) + "\n")
+if name == "git":
+    out = args[args.index("-o") + 1]
+    root = os.environ["FAKE_BACKEND"]
+    with tarfile.open(out, "w") as tar:
+        tar.add(root, arcname="backend")
+elif name == "uv":
+    target = args[args.index("--target") + 1]
+    os.makedirs(os.path.join(target, "fastapi"), exist_ok=True)
+    open(os.path.join(target, "fastapi", "__init__.py"), "w").close()
+elif name == "crane" and args[0] == "digest":
+    print("sha256:" + "d" * 64)
+'''
+
+
+BASE = "python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf"
+
+
+class WatcherImageTest(unittest.TestCase):
+    def test_the_dockerfile_s_instructions_are_the_build_s(self):
+        steps = wi.plan((Path(mc.MAIN_DIR) / "backend/Dockerfile.watcher").read_text())
+        self.assertEqual((steps["base"], steps["platform"], steps["python"]), (BASE, "linux/amd64", "3.11"))
+        self.assertEqual(steps["entrypoint"], ["python", "-m", "src.watcher"])
+        self.assertEqual(steps["layers"], [("copy", "requirements.txt", "/app/requirements.txt"),
+                                           ("pip", "/app/site", "requirements.txt"),
+                                           ("copy", "src", "/app/backend/src"),
+                                           ("copy", "matchday/matchday.env", "/app/backend/matchday/matchday.env")])
+        self.assertEqual(steps["env"], {"PYTHONPATH": "/app/site:/app/backend", "PYTHONUNBUFFERED": "1"})
+        self.assertEqual(steps["expose"], ["8080"])
+        # The entry the starter starts is the watcher's (watcher-starter/src/grant.ts).
+        grant = (Path(mc.MAIN_DIR) / "watcher-starter/src/grant.ts").read_text()
+        self.assertIn('WATCHER_ENTRYPOINT = ["python", "-m", "src.watcher"]', grant)
+        # Review L5: the base is named by its digest, never a tag alone.
+        for bad in (f"FROM {BASE}\n", "FROM --platform=linux/amd64 python:3.11-slim\n",
+                    f"FROM --platform=linux/amd64 {BASE}\nRUN apt-get update\n",
+                    f"FROM --platform=linux/amd64 {BASE}\nCOPY ../x /x\n",
+                    f"FROM --platform=linux/amd64 {BASE}\nUSER app\n"):
+            with self.assertRaises(wi.Refused):
+                wi.plan(bad)
+
+    def test_the_build_pushes_the_commit_s_backend_to_the_starter_s_repository_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            for tool in ("git", "uv", "crane", "npx"):
+                p = bin_dir / tool
+                p.write_text(FAKE_TOOL.replace("/usr/bin/env python3", sys.executable, 1))
+                p.chmod(0o755)
+            backend = root / "backend"
+            (backend / "src").mkdir(parents=True)
+            (backend / "src" / "a.py").write_text("x = 1\n")
+            (backend / "matchday").mkdir()
+            (backend / "matchday" / "matchday.env").write_text("A=1\n")
+            (backend / "requirements.txt").write_text("fastapi\n")
+            (backend / "Dockerfile.watcher").write_text((Path(mc.MAIN_DIR) / "backend/Dockerfile.watcher").read_text())
+            log = root / "log.jsonl"
+            env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_LOG": str(log),
+                   "FAKE_BACKEND": str(backend), "POPCORNPENGUINS_CLOUDFLARE_API_TOKEN": "planted-token",
+                   "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID": "acct", "HOME": tmp}
+            done = subprocess.run([sys.executable, str(HERE / "watcher_image.py"), "--commit", "c" * 40,
+                                   "--repository", "statbotics-watcher-matchday"], env=env, capture_output=True,
+                                  text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(done.stdout.strip().splitlines()[-1],
+                             "registry.cloudflare.com/acct/statbotics-watcher-matchday@sha256:" + "d" * 64)
+            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            git = [c["args"] for c in calls if c["cmd"] == "git"][0]
+            self.assertEqual(git[-2:], ["c" * 40, "backend"])
+            [append] = [c["args"] for c in calls if c["cmd"] == "crane" and c["args"][0] == "append"]
+            self.assertEqual(append[1:7], ["--platform", "linux/amd64", "--base", BASE, "--new_tag",
+                                           "registry.cloudflare.com/acct/statbotics-watcher-matchday:cccccccccccc"])
+            self.assertEqual(append.count("--new_layer"), 4)
+            [uv] = [c["args"] for c in calls if c["cmd"] == "uv"]
+            self.assertIn("x86_64-manylinux_2_28", uv)
+            self.assertEqual(uv[uv.index("--only-binary") + 1], ":all:")
+            [mutate] = [c["args"] for c in calls if c["cmd"] == "crane" and c["args"][0] == "mutate"]
+            self.assertIn("python,-m,src.watcher", mutate)
+            self.assertNotIn("planted-token", log.read_text() + done.stdout + done.stderr)
+            # Another repository, or a short commit, is refused before anything runs.
+            log.write_text("")
+            for args in (["--commit", "c" * 40, "--repository", "statbotics-api"],
+                         ["--commit", "cccc", "--repository", "statbotics-watcher-matchday"]):
+                done = subprocess.run([sys.executable, str(HERE / "watcher_image.py"), *args], env=env,
+                                      capture_output=True, text=True, timeout=60)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("refused", done.stderr)
+            self.assertEqual(log.read_text(), "")
 
 
 if __name__ == "__main__":

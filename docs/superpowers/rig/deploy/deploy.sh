@@ -113,6 +113,20 @@
 #     ./deploy.sh matchday-services # the stand-in and the rehearsal pipeline as new revisions
 #     ./deploy.sh matchday-jobs     # the conductor's, the setup and the row store fill jobs
 #     ./deploy.sh matchday-scale-down # the stand-in's minimum set to zero instances
+#   The rehearsal's watcher (the watcher plan's unit 7), run by `make matchday` with a watcher
+#   PIPELINE and by `make matchday-watcher`; each refuses a name that is not the rehearsal's:
+#     ./deploy.sh watcher-image     # backend/Dockerfile.watcher at COMMIT, pushed to Cloudflare's registry
+#     ./deploy.sh watcher-deploy    # the starter and its container application, from MATCHDAY_SPEC
+#     ./deploy.sh watcher-ready     # wait (READY_BOUND_S) until the grant's calendar names a ready watcher
+#     ./deploy.sh matchday-data-address # data-matchday-statbotics… on the rehearsal's site bucket
+#     ./deploy.sh matchday-holder   # the rehearsal Worker's ROW_STORE_HOLDER set to HOLDER
+#     ./deploy.sh watcher-remove    # the starter and its container application deleted
+#     ./deploy.sh matchday-watcher-stop # every running execution of the plain process's job cancelled
+#   Run by `make watcher-measure` (the watcher plan's unit 1), with MEASURE_OUT and MEASURE_DATA:
+#     ./deploy.sh matchday-measure  # build the measurement image, deploy the Worker and container
+#                                   #   application statbotics-matchday-measure, run the measurement
+#                                   #   per size, then remove both, the image and measure/ objects
+#     ./deploy.sh matchday-measure-remove # remove whatever of those is left
 #
 set -euo pipefail
 # A failed call inside $(…) stops the step too (cf_call is used that way).
@@ -862,6 +876,19 @@ load_matchday() {
       "$MATCHDAY_ROW_STORE_TOKEN_SECRET" "$MATCHDAY_R2_KEY_ID_SECRET" "$MATCHDAY_R2_SECRET_SECRET"; do
     matchday_name "$name" >/dev/null
   done
+  for name in "$MATCHDAY_WATCHER_JOB" "$MATCHDAY_STARTER_TOKEN_SECRET" "$MATCHDAY_STARTER" "$MATCHDAY_DATA_ADDRESS"; do
+    watcher_name "$name" >/dev/null
+  done
+}
+
+# watcher_name NAME — NAME, refused unless it is the rehearsal's own: a matchday_name, or
+# exactly the starter or the data address the watcher's design names for the rehearsal
+# (matchday_watcher.py's WATCHER_NAMES applies the same rule).
+watcher_name() {
+  case "$1" in
+    statbotics-watcher-matchday|data-matchday-statbotics.popcornpenguins.com) printf '%s' "$1" ;;
+    *) matchday_name "$1" ;;
+  esac
 }
 
 matchday_email() {
@@ -968,6 +995,12 @@ step_matchday_secrets() {
   # The setup job imports pipeline modules that require TBA_AUTH_KEY at import; it reads no TBA.
   grant_matchday_secret "$MATCHDAY_TBA_KEY_SECRET" "$run" "$setup"
   echo "matchday-secrets: $MATCHDAY_TBA_KEY_SECRET $state, granted to $MATCHDAY_ACCOUNT and $MATCHDAY_SETUP_ACCOUNT"
+  # The starter's rehearsal token (the watcher's design, "The starter and the rehearsal"): a
+  # random value made once, read by the conductor's job (the deliberate restart) and set into
+  # the starter by watcher-deploy.
+  state="$(ensure_token_secret "$(watcher_name "$MATCHDAY_STARTER_TOKEN_SECRET")")"
+  grant_matchday_secret "$MATCHDAY_STARTER_TOKEN_SECRET" "$run"
+  echo "matchday-secrets: $MATCHDAY_STARTER_TOKEN_SECRET $state, granted to $MATCHDAY_ACCOUNT"
   require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN >/dev/null
   key_id="$(python3 "$R2_API" --derived-key id)"
   key_secret="$(python3 "$R2_API" --derived-key secret)"
@@ -1065,12 +1098,15 @@ print(" ".join(p["name"] for p in json.load(open(sys.argv[1]))["services"]))' "$
 step_matchday_jobs() {
   load_matchday
   require_matchday_spec
-  local image names want name
+  local image names want with_watcher name
   image="$(matchday_spec_image)"
   names="$(matchday_spec_names jobs)"
   want="$(printf '%s\n' "$MATCHDAY_CONDUCTOR_JOB" "$MATCHDAY_SETUP_JOB" "$MATCHDAY_FILL_JOB" | sort | tr '\n' ' ')"
-  if [ "$names " != "$want" ]; then
-    echo "ERROR: the spec's jobs are '$names', expected '${want% }'" >&2
+  # A run of the watcher as a plain process (PIPELINE=watcher) adds the watcher's job.
+  with_watcher="$(printf '%s\n' "$MATCHDAY_CONDUCTOR_JOB" "$MATCHDAY_SETUP_JOB" "$MATCHDAY_FILL_JOB" \
+    "$MATCHDAY_WATCHER_JOB" | sort | tr '\n' ' ')"
+  if [ "$names " != "$want" ] && [ "$names " != "$with_watcher" ]; then
+    echo "ERROR: the spec's jobs are '$names', expected '${want% }' (or with $MATCHDAY_WATCHER_JOB)" >&2
     return 1
   fi
   for name in $names; do
@@ -1082,6 +1118,132 @@ step_matchday_scale_down() {
   load_matchday
   gc run services update "$(matchday_name "$MATCHDAY_STAND_IN_SERVICE")" --region="$REGION" --min-instances=0
   echo "matchday-scale-down: $MATCHDAY_STAND_IN_SERVICE may scale to zero"
+}
+
+# ------------------------------- THE REHEARSAL'S WATCHER --------------------------------
+# The watcher plan's unit 7 (docs/superpowers/plans/2026-12-23-match-day-watcher-plan.md):
+# its image, the starter with its container application, the data address and the rehearsal
+# Worker's holder setting. Each name is checked here (watcher_name) and again in the Python
+# that acts (watcher_image.py, matchday_watcher.py), which refuses any name not the rehearsal's.
+WATCHER_PY="${WATCHER_PY:-$REPO_DIR/docs/superpowers/rig/deploy/matchday_watcher.py}"
+WATCHER_IMAGE_PY="${WATCHER_IMAGE_PY:-$REPO_DIR/docs/superpowers/rig/deploy/watcher_image.py}"
+
+# watcher_image — backend/Dockerfile.watcher at COMMIT, built with no daemon and pushed to
+# Cloudflare's registry as the starter's repository; prints the reference with its digest last.
+watcher_image() {
+  load_matchday
+  if [ -z "${COMMIT:-}" ]; then
+    echo "ERROR: COMMIT (the full commit the watcher's image is built from) is not set" >&2
+    return 1
+  fi
+  require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID >/dev/null
+  python3 "$WATCHER_IMAGE_PY" --commit "$COMMIT" --repository "$(watcher_name "$MATCHDAY_STARTER")"
+}
+
+# watcher_deploy — the starter and its container application from $MATCHDAY_SPEC
+# ({"image", "vars"}, written by matchday_command.py), then its secrets.
+watcher_deploy() {
+  load_matchday
+  require_matchday_spec
+  watcher_name "$MATCHDAY_STARTER" >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID >/dev/null
+  python3 "$WATCHER_PY" deploy --spec "$MATCHDAY_SPEC" --project "$PROJECT_ID"
+}
+
+# matchday_data_address — the rehearsal's data address on its site bucket, attached when absent.
+matchday_data_address() {
+  load_matchday
+  watcher_name "$MATCHDAY_DATA_ADDRESS" >/dev/null
+  matchday_name "$MATCHDAY_R2_BUCKET" >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID >/dev/null
+  python3 "$WATCHER_PY" data-address
+}
+
+# matchday_holder — the rehearsal Worker's ROW_STORE_HOLDER set to $HOLDER (required or none).
+matchday_holder() {
+  load_matchday
+  case "${HOLDER:-}" in
+    required|none) ;;
+    *) echo "ERROR: HOLDER must be required or none, not '${HOLDER:-}'" >&2; return 1 ;;
+  esac
+  require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID >/dev/null
+  python3 "$WATCHER_PY" holder --value "$HOLDER"
+}
+
+# watcher_ready — the grant's calendar names a ready watcher within READY_BOUND_S seconds.
+watcher_ready() {
+  load_matchday
+  require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID >/dev/null
+  python3 "$WATCHER_PY" ready --bound-s "${READY_BOUND_S:-900}"
+}
+
+# watcher_remove — the starter and its container application deleted, so no watcher runs
+# between rehearsals (its image stays in the registry).
+watcher_remove() {
+  load_matchday
+  watcher_name "$MATCHDAY_STARTER" >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID >/dev/null
+  python3 "$WATCHER_PY" remove
+}
+
+# matchday_watcher_stop — every running execution of the plain process's job cancelled; nothing
+# when the job does not exist or none runs.
+matchday_watcher_stop() {
+  load_matchday
+  local job listed name
+  job="$(watcher_name "$MATCHDAY_WATCHER_JOB")"
+  if ! gc run jobs describe "$job" --region="$REGION" --format='value(name)' >/dev/null 2>&1; then
+    echo "matchday-watcher-stop: the job $job does not exist; nothing runs"
+    return 0
+  fi
+  listed="$(gc run jobs executions list --job="$job" --region="$REGION" --format=json)"
+  for name in $(python3 -c 'import json, sys
+for e in json.loads(sys.argv[1] or "[]"):
+    if not (e.get("status") or {}).get("completionTime"):
+        print(e["metadata"]["name"])' "$listed"); do
+    gc run jobs executions cancel "$name" --region="$REGION" --quiet >/dev/null
+    echo "matchday-watcher-stop: execution $name of $job cancelled"
+  done
+  echo "matchday-watcher-stop: no execution of $job runs"
+}
+
+# The watcher's size and speed in a Cloudflare container (the watcher plan's unit 1;
+# measure_watcher.py does the work). Its Worker, container application and image repository are
+# statbotics-matchday-measure, its objects are under measure/ of the rehearsal's site bucket, and
+# its secrets are the rehearsal's own (matchday.env); each name is checked here and again in the
+# script, which refuses any name that is not the rehearsal's.
+MEASURE_NAME=statbotics-matchday-measure
+step_matchday_measure() {
+  load_matchday
+  matchday_name "$MEASURE_NAME" >/dev/null
+  matchday_name "$MATCHDAY_R2_BUCKET" >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID >/dev/null
+  if [ -z "${MEASURE_OUT:-}" ] || [ -z "${MEASURE_DATA:-}" ]; then
+    echo "ERROR: MEASURE_OUT (the figures' folder) and MEASURE_DATA (matchday-fetch's folder of the day) must be set" >&2
+    return 1
+  fi
+  local sizes=()
+  [ -z "${MEASURE_SIZES:-}" ] || sizes=(--sizes "$MEASURE_SIZES")
+  [ -z "${MEASURE_RESTART_ONLY:-}" ] || sizes+=(--restart-only "$MEASURE_RESTART_ONLY")
+  [ -z "${MEASURE_ROWS:-}" ] || sizes+=(--rows "$MEASURE_ROWS")
+  PROJECT_ID="$PROJECT_ID" python3 "$REPO_DIR/docs/superpowers/rig/deploy/measure_watcher.py" measure \
+    --out "$MEASURE_OUT" --data "$MEASURE_DATA" "${sizes[@]}"
+}
+
+step_matchday_measure_remove() {
+  load_matchday
+  matchday_name "$MEASURE_NAME" >/dev/null
+  matchday_name "$MATCHDAY_R2_BUCKET" >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID >/dev/null
+  python3 "$REPO_DIR/docs/superpowers/rig/deploy/measure_watcher.py" remove
 }
 
 case "${1:-all}" in
@@ -1109,6 +1271,15 @@ case "${1:-all}" in
   matchday-services) step_matchday_services ;;
   matchday-jobs) step_matchday_jobs ;;
   matchday-scale-down) step_matchday_scale_down ;;
+  watcher-image) watcher_image ;;
+  watcher-deploy) watcher_deploy ;;
+  watcher-ready) watcher_ready ;;
+  watcher-remove) watcher_remove ;;
+  matchday-watcher-stop) matchday_watcher_stop ;;
+  matchday-data-address) matchday_data_address ;;
+  matchday-holder) matchday_holder ;;
+  matchday-measure) step_matchday_measure ;;
+  matchday-measure-remove) step_matchday_measure_remove ;;
   all)
     step_apis; step_bucket; step_secrets; step_images
     step_backend; step_seed; step_scheduler; step_dns_pp; step_dns_legacy ;;

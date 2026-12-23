@@ -51,6 +51,11 @@ address's route at the switch (`api-routes`) and checks both API addresses again
 (`legacy-forward-check`, `api-worker-check`); the row store's token is made by `make row-store-token`;
 how to fill, replay, time and compare the row store is in DEPLOY.md §3, "The row store",
 and the switch and its checks in DEPLOY.md §3, "The cutover".
+The match-day watcher (`backend/src/watcher/`, its starter `watcher-starter/`;
+[the design](docs/superpowers/specs/2026-12-23-match-day-watcher-design.md)) is the process
+meant to replace the five-minute tick: it holds TBA's answers and computes the season every
+30 s. It runs only in the match-day rehearsal (DEPLOY.md §12, "The rehearsal's watcher") until
+the cutover; production runs the tick as before and judges no watcher source.
 **You are on `cph-staging` — the fork branch that runs production** (the mirror),
 and **all work happens on this branch by default. This is the primary checkout at
 the repository root.** The only exception is preparing a minimal PR back to the

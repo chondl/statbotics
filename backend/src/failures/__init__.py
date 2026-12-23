@@ -64,6 +64,20 @@ KINDS_FAILURE = (
     # pay the debt; or a live entry's rows whose inputs changed not had for over
     # send.OWED_LIVE_S (15 min; subject row_store/{entry}/changed): the ticks did not.
     "row-store-owed",
+    # The match-day watcher (src/watcher/): a change at TBA whose rows were not committed
+    # 270 s, or whose files were not purged 235 s, after it appeared (subject the match,
+    # match/{key}, or the path); the nightly pass found a row or file the watcher computed
+    # differently from the whole season on the same answers (subject the table or file);
+    # an event every ask of which failed for WATCHER_BLIND_S (subject the event); a
+    # conditional write of the row store's records, the ledger or the private manifest
+    # met another writer's version (subject the key's place).
+    "watcher-behind",
+    "watcher-differs",
+    "watcher-blind",
+    "watcher-lease-lost",
+    # The starter (watcher-starter/): Cloudflare did not accept a purge of the fixed
+    # addresses a cycle wrote (subject purge).
+    "purge-failed",
 )
 KINDS_NOTE = (
     "snapshot-absent",
@@ -121,6 +135,31 @@ TITLES = {
         "Row store behind for over {bound}",
         "{} has rows the row store has not had",
         "rows the row store has not had",
+    ),
+    "watcher-behind": (
+        "Watcher behind",
+        "{} not written within its time after it appeared at TBA",
+        "a change not written within its time after it appeared at TBA",
+    ),
+    "watcher-differs": (
+        "Watcher differs",
+        "{} is not what the whole season computes from the same answers",
+        "a row or file is not what the whole season computes from the same answers",
+    ),
+    "watcher-blind": (
+        "Watcher blind",
+        "every question about {} went unanswered",
+        "every question about an event went unanswered",
+    ),
+    "watcher-lease-lost": (
+        "Watcher lost its write right",
+        "another writer wrote {} first",
+        "another writer wrote first",
+    ),
+    "purge-failed": (
+        "Purge failed",
+        "Cloudflare did not take the purge of {}",
+        "Cloudflare did not take a purge",
     ),
 }
 # The first thing to do, where it is known: the report's second line.
@@ -181,6 +220,13 @@ def check_title(item: "Item") -> str:
     src = SOURCES.get(item.source)
     if item.reason == "late" and src is not None:
         late = src.late
+        if late["rule"] == "calendar-age":
+            return f"Starter late: the grant has written no calendar for {late['seconds']} s"
+        if late["rule"] == "watch-day":
+            return (
+                f"Watcher late: {item.source} has finished no cycle for "
+                f"{late['seconds']} s on a watch day"
+            )
         if late["rule"] == "change-seen":
             return (
                 f"Cycle late: {item.source} has not finished "
@@ -194,7 +240,9 @@ def check_title(item: "Item") -> str:
         )
     if item.reason == "failed" and item.kind is not None:
         return f"Failure check failing: {title(item.source, item.kind, item.subject)}"
-    key = {"_started": STARTED_KEY, "pause": PAUSE_KEY}.get(item.source, _key(item.source))
+    key = {"_started": STARTED_KEY, "pause": PAUSE_KEY, "calendar": CALENDAR_KEY}.get(
+        item.source, _key(item.source)
+    )
     return f"Failure record unreadable: {key}"
 SUBJECT_PATTERNS = (r"\d{4}", r"\d{4}[a-z0-9]+", r"[a-z_]+(/[A-Za-z0-9_.=\-]+)*")
 
@@ -203,6 +251,15 @@ PREFIX = "failures/"
 STARTED_KEY = "failures/_started.json"
 PAUSE_KEY = "failures/pause.json"
 ALERTED_KEY = "failures/_alerted.json"
+# The grant's calendar (watcher-starter/): ``{"schema": 1, "watch_windows": [[from_ms,
+# until_ms], ...], ...}``, the watch windows of every event of the live seasons on the
+# calendar clock, with the grant's state beside them (the shape:
+# tests/data/watcher_grant_contract.json). The failure check judges the watcher's lateness
+# (the rule ``watch-day``) only inside one, and the starter's (the rule ``calendar-age``) by
+# the calendar's ``written_ms``: the grant writes it every cycle, so an old one is a grant
+# that stopped. The starter's own failures and notes are its record,
+# ``failures/starter.json``, read like every source's.
+CALENDAR_KEY = "watcher/calendar.json"
 CONTENT_TYPE = "application/json"
 
 # Tries of a conditional write that loses to another writer.
@@ -297,6 +354,9 @@ class Source:
     deadline_s: Optional[int]
     late: dict
     visible: dict
+    # For a source of the match-day watcher: the values of the setting WATCHER_RUNS under
+    # which it runs; None for every other source (judged everywhere).
+    where: Optional[Tuple[str, ...]] = None
 
 
 def _load_sources() -> Dict[str, Source]:
@@ -310,12 +370,24 @@ def _load_sources() -> Dict[str, Source]:
             deadline_s=s.get("deadline_s"),
             late=s["late"],
             visible=s["visible"],
+            where=None if "where" not in s else tuple(s["where"]),
         )
         for s in table["sources"]
     }
 
 
 SOURCES: Dict[str, Source] = _load_sources()
+
+
+def judged_sources() -> Dict[str, Source]:
+    """The sources this process judges and shows (the failure check, ``/info``, and the
+    records a cleared failure is removed from): every source but those of a watcher not
+    configured to run here (``Source.where`` against the setting ``WATCHER_RUNS``). Before
+    the cutover production runs no watcher, so it reads and judges no watcher source."""
+    from src import settings
+
+    runs = settings.watcher_runs()
+    return {n: s for n, s in SOURCES.items() if s.where is None or runs in s.where}
 
 
 @dataclass(frozen=True)
@@ -436,6 +508,24 @@ def _parse_pause(raw: bytes) -> Dict[str, Any]:
     obj = _json(raw, PAUSE_KEY)
     if not (isinstance(obj, dict) and obj.get("schema") == SCHEMA and _is_iso(obj.get("until"))):
         raise RecordUnreadable(f"{PAUSE_KEY}: not a schema {SCHEMA} object")
+    return obj
+
+
+def _parse_calendar(raw: bytes) -> Dict[str, Any]:
+    obj = _json(raw, CALENDAR_KEY)
+    windows = obj.get("watch_windows") if isinstance(obj, dict) else None
+    if not (
+        isinstance(obj, dict)
+        and obj.get("schema") == SCHEMA
+        and isinstance(windows, list)
+        and all(
+            isinstance(w, list) and len(w) == 2 and all(isinstance(x, int) and not isinstance(x, bool) for x in w)
+            for w in windows
+        )
+        and isinstance(obj.get("written_ms"), int)
+        and not isinstance(obj.get("written_ms"), bool)
+    ):
+        raise RecordUnreadable(f"{CALENDAR_KEY}: not a schema {SCHEMA} object with watch_windows and written_ms")
     return obj
 
 
@@ -600,6 +690,8 @@ class Run:
         self.cleared_elsewhere: Set[Tuple[str, Optional[str]]] = set()
         self._once_elsewhere: Set[Tuple[str, Optional[str]]] = set()
         self.change_seen: Dict[str, str] = {}
+        # Failures a checkpoint wrote and took out of ``failures`` (``checkpoint``).
+        self.checkpointed: Set[Tuple[str, Optional[str]]] = set()
         self._stored: Optional[Set[Tuple[str, Optional[str]]]] = None
         self._sent: Set[Tuple[str, Optional[str]]] = set()
         # (kind, fault) -> the first error, the count and a sample of subjects.
@@ -890,7 +982,9 @@ class Run:
             self.outcome = "stopped"
         if isinstance(stopped_by, RecordUnwritable):
             self.stopped_by = "the failure record could not be read or written"
-        failed = [k for k in self.failures]
+        failed = [k for k in self.failures] + sorted(
+            self.checkpointed - set(self.failures), key=lambda k: (k[0], k[1] or "")
+        )
         attrs: Dict[str, Any] = {
             "source": self.source,
             "event": "finish",
@@ -952,7 +1046,7 @@ class Run:
         gone = set(self.cleared_elsewhere)
         if not gone:
             return
-        for name in sorted(SOURCES):
+        for name in sorted(judged_sources()):
             if name == self.source:
                 continue
 
@@ -1036,6 +1130,38 @@ class Run:
         obj["failures"] = [e for e in obj["failures"] if _retained(src, e, at, ok)]
         obj["notes"] = [e for e in obj["notes"] if _note_kept(e, at)]
         return obj
+
+    def checkpoint(self) -> None:
+        """A step of a long run finished (the watcher's cycle): what the run has
+        recorded so far is written to its object, with ``last_finished`` now, so the
+        failure check sees it at once and judges the run's lateness by its steps. What
+        is written leaves the run's own entries (a later write merges counts), and a
+        failure already reported stays a repeat. The run's end writes the rest."""
+        at = now()
+        with self._lock:
+            failures_now, notes_now = dict(self.failures), dict(self.notes)
+            cleared = set(self.cleared)
+
+        def apply(current: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+            obj = current or _blank(self.source)
+            obj["failures"] = [e for e in obj["failures"] if (e["kind"], e["subject"]) not in cleared]
+            obj["notes"] = [e for e in obj["notes"] if (e["kind"], e["subject"]) not in cleared]
+            for e in failures_now.values():
+                _merge(obj["failures"], e)
+            for e in notes_now.values():
+                _merge(obj["notes"], e)
+            obj["last_finished"] = _later(obj["last_finished"], iso(at))
+            return obj
+
+        _write(_key(self.source), self._parse, apply)
+        with self._lock:
+            self.checkpointed |= set(failures_now)
+            for key, e in failures_now.items():
+                if self.failures.get(key) is e:
+                    del self.failures[key]
+            for key, e in notes_now.items():
+                if self.notes.get(key) is e:
+                    del self.notes[key]
 
     def _write_start(self) -> None:
         _write(_key(self.source), self._parse, self._apply_start)
@@ -1273,6 +1399,22 @@ def _unwritable_on_error(write: Callable[[], None]) -> None:
         raise RecordUnwritable(f"the failure record could not be written: {type(e).__name__}") from e
 
 
+@contextmanager
+def joined(r: Run) -> Iterator[Run]:
+    """Make ``r``, a run open on another thread, the run of this thread meanwhile: for
+    a long run's own worker threads (the watcher's writers), whose failures, notes and
+    figures belong to it. The run's lock guards every change, so its threads may
+    record at once."""
+    outer: Optional[Run] = getattr(_local, "run", None)
+    if outer is not None and outer is not r:
+        raise RuntimeError(f"this thread is already in a run of {outer.source}")
+    _local.run = r
+    try:
+        yield r
+    finally:
+        _local.run = outer
+
+
 def current() -> Run:
     """The run open on this thread; raises outside a run."""
     r: Optional[Run] = getattr(_local, "run", None)
@@ -1328,8 +1470,9 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
     elif pause is not None and parse_iso(pause["until"]) > now:
         paused_until = pause["until"]
 
+    judged = judged_sources()
     records: Dict[str, Optional[Dict[str, Any]]] = {}
-    for name in SOURCES:
+    for name in judged:
         state, obj = _state(_key(name), lambda raw, n=name: _parse_record(raw, n))
         if state == "unreadable":
             failing.append(Item(name, "record-unreadable", None, None, None))
@@ -1341,10 +1484,29 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
         for season, t in ((records.get(name) or {}).get("last_ok_by_season") or {}).items():
             ok_by_season[season] = _later(ok_by_season.get(season), t)
 
+    windows: List[List[int]] = []
+    calendar_written: Optional[datetime] = None
+    if any(s.late.get("rule") in ("watch-day", "calendar-age") for s in judged.values()):
+        c_state, calendar = _state(CALENDAR_KEY, _parse_calendar)
+        if c_state == "unreadable":
+            failing.append(Item("calendar", "record-unreadable", None, None, None))
+        elif calendar is not None:
+            windows = calendar["watch_windows"]
+            calendar_written = datetime.fromtimestamp(calendar["written_ms"] / 1000, tz=timezone.utc)
+
+    def watch_day(at: datetime) -> bool:
+        # The windows are on the calendar clock, as the grant reads it (the rehearsal clock
+        # under CLOCK_PLAN); ``at`` is the wall clock's.
+        from src import clock
+
+        plan = clock.plan_in_force()
+        at_ms = int((at if plan is None else clock.rehearsal_time(plan, at)).timestamp() * 1000)
+        return any(start <= at_ms < until for start, until in windows)
+
     tick_seen: Dict[str, str] = dict((records.get("tick") or {}).get("change_seen") or {})
     curr = str(_curr_year())
 
-    for name, src in SOURCES.items():
+    for name, src in judged.items():
         if name not in records or src.visible.get("counted") is False:
             continue
         obj = records[name]
@@ -1377,6 +1539,13 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
             ]
             if pending:
                 late_at = min(pending) + timedelta(minutes=src.late["minutes"])
+        elif rule == "calendar-age" and calendar_written is not None:
+            # The grant writes the calendar at every cycle, on the wall clock: one older than
+            # the rule's seconds is a grant that stopped cycling. No calendar is no starter.
+            late_at = calendar_written + timedelta(seconds=src.late["seconds"])
+        elif rule == "watch-day" and finished is not None and watch_day(now):
+            # The watcher's run finishes a step at every cycle (``Run.checkpoint``).
+            late_at = parse_iso(finished) + timedelta(seconds=src.late["seconds"])
         if late_at is not None and now > late_at:
             add(Item(name, "late", None, None, iso(late_at)), iso(late_at))
 
@@ -1443,7 +1612,7 @@ def public_record() -> dict:
     object that cannot be read; never raises."""
     out: Dict[str, Any] = {}
     at = now()
-    for name, src in SOURCES.items():
+    for name, src in judged_sources().items():
         state, obj = _state(_key(name), lambda raw, n=name: _parse_record(raw, n))
         if state == "unreadable":
             out[name] = {"unreadable": True}

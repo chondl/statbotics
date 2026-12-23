@@ -14,6 +14,9 @@ export interface Env {
   // Worker's generated configuration (docs/superpowers/rig/deploy/matchday_worker.py).
   WORKER_NAME: string;
   ROW_STORE_TOKEN?: string;
+  // The match-day watcher (row_store/holder.ts): whether a publish opening carries the write
+  // right's holder number, "required" or "none", passed by `make ship` as --var.
+  ROW_STORE_HOLDER: string;
   // Phase 2 (interfaces 8.4, 10): one queue object per client; the limits' switch, "0"
   // logging without acting and "1" acting; the server's own run.app address, which the copy
   // comparison asks again; the copy token, a secret set by `make copy-token`, absent until
@@ -52,6 +55,8 @@ export type BeginBody = {
   upcoming_seasons: number[];
   breakdown_seasons: number[];
   probe_year: number;
+  // The write right's holder number, only where ROW_STORE_HOLDER is "required".
+  holder?: number;
 };
 
 export type UpsertRow = {

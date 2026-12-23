@@ -27,7 +27,7 @@ import math
 import os
 import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 from zoneinfo import ZoneInfo
@@ -36,6 +36,7 @@ from matchday import observations as obs
 from matchday import run_lines as rl
 from matchday.compare import COMPARISON
 from matchday.run_lines import Missing, RunLine
+from matchday.watcher_lines import SEEN, WRITTEN, Seen, Written, parse_seen, parse_written
 from src.clock import Plan, parse_plan, rehearsal_time, wall_time
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -105,6 +106,14 @@ class Inputs:
     publishes: Union[List[obs.Publish], Missing]
     run_lines: Union[List[RunLine], Missing]
     comparison: Union[str, Missing]
+    # A watcher run's own observations (`matchday.observations`, `matchday.watcher_lines`);
+    # the tick's report reads none of them.
+    changes: Union[List[obs.Change], Missing] = Missing("not read: the tick's run")
+    controls: Union[List[obs.Control], Missing] = Missing("not read: the tick's run")
+    seen: Union[List[Seen], Missing] = Missing("not read: the tick's run")
+    written: Union[List[Written], Missing] = Missing("not read: the tick's run")
+    # A watcher run's prepared files against the reference publish (`matchday.reference`).
+    prepared_files: Union[str, Missing] = Missing("not read: the tick's run")
 
 
 def utc(text: str) -> datetime:
@@ -592,6 +601,324 @@ def unsent_figure(publishes: List[obs.Publish], ticks: List[obs.Tick], scores: L
     return Figure(text)
 
 
+# -- the watcher's rules ------------------------------------------------------------------
+#
+# The watcher's design details, "The rehearsal's rules for the watcher". Every change (a
+# score's appearance, a correction's, a team list or a schedule posted) is judged from its
+# appearance at the stand-in.
+
+# Rule 1, the watcher's own part: rows committed 270 s after the appearance (300 less the API
+# Worker's 30 s), files made readable at their fixed address 235 s after it (300 less the
+# page's 60 s and the purge's 5 s).
+ROWS_WITHIN_S = 270.0
+FILES_WITHIN_S = 235.0
+# Rules 3 and 5: five minutes from the appearance, to the API and to a page.
+WATCHER_WITHIN_S = 300.0
+# What a page adds to a file read at the edge (rule 5): its own copy, 30 s, read at the file's
+# live copy; its index and its copy, 30 + 30 s, read through the index.
+PAGE_OWN_S = {"live": 30.0, "index": 60.0}
+# What the edge adds to a file read at the bucket itself (a run with no starter to purge):
+# its copy's `max-age=60`.
+EDGE_ADDED_S = {"edge": 0.0, "bucket": 60.0}
+POSTING_KINDS = ("teams", "schedule")
+WATCHER_TITLES = {
+    1: "the watcher's own part within 270 s (rows) and 235 s (files)",
+    2: "answers inside targets while publishes write",
+    3: "changes in the API within 5 min",
+    4: "row store and prepared files equal the reference publish",
+    5: "changes in prepared files within 5 min",
+    6: "postings with the watcher stopped",
+    7: "a restart",
+}
+
+
+PREPARED_LINE = re.compile(r"^prepared-files (\d{4}) files=(\d+) differ=(\d+) equal=(yes|no)$")
+PREPARED_DIFFERS = "prepared-files-differs "
+
+
+def watcher_rule_4(comparison: str, prepared_files: str, season: int) -> Verdict:
+    """The row store equals the tables of the tick's whole-season publish of the final answers
+    (the comparison, `rule_4`), and the watcher's prepared files equal that publish's
+    (`matchday.reference`'s lines): every file of the season equal, each that differs named."""
+    v = rule_4(comparison, season)
+    summary = []
+    for line in prepared_files.splitlines():
+        line = line.strip()
+        if line.startswith(PREPARED_DIFFERS):
+            v.failed.append(f"file {line[len(PREPARED_DIFFERS):]} differs")
+        elif line.startswith("prepared-files "):
+            m = PREPARED_LINE.match(line)
+            if m is None:
+                raise ValueError(f"report: a prepared files line of another form: {line!r}")
+            summary.append((int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4) == "yes"))
+    mine = [x for x in summary if x[0] == season]
+    if not mine:
+        v.short.append(f"the reference printed no prepared files line of {season}")
+    for year, files, differ, equal in mine:
+        if not equal and not any(f.startswith("file ") for f in v.failed):
+            v.failed.append(f"{differ} of {files} files differ")
+        v.figures += f"; files={files} differ={differ}"
+    return v
+
+
+def tba_path(c: obs.Change) -> str:
+    """The TBA path whose answer the change changes."""
+    return f"event/{c.event}/teams/simple" if c.kind == "teams" else f"event/{c.event}/matches"
+
+
+def row_of(c: obs.Change) -> str:
+    """The row (`{table}/{key}`) that shows the change in the API: a score's match; a posted
+    schedule's first qualification match; a posted team list's event (its `num_teams`)."""
+    if c.kind in ("score", "correction"):
+        return f"matches/{c.key}"
+    if c.kind == "schedule":
+        return f"matches/{c.event}_qm1"
+    return f"events/{c.event}"
+
+
+def file_of(c: obs.Change) -> str:
+    """The prepared file that shows the change on a page: the event's file."""
+    return f"event/{c.event}"
+
+
+def _label(c: obs.Change) -> str:
+    what = {"score": "", "correction": " (correction)", "teams": " team list", "schedule": " schedule"}[c.kind]
+    return f"{c.key}{what} at {pacific(utc(c.appeared_wall))}"
+
+
+def _ms(text: str) -> int:
+    return int(round(utc(text).timestamp() * 1000))
+
+
+def _first_at_or_after(times: List[int], at: int) -> Optional[int]:
+    return next((t for t in times if t >= at), None)
+
+
+def _in_scope(changes: List[obs.Change], hours: Hours, kinds: Tuple[str, ...]) -> List[obs.Change]:
+    return [c for c in changes if hours.judged(utc(c.appeared_rehearsal), kinds)]
+
+
+def _waits_text(waits: List[float]) -> str:
+    if not waits:
+        return ""
+    return (f" p50={minutes(percentile(waits, 50))} p90={minutes(percentile(waits, 90))}"
+            f" max={minutes(max(waits))}")
+
+
+def watcher_rule_1(changes: List[obs.Change], seen: List[Seen], written: List[Written], hours: Hours,
+                   kinds: Tuple[str, ...]) -> Verdict:
+    """The watcher's own part: rows within 270 s and files within 235 s of each change's
+    appearance. A change is matched to writes made for it alone (review M7): `written.jsonl`
+    lists each change's own rows and files, so its row's write is the first commit of that row
+    after the watcher first saw its TBA path change (at or after the appearance) and before the
+    next change of the same row appeared (a commit after that cannot be told from the next
+    change's, and fails); the sighting that commit was built from is the watcher's last
+    sighting of the path up to it (an earlier change of the same path seen late is not this
+    change's); and its file's write is the first time its file was readable at or after that
+    sighting. A change never seen, or whose row or file was never written, fails."""
+    v = Verdict()
+    scope = _in_scope(changes, hours, kinds)
+    if not scope:
+        v.short.append("no change appeared in the hours judged")
+    seen_at: Dict[str, List[int]] = defaultdict(list)
+    for s in seen:
+        seen_at[s.path].append(s.seen_ms)
+    rows: Dict[str, List[int]] = defaultdict(list)
+    files: Dict[str, List[int]] = defaultdict(list)
+    for w in written:
+        (rows if w.row else files)[w.name].append(w.at_ms)
+    for table in (seen_at, rows, files):
+        for times in table.values():
+            times.sort()
+    row_waits: List[float] = []
+    file_waits: List[float] = []
+    late_rows = late_files = 0
+    # When each row's changes appeared, every change of the run counted (in scope or not).
+    row_changes: Dict[str, List[int]] = defaultdict(list)
+    for c in changes:
+        row_changes[row_of(c)].append(_ms(c.appeared_wall))
+    for times in row_changes.values():
+        times.sort()
+
+    def judge(c: obs.Change, kind: str, name: str, done: int, within: float, waits: List[float]) -> None:
+        nonlocal late_rows, late_files
+        wait = (done - appeared) / 1000
+        waits.append(wait)
+        if wait > within:
+            if kind == "rows":
+                late_rows += 1
+            else:
+                late_files += 1
+            v.failed.append(f"{_label(c)}: {name} after {minutes(wait)}")
+
+    for c in scope:
+        appeared = _ms(c.appeared_wall)
+        row = row_of(c)
+        next_change = next((t for t in row_changes[row] if t > appeared), None)
+        first_seen = _first_at_or_after(seen_at[tba_path(c)], appeared)
+        if first_seen is None:
+            v.failed.append(f"{_label(c)} was never seen by the watcher")
+            continue
+        committed = _first_at_or_after(rows[row], first_seen)
+        sighting = first_seen
+        if committed is None:
+            v.failed.append(f"{_label(c)}: {row} never written after the watcher saw it")
+        elif next_change is not None and committed >= next_change:
+            v.failed.append(f"{_label(c)}: {row} not written before its next change appeared")
+            continue
+        else:
+            sighting = max(s for s in seen_at[tba_path(c)] if first_seen <= s <= committed)
+            judge(c, "rows", row, committed, ROWS_WITHIN_S, row_waits)
+        readable = _first_at_or_after(files[file_of(c)], sighting)
+        if readable is None:
+            v.failed.append(f"{_label(c)}: {file_of(c)} never written after the watcher saw it")
+            continue
+        judge(c, "files", file_of(c), readable, FILES_WITHIN_S, file_waits)
+    v.figures = (f"changes={len(scope)} rows late={late_rows}{_waits_text(row_waits)};"
+                 f" files late={late_files}{_waits_text(file_waits)}")
+    return v
+
+
+def watcher_api(changes: List[obs.Change], hours: Hours, kinds: Tuple[str, ...]) -> Verdict:
+    """Rule 3: every change in scope visible in the API within 300 s of its appearance."""
+    v = Verdict()
+    scope = _in_scope(changes, hours, kinds)
+    if not scope:
+        v.short.append("no change appeared in the hours judged")
+    waits: List[float] = []
+    for c in scope:
+        if c.api_wall is None:
+            v.short.append(f"the API watch of {_label(c)} ended at 30 minutes")
+            continue
+        wait = (utc(c.api_wall) - utc(c.appeared_wall)).total_seconds()
+        waits.append(wait)
+        if wait > WATCHER_WITHIN_S:
+            v.failed.append(f"{_label(c)} in the API after {minutes(wait)}")
+    by_kind = " ".join(f"{k}={sum(1 for c in scope if c.kind == k)}" for k in obs.CHANGE_KINDS)
+    v.figures = f"changes={len(scope)} ({by_kind}) late={len(v.failed)}{_waits_text(waits)}"
+    return v
+
+
+def watcher_files(changes: List[obs.Change], hours: Hours, kinds: Tuple[str, ...]) -> Verdict:
+    """Rule 5: every change in scope read in its prepared file within 300 s of its appearance
+    less what a page adds (`PAGE_OWN_S`: 30 s at a live copy, 60 s through the index), with the
+    edge's 60 s added to a read at the bucket (`EDGE_ADDED_S`)."""
+    v = Verdict()
+    scope = _in_scope(changes, hours, kinds)
+    if not scope:
+        v.short.append("no change appeared in the hours judged")
+    waits: List[float] = []
+    for c in scope:
+        if c.file_wall is None:
+            v.short.append(f"the file watch of {_label(c)} ended at 30 minutes")
+            continue
+        wait = (utc(c.file_wall) - utc(c.appeared_wall)).total_seconds() + EDGE_ADDED_S[c.file_at]
+        waits.append(wait)
+        within = WATCHER_WITHIN_S - PAGE_OWN_S[c.file_via]
+        if wait > within:
+            v.failed.append(f"{_label(c)} in {file_of(c)} ({c.file_via}, {c.file_at}) after {minutes(wait)},"
+                            f" over {within:g} s")
+    places = sorted({f"{c.file_via} at the {c.file_at}" for c in scope})
+    v.figures = (f"changes={len(scope)} late={len(v.failed)}{_waits_text(waits)}"
+                 + (f"; read {', '.join(places)}" if places else ""))
+    return v
+
+
+def stopped_unproven(controls: Union[List[obs.Control], Missing]) -> List[str]:
+    """Why rule 6 cannot be judged: it measures postings with the watcher stopped, so it needs
+    evidence that the watcher was stopped through the stretch, a `stop` control and a `start`
+    control each answered 200 (the job's executions cancelled and run again; the starter's
+    `POST /rehearsal/stop` and `/rehearsal/start` acted on). Anything else (no answer, a 409
+    the control's tries did not get past, a refusal) is no evidence: the rule then has no
+    verdict, never a pass (review H2)."""
+    if isinstance(controls, Missing):
+        return _missing(controls=controls)
+    shown = {c.action: c.status for c in controls if c.action in ("stop", "start")}
+    unproven = [f"{a} answered {shown[a] if a in shown else 'never asked'}" for a in ("stop", "start")
+                if (shown[a] if a in shown else None) != 200]
+    if unproven:
+        return [f"evidence the watcher was stopped through the stretch ({'; '.join(unproven)})"]
+    return []
+
+
+def watcher_rule_6(changes: List[obs.Change], hours: Hours, kinds: Tuple[str, ...]) -> Verdict:
+    """Rules 3 and 5 for the postings that appeared while the watcher was stopped."""
+    stopped = [c for c in changes if c.kind in POSTING_KINDS and c.stopped]
+    api, files = watcher_api(stopped, hours, kinds), watcher_files(stopped, hours, kinds)
+    v = Verdict(failed=api.failed + files.failed, short=api.short + files.short)
+    v.short = list(dict.fromkeys(v.short))
+    v.figures = f"API: {api.figures}; files: {files.figures}"
+    return v
+
+
+def watcher_rule_7(controls: List[obs.Control], changes: List[obs.Change], written: List[Written]) -> List[str]:
+    """The deliberate restart, printed and not judged: when it was asked, the first write
+    after it (nothing is written before the rebuild ends, so this bounds the gap to ready from
+    above), and how late the changes that appeared in that gap reached the API and the
+    files."""
+    restarts = sorted((c for c in controls if c.action == "restart"), key=lambda c: utc(c.wall))
+    if not restarts:
+        return ["no restart asked"]
+    out = []
+    for r in restarts:
+        asked = _ms(r.wall)
+        first = _first_at_or_after(sorted(w.at_ms for w in written), asked)
+        if first is None:
+            out.append(f"asked at {pacific(utc(r.wall))} (status {r.status}); nothing written after it")
+            continue
+        gap = [c for c in changes if asked <= _ms(c.appeared_wall) <= first]
+        api = [(utc(c.api_wall) - utc(c.appeared_wall)).total_seconds() for c in gap if c.api_wall]
+        files = [(utc(c.file_wall) - utc(c.appeared_wall)).total_seconds() + EDGE_ADDED_S[c.file_at]
+                 for c in gap if c.file_wall]
+        out.append(f"asked at {pacific(utc(r.wall))} (status {r.status}); first write after it "
+                   f"{minutes((first - asked) / 1000)} later; changes in that gap {len(gap)}"
+                   + (f", latest to the API {minutes(max(api))}" if api else "")
+                   + (f", latest to the files {minutes(max(files))}" if files else ""))
+    return out
+
+
+def judge_watcher(inputs: Inputs, pipeline: str) -> "Report":
+    """The report of a run of the watcher: rules 1 to 6 judged, rule 7 printed."""
+    run = inputs.run
+    hours = Hours.of(run)
+    season = int(run.day[:4])
+    kinds = judged_kinds()
+    out = _header(run, hours, pipeline, season)
+    present = hours.kinds_present()
+    verdicts: Dict[int, Verdict] = {}
+
+    def add(rule: int, miss: List[str], judge_one: Any, per_kind: bool = True) -> None:
+        v = Verdict(missing=miss) if miss else judge_one(kinds)
+        verdicts[rule] = v
+        out.append(f"rule {rule} {WATCHER_TITLES[rule]}: {v.text()}")
+        if not miss and per_kind:
+            out.extend(f"  rule {rule} {k}: {judge_one((k,)).text()}" for k in present)
+
+    i = inputs
+    add(1, _missing(changes=i.changes, seen=i.seen, written=i.written),
+        lambda k: watcher_rule_1(i.changes, i.seen, i.written, hours, k))  # type: ignore[arg-type]
+    add(2, _missing(requests=i.requests, publishes=i.publishes),
+        lambda k: rule_2(i.requests, i.publishes, hours, k))  # type: ignore[arg-type]
+    add(3, _missing(changes=i.changes), lambda k: watcher_api(i.changes, hours, k))  # type: ignore[arg-type]
+    miss = _missing(comparison=i.comparison, prepared_files=i.prepared_files)
+    if miss:
+        add(4, miss, None)
+    else:
+        add(4, [], lambda k: watcher_rule_4(i.comparison, i.prepared_files, season),  # type: ignore[arg-type]
+            per_kind=False)
+    add(5, _missing(changes=i.changes), lambda k: watcher_files(i.changes, hours, k))  # type: ignore[arg-type]
+    add(6, _missing(changes=i.changes) + stopped_unproven(i.controls),
+        lambda k: watcher_rule_6(i.changes, hours, k), per_kind=False)  # type: ignore[arg-type]
+    miss = _missing(controls=i.controls, changes=i.changes, written=i.written)
+    if miss:
+        out.append(f"rule 7 {WATCHER_TITLES[7]}, not judged: no figure (missing: {', '.join(miss)})")
+    else:
+        out.extend(f"rule 7 {WATCHER_TITLES[7]}, not judged: {line}"
+                   for line in watcher_rule_7(i.controls, i.changes, i.written))  # type: ignore[arg-type]
+    out.append(_limits(inputs))
+    return _verdict(out, verdicts, run)
+
+
 # -- the whole report ---------------------------------------------------------------------
 
 TITLES = {
@@ -623,26 +950,13 @@ def judge(inputs: Inputs, budget: bool, pipeline: str) -> Report:
     """The report of a run. `budget` is whether the pipeline sends rows within a budget
     (the pipeline at Google); without one (phase 4) the figure counts the publishes still
     sending when the next tick came."""
+    if pipeline in WATCHER_PIPELINES:
+        return judge_watcher(inputs, pipeline)
     run = inputs.run
     hours = Hours.of(run)
     season = int(run.day[:4])
     kinds = judged_kinds()
-    window = (utc(run.window[0]), utc(run.window[1]))
-    rp = hours.real_pace
-    out = [
-        f"matchday {run.day} run={run.run} release={run.release[:12]} pipeline={pipeline}",
-        f"window {pacific(window[0])} to {pacific(window[1])}; daily jobs in it: "
-        + (", ".join(run.daily_jobs_not_sent) + " (not sent)" if run.daily_jobs_not_sent else "none"),
-        f"real-pace hours {pacific(rp[0])[:-3]}-{rp[1].astimezone(PACIFIC).strftime('%H:%M')} PT "
-        f"(wall {pacific(wall_time(hours.plan, rp[0]))[:-3]}-"
-        f"{wall_time(hours.plan, rp[1]).astimezone(PACIFIC).strftime('%H:%M')} PT)",
-        f"recorded traffic {run.traffic_file} at {run.multiplier} times; "
-        f"left out, naming a season after {season}: {run.left_out_later_season}",
-    ]
-    if run.stopped is not None:
-        out.append(f"the run stopped before the plan's end: {run.stopped}")
-    if not DISTURBED_HOURS_JUDGED:
-        out.append("rules 1 to 3 judged on the calm hours; the clump and slow hours are figures")
+    out = _header(run, hours, pipeline, season)
     present = hours.kinds_present()
     verdicts: Dict[int, Verdict] = {}
 
@@ -698,18 +1012,44 @@ def judge(inputs: Inputs, budget: bool, pipeline: str) -> Report:
             assert not isinstance(inputs.scores, Missing)
             out.extend(unsent_figure(inputs.publishes, inputs.ticks, inputs.scores, hours).text)
 
-    if isinstance(inputs.requests, Missing):
-        out.append(f"limits: no figure (missing: {', '.join(_missing(requests=inputs.requests))})")
-    else:
-        limited = [r for r in inputs.requests if r.status == LIMITED]
-        queued = [r for r in inputs.requests if r.queued]
-        # Requests no answer came to within the conductor's time-out, whole day: rule 2 fails
-        # on those in send windows, and this line keeps every other one in sight.
-        unanswered = sum(1 for r in inputs.requests if r.status is None)
-        out.append(f"limits: 429 answers {len(limited)} (bursts {sum(1 for r in limited if r.kind == 'burst')}), "
-                   f"queued {len(queued)} (bursts {sum(1 for r in queued if r.kind == 'burst')}); "
-                   f"no answer {unanswered}")
+    out.append(_limits(inputs))
+    return _verdict(out, verdicts, run)
 
+
+def _header(run: obs.RunInfo, hours: Hours, pipeline: str, season: int) -> List[str]:
+    window = (utc(run.window[0]), utc(run.window[1]))
+    rp = hours.real_pace
+    out = [
+        f"matchday {run.day} run={run.run} release={run.release[:12]} pipeline={pipeline}",
+        f"window {pacific(window[0])} to {pacific(window[1])}; daily jobs in it: "
+        + (", ".join(run.daily_jobs_not_sent) + " (not sent)" if run.daily_jobs_not_sent else "none"),
+        f"real-pace hours {pacific(rp[0])[:-3]}-{rp[1].astimezone(PACIFIC).strftime('%H:%M')} PT "
+        f"(wall {pacific(wall_time(hours.plan, rp[0]))[:-3]}-"
+        f"{wall_time(hours.plan, rp[1]).astimezone(PACIFIC).strftime('%H:%M')} PT)",
+        f"recorded traffic {run.traffic_file} at {run.multiplier} times; "
+        f"left out, naming a season after {season}: {run.left_out_later_season}",
+    ]
+    if run.stopped is not None:
+        out.append(f"the run stopped before the plan's end: {run.stopped}")
+    if not DISTURBED_HOURS_JUDGED:
+        out.append("rules 1 to 3 judged on the calm hours; the clump and slow hours are figures")
+    return out
+
+
+def _limits(inputs: Inputs) -> str:
+    if isinstance(inputs.requests, Missing):
+        return f"limits: no figure (missing: {', '.join(_missing(requests=inputs.requests))})"
+    limited = [r for r in inputs.requests if r.status == LIMITED]
+    queued = [r for r in inputs.requests if r.queued]
+    # Requests no answer came to within the conductor's time-out, whole day: rule 2 fails
+    # on those in send windows, and this line keeps every other one in sight.
+    unanswered = sum(1 for r in inputs.requests if r.status is None)
+    return (f"limits: 429 answers {len(limited)} (bursts {sum(1 for r in limited if r.kind == 'burst')}), "
+            f"queued {len(queued)} (bursts {sum(1 for r in queued if r.kind == 'burst')}); "
+            f"no answer {unanswered}")
+
+
+def _verdict(out: List[str], verdicts: Dict[int, "Verdict"], run: obs.RunInfo) -> "Report":
     no_verdict = [str(r) for r, v in verdicts.items() if v.state == "no verdict"]
     failed = [str(r) for r, v in verdicts.items() if v.state == "fail"]
     if run.stopped is not None:
@@ -727,16 +1067,19 @@ def judge(inputs: Inputs, budget: bool, pipeline: str) -> Report:
 
 # -- reading the inputs -------------------------------------------------------------------
 
-BUDGETED = {"google": True}
+# Whether each pipeline sends within a budget: the tick at Google does; the watcher, as a plain
+# process (`watcher`) or in the rehearsal's containers through the starter
+# (`watcher-cloudflare`), has none and is judged by its own rules (`judge_watcher`).
+BUDGETED = {"google": True, "watcher": False, "watcher-cloudflare": False}
+WATCHER_PIPELINES = ("watcher", "watcher-cloudflare")
 
 
 def pipeline_of(pipeline: str) -> Tuple[str, bool]:
     """The pipeline's place and whether it sends within a budget, from `run.json`'s
-    `pipeline`. Only the pipeline at Google is known today; phase 4 adds `cloudflare`, with no
-    send budget."""
+    `pipeline`."""
     if pipeline not in BUDGETED:
-        raise SystemExit(f"report: the pipeline {pipeline!r} is not one this report knows; phase 4 adds"
-                         f" cloudflare")
+        raise SystemExit(f"report: the pipeline {pipeline!r} is not one this report knows"
+                         f" ({', '.join(BUDGETED)})")
     return pipeline, BUDGETED[pipeline]
 
 
@@ -755,6 +1098,17 @@ def read_comparison(bucket: Any, run: str) -> Union[str, Missing]:
     return blob.download_as_bytes().decode("utf-8")
 
 
+def read_prepared_files(bucket: Any, run: str) -> Union[str, Missing]:
+    """A watcher run's prepared files against the reference publish (`matchday.reference`)."""
+    from matchday.reference import PREPARED
+
+    name = f"{obs.run_prefix(run)}{PREPARED}"
+    blob = bucket.get_blob(name)
+    if blob is None:
+        return Missing(f"no {name}: the reference publish did not run")
+    return blob.download_as_bytes().decode("utf-8")
+
+
 def read_inputs(bucket: Any, run: str, lines: Any) -> Inputs:
     """`lines` reads the finish lines of the run's wall period: `(start, end) -> list or
     Missing`."""
@@ -765,6 +1119,20 @@ def read_inputs(bucket: Any, run: str, lines: Any) -> Inputs:
     # From the start of the starting data (the plan's start is 20 minutes after the command
     # began) to three ticks past the plan's end.
     period = (plan.start_wall - timedelta(hours=1), plan.end_wall + timedelta(minutes=30))
+    if info.pipeline in WATCHER_PIPELINES:
+        # The watcher's run sends no tick and the watcher's lines are its own: the report
+        # judges it from the conductor's observations and the watcher's two files.
+        return Inputs(
+            run=info, ticks=[], scores=[], run_lines=[],
+            requests=read_part_file(bucket, run, "requests"),
+            publishes=read_part_file(bucket, run, "publishes"),
+            comparison=read_comparison(bucket, run),
+            changes=read_part_file(bucket, run, "changes"),
+            controls=read_part_file(bucket, run, "controls"),
+            seen=read_watcher_file(bucket, run, SEEN, plan),
+            written=read_watcher_file(bucket, run, WRITTEN, plan),
+            prepared_files=read_prepared_files(bucket, run),
+        )
     return Inputs(
         run=info,
         ticks=read_part_file(bucket, run, "ticks"),
@@ -774,6 +1142,25 @@ def read_inputs(bucket: Any, run: str, lines: Any) -> Inputs:
         run_lines=lines(period),
         comparison=read_comparison(bucket, run),
     )
+
+
+def read_watcher_file(bucket: Any, run: str, name: str, plan: Plan) -> Union[List[Any], Missing]:
+    """`seen.jsonl` or `written.jsonl` as the command copied it from the private bucket, each
+    time mapped to the wall time at which the rehearsal clock read it: the watcher stamps its
+    lines with the calendar clock (`src.clock.now_ms`, a stamp written being a calendar
+    reading), and the rules compare them with the appearances, which are wall times."""
+    blob = bucket.get_blob(f"{obs.run_prefix(run)}{name}")
+    if blob is None:
+        return Missing(f"no runs/{run}/{name}: the watcher's file was not copied")
+    text = blob.download_as_bytes().decode("utf-8")
+
+    def wall_ms(ms: int) -> int:
+        at = datetime.fromtimestamp(ms / 1000, timezone.utc)
+        return int(round(wall_time(plan, min(max(at, plan.start), plan.end)).timestamp() * 1000))
+
+    if name == SEEN:
+        return [replace(s, seen_ms=wall_ms(s.seen_ms)) for s in parse_seen(text)]
+    return [replace(w, at_ms=wall_ms(w.at_ms)) for w in parse_written(text)]
 
 
 def main(argv: Optional[List[str]] = None) -> int:

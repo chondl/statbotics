@@ -34,7 +34,7 @@ def revision():
               "R2_BUCKET": "statbotics-site", "R2_PRIVATE_BUCKET": "statbotics-private",
               "SENTRY_DSN": "https://k@o1.ingest.us.sentry.io/1", "BACKEND_URL": "https://statbotics-api-x.a.run.app",
               "RELEASE_COMMIT": "c" * 40, "ROW_STORE_URL": "https://api-test-statbotics.popcornpenguins.com",
-              "ROW_STORE_SEND_BUDGET_S": "15"}
+              "ROW_STORE_SEND_BUDGET_S": "15", "ROW_STORE_RECORDS": "google"}
     env = [{"name": n, "valueFrom": {"secretKeyRef": {"name": n.lower(), "key": "latest"}}} if n in secret
            else {"name": n, "value": values[n]} for n in settings.REQUIRED_SERVICE]
     return {"metadata": {"name": "statbotics-api-00001", "annotations": {"autoscaling.knative.dev/maxScale": "2"}},
@@ -111,3 +111,11 @@ def test_each_part_starts_with_the_settings_the_rig_gives_it():
     stand_in = mc.stand_in_spec(rev, s, cfg)
     given = set(stand_in["env"]) | set(stand_in["secrets"]) | {"PORT"}
     assert set(stand_in_main.NAMES) <= given
+
+
+def test_no_rig_module_shares_a_name_with_a_backend_module():
+    # This module puts the rig's folder first on the suite's import path, so a rig script
+    # named like a backend package or module would hide it from every later test.
+    rig = {p.stem for p in RIG.glob("*.py")}
+    backend = {p.stem for p in BACKEND.glob("*.py")} | {p.parent.name for p in BACKEND.glob("*/__init__.py")}
+    assert not rig & backend

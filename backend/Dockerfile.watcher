@@ -1,0 +1,22 @@
+# The match-day watcher's image (docs/superpowers/specs/2026-12-23-match-day-watcher-design.md,
+# "Where it runs"): the backend's packages and its pipeline code, started as
+# `python -m src.watcher` (the cycle loop; the starter starts the nightly pass with
+# `--nightly`), answering the starter on port 8080.
+#
+# Built without a Docker daemon by docs/superpowers/rig/deploy/watcher_image.py, which reads
+# this file and accepts only the instructions written here: FROM with a platform, WORKDIR,
+# ENV, COPY from backend/, one RUN of exactly the form below (the packages, installed for the
+# image's platform), EXPOSE and ENTRYPOINT in JSON form. `docker build -f Dockerfile.watcher
+# backend/` builds the same image where a daemon exists.
+# The base by its digest (the image index of python:3.11-slim read Wed 2026-12-23), so an image
+# names exactly one base as it names exactly one commit; move it on purpose, as code.
+FROM --platform=linux/amd64 python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf
+WORKDIR /app/backend
+ENV PYTHONPATH=/app/site:/app/backend PYTHONUNBUFFERED=1
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir --target /app/site -r /app/requirements.txt
+COPY src /app/backend/src
+# The rehearsal's names, which the isolation guards read (src/settings.py rehearsal_names).
+COPY matchday/matchday.env /app/backend/matchday/matchday.env
+EXPOSE 8080
+ENTRYPOINT ["python", "-m", "src.watcher"]

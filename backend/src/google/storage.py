@@ -47,8 +47,9 @@ from src.site.team_year import _read_team_years
 
 # GCS bucket names are globally unique, so staging cannot reuse site_v1 /
 # site_dev_v1. The service and its jobs hold GCS_BUCKET
-# (statbotics-staging-site); local runs default to site_dev_v1.
-BUCKET_NAME = settings.required("GCS_BUCKET")
+# (statbotics-staging-site); local runs default to site_dev_v1. Read when the
+# bucket is opened (``_bucket``), not at import: the watcher imports this
+# module's renderers and holds no Google bucket or credential.
 
 # Uploads are network-bound: each object goes to Google's storage and to the R2
 # mirror, so the default pool (CPU count + 4) leaves a publish waiting on the wire.
@@ -100,7 +101,7 @@ def _bucket() -> Any:
     client = storage.Client()
     # Every answer of Google's storage is counted in the run lines.
     figures.count_gcs(client._http)
-    return client.bucket(BUCKET_NAME)
+    return client.bucket(settings.required("GCS_BUCKET"))
 
 
 def _upload_bytes(
