@@ -74,11 +74,17 @@ def measure(case: Case, recording: str, production: str, out: Path, log: Any) ->
     from matchday.contained_watcher import SteppedClock, quiet, real_setup
     from matchday.recording import Recording
 
+    from matchday.stand_in import disturb
+
     rec = Recording.open(recording)
     scores = scores_between(rec, case)
     if scores != case.scores:
         raise SystemExit(f"season-file-volume {case.name}: the recording shows {scores} scores in the window,"
                          f" the design measured {case.scores}: not the recording the design measured")
+    # TBA's answers as of each moment, as the design measured them: no age at TBA's edge (the
+    # stand-in otherwise serves each path a body up to 61 s old, drawn per minute, which would
+    # move a score out of its case's window).
+    disturb.edge_age_s = lambda seed, path, at: 0
     clock = SteppedClock(case.first.timestamp())
     parts = real_setup(rec, None, quiet(), Path(production), clock, out / "points", log)
     watcher = parts["watcher"]
@@ -88,12 +94,15 @@ def measure(case: Case, recording: str, production: str, out: Path, log: Any) ->
     watcher.w.drain()
     files, writes = watcher.w.files.files_written, watcher.w.files.class_a
     clock.now = case.second.timestamp()
-    watcher.cycle(clock.now_s())
+    seen = watcher.w.cycle()["scores_seen"]
     watcher.w.drain()
     files, writes = watcher.w.files.files_written - files, watcher.w.files.class_a - writes
     watcher.finish()
-    log(verdict(case, files, writes, scores))
-    return {"case": case.name, "scores": scores, "files": files, "writes": writes,
+    if seen != case.scores:
+        raise SystemExit(f"season-file-volume {case.name}: the watcher's cycle saw {seen} scores, the window"
+                         f" holds {case.scores}: the counts would not be the case's")
+    log(verdict(case, files, writes, seen))
+    return {"case": case.name, "scores": seen, "files": files, "writes": writes,
             "design_files": case.files, "design_writes": case.writes}
 
 
