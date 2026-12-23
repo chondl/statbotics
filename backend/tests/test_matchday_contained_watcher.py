@@ -75,7 +75,7 @@ def test_a_plain_process_run_fails_only_on_the_changes_of_the_stopped_stretch(ru
     # Rule 2 has too few answers (the change watches alone) and nothing over its targets;
     # rule 4 has no comparison (the stub keeps no tables).
     assert record["failed"]["2"] == [] and all("200 needed" in s for s in record["short"]["2"])
-    assert "rule 4 row store equals the tables: no verdict (missing: comparison" in "\n".join(record["report"])
+    assert "rule 4 row store and prepared files equal the reference publish: no verdict (missing: comparison" in "\n".join(record["report"])
     assert any(x.startswith("rule 7 a restart, not judged: asked at ") and "first write after it" in x
                for x in record["report"])
 

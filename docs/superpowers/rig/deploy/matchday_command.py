@@ -749,7 +749,11 @@ def step_read_back(cmd):
 def step_starting_data(cmd):
     """Emptied, past seasons copied, the morning built by the tick, the row store filled to it;
     for a watcher run also the watcher's copy of past seasons. The rehearsal Worker takes no
-    holder through the fill (which sends none), then the run's pipeline's holder setting."""
+    holder through the fill (which sends none), then the run's pipeline's holder setting.
+    First, whatever the pipeline, any watcher an earlier run left is stopped (review H3), so
+    nothing writes into the buckets and row store while they are emptied and filled."""
+    cmd.deploy_sh("matchday-watcher-stop")
+    cmd.deploy_sh("watcher-remove")
     cmd.deploy_sh("matchday-holder", HOLDER="none")
     cmd.execute(cmd.s["MATCHDAY_SETUP_JOB"], *setup_args(cmd.s, cmd.cfg))
     cmd.execute(cmd.s["MATCHDAY_CONDUCTOR_JOB"], *conductor_morning_args(cmd.cfg))

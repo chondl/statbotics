@@ -8,7 +8,9 @@
 # ENV, COPY from backend/, one RUN of exactly the form below (the packages, installed for the
 # image's platform), EXPOSE and ENTRYPOINT in JSON form. `docker build -f Dockerfile.watcher
 # backend/` builds the same image where a daemon exists.
-FROM --platform=linux/amd64 python:3.11-slim
+# The base by its digest (the image index of python:3.11-slim read Wed 2026-12-23), so an image
+# names exactly one base as it names exactly one commit; move it on purpose, as code.
+FROM --platform=linux/amd64 python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf
 WORKDIR /app/backend
 ENV PYTHONPATH=/app/site:/app/backend PYTHONUNBUFFERED=1
 COPY requirements.txt /app/requirements.txt

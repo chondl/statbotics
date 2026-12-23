@@ -1297,10 +1297,13 @@ class HolderTest(unittest.TestCase):
             cmd.cfg.update(pipeline=pipeline, pipeline_url=config()["pipeline_url"],
                            stand_in_url=config()["stand_in_url"])
             mc.step_starting_data(cmd)
-            seen = [(a[2], e["HOLDER"]) if a[0] == "bash" else ("job", a[a.index("execute") + 1], a[-1])
-                    for a, e in calls]
+            seen = [(a[2], e["HOLDER"] if "HOLDER" in e else None) if a[0] == "bash"
+                    else ("job", a[a.index("execute") + 1], a[-1]) for a, e in calls]
             fill = next(i for i, x in enumerate(seen) if x[:2] == ("job", "statbotics-matchday-fill"))
-            self.assertEqual(seen[0], ("matchday-holder", "none"), pipeline)
+            # Review H3: before anything is emptied or filled, any watcher an earlier run left
+            # is stopped, whatever this run's pipeline.
+            self.assertEqual(seen[:2], [("matchday-watcher-stop", None), ("watcher-remove", None)], pipeline)
+            self.assertEqual(seen[2], ("matchday-holder", "none"), pipeline)
             self.assertEqual(seen[-1], ("matchday-holder", holder), pipeline)
             self.assertLess(0, fill)
             seeded = [x for x in seen if x[0] == "job" and "src.watcher.seed_copy" in x[2]]
@@ -1556,10 +1559,13 @@ elif name == "crane" and args[0] == "digest":
 '''
 
 
+BASE = "python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf"
+
+
 class WatcherImageTest(unittest.TestCase):
     def test_the_dockerfile_s_instructions_are_the_build_s(self):
         steps = wi.plan((Path(mc.MAIN_DIR) / "backend/Dockerfile.watcher").read_text())
-        self.assertEqual((steps["base"], steps["platform"], steps["python"]), ("python:3.11-slim", "linux/amd64", "3.11"))
+        self.assertEqual((steps["base"], steps["platform"], steps["python"]), (BASE, "linux/amd64", "3.11"))
         self.assertEqual(steps["entrypoint"], ["python", "-m", "src.watcher"])
         self.assertEqual(steps["layers"], [("copy", "requirements.txt", "/app/requirements.txt"),
                                            ("pip", "/app/site", "requirements.txt"),
@@ -1570,9 +1576,11 @@ class WatcherImageTest(unittest.TestCase):
         # The entry the starter starts is the watcher's (watcher-starter/src/grant.ts).
         grant = (Path(mc.MAIN_DIR) / "watcher-starter/src/grant.ts").read_text()
         self.assertIn('WATCHER_ENTRYPOINT = ["python", "-m", "src.watcher"]', grant)
-        for bad in ("FROM python:3.11-slim\n", "FROM --platform=linux/amd64 python:3.11-slim\nRUN apt-get update\n",
-                    "FROM --platform=linux/amd64 python:3.11-slim\nCOPY ../x /x\n",
-                    "FROM --platform=linux/amd64 python:3.11-slim\nUSER app\n"):
+        # Review L5: the base is named by its digest, never a tag alone.
+        for bad in (f"FROM {BASE}\n", "FROM --platform=linux/amd64 python:3.11-slim\n",
+                    f"FROM --platform=linux/amd64 {BASE}\nRUN apt-get update\n",
+                    f"FROM --platform=linux/amd64 {BASE}\nCOPY ../x /x\n",
+                    f"FROM --platform=linux/amd64 {BASE}\nUSER app\n"):
             with self.assertRaises(wi.Refused):
                 wi.plan(bad)
 
@@ -1606,11 +1614,12 @@ class WatcherImageTest(unittest.TestCase):
             git = [c["args"] for c in calls if c["cmd"] == "git"][0]
             self.assertEqual(git[-2:], ["c" * 40, "backend"])
             [append] = [c["args"] for c in calls if c["cmd"] == "crane" and c["args"][0] == "append"]
-            self.assertEqual(append[1:7], ["--platform", "linux/amd64", "--base", "python:3.11-slim", "--new_tag",
+            self.assertEqual(append[1:7], ["--platform", "linux/amd64", "--base", BASE, "--new_tag",
                                            "registry.cloudflare.com/acct/statbotics-watcher-matchday:cccccccccccc"])
             self.assertEqual(append.count("--new_layer"), 4)
             [uv] = [c["args"] for c in calls if c["cmd"] == "uv"]
             self.assertIn("x86_64-manylinux_2_28", uv)
+            self.assertEqual(uv[uv.index("--only-binary") + 1], ":all:")
             [mutate] = [c["args"] for c in calls if c["cmd"] == "crane" and c["args"][0] == "mutate"]
             self.assertIn("python,-m,src.watcher", mutate)
             self.assertNotIn("planted-token", log.read_text() + done.stdout + done.stderr)

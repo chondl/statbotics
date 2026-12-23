@@ -2025,14 +2025,19 @@ that code. What a watcher run adds:
   then to its pipeline's value: `none` for the tick and for the plain process (which holds the
   write right alone and sends no number, so `required` would refuse its every publish),
   `required` for the containers (which send the grant's number). The change goes through Cloudflare's script settings, every other binding
-  inherited and the result read back; no code is uploaded.
+  inherited and the result read back; no code is uploaded. Do not `make ship` during a
+  `watcher-cloudflare` run: the ship deploys the rehearsal Worker with `none` again, and every
+  publish of the run's watcher is then refused.
 - **The row store's records**: the watcher keeps them in the private bucket
   (`ROW_STORE_RECORDS=r2`); the tick, its jobs and the rehearsal pipeline in Google's storage
   (`google`, which every roll and job sets).
 - **`PIPELINE=watcher`**: the job runs from the live image (`python -m src.watcher --instance
   statbotics-matchday-watcher`, `WATCHER_GRANT=none`) from the step `start`; the conductor cancels and runs it through the
   stretch without play and once for the restart. With no starter nothing is purged, and the
-  prepared files are read at the bucket.
+  prepared files are read at the bucket. Rule 6 (postings with the watcher stopped) is judged
+  only with evidence that the watcher was stopped: the stretch's `stop` and `start` controls
+  each answered 200. In `watcher-cloudflare` the stretch is the starter's calendar, which the
+  conductor does not call, so rule 6 there has no verdict until that evidence exists.
 - **`PIPELINE=watcher-cloudflare`**: at `deploy`, the watcher's image is built from
   `backend/Dockerfile.watcher` at the release live in production, with no Docker daemon
   (`watcher_image.py`: the commit's `backend/` from git, the packages for linux/amd64 by `uv`,
@@ -2067,7 +2072,8 @@ that code. What a watcher run adds:
   whether the run ends, fails or is interrupted (SIGINT, SIGTERM): the plain process's running
   executions cancelled (`deploy.sh matchday-watcher-stop`), or the starter and its container
   application deleted (`deploy.sh watcher-remove`; the image stays in the registry), after the
-  stand-in is scaled to zero and even when that fails.
+  stand-in is scaled to zero and even when that fails. Every run's starting data also begins
+  by stopping whatever watcher an earlier run may have left, whatever its own pipeline.
 
 `make matchday-watcher DAY=2026-03-21 COMMIT=<full commit>` deploys the containers' watcher
 alone, with no run: the plan held at the window's start, the image at `COMMIT`, the data

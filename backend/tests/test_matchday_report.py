@@ -715,7 +715,9 @@ def watcher_good() -> Dict[str, Any]:
         s, w = wrote(c)
         seen += s
         written += w
-    controls = [obs.Control(wall=iso(W(200)), rehearsal=iso(R(200)), action="restart", status=200,
+    controls = [obs.Control(wall=iso(W(5)), rehearsal=iso(R(5)), action="stop", status=200, detail="cancelled 1"),
+                obs.Control(wall=iso(W(60)), rehearsal=iso(R(60)), action="start", status=200, detail="ran"),
+                obs.Control(wall=iso(W(200)), rehearsal=iso(R(200)), action="restart", status=200,
                             detail="the starter's restart")]
     return dict(run=WATCHER_INFO, ticks=[], scores=[], run_lines=[], requests=data["requests"],
                 publishes=data["publishes"], comparison=COMPARISON, changes=changes, controls=controls,
@@ -723,6 +725,47 @@ def watcher_good() -> Dict[str, Any]:
 
 
 PREPARED_FILES = "prepared-files 2026 files=9902 differ=0 equal=yes\n"
+
+
+def test_watcher_rule_6_without_evidence_of_the_stop_has_no_verdict_never_a_pass():
+    """Review H2: a stretch the conductor did not stop with a call that answered (the
+    starter's calendar, no call made) proves nothing about the watcher being stopped."""
+    starter = [obs.Control(wall=iso(W(5)), rehearsal=iso(R(5)), action=a, status=None,
+                           detail=f"{a}: the starter's calendar marks the stretch without play; no call")
+               for a in ("stop", "start")]
+    report = watcher_run(controls=starter)
+    assert verdict(report, 6).state == "no verdict"
+    assert "evidence the watcher was stopped through the stretch (stop answered None; start answered None)" \
+           in out_line(report, "rule 6 ")
+    assert report.exit_status == 1 and report.lines[-1].startswith("matchday: no verdict (rule 6")
+    failed_stop = [replace(c, status=500) if c.action == "stop" else c for c in watcher_good()["controls"]]
+    assert verdict(watcher_run(controls=failed_stop), 6).state == "no verdict"
+
+
+def test_watcher_rule_1_never_counts_a_write_made_for_another_change():
+    """Review M7. Two scores at one event a minute apart: the first's sighting and its file's
+    write come after the second appeared. The second is judged from the sighting its own row
+    was built from (the last one before its row's commit), never from the first's; and a row
+    written only after the next change of that row appeared is not taken as this change's."""
+    hours = rp.Hours.of(WATCHER_INFO)
+    a = change("score", "2026txhou_qm1", 30)
+    b = change("score", "2026txhou_qm2", 31)
+    t = int(utc_ms(b.appeared_wall))
+    path = rp.tba_path(b)
+    seen = [rp.Seen(path, t + 10_000), rp.Seen(path, t + 200_000)]
+    written = [rp.Written(rp.row_of(a), True, t + 20_000), rp.Written("event/2026txhou", False, t + 30_000),
+               rp.Written(rp.row_of(b), True, t + 210_000), rp.Written("event/2026txhou", False, t + 240_000)]
+    v = rp.watcher_rule_1([b], seen, written, hours, rp.HOUR_KINDS)
+    # The file readable at 30 s was the first score's; the second's came at 240 s, past 235 s.
+    assert v.failed == ["2026txhou_qm2 at Tue 01-05 09:21 PT: event/2026txhou after 4 min 00 s"]
+    # A correction of the second score appears at minute 41; a commit of its row only after that
+    # is not the score's own.
+    fix = change("correction", "2026txhou_qm2", 41)
+    late = [rp.Written(rp.row_of(b), True, t + 660_000), rp.Written("event/2026txhou", False, t + 661_000)]
+    v = rp.watcher_rule_1([b, fix], [rp.Seen(path, t + 10_000), rp.Seen(path, t + 650_000)], late, hours,
+                          rp.HOUR_KINDS)
+    assert "2026txhou_qm2 at Tue 01-05 09:21 PT: matches/2026txhou_qm2 not written before its next change" \
+           " appeared" in v.failed
 
 
 def test_watcher_rule_4_holds_the_rows_and_the_files_to_the_reference_publish():
