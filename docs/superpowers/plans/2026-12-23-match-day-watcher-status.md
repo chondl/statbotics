@@ -108,24 +108,51 @@ measured the result. This is the main thing the real run is for.
 - **What it is.** The recorded Saturday (Sat 2026-03-21, 1,572 matches) replayed against a
   stand-in for TBA, with the watcher in a Cloudflare container writing to the rehearsal's
   own API and storage. Production is not touched.
-- **Pace.** The four busiest hours of that day (11:00 to 15:00 PT) run at real pace, since
-  they decide the 5-minute question. The rest of the day runs faster than real time.
+- **Pace and length.** The four busiest hours of that day (11:00 to 15:00 PT) run at real
+  pace, since they decide the 5-minute question. Every other hour runs at three times
+  real speed. With setup and the comparison at the end the run takes about 10 hours by
+  the clock. The tooling has no shorter plan for a real run.
+- **Inside the real-pace hours.** The watcher is stopped from 11:00 to 12:00 while team
+  lists and schedules are posted; a clump of scores arrives from 12:00 to 13:00; the
+  stand-in for TBA answers slowly from 13:00 to 14:00; the watcher is restarted on
+  purpose at 14:30.
 - **What it answers.** How late each score reached the API and the pages, worst case
   included; whether the API stayed fast; whether posted team lists and schedules appeared
   in time; whether a watcher started by the starter on a quiet stretch caught up; whether
   the data at the end equals production's process.
-- **What it does not answer.** Week 1. A whole season's cost. How often Cloudflare
-  restarts machines.
-- **Cost of one run.** Estimated $5 to $10, most of it file writes (on the order of one to
-  two million). The first real run of the old process cost about $5. This is an estimate
-  from local counts.
-- **Stop rule.** The run is stopped if its first cycles write several times more than the
-  local run did.
-- **At the end** the run removes the starter and its container and scales its machines to
-  zero.
+- **What it does not answer.** Week 1. A night with its nightly pass. A whole season's
+  cost. How often Cloudflare restarts machines.
+- **One limit on what it measures.** The run reports lateness in four parts (the change
+  appearing to the watcher seeing it, to the row being in the API, to the files being
+  published, to a read at Cloudflare's edge). It does not split computing, rendering and
+  uploading from each other; that needs a code change.
+- **Expected volume**, from the local run of the same day: a typical cycle writes about
+  2,050 files (4,083 at most) and no rows (8,922 at most). Over the run that is about 1.6
+  million file writes and about 0.9 million rows.
+- **Cost of one run: about $14 to $17**, estimated from those counts and published
+  prices. The first real run of the old process cost about $5.
 
-The exact plan, the volume expected per cycle and the cost by part are being confirmed
-while everything is made ready, and will be added here.
+  | Part | Estimate |
+  |---|---|
+  | File writes to Cloudflare's storage, 1.6 million | about $7.40 |
+  | Row writes | $2 to $4 |
+  | The watcher's container, about 8 hours | about $1.60 |
+  | The rehearsal's machines at Google (stand-in for TBA, the run's conductor, setup) | about $3.30 |
+  | The comparison at the end | about $0.15 |
+
+- **Stop rule.** After the first full write, the run is stopped if a cycle writes more
+  than 27,000 rows or 12,000 files, about three times the local run's largest.
+- **At the end**, however the run ends, it removes the starter and its container and
+  scales its machines to zero.
+- **While it runs** nothing can be shipped to production: a ship would reset a setting of
+  the rehearsal's API and the watcher's writes would be refused.
+- **State of readiness** (Wed 2026-12-23 09:48 PT): every check passes, the leftover files
+  are removed, nothing of the rehearsal is running or billing, production is healthy. One
+  command starts it.
+
+The file writes are worth a look before starting: a typical cycle rewrites about 2,050
+files even when few scores arrived, because season-wide figures sit inside every team and
+event file. That is the same effect that puts the yearly cost over $50, seen in one day.
 
 ## To decide in the conversation
 
