@@ -145,6 +145,10 @@ TEAM_EVENT_TEAMS_KEY = "watcher/past/team_event_teams.json"
 RECORDS_PREFIX = "watcher/records/"
 ALL_TIME_STARTED_KEY = RECORDS_PREFIX + "all_time_started"
 PREV_SEASON_KEY = "watcher/home/prev_season.json"
+# The pipeline's index header that past seasons' pages resolve by (``manifest.json``'s
+# ``hist_epoch`` and ``hist_epochs``): the watcher's index stamps it as the tick's
+# ``update_manifest`` does.
+INDEX_HEADER_KEY = "watcher/index_header.json"
 
 
 def records_key(year: int) -> str:
@@ -169,6 +173,7 @@ def copy_past_inputs() -> Dict[str, int]:
 
     from src.db_duckdb import main as db_duckdb
     from src.google import storage
+    from src.google.publish import Manifest
     from src.site import home
     from src.site.records_files import summary_key
     from src.site.records_publish import ALL_TIME_STARTED
@@ -205,6 +210,11 @@ def copy_past_inputs() -> Dict[str, int]:
     if marker is not None:
         put(ALL_TIME_STARTED_KEY, marker.download_as_bytes())
     put(PREV_SEASON_KEY, orjson.dumps(home.prev_season(constants.CURR_YEAR)))
+    # A pipeline that has never published has no manifest: its first write starts from
+    # the empty one (``storage.update_manifest``), as this header does.
+    manifest = storage.read_manifest() or Manifest()
+    header = {"hist_epoch": manifest.hist_epoch, "hist_epochs": manifest.hist_epochs}
+    put(INDEX_HEADER_KEY, json.dumps(header, sort_keys=True).encode("utf-8"))
     print(f"SEED COPY past inputs written={counts['written']} unchanged={counts['unchanged']}")
     return counts
 

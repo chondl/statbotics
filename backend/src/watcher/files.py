@@ -37,6 +37,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import src.constants as constants
 from src import clock, failures
+from src.constants import HIST_EPOCH
 from src.data import trailing
 from src.data.locations import FIRST_PLACES_YEAR
 from src.site import events_order_publish, home, records_files, records_publish
@@ -393,6 +394,22 @@ class Files:
         # Whether a write may start (the watcher's right, `Watcher.may_write`): asked before
         # each batch, before the index and before the fixed-name files.
         self.may_write: Any = lambda: True
+        # The index header the tick stamps (`stamp`), set by the watcher at each hand-over:
+        # the pipeline's hist_epoch and hist_epochs, the trailing season and its windows.
+        self.header: Dict[str, Any] = {"hist_epoch": 1, "hist_epochs": {}, "trailing_year": None, "trailing_windows": {}}
+
+    def stamp(self, manifest: Manifest) -> None:
+        """The index header as the tick's publish writes it on the same state: the global
+        epoch stamped as ``storage.update_manifest`` does (``HIST_EPOCH`` at least, the
+        per-season epochs it supersedes dropped), the trailing season as
+        ``stamp_trailing_bootstrap`` sets it and its windows as the trailing publish does."""
+        h = self.header
+        manifest.hist_epoch = max(manifest.hist_epoch, int(h["hist_epoch"]), HIST_EPOCH)
+        manifest.hist_epochs = {
+            str(y): int(e) for y, e in h["hist_epochs"].items() if int(e) > manifest.hist_epoch
+        }
+        manifest.trailing_year = h["trailing_year"]
+        manifest.trailing_windows = {k: list(v) for k, v in h["trailing_windows"].items()}
 
     def load(self, years: Optional[List[int]] = None) -> None:
         """The private manifest object, the index's ETag and the fixed-name files of the
@@ -507,6 +524,7 @@ class Files:
         if indexed:
             new = deepcopy(prev)
             plan.apply(new)
+            self.stamp(new)
             new.cycle = clock.now().isoformat()
             now_ms = clock.now_ms()
             bucket = R2Read()

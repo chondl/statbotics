@@ -323,8 +323,18 @@ def prepared(mirror: Any, manifest: Manifest) -> Dict[str, str]:
                 body = {k: v for k, v in json.loads(zlib.decompress(data)).items() if k not in STAMPS}
                 data = json.dumps(body, sort_keys=True).encode()
             out[name] = content_hash(data)
-        elif name.startswith(site_store.LIVE_PREFIX) and key != site_store.RECORD_KEY:
-            out[name] = content_hash(data)
+        elif name.startswith(site_store.LIVE_PREFIX):
+            out[name] = content_hash(data)  # each live copy, and the copy record
+    # The index as pages read it: its header and names (its `cycle` is a stamp), and each
+    # team part it names, by content.
+    raw = mirror.get(site_store.INDEX_KEY)
+    assert raw is not None, "no index"
+    index = json.loads(zlib.decompress(raw))
+    index.pop("cycle")
+    index["team_parts"] = {
+        start: json.loads(zlib.decompress(mirror.get(site_store.r2_key(key)))) for start, key in index["team_parts"].items()
+    }
+    out[site_store.INDEX_KEY] = content_hash(json.dumps(index, sort_keys=True).encode())
     return out
 
 

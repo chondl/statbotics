@@ -420,7 +420,19 @@ class Watcher:
 
     # --- handing the writers their work -------------------------------------------
 
+    def _header(self, now_ms: int) -> Dict[str, Any]:
+        """The index header the tick's publish writes on this state (`Files.stamp`)."""
+        from src.google.trailing_publish import unsettled_windows
+
+        trailing_year = constants.CURR_YEAR - 1
+        live = trailing_year in self.years() and trailing_year in self.objs
+        header = dict(self.past.index_header)
+        header["trailing_year"] = trailing_year if live else None
+        header["trailing_windows"] = unsettled_windows(list(self.objs[trailing_year][2].values()), now_ms) if live else {}
+        return header
+
     def _hand_over(self, changed: List[str], scores: Dict[str, int], now_ms: int) -> None:
+        self.files.header = self._header(now_ms)
         own_events = {k for k in (asking.event_of(p) for p in changed) if k}
         for year in self.years():
             objs = self.objs[year]
