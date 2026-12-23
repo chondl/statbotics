@@ -112,6 +112,8 @@ class Inputs:
     controls: Union[List[obs.Control], Missing] = Missing("not read: the tick's run")
     seen: Union[List[Seen], Missing] = Missing("not read: the tick's run")
     written: Union[List[Written], Missing] = Missing("not read: the tick's run")
+    # A watcher run's prepared files against the reference publish (`matchday.reference`).
+    prepared_files: Union[str, Missing] = Missing("not read: the tick's run")
 
 
 def utc(text: str) -> datetime:
@@ -623,11 +625,40 @@ WATCHER_TITLES = {
     1: "the watcher's own part within 270 s (rows) and 235 s (files)",
     2: "answers inside targets while publishes write",
     3: "changes in the API within 5 min",
-    4: "row store equals the tables",
+    4: "row store and prepared files equal the reference publish",
     5: "changes in prepared files within 5 min",
     6: "postings with the watcher stopped",
     7: "a restart",
 }
+
+
+PREPARED_LINE = re.compile(r"^prepared-files (\d{4}) files=(\d+) differ=(\d+) equal=(yes|no)$")
+PREPARED_DIFFERS = "prepared-files-differs "
+
+
+def watcher_rule_4(comparison: str, prepared_files: str, season: int) -> Verdict:
+    """The row store equals the tables of the tick's whole-season publish of the final answers
+    (the comparison, `rule_4`), and the watcher's prepared files equal that publish's
+    (`matchday.reference`'s lines): every file of the season equal, each that differs named."""
+    v = rule_4(comparison, season)
+    summary = []
+    for line in prepared_files.splitlines():
+        line = line.strip()
+        if line.startswith(PREPARED_DIFFERS):
+            v.failed.append(f"file {line[len(PREPARED_DIFFERS):]} differs")
+        elif line.startswith("prepared-files "):
+            m = PREPARED_LINE.match(line)
+            if m is None:
+                raise ValueError(f"report: a prepared files line of another form: {line!r}")
+            summary.append((int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4) == "yes"))
+    mine = [x for x in summary if x[0] == season]
+    if not mine:
+        v.short.append(f"the reference printed no prepared files line of {season}")
+    for year, files, differ, equal in mine:
+        if not equal and not any(f.startswith("file ") for f in v.failed):
+            v.failed.append(f"{differ} of {files} files differ")
+        v.figures += f"; files={files} differ={differ}"
+    return v
 
 
 def tba_path(c: obs.Change) -> str:
@@ -676,11 +707,15 @@ def _waits_text(waits: List[float]) -> str:
 
 def watcher_rule_1(changes: List[obs.Change], seen: List[Seen], written: List[Written], hours: Hours,
                    kinds: Tuple[str, ...]) -> Verdict:
-    """The watcher's own part: for every change in scope, the first time the watcher saw its
-    TBA path change at or after the appearance (`seen.jsonl`), then the first commit of its row
-    and the first time its file was readable at its fixed address at or after that
-    (`written.jsonl`): rows within 270 s and files within 235 s of the appearance. A change the
-    watcher never saw, or whose row or file was never written after it saw it, fails."""
+    """The watcher's own part: rows within 270 s and files within 235 s of each change's
+    appearance. A change is matched to writes made for it alone (review M7): `written.jsonl`
+    lists each change's own rows and files, so its row's write is the first commit of that row
+    after the watcher first saw its TBA path change (at or after the appearance) and before the
+    next change of the same row appeared (a commit after that cannot be told from the next
+    change's, and fails); the sighting that commit was built from is the watcher's last
+    sighting of the path up to it (an earlier change of the same path seen late is not this
+    change's); and its file's write is the first time its file was readable at or after that
+    sighting. A change never seen, or whose row or file was never written, fails."""
     v = Verdict()
     scope = _in_scope(changes, hours, kinds)
     if not scope:
@@ -698,26 +733,47 @@ def watcher_rule_1(changes: List[obs.Change], seen: List[Seen], written: List[Wr
     row_waits: List[float] = []
     file_waits: List[float] = []
     late_rows = late_files = 0
+    # When each row's changes appeared, every change of the run counted (in scope or not).
+    row_changes: Dict[str, List[int]] = defaultdict(list)
+    for c in changes:
+        row_changes[row_of(c)].append(_ms(c.appeared_wall))
+    for times in row_changes.values():
+        times.sort()
+
+    def judge(c: obs.Change, kind: str, name: str, done: int, within: float, waits: List[float]) -> None:
+        nonlocal late_rows, late_files
+        wait = (done - appeared) / 1000
+        waits.append(wait)
+        if wait > within:
+            if kind == "rows":
+                late_rows += 1
+            else:
+                late_files += 1
+            v.failed.append(f"{_label(c)}: {name} after {minutes(wait)}")
+
     for c in scope:
         appeared = _ms(c.appeared_wall)
+        row = row_of(c)
+        next_change = next((t for t in row_changes[row] if t > appeared), None)
         first_seen = _first_at_or_after(seen_at[tba_path(c)], appeared)
         if first_seen is None:
             v.failed.append(f"{_label(c)} was never seen by the watcher")
             continue
-        for kind, table, name, within, waits in (("rows", rows, row_of(c), ROWS_WITHIN_S, row_waits),
-                                                 ("files", files, file_of(c), FILES_WITHIN_S, file_waits)):
-            done = _first_at_or_after(table[name], first_seen)
-            if done is None:
-                v.failed.append(f"{_label(c)}: {name} never written after the watcher saw it")
-                continue
-            wait = (done - appeared) / 1000
-            waits.append(wait)
-            if wait > within:
-                if kind == "rows":
-                    late_rows += 1
-                else:
-                    late_files += 1
-                v.failed.append(f"{_label(c)}: {name} after {minutes(wait)}")
+        committed = _first_at_or_after(rows[row], first_seen)
+        sighting = first_seen
+        if committed is None:
+            v.failed.append(f"{_label(c)}: {row} never written after the watcher saw it")
+        elif next_change is not None and committed >= next_change:
+            v.failed.append(f"{_label(c)}: {row} not written before its next change appeared")
+            continue
+        else:
+            sighting = max(s for s in seen_at[tba_path(c)] if first_seen <= s <= committed)
+            judge(c, "rows", row, committed, ROWS_WITHIN_S, row_waits)
+        readable = _first_at_or_after(files[file_of(c)], sighting)
+        if readable is None:
+            v.failed.append(f"{_label(c)}: {file_of(c)} never written after the watcher saw it")
+            continue
+        judge(c, "files", file_of(c), readable, FILES_WITHIN_S, file_waits)
     v.figures = (f"changes={len(scope)} rows late={late_rows}{_waits_text(row_waits)};"
                  f" files late={late_files}{_waits_text(file_waits)}")
     return v
@@ -766,6 +822,23 @@ def watcher_files(changes: List[obs.Change], hours: Hours, kinds: Tuple[str, ...
     v.figures = (f"changes={len(scope)} late={len(v.failed)}{_waits_text(waits)}"
                  + (f"; read {', '.join(places)}" if places else ""))
     return v
+
+
+def stopped_unproven(controls: Union[List[obs.Control], Missing]) -> List[str]:
+    """Why rule 6 cannot be judged: it measures postings with the watcher stopped, so it needs
+    evidence that the watcher was stopped through the stretch, a `stop` control and a `start`
+    control each answered 200 (the job's executions cancelled and run again; the starter's
+    `POST /rehearsal/stop` and `/rehearsal/start` acted on). Anything else (no answer, a 409
+    the control's tries did not get past, a refusal) is no evidence: the rule then has no
+    verdict, never a pass (review H2)."""
+    if isinstance(controls, Missing):
+        return _missing(controls=controls)
+    shown = {c.action: c.status for c in controls if c.action in ("stop", "start")}
+    unproven = [f"{a} answered {shown[a] if a in shown else 'never asked'}" for a in ("stop", "start")
+                if (shown[a] if a in shown else None) != 200]
+    if unproven:
+        return [f"evidence the watcher was stopped through the stretch ({'; '.join(unproven)})"]
+    return []
 
 
 def watcher_rule_6(changes: List[obs.Change], hours: Hours, kinds: Tuple[str, ...]) -> Verdict:
@@ -827,13 +900,15 @@ def judge_watcher(inputs: Inputs, pipeline: str) -> "Report":
     add(2, _missing(requests=i.requests, publishes=i.publishes),
         lambda k: rule_2(i.requests, i.publishes, hours, k))  # type: ignore[arg-type]
     add(3, _missing(changes=i.changes), lambda k: watcher_api(i.changes, hours, k))  # type: ignore[arg-type]
-    if isinstance(i.comparison, Missing):
-        add(4, _missing(comparison=i.comparison), None)
+    miss = _missing(comparison=i.comparison, prepared_files=i.prepared_files)
+    if miss:
+        add(4, miss, None)
     else:
-        add(4, [], lambda k: rule_4(i.comparison, season), per_kind=False)  # type: ignore[arg-type]
+        add(4, [], lambda k: watcher_rule_4(i.comparison, i.prepared_files, season),  # type: ignore[arg-type]
+            per_kind=False)
     add(5, _missing(changes=i.changes), lambda k: watcher_files(i.changes, hours, k))  # type: ignore[arg-type]
-    add(6, _missing(changes=i.changes), lambda k: watcher_rule_6(i.changes, hours, k),  # type: ignore[arg-type]
-        per_kind=False)
+    add(6, _missing(changes=i.changes) + stopped_unproven(i.controls),
+        lambda k: watcher_rule_6(i.changes, hours, k), per_kind=False)  # type: ignore[arg-type]
     miss = _missing(controls=i.controls, changes=i.changes, written=i.written)
     if miss:
         out.append(f"rule 7 {WATCHER_TITLES[7]}, not judged: no figure (missing: {', '.join(miss)})")
@@ -1023,6 +1098,17 @@ def read_comparison(bucket: Any, run: str) -> Union[str, Missing]:
     return blob.download_as_bytes().decode("utf-8")
 
 
+def read_prepared_files(bucket: Any, run: str) -> Union[str, Missing]:
+    """A watcher run's prepared files against the reference publish (`matchday.reference`)."""
+    from matchday.reference import PREPARED
+
+    name = f"{obs.run_prefix(run)}{PREPARED}"
+    blob = bucket.get_blob(name)
+    if blob is None:
+        return Missing(f"no {name}: the reference publish did not run")
+    return blob.download_as_bytes().decode("utf-8")
+
+
 def read_inputs(bucket: Any, run: str, lines: Any) -> Inputs:
     """`lines` reads the finish lines of the run's wall period: `(start, end) -> list or
     Missing`."""
@@ -1045,6 +1131,7 @@ def read_inputs(bucket: Any, run: str, lines: Any) -> Inputs:
             controls=read_part_file(bucket, run, "controls"),
             seen=read_watcher_file(bucket, run, SEEN, plan),
             written=read_watcher_file(bucket, run, WRITTEN, plan),
+            prepared_files=read_prepared_files(bucket, run),
         )
     return Inputs(
         run=info,

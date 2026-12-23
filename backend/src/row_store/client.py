@@ -49,7 +49,13 @@ class PublishStepFailed(Exception):
 
 class RowStoreRefused(PublishStepFailed):
     """A call answered 4xx or 200 of another shape, or not answered after its retries
-    or within the budget; ``str(e)`` names the call, never the token."""
+    or within the budget; ``str(e)`` names the call, never the token. A 4xx keeps its
+    status and the ``code`` its answer carries (None when it carries none)."""
+
+    def __init__(self, message: str, status: Optional[int] = None, code: Optional[str] = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
 
 
 def rows_body(table: str, upserts: List[Row], deletes: List[str]) -> Dict[str, Any]:
@@ -141,7 +147,13 @@ class RowStoreClient:
                 problem = f"answered {response.status_code}"
                 continue
             if response.status_code != 200:
-                raise RowStoreRefused(f"{call}: answered {response.status_code} {_detail(response)}")
+                status = response.status_code
+                try:
+                    refusal = json.loads(response.text)
+                except ValueError as e:
+                    raise RowStoreRefused(f"{call}: answered {status} {_detail(response)}", status) from e
+                code = refusal.get("code") if isinstance(refusal, dict) else None
+                raise RowStoreRefused(f"{call}: answered {status} {_detail(response)}", status, code if isinstance(code, str) else None)
             if attempt:
                 failures.count("row_store_retries")
             try:

@@ -220,6 +220,8 @@ def check_title(item: "Item") -> str:
     src = SOURCES.get(item.source)
     if item.reason == "late" and src is not None:
         late = src.late
+        if late["rule"] == "calendar-age":
+            return f"Starter late: the grant has written no calendar for {late['seconds']} s"
         if late["rule"] == "watch-day":
             return (
                 f"Watcher late: {item.source} has finished no cycle for "
@@ -253,8 +255,10 @@ ALERTED_KEY = "failures/_alerted.json"
 # until_ms], ...], ...}``, the watch windows of every event of the live seasons on the
 # calendar clock, with the grant's state beside them (the shape:
 # tests/data/watcher_grant_contract.json). The failure check judges the watcher's lateness
-# (the rule ``watch-day``) only inside one. The starter's own failures and notes are its
-# record, ``failures/starter.json``, read like every source's.
+# (the rule ``watch-day``) only inside one, and the starter's (the rule ``calendar-age``) by
+# the calendar's ``written_ms``: the grant writes it every cycle, so an old one is a grant
+# that stopped. The starter's own failures and notes are its record,
+# ``failures/starter.json``, read like every source's.
 CALENDAR_KEY = "watcher/calendar.json"
 CONTENT_TYPE = "application/json"
 
@@ -350,6 +354,9 @@ class Source:
     deadline_s: Optional[int]
     late: dict
     visible: dict
+    # For a source of the match-day watcher: the values of the setting WATCHER_RUNS under
+    # which it runs; None for every other source (judged everywhere).
+    where: Optional[Tuple[str, ...]] = None
 
 
 def _load_sources() -> Dict[str, Source]:
@@ -363,12 +370,24 @@ def _load_sources() -> Dict[str, Source]:
             deadline_s=s.get("deadline_s"),
             late=s["late"],
             visible=s["visible"],
+            where=None if "where" not in s else tuple(s["where"]),
         )
         for s in table["sources"]
     }
 
 
 SOURCES: Dict[str, Source] = _load_sources()
+
+
+def judged_sources() -> Dict[str, Source]:
+    """The sources this process judges and shows (the failure check, ``/info``, and the
+    records a cleared failure is removed from): every source but those of a watcher not
+    configured to run here (``Source.where`` against the setting ``WATCHER_RUNS``). Before
+    the cutover production runs no watcher, so it reads and judges no watcher source."""
+    from src import settings
+
+    runs = settings.watcher_runs()
+    return {n: s for n, s in SOURCES.items() if s.where is None or runs in s.where}
 
 
 @dataclass(frozen=True)
@@ -503,8 +522,10 @@ def _parse_calendar(raw: bytes) -> Dict[str, Any]:
             isinstance(w, list) and len(w) == 2 and all(isinstance(x, int) and not isinstance(x, bool) for x in w)
             for w in windows
         )
+        and isinstance(obj.get("written_ms"), int)
+        and not isinstance(obj.get("written_ms"), bool)
     ):
-        raise RecordUnreadable(f"{CALENDAR_KEY}: not a schema {SCHEMA} object with watch_windows")
+        raise RecordUnreadable(f"{CALENDAR_KEY}: not a schema {SCHEMA} object with watch_windows and written_ms")
     return obj
 
 
@@ -1025,7 +1046,7 @@ class Run:
         gone = set(self.cleared_elsewhere)
         if not gone:
             return
-        for name in sorted(SOURCES):
+        for name in sorted(judged_sources()):
             if name == self.source:
                 continue
 
@@ -1449,8 +1470,9 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
     elif pause is not None and parse_iso(pause["until"]) > now:
         paused_until = pause["until"]
 
+    judged = judged_sources()
     records: Dict[str, Optional[Dict[str, Any]]] = {}
-    for name in SOURCES:
+    for name in judged:
         state, obj = _state(_key(name), lambda raw, n=name: _parse_record(raw, n))
         if state == "unreadable":
             failing.append(Item(name, "record-unreadable", None, None, None))
@@ -1463,12 +1485,14 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
             ok_by_season[season] = _later(ok_by_season.get(season), t)
 
     windows: List[List[int]] = []
-    if any(s.late.get("rule") == "watch-day" for s in SOURCES.values()):
+    calendar_written: Optional[datetime] = None
+    if any(s.late.get("rule") in ("watch-day", "calendar-age") for s in judged.values()):
         c_state, calendar = _state(CALENDAR_KEY, _parse_calendar)
         if c_state == "unreadable":
             failing.append(Item("calendar", "record-unreadable", None, None, None))
         elif calendar is not None:
             windows = calendar["watch_windows"]
+            calendar_written = datetime.fromtimestamp(calendar["written_ms"] / 1000, tz=timezone.utc)
 
     def watch_day(at: datetime) -> bool:
         # The windows are on the calendar clock, as the grant reads it (the rehearsal clock
@@ -1482,7 +1506,7 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
     tick_seen: Dict[str, str] = dict((records.get("tick") or {}).get("change_seen") or {})
     curr = str(_curr_year())
 
-    for name, src in SOURCES.items():
+    for name, src in judged.items():
         if name not in records or src.visible.get("counted") is False:
             continue
         obj = records[name]
@@ -1515,6 +1539,10 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
             ]
             if pending:
                 late_at = min(pending) + timedelta(minutes=src.late["minutes"])
+        elif rule == "calendar-age" and calendar_written is not None:
+            # The grant writes the calendar at every cycle, on the wall clock: one older than
+            # the rule's seconds is a grant that stopped cycling. No calendar is no starter.
+            late_at = calendar_written + timedelta(seconds=src.late["seconds"])
         elif rule == "watch-day" and finished is not None and watch_day(now):
             # The watcher's run finishes a step at every cycle (``Run.checkpoint``).
             late_at = parse_iso(finished) + timedelta(seconds=src.late["seconds"])
@@ -1584,7 +1612,7 @@ def public_record() -> dict:
     object that cannot be read; never raises."""
     out: Dict[str, Any] = {}
     at = now()
-    for name, src in SOURCES.items():
+    for name, src in judged_sources().items():
         state, obj = _state(_key(name), lambda raw, n=name: _parse_record(raw, n))
         if state == "unreadable":
             out[name] = {"unreadable": True}

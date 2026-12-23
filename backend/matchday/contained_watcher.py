@@ -539,8 +539,6 @@ def fakes(rec: Recording, plan: Any, dist: Any, production: Path, wall_s: Any, l
     site, private = site_store.FAKE, site_store.PRIVATE_FAKE
     site.objects = contained.OnDisk(files)  # type: ignore[assignment]
     private.objects = contained.OnDisk(files)  # type: ignore[assignment]
-    tick_mirror = site_store.FakeMirror()
-    tick_mirror.objects = contained.OnDisk(files)  # type: ignore[assignment]
     # The setup job: the empty start, then production's past seasons into the rehearsal bucket,
     # which the copy below and the tick's comparison cycles read (as the rehearsal's pipeline).
     google = contained.load_production(production, files)
@@ -553,7 +551,7 @@ def fakes(rec: Recording, plan: Any, dist: Any, production: Path, wall_s: Any, l
     tba_main.session.mount(tba_main.read_prefix, tba)
     log(f"contained watcher: setup done, {len(rehearsal.objects)} objects in the rehearsal bucket,"
         f" rss {cr.rss_mb():.0f} MB")
-    return {"site": site, "private": private, "tick_mirror": tick_mirror, "rehearsal": rehearsal, "files": files,
+    return {"site": site, "private": private, "rehearsal": rehearsal, "files": files,
             "events": events, "tba": tba}
 
 
@@ -774,7 +772,7 @@ def compare_point(real: Dict[str, Any], k: int, out: Path, log: Any) -> Dict[str
     def set_wall(s: float) -> None:
         wall[0] = s
 
-    result = cr.compare_saved(Path(real["saved"][k]), parts["tick_mirror"], set_wall, parts["tba"])
+    result = cr.compare_saved(Path(real["saved"][k]), set_wall, parts["tba"])
     log(f"comparison {k} at {result['at']}: cycle={result['cycle']} rows={result['rows']} files={result['files']}"
         f" equal={'yes' if result['equal'] else 'no'} differences={result['difference_count']} {result['seconds']} s")
     for d in result["differences"]:

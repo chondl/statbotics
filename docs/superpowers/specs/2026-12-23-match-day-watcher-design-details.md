@@ -71,11 +71,12 @@ and the season computed 1 s before and 1 s after each score, every file and row 
 | matches and team list, events starting in 8 to 60 days | every 5 minutes | as above | registrations and early schedules |
 | matches and team list, events further out | every 30 minutes | as above | constraint 6 asks far more than daily |
 | `event/{key}/matches`, events ended and not settled | every 5 minutes | `If-None-Match` | corrections; settled is 84 h after the end date (`backend/src/site/freshness.py`) |
-| `event/{key}/rankings` | when the event's matches changed | `If-None-Match` | ranks follow scores |
-| `event/{key}/alliances` | when the matches changed, and every cycle between the last qualification match and the first playoff match | `If-None-Match` | alliances are chosen with no match changing |
+| `event/{key}/rankings` | when the event's matches changed, and every 30 s within its watch window once a match is scored | `If-None-Match` | ranks follow scores, and TBA's cache can answer them older than the matches; the tick reads an active event's rankings at every tick |
+| `event/{key}/alliances` | when the matches changed, and every 30 s within the watch window once the qualification matches are over (or there are none) | `If-None-Match` | alliances are chosen with no match changing |
 | every event of each live season | each night | none | the nightly pass |
 
-The rows above the rankings are **the tiers** the design names.
+The rows above the rankings are **the tiers** the design names. An event without two valid
+dates is asked as one playing.
 
 - **Who asks**: the watcher while it runs; otherwise the starter, by the same table, which
   keeps a SHA-256 of each answer of status 200 and does not read the content. An answer of
@@ -87,9 +88,10 @@ The rows above the rankings are **the tiers** the design names.
 - **7 days, 60 days**: competition events start each week, so 7 days holds the next
   weekend's events; 60 days holds the season's first weeks in January.
 - **Volume** (the recorded Saturday, measured from the recording): 38 events played, 36
-  started the next week. Per 30 s: 74 matches and 74 team lists, plus rankings and
-  alliances for the events that changed and the event list: about 160 requests, about 5 a
-  second, against the tick's 124 per 5 minutes (0.4 a second): about 13 times. The slower
+  started the next week. Per 30 s: 74 matches and 74 team lists, plus the rankings and
+  alliances of the 38 events in their windows (mostly answered 304) and the event list:
+  about 230 requests, about 8 a second, against the tick's 124 per 5 minutes (0.4 a
+  second): about 19 times. The slower
   tiers add under 1 a second. What share TBA's own cache answers is not measured; it is
   believed to be most, since every answer carries a 61 s lifetime.
 - **Answer sizes** (measured): matches median 180 KB, largest 212 KB; rankings 6.7 KB;
@@ -168,13 +170,18 @@ The watcher holds the manifest object `publish_index` takes in memory and keeps 
 private bucket in place of Google's `manifest.json`.
 
 **The purge**: after each index write the watcher sends the starter the fixed addresses it
-changed (`manifest.bin` and the live copies written, at most about 56) and the starter
-purges them by URL at the zone, one request per cycle (at most 100 addresses a request;
-the Free plan allows 800 single-address purges a second). The edge copies' `max-age=60`
-stays as built. The starter refuses any address outside its own data address
-(`data-statbotics.popcornpenguins.com` for production, the rehearsal's own for the
-rehearsal). A purge that fails is recorded (`purge-failed`, source `starter`); the edge
-then serves the old copy for up to its 60 s, which `watcher-behind` sees. The zone's
+changed: `manifest.bin`, the live copies written and the fixed-name files written
+(`home/…`, `records/…`, `team_to_events/{year}`, `event_places/{year}`), each a file pages
+read at an address that does not change, with an edge copy of `max-age=60`, so each must be
+purged for the chain's "purge 5 s". The starter purges them by URL at the zone, in requests
+of at most 100 addresses (Cloudflare's limit a request; the Free plan allows 800
+single-address purges a second), usually one a cycle; a list over 100 (the first index write
+of a process, a resynchronisation) is sent in several. The edge copies' `max-age=60` stays
+as built. The starter refuses a list naming any other address, a versioned file or another
+data address (`data-statbotics.popcornpenguins.com` for production, the rehearsal's own for
+the rehearsal), whole. A purge that is refused, by the starter or by Cloudflare, is the
+failure `purge-failed` (source `starter`); the edge then serves the old copy for up to its
+60 s, which `watcher-behind` sees. The zone's
 answer to the deploy token lists `#cache_purge:edit` among its permissions (read Wed
 2026-12-23 with a GET of the zone; no purge was sent); the first purge of the rehearsal's
 data address confirms it.
@@ -237,9 +244,12 @@ data address confirms it.
   and file it computed for them to `watcher/{year}/frozen.json.zst`, with the cycle's
   number. On a day the watcher is not running, the frozen set is the one it wrote when it
   last stopped. The pass computes each live season whole from those answers and compares
-  its digests with the watcher's and with what is published (the record of what was
-  published, and the row store through its check as built, `send.check_season`): any
-  difference is `watcher-differs` naming the table or file. The grant then tells the
+  its digests with the watcher's and with what is published (the files the index in the
+  site bucket names and the fixed-name files there, the row store's last-sent records, and
+  the row store through its check as built, `send.check_season`): any difference is
+  `watcher-differs` naming the table or file. A file the index still names that the season
+  no longer renders (an event TBA dropped) is not compared: the tick's publish keeps such
+  an entry too. The grant then tells the
   watcher (starting it if stopped) to resynchronise (`POST /resync`): read the records
   again and write every difference between its newest state and what is published.
 - **New data**: the pass then asks every event of each live season without condition
@@ -259,14 +269,23 @@ compare every file (4.5 s); digest every row (1.7 s). About 25 s locally. Nothin
 written before it ends.
 
 **The write right**, which the code calls the lease, its number the holder number: the
-grant gives it with a number that only grows (`POST /lease`, held `WATCHER_LEASE_S`,
-renewed every `WATCHER_RENEW_S`). A watcher writes nothing without a held right. Three
-guards stop an older holder: the right's expiry; the row store, which refuses a
+grant gives it with a number that only grows (`POST /lease`, held `WATCHER_LEASE_S`, 60 s,
+renewed every `WATCHER_RENEW_S`, 10 s, from a thread of its own, whatever a cycle is
+doing): the wall clock in milliseconds when the right is given, or one more than the last
+number if that is higher, so a grant made again (the rehearsal removes the starter at each
+run's end and start) still gives numbers above every one the row store has seen. How long
+the right lasts is judged on the wall clock, never the calendar clock a clock plan moves.
+A watcher writes nothing without a held right: each writer asks before every batch, the
+files writer again before the index and before the fixed-name files, and a write starts
+only with more than half the lease left, so a holder whose renewals stopped has stopped
+writing well before the grant can give the right to another. A right lost empties the
+writers' queues. Three guards stop an older holder: the right's expiry; the
+row store, which refuses a
 `POST /publish` carrying a holder number below the highest it has seen (409), for a Worker
 whose setting `ROW_STORE_HOLDER` is `required` (the rehearsal's watcher Worker at once,
 production's at the cutover; `none`, production's value until then, accepts no holder
 field); and the write of `manifest.bin` and of the private manifest object, conditional on
-the ETag the watcher last wrote. The row store's last-sent records and its ledger of owed
+the ETag the watcher last wrote or read, ahead of every fixed-name file. The row store's last-sent records and its ledger of owed
 rows (both as built) are written conditionally too: a conflict there is the failure
 `watcher-lease-lost`, never re-read and re-applied.
 
@@ -288,8 +307,12 @@ of measurement; Cloudflare documents restarts at an irregular cadence and no rat
 - A row batch: three tries as built (`client.TRIES`), then `row-store-failed` naming the
   table; the rows stay pending and the next cycle sends them.
 - A file write: five tries as built, then `write-failed` naming the path; the index is not
-  written for those files, so pages keep reading the previous versions, and the next cycle
-  writes them.
+  written for those files, so pages keep reading the previous versions, and every next
+  cycle hands them over again, whether their inputs change or not, until they are written,
+  which clears `write-failed`.
+- A call to the grant that is not answered proves no right: the watcher writes nothing and
+  asks again; unanswered for 145 s it is `watcher-blind` naming `starter/lease`. An
+  unanswered purge counts as not purged.
 - **`watcher-behind`, counted from the change's appearance at TBA.** A score carries TBA's
   own `post_result_time` (seen on every 2026 match). Deadlines: rows committed 270 s after
   it (300 less the API Worker's 30 s), files purged 235 s after it (300 less the page's
@@ -355,9 +378,11 @@ container at the intercepted host `starter.internal`: `POST /lease {"instance": 
 `{"holder": n, "until_ms": t}` or 409 naming the holder; `POST /lease/renew {"instance": id,
 "holder": n}` `{"holder": n, "until_ms": t}`, or 409 when the right held is not this
 instance's number `n` or has run out (400 without a whole `holder`); `POST /purge {"urls":
-[...]}` `{"purged": k}` when Cloudflare accepted it, 403 naming the first address that is
-not `manifest.bin` or a live copy at the starter's own data address, 400 for an empty list
-or more than 100, 502 with Cloudflare's words when Cloudflare refused it. A request's
+[...]}` `{"purged": k}` when Cloudflare accepted every request (at most 100 addresses each,
+in order), 403 naming the first address that is not `manifest.bin`, a live copy or a
+fixed-name file at the starter's own data address, 400 for an empty list, 502 with
+Cloudflare's words (and which request of how many) when Cloudflare refused one; every answer
+but 200 is the failure `purge-failed`. A request's
 `instance` must be the container's own (the intercept fixes it), else 403. The right has no
 release call: it ends with the holder's container, which the grant sees end, or with its
 time. From the nightly pass only (403 from any other instance), `POST /changed {"paths":
@@ -383,7 +408,10 @@ writing still leaves the watch days it knew), `written_ms`, `calendar_ms` (the c
 clock, the rehearsal clock under `CLOCK_PLAN`), `release`, `cycle_s`, `live_seasons`,
 `watch_day`, `events` (a count per season), `undated` (events without two valid dates, asked
 every cycle), `watcher` (`instance`, `release`, `ready`, or null), `handing_over_from`,
-`holder`, `pending_paths`, `pending_resync` and `nightly` (`date`, `name`, `frozen`).
+`holder`, `pending_paths`, `pending_resync` and `nightly` (`date`, `name`, `frozen`). The
+failure check judges the source `starter` late (the rule `calendar-age`) when `written_ms` is
+older than 150 s on the wall clock, five cycles: a grant whose cycles fail writes none. No
+calendar at all (no starter has run) is no lateness.
 
 **The source `starter`'s record** (unit 6, read by the failure check like every source's):
 `failures/starter.json`, written when it changes, in the record's shape (`schema`, `source`,
@@ -391,7 +419,9 @@ every cycle), `watcher` (`instance`, `release`, `ready`, or null), `handing_over
 `first`, `last`, `count`, `detail`). Its failure is `purge-failed` (subject `purge`); its
 notes are `tba-limited`, `tba-unavailable`, `tba-status` (subject the path),
 `instance-ended` and a refused `/stop`, `/freeze`, `/changed` or `/resync` (`stop-refused`,
-…; subject the instance).
+…; subject the instance's role, `watcher` or `nightly`, the instance named in the detail).
+An unclean end clears once the next watcher is ready; a note not seen again for 24 hours
+leaves the record.
 
 **The settled requests and answers** are checked in as
 `backend/tests/data/watcher_grant_contract.json` (the routes both ways, bodies, statuses,
@@ -408,14 +438,22 @@ starter holds, required there and refused on any other (a rehearsal starter is o
 JSON `[["from", "to"]]` in UTC rehearsal-clock times, in which no day is a watch day, so the
 grant asks the stand-in and starts the watcher on a change; and the secret
 `STARTER_REHEARSAL_TOKEN`, made by the rig like the row store's token, the bearer token of
-`POST /rehearsal/restart`, which stops the running watcher's container at once (200
-`{"stopped": instance}`, 409 with none running, 401 without the token) so that the grant
-starts a new one at its next cycle, as after a host restart. A production starter answers
-that path 404.
+the conductor's three controls (401 without it): `POST /rehearsal/stop`, sent once the
+stretch has begun, 200 `{"stopped": instance or null}` when the grant has asked the watcher
+kept for the watch day to stop (as its own cycle does at the stretch's start; 502 when the
+watcher refused), and `POST /rehearsal/start`, sent once the stretch has ended, 200
+`{"watcher": instance}` with a watcher running again, each 409 naming the calendar's time
+when the grant's calendar is not yet past the edge (so the conductor sends each once its
+own rehearsal clock is a little past the edge, the two clocks being Cloudflare's and the
+conductor's); and `POST /rehearsal/restart`, which stops the running watcher's container at
+once (200 `{"stopped": instance}`, 409 with none running) so that the grant starts a new
+one at its next cycle, as after a host restart. Rule 6 takes the 200s of `stop` and `start`
+as its evidence. A production starter answers these paths 404.
 
 **The row store** (unit 6, `api-worker/src/row_store/`): `POST /publish` takes `"holder": n`
 when `ROW_STORE_HOLDER` is `required`, and answers 409 `{"detail": "holder n is older than
-m"}` below the highest seen, which the watcher records as `watcher-lease-lost` (subject
+m", "code": "holder-older"}` below the highest seen, which the watcher, reading the code and
+never the wording (another 409 at the opening is a refusal), records as `watcher-lease-lost` (subject
 `row_store/holder`) and stops; with `none` a body carrying `holder` is refused (400) and
 every other opening is as before. The watcher holding the right from the grant sends its
 holder number at the top level of the opening; the plain process sends none.
@@ -427,7 +465,11 @@ one line per change first seen (`path`, `seen_ms`), and `watcher/{year}/written.
 (`path` or row key, `committed_ms` or `purged_ms`); the row store's meta as built. Settings
 the tests set small: `WATCHER_CYCLE_S` (30), `WATCHER_NEAR_DAYS` (7), `WATCHER_MID_DAYS`
 (60), `WATCHER_MID_S` (300), `WATCHER_FAR_S` (1800), `WATCHER_ENDED_S` (300),
-`WATCHER_LEASE_S` (30), `WATCHER_RENEW_S` (10), `WATCHER_BLIND_S` (145).
+`WATCHER_LEASE_S` (60), `WATCHER_RENEW_S` (10, at most a third of the lease),
+`WATCHER_BLIND_S` (145). The server's `WATCHER_RUNS` (`none`, `plain`, `starter`) says
+where a watcher is configured to run: the failure check and `/info` judge and show the
+source `watcher` under `plain` and `starter`, and `watcher-nightly` and `starter` under
+`starter` only; production's value is `none` until the cutover.
 
 ## How late a change can be
 

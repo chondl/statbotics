@@ -29,7 +29,7 @@ describe("the holder contract with the watcher", () => {
   it("answers each opening as written", async () => {
     for (const o of contract.openings) {
       await holders(o.mode);
-      const r = await call("POST", "/_row-store/main/publish", { body: { ...o.body, schema: BEGIN.schema } });
+      const r = await call("POST", "/_row-store/main/publish", { body: { ...o.body, schema: o.body.schema ?? BEGIN.schema } });
       expect(r.status, JSON.stringify(o.body)).toBe(o.status);
       if (o.answer !== undefined) expect(await r.json()).toEqual(o.answer);
     }

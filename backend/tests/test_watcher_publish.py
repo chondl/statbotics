@@ -301,7 +301,7 @@ def test_purge_list(monkeypatch, tmp_path, row_store):
             purges.append(body["urls"])
             return 200, {}
         if path in ("/lease", "/lease/renew"):
-            return 200, {"holder": 1, "until_ms": int(sl.now.timestamp() * 1000) + 30_000}
+            return 200, {"holder": 1, "until_ms": int(sl.now.timestamp() * 1000) + 60_000}
         raise AssertionError(path)
 
     data = "https://data-matchday-statbotics.popcornpenguins.com"

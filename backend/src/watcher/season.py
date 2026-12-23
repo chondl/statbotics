@@ -29,6 +29,7 @@ from src.data.tba import process_year as process_year_tba
 from src.data.utils import create_objs, objs_type
 from src.data.wins import process_year as process_year_wins
 from src.db.models import Team, TeamYear
+from src.models.epa.init import get_constants
 from src.tba import cache as tba_cache
 from src.watcher.answers import Answers
 
@@ -123,5 +124,13 @@ def compute_season(
     year_obj = process_year_avg(objs[0], list(objs[4].values()))
     objs = (year_obj, *objs[1:])
     objs = process_year_wins(objs)
+    # The rating code caches `get_constants` by the season's `Year` for the life of the
+    # process, as the tick's server does. A `Year` hashes by its season and compares by
+    # every field, and every computation builds a new one, so the cache answers each
+    # computation with its own averages (only the same object changed after it was cached
+    # would get older ones back, and no computation reuses one); but it keeps every `Year`
+    # it was given. The watcher computes the season every cycle, so it empties the cache
+    # first and holds one.
+    get_constants.cache_clear()
     objs = process_year_epa(objs, all_team_years)
     return held + new_teams, objs

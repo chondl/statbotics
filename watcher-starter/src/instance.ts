@@ -36,6 +36,8 @@ export class WatcherInstance extends DurableObject<Env> {
     });
   }
 
+  // The container's end, recorded once (a second monitor of the same container, after the
+  // object restarted, finds it recorded) and told to the grant.
   private watch(name: string): void {
     const settle = async (clean: boolean, detail: string) => {
       const state = (await this.ctx.storage.get<InstanceState>("state")) as InstanceState;
@@ -54,9 +56,19 @@ export class WatcherInstance extends DurableObject<Env> {
     );
   }
 
+  // Starts the instance's container. Its container already running (a start the grant asked
+  // before and did not see end: the object is this name's alone) is that start, done: its
+  // state is kept and its end watched, and nothing is started twice.
   async launch(l: Launch): Promise<InstanceState> {
     const m = this.machineOf();
-    if (m.running) throw new Error(`instance ${l.name} is already running`);
+    if (m.running) {
+      const held = await this.ctx.storage.get<InstanceState>("state");
+      if (held !== undefined && held.ended === null) return held;
+      const state: InstanceState = { name: l.name, kind: l.kind, release: l.release, started_ms: wall.now(), ended: null };
+      await this.ctx.storage.put("state", state);
+      this.watch(l.name);
+      return state;
+    }
     const target = (this.ctx.exports as unknown as { StarterEntrypoint: (o: { props: { instance: string } }) => Fetcher })
       .StarterEntrypoint({ props: { instance: l.name } });
     await m.intercept(STARTER_HOST, target);

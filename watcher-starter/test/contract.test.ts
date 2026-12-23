@@ -3,12 +3,36 @@
 // of one side can: the starter answers exactly the requests the watcher's client is held to
 // send, and sends the container exactly the calls the watcher's server is held to answer, so
 // a route, body, status or shape changed on either side alone fails a contained test.
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contractJson from "../../backend/tests/data/watcher_grant_contract.json";
+import worker from "../src/index";
 import { advance, at, cycle, event, FakePurge, FakeTba, fakeOutside, fresh, grant, Machines } from "./fakes";
 
-type Exchange = { from?: string; advance_ms?: number; path: string; body: unknown; status: number; answer: unknown; cloudflare?: { files: string[] } };
+type Exchange = {
+  from?: string;
+  advance_ms?: number;
+  path: string;
+  body: unknown;
+  status: number;
+  answer: unknown;
+  indexed?: boolean;
+  live_paths?: string[];
+  fixed_paths?: string[];
+  cloudflare?: { files: string[] }[];
+  cloudflare_sizes?: number[];
+};
+
+// A purge list by the contract's rule: manifest.bin, then each live copy, then each
+// fixed-name file, at the data address (the watcher's `files.purge_urls`).
+function purgeUrls(x: Exchange): string[] {
+  const at = `https://${env.DATA_ADDRESS}`;
+  return [
+    ...(x.indexed ? [`${at}/manifest.bin`] : []),
+    ...(x.live_paths ?? []).map((p) => `${at}/live/${p}.bin`),
+    ...(x.fixed_paths ?? []).map((p) => `${at}/${p}.bin`),
+  ];
+}
 type Call = { method: string; path: string; body: unknown; status: number };
 const contract = contractJson as unknown as {
   watcher_instance: string;
@@ -19,6 +43,13 @@ const contract = contractJson as unknown as {
   grant_to_container: Call[];
   calendar: { key: string; at: string; events: { key: string; start_date: string; end_date: string }[]; body: unknown };
   starter_record: { key: string; cloudflare_answer: { status: number; body: unknown }; body: unknown };
+  rehearsal_controls: {
+    token: string;
+    start: string;
+    without_play: string;
+    events: { key: string; start_date: string; end_date: string }[];
+    exchanges: { action: string; at: string; auth: boolean; status: number; answer: unknown }[];
+  };
 };
 
 let tba: FakeTba;
@@ -52,8 +83,17 @@ describe("the contract with the watcher", () => {
     for (const x of c.exchanges) {
       advance(x.advance_ms ?? 0);
       const before = purge.requests.length;
-      expect(await machines.toStarter(w, x.path, x.body), `${x.path} ${JSON.stringify(x.body)}`).toEqual({ status: x.status, body: x.answer });
-      if (x.cloudflare !== undefined) expect(purge.requests.slice(before).map((r) => ({ files: r.files }))).toEqual([x.cloudflare]);
+      const isPurgeList = x.path === "/purge" && (x.indexed !== undefined || x.live_paths !== undefined);
+      // The rule gives the written list wherever one is written.
+      if (isPurgeList && x.body !== null) expect((x.body as { urls: string[] }).urls).toEqual(purgeUrls(x));
+      const body = isPurgeList && x.body === null ? { urls: purgeUrls(x) } : x.body;
+      expect(await machines.toStarter(w, x.path, body), `${x.path} ${JSON.stringify(body).slice(0, 200)}`).toEqual({ status: x.status, body: x.answer });
+      const sent = purge.requests.slice(before);
+      if (x.cloudflare !== undefined) expect(sent.map((r) => ({ files: r.files }))).toEqual(x.cloudflare);
+      if (x.cloudflare_sizes !== undefined) {
+        expect(sent.map((r) => r.files.length)).toEqual(x.cloudflare_sizes);
+        expect(sent.flatMap((r) => r.files)).toEqual((body as { urls: string[] }).urls);
+      }
     }
 
     // The source `starter`'s record, after a purge Cloudflare refused.
@@ -92,6 +132,35 @@ describe("the contract with the watcher", () => {
       expect(m.calls, `${call.method} ${call.path}`).toContainEqual({ method: call.method, path: call.path, body: call.body });
     }
     expect(new Set(m.calls.map((x) => `${x.method} ${x.path}`))).toEqual(new Set(contract.grant_to_container.map((x) => `${x.method} ${x.path}`)));
+  });
+
+  it("the conductor's controls on the rehearsal's starter are answered as written", async () => {
+    const c = contract.rehearsal_controls;
+    const settings = { WITHOUT_PLAY: c.without_play };
+    setSeason(c.events);
+    at(c.start);
+    await cycle(settings);
+    // The grant reads its own settings, as deployed with the stretch.
+    await runInDurableObject(grant(), (g: unknown) => {
+      (g as { env: Cloudflare.Env }).env = { ...env, ...settings };
+    });
+    const first = (await grant().state()).watcher!.name;
+    machines.of(first).answers.set("/stop", 200);
+    for (const x of c.exchanges) {
+      at(x.at);
+      if (x.action === "start") await machines.exit(first);
+      const r = await worker.fetch(
+        new Request(`https://starter.test/rehearsal/${x.action}`, {
+          method: "POST",
+          headers: x.auth ? { authorization: `Bearer ${c.token}` } : {},
+        }),
+        { ...env, ...settings },
+      );
+      expect({ status: r.status, body: await r.json() }, `${x.action} at ${x.at}`).toEqual({ status: x.status, body: x.answer });
+    }
+    await runInDurableObject(grant(), (g: unknown) => {
+      (g as { env: Cloudflare.Env }).env = env;
+    });
   });
 
   it("the calendar is written in the shape written", async () => {

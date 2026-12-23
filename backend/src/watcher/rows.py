@@ -19,7 +19,6 @@ A publish carries the holder's number when the watcher holds the right from the 
 gone and the watcher stops).
 """
 
-import re
 import threading
 from copy import deepcopy
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
@@ -50,9 +49,10 @@ class HolderOlder(RowStoreRefused):
     (409 ``holder n is older than m``): this watcher's write right is gone."""
 
 
-# The row store's refusal of an older holder (api-worker/src/row_store/holder.ts), as the
-# client words a 4xx: tests/data/row_store_holder_contract.json holds both sides to it.
-HOLDER_OLDER = re.compile(r"^POST /publish: answered 409 .*holder \d+ is older than \d+")
+# The row store's refusal of an older holder (api-worker/src/row_store/holder.ts): a 409
+# whose answer carries this code, read by the code, never by the wording;
+# tests/data/row_store_holder_contract.json holds both sides to it.
+HOLDER_OLDER = "holder-older"
 
 
 class HolderClient(RowStoreClient):
@@ -67,7 +67,7 @@ class HolderClient(RowStoreClient):
         try:
             return super().begin(source, meta if n is None else {**meta, "holder": n})
         except RowStoreRefused as e:
-            if n is not None and HOLDER_OLDER.match(str(e)):
+            if n is not None and e.status == 409 and e.code == HOLDER_OLDER:
                 raise HolderOlder(str(e)) from e
             raise
 
@@ -83,6 +83,9 @@ class Rows:
         self.upserted = 0
         self.rows_written = 0
         self.lost = False
+        # Whether a write may start (the watcher's right, `Watcher.may_write`); asked before
+        # each season's publish.
+        self.may_write: Callable[[], bool] = lambda: True
 
     def load(self, year: int, tables: List[str]) -> None:
         """The season's last-sent records, read at the start and again at a handover (what
@@ -137,7 +140,14 @@ class Rows:
         written: Set[RowKey] = set()
         failed: Set[RowKey] = set()
         for year in sorted(by_year):
-            ok, bad = self._publish(year, by_year[year])
+            if self.may_write():
+                ok, bad = self._publish(year, by_year[year])
+            else:
+                # No right to write: nothing is sent, and the rows go back to what the row
+                # store holds, so the next holder's cycles send them.
+                with self._lock:
+                    before = {t: deepcopy(self.written[(year, t)]) for t in by_year[year]}
+                ok, bad = self._settle(year, by_year[year], before, send.SendResult())
             written |= ok
             failed |= bad
         return Outcome(batch=batch, written=written, failed=failed, done_ms=clock.now_ms())

@@ -364,6 +364,15 @@ def prepared(mirror: Any, manifest: Any) -> Dict[str, bytes]:
             out[name] = data
         elif name.startswith(site_store.LIVE_PREFIX) and key != site_store.RECORD_KEY:
             out[name] = mirror.objects[key]
+    # The index as `matchday.reference.prepared` compares it: without its stamp `cycle`, each
+    # team part it names by content.
+    raw = mirror.get(site_store.INDEX_KEY)
+    if raw is not None:
+        index = json.loads(zlib.decompress(raw))
+        index.pop("cycle", None)
+        index["team_parts"] = {start: json.loads(zlib.decompress(mirror.get(site_store.r2_key(key))))
+                               for start, key in index.get("team_parts", {}).items()}
+        out[site_store.INDEX_KEY] = zlib.compress(json.dumps(index, sort_keys=True).encode())
     return out
 
 
@@ -434,11 +443,13 @@ class Comparison:
         never adds its memory to the watcher's): the clock, the answers held, the rows and the
         prepared files published."""
         w.drain()
+        from matchday import reference
+
         rows, files = self.published()
         body = {
             "points": [p.isoformat() for p in points], "at": at.isoformat(), "wall_s": wall_s, "cycle": w.cycle_n,
             "answers": {p: (h.raw, h.etag) for p, h in w.answers.held.items()},
-            "rows": rows, "files": files,
+            "rows": rows, "files": files, "digests": reference.watcher_published(self.site(), self.season),
         }
         path = self.folder / f"point-{len(self.saved):02d}.pkl.zst"
         path.write_bytes(zstandard.ZstdCompressor(level=3).compress(pickle.dumps(body, protocol=5)))
@@ -446,6 +457,12 @@ class Comparison:
         self.done += len(points)
         self.log(f"comparison saved {path.name}: {at.isoformat()} cycle={w.cycle_n} rows={len(rows)} files={len(files)}")
         return path
+
+    @staticmethod
+    def site() -> Any:
+        from src.google import site_store
+
+        return site_store.FAKE
 
     def published(self) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, bytes]]:
         from src.google import site_store
@@ -462,7 +479,10 @@ class Comparison:
 
     @staticmethod
     def describe(mine_rows: Dict[str, Any], theirs_rows: Dict[str, Any], mine_files: Dict[str, bytes],
-                 theirs_files: Dict[str, bytes]) -> List[str]:
+                 theirs_files: Dict[str, bytes], differing: Optional[List[str]] = None) -> List[str]:
+        """Each row whose hash differs and each file of `differing` (the paths
+        `matchday.reference` finds differ; every path whose bytes differ when not given),
+        with the first fields that differ."""
         out: List[str] = []
         for k in sorted(set(mine_rows) | set(theirs_rows)):
             m, t = mine_rows.get(k), theirs_rows.get(k)
@@ -474,9 +494,10 @@ class Comparison:
             fields = first_differences(json.loads(m["body"]), json.loads(t.body))
             cols = first_differences(m["cols"], t.cols, "cols")
             out.append(f"row {k}: " + "; ".join(fields + cols or [f"ord {m['ord']} vs {t.ord}"]))
-        for p in sorted(set(mine_files) | set(theirs_files)):
+        paths = sorted(set(mine_files) | set(theirs_files)) if differing is None else sorted(differing)
+        for p in paths:
             m, t = mine_files.get(p), theirs_files.get(p)
-            if m == t:
+            if differing is None and m == t:
                 continue
             if m is None or t is None:
                 out.append(f"file {p}: {'only in the tick' if m is None else 'only in the watcher'}")
@@ -494,53 +515,42 @@ def equivalence_line(results: List[Dict[str, Any]], points: int) -> str:
     return f"equivalence: {equal} of {points} points equal ({compared} compared, {compared - equal} differ)"
 
 
-def tick_publish(held: Dict[str, Tuple[bytes, Optional[str]]], tick_mirror: Any) -> Tuple[Dict[str, Any], Dict[str, bytes]]:
-    """The tick's own full cycle of these answers at the clock in force (module docstring),
-    into its own site bucket; its rows as it builds them. Run twice, so the tables its
-    `events/all` and prune read are its own."""
-    from src import failures
-    from src.data import main as data_main
-    from src.google import site_store, storage
+def tick_publish(held: Dict[str, Tuple[bytes, Optional[str]]]) -> Tuple[Dict[str, Any], Dict[str, str], Dict[str, bytes]]:
+    """The tick's own full cycle of these answers at the clock in force, twice, as the run's
+    reference publish makes it (`matchday.reference.reference_publish`), into its own site
+    bucket: its rows as it builds them, its prepared files by `matchday.reference.prepared`
+    (the one definition of what is compared) and their bytes (to name a difference's fields)."""
+    from matchday import reference
     from src.row_store import rows as rs
     from src.watcher import season
     from src.watcher.answers import Answers, Held, body_sha
 
     answers = Answers()
     answers.held = {p: Held(data=None, raw=raw, etag=etag, sha=body_sha(raw), seen_ms=0) for p, (raw, etag) in held.items()}
-    sent: List[Any] = []
-
-    def publish_rows(year: int, objs: Any, teams: Any, **kwargs: Any) -> bool:
-        sent.append((year, objs, teams))
-        return True
-
-    data_main.publish_rows = publish_rows
-    site_store.FAKE = tick_mirror
     with season.serving(answers):
-        for _ in range(2):
-            with failures.run("cycle-current", long=True):
-                data_main._update_curr_year_held(False, False)
-    manifest = storage.read_manifest()
+        mirror, manifest, sent = reference.reference_publish()
     year, objs, teams = sent[-1]
     tables = rs.with_boards(year, objs, rs.build_rows(year, objs, teams))
     rows = {f"{t}/{k}": r for t, table in tables.items() for k, r in table.items()}
-    if manifest is None:
-        raise AssertionError("the tick's cycle wrote no index")
-    return rows, prepared(tick_mirror, manifest)
+    return rows, reference.prepared(mirror, manifest), prepared(mirror, manifest)
 
 
-def compare_saved(path: Path, tick_mirror: Any, set_wall: Callable[[float], None], tba: StandInTBA) -> Dict[str, Any]:
+def compare_saved(path: Path, set_wall: Callable[[float], None], tba: StandInTBA) -> Dict[str, Any]:
     """One saved moment (`Comparison.save`) against the tick's publish of its answers at its
     clock: every difference named."""
+    from matchday import reference
+
     started = time.monotonic()
     saved = pickle.loads(zstandard.ZstdDecompressor().decompress(path.read_bytes()))
     set_wall(saved["wall_s"])
     asks = tba.asks
-    theirs_rows, theirs_files = tick_publish(saved["answers"], tick_mirror)
-    diffs = Comparison.describe(saved["rows"], theirs_rows, saved["files"], theirs_files)
+    theirs_rows, theirs_files, theirs_bytes = tick_publish(saved["answers"])
+    differing = reference.differences(saved["digests"], theirs_files)
+    diffs = Comparison.describe(saved["rows"], theirs_rows, saved["files"], theirs_bytes, differing)
     return {
         "points": saved["points"], "at": saved["at"], "cycle": saved["cycle"],
         "rows": len(theirs_rows), "files": len(theirs_files),
-        "watcher_rows": len(saved["rows"]), "watcher_files": len(saved["files"]),
+        "watcher_rows": len(saved["rows"]), "watcher_files": len(saved["digests"]),
         "families": sorted({p.split("/")[0] for p in theirs_files}),
         "equal": not diffs, "differences": diffs[:40], "difference_count": len(diffs),
         "seconds": round(time.monotonic() - started, 1), "tick_asks": tba.asks - asks,

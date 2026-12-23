@@ -68,6 +68,20 @@ export function duePaths(
   return out;
 }
 
+// Every path the asking can name for the live seasons: each season's event list, and each of
+// its events' matches and team list. What the grant keeps of any other path is dropped.
+export function pathsOf(seasons: Record<number, Event[]>, live: number[]): Set<string> {
+  const out = new Set<string>();
+  for (const year of live) {
+    out.add(`events/${year}`);
+    for (const e of seasons[year] ?? []) {
+      out.add(`event/${e.key}/matches`);
+      out.add(`event/${e.key}/teams/simple`);
+    }
+  }
+  return out;
+}
+
 export async function sha256Hex(body: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", body);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");

@@ -157,7 +157,7 @@ second vCPU barely moves the container's cost: only active processor time is bil
 | Writes every cycle slow the API | The rehearsal's rule on API latency while writing; reads during the earlier replay of 2026-03-21 kept a 99th percentile of 739 ms, at a fourteenth of the watcher's writes |
 | Two watchers writing at once | Only the holder of the write right writes; the row store and the index refuse an older holder |
 | The recording holds no posted team list or schedule | The stand-in posts them in a scenario built from recorded data, with the watcher running and stopped |
-| About 13 times the tick's requests to TBA | TBA states no limit; repeats within its minute are believed to come from its cache; asks failing for 145 s are a failure |
+| About 19 times the tick's requests to TBA, most answered 304 | TBA states no limit; repeats within its minute are believed to come from its cache; asks failing for 145 s are a failure |
 
 ## How it is proven
 

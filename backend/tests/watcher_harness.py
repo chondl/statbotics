@@ -38,12 +38,13 @@ from requests.structures import CaseInsensitiveDict
 import src.constants as constants
 import src.tba.main as tba_main
 from matchday.recording import Recording
+from matchday.reference import differences, prepared  # noqa: F401 (the equality tests import both from here)
 from matchday.stand_in import timeline
 from src import clock, failures
 from src.data import main as data_main
 from src.db.models import Team, TeamYear, Year
 from src.google import parquet, site_store, storage
-from src.google.publish import Manifest, content_hash
+from src.google.publish import Manifest
 from src.row_store import rows as rs
 from src.watcher import files as files_mod
 from src.watcher import season, seed_copy, store
@@ -149,8 +150,14 @@ def past_season(rec: Recording) -> None:
 class Slice:
     """The slice, the clock and the fakes, set up for one test."""
 
-    def __init__(self, monkeypatch: Any, tmp_path: Path, row_store: Any, dist: Optional[timeline.Disturbances] = None) -> None:
+    def __init__(
+        self, monkeypatch: Any, tmp_path: Path, row_store: Any, dist: Optional[timeline.Disturbances] = None,
+        season: int = SEASON,
+    ) -> None:
+        """``season``: the current season; one after the slice's makes the slice's season
+        the trailing one (its window open while the calendar clock is before Dec 28)."""
         self.monkeypatch = monkeypatch
+        self.season = season
         self.row_store = row_store
         self.rec = Recording.open(str(SLICE))
         self.now = datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc)
@@ -165,7 +172,7 @@ class Slice:
 
         # The season in force, where it is read at call time and where a module copies it.
         for module in (constants, model_team_year, site_team_year, epa_main, data_wins, data_teams):
-            monkeypatch.setattr(module, "CURR_YEAR", SEASON)
+            monkeypatch.setattr(module, "CURR_YEAR", season)
         # The tick's tables, read afresh at every read from what the index of this test's
         # bucket names (the real sync reads the index the client transcodes from gzip,
         # which the fake bucket does not).
@@ -187,6 +194,7 @@ class Slice:
         monkeypatch.setattr(clock, "_wall_s", lambda: self.now.timestamp())
         monkeypatch.setenv("ROW_STORE_RECORDS", "r2")
         monkeypatch.setenv("ROW_STORE_URL", ROW_STORE_URL)
+        monkeypatch.setenv("ROW_STORE_TOKEN", "row-store-token-for-tests")
         session = requests.Session()
         session.mount(tba_main.read_prefix, self.stand_in)
         monkeypatch.setattr(tba_main, "session", session)
@@ -271,62 +279,41 @@ class Slice:
         try:
             with season.serving(answers):
                 for _ in range(2):
+                    if self.season != SEASON:
+                        # The slice's season trailing: its full trailing cycle first, then the
+                        # current season's full cycle, which the chain (``chain_pending``) runs
+                        # after a trailing cycle that changed its team years.
+                        with failures.run("cycle-trailing", long=True):
+                            data_main._update_trailing_year_held(True)
                     with failures.run("cycle-current", long=True):
                         data_main._update_curr_year_held(False, False)
             manifest = storage.read_manifest()
         finally:
             site_store.FAKE = watcher_mirror
-        year, objs, teams = sent[-1]
-        tables = rs.with_boards(year, objs, rs.build_rows(year, objs, teams))
-        rows = {f"{t}/{k}": r.h for t, table in tables.items() for k, r in table.items()}
+        rows: Dict[str, str] = {}
+        for year in sorted({s[0] for s in sent}):
+            _, objs, teams = [s for s in sent if s[0] == year][-1]
+            tables = rs.with_boards(year, objs, rs.build_rows(year, objs, teams))
+            rows.update({f"{t}/{k}": r.h for t, table in tables.items() for k, r in table.items()})
         assert manifest is not None
         return rows, prepared(self.tick_mirror, manifest)
 
     def published(self) -> Tuple[Dict[str, str], Dict[str, str]]:
-        """What the watcher published: the row store's rows of the season and the teams,
-        and every prepared file a page reads (``prepared``)."""
+        """What the watcher published: the row store's rows of the live seasons and the
+        teams, and every prepared file a page reads (``prepared``)."""
         held = self.row_store.stores["main"].rows
+        seasons = {SEASON, self.season}
         rows = {
             f"{t}/{k}": r["h"]
             for t, table in held.items()
             for k, r in table.items()
-            if t == "teams" or r["cols"].get("year") == SEASON
+            if t == "teams" or r["cols"].get("year") in seasons
         }
-        got = store.read(files_mod.manifest_key(SEASON))
+        got = store.read(files_mod.manifest_key(self.season))
         manifest = Manifest() if got is None else Manifest.from_json(got.body)
         return rows, prepared(site_store.FAKE, manifest)
 
 
-# Stamps of when a file was written or checked, not of what it holds: the home files'.
-STAMPS = ("changed_at", "checked_at")
-
-
-def prepared(mirror: Any, manifest: Manifest) -> Dict[str, str]:
-    """Every prepared file a page reads from a site bucket, path -> content digest: each
-    file its index names (the tables, ``parquet/…``, which no page reads, left out), each
-    fixed-name file, each live copy. The home files are compared without their stamps,
-    and the four Upcoming files are the same at the same clock."""
-    import json
-    import zlib
-
-    out: Dict[str, str] = {}
-    for logical, key in manifest.blobs.items():
-        if logical.startswith("parquet/"):
-            continue
-        data = mirror.get(site_store.r2_key(key))
-        assert data is not None, f"the index names {key}, which the bucket does not hold"
-        out[logical] = content_hash(data)
-    for key, data in mirror.objects.items():
-        name = key[: -len(site_store.SUFFIX)] if key.endswith(site_store.SUFFIX) else key
-        if files_mod.is_fixed(name):
-            if name.startswith("home/"):
-                body = {k: v for k, v in json.loads(zlib.decompress(data)).items() if k not in STAMPS}
-                data = json.dumps(body, sort_keys=True).encode()
-            out[name] = content_hash(data)
-        elif name.startswith(site_store.LIVE_PREFIX) and key != site_store.RECORD_KEY:
-            out[name] = content_hash(data)
-    return out
-
-
-def differences(mine: Dict[str, str], theirs: Dict[str, str]) -> List[str]:
-    return sorted(k for k in set(mine) | set(theirs) if mine.get(k) != theirs.get(k))
+# What a page reads, and the exclusions (the tables, the home files' stamps), are defined once,
+# in the rehearsal's reference (`matchday.reference`), which judges a real watcher run the same
+# way: `prepared` and `differences`.

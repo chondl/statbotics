@@ -49,11 +49,14 @@ const BEGIN_FIELDS: [keyof BeginBody, "string" | "int" | "list"][] = [
   ["probe_year", "int"],
 ];
 
-// A call of the publish protocol refused: its status and the `detail` it answers.
+// A call of the publish protocol refused: its status and the `detail` it answers, and for a
+// refusal a client acts on by kind, the `code` it answers beside them (the older holder's,
+// row_store/holder.ts), so the client reads the kind without reading the wording.
 export class Refused extends Error {
   constructor(
     readonly status: number,
     readonly detail: string,
+    readonly code?: string,
   ) {
     super(`refused ${status}: ${detail}`);
   }
@@ -62,7 +65,7 @@ export class Refused extends Error {
 // A refusal as a row store method answers it. The methods answer a refusal rather than
 // throw it: a refused call is the caller's error, not a fault of the row store, and an
 // exception thrown across the object's boundary is logged as one.
-export type Refusal = { refused: number; detail: string };
+export type Refusal = { refused: number; detail: string; code?: string };
 
 export function isRefusal(value: unknown): value is Refusal {
   return typeof value === "object" && value !== null && "refused" in value;
@@ -72,7 +75,9 @@ function refusable<T>(f: () => T): T | Refusal {
   try {
     return f();
   } catch (err) {
-    if (err instanceof Refused) return { refused: err.status, detail: err.detail };
+    if (err instanceof Refused) {
+      return err.code === undefined ? { refused: err.status, detail: err.detail } : { refused: err.status, detail: err.detail, code: err.code };
+    }
     throw err;
   }
 }

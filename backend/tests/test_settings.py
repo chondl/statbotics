@@ -29,11 +29,14 @@ SERVICE = (
     "ROW_STORE_TOKEN",
     # The send's budget, set by every roll from the routing switch: no default in production.
     "ROW_STORE_SEND_BUDGET_S",
+    # Where the row store's records are kept: google for the tick, set by every roll and job.
+    "ROW_STORE_RECORDS",
 )
 JOB = tuple(n for n in SERVICE if n not in ("BACKEND_URL", "RELEASE_COMMIT"))
 # BACKEND_URL joins the roll at phase 3's step 0 (interfaces 16.9): every roll sets it to
 # the server's own address.
-ROLL = ("RELEASE_COMMIT", "SENTRY_DSN", "R2_PRIVATE_BUCKET", "ROW_STORE_URL", "BACKEND_URL", "ROW_STORE_SEND_BUDGET_S")
+ROLL = ("RELEASE_COMMIT", "SENTRY_DSN", "R2_PRIVATE_BUCKET", "ROW_STORE_URL", "BACKEND_URL", "ROW_STORE_SEND_BUDGET_S",
+        "ROW_STORE_RECORDS")
 # Set by the roll's --update-secrets from Google's secret store.
 ROLL_SECRETS = ("ROW_STORE_TOKEN",)
 ROW_STORE_TUNABLES = {
@@ -55,7 +58,7 @@ WATCHER_TUNABLES = {
     "WATCHER_MID_S": "300",
     "WATCHER_FAR_S": "1800",
     "WATCHER_ENDED_S": "300",
-    "WATCHER_LEASE_S": "30",
+    "WATCHER_LEASE_S": "60",
     "WATCHER_RENEW_S": "10",
     "WATCHER_BLIND_S": "145",
     "WATCHER_CYCLE_LINES_PER_DAY": "2880",
@@ -68,7 +71,7 @@ WATCHER = (
 )
 
 # A value every SECONDS setting accepts.
-VALID = {"ROW_STORE_SEND_BUDGET_S": "15"}
+VALID = {"ROW_STORE_SEND_BUDGET_S": "15", "ROW_STORE_RECORDS": "google"}
 # Tunables the roll sets from ship.env (the API latency lines design, and the run
 # lines' progress ceiling): not required, each with a default.
 ROLL_TUNABLES = ("API_SLOW_S", "API_SUMMARY_S", "API_STALL_S", "API_LINES_PER_DAY", "API_STALLS_PER_DAY",
@@ -208,6 +211,8 @@ def test_tunables_take_their_listed_defaults(monkeypatch):
         **ROW_STORE_TUNABLES,
         **REHEARSAL_TUNABLES,
         **WATCHER_TUNABLES,
+        # Where a watcher runs, for the failure check: none in production until the cutover.
+        "WATCHER_RUNS": "none",
     }
     for prod in ("True", "False"):
         monkeypatch.setenv("PROD", prod)
@@ -230,6 +235,7 @@ def test_local_mode_gives_the_local_defaults(monkeypatch):
         "ROW_STORE_URL": "http://localhost:8787",
         "ROW_STORE_TOKEN": "",
         "ROW_STORE_SEND_BUDGET_S": "15",
+        "ROW_STORE_RECORDS": "google",
     }
     for name, default in settings.LOCAL_DEFAULTS.items():
         monkeypatch.delenv(name, raising=False)
@@ -534,14 +540,30 @@ def test_the_watcher_keeps_the_records_in_r2_and_the_tick_in_google():
     assert checked.stdout.splitlines() == ["bad setting: ROW_STORE_RECORDS: 'gcs' is not one of google, r2"]
 
 
-def test_records_store_unset_is_google_as_before(monkeypatch):
+def test_records_store_is_required_in_production(monkeypatch):
+    # Production: required with no default (every roll and job sets google); local mode
+    # (tests, local runs) keeps the records in Google's storage.
+    monkeypatch.setenv("PROD", "True")
+    for unset in (None, ""):
+        if unset is None:
+            monkeypatch.delenv("ROW_STORE_RECORDS", raising=False)
+        else:
+            monkeypatch.setenv("ROW_STORE_RECORDS", unset)
+        with pytest.raises(settings.MissingSetting, match="ROW_STORE_RECORDS"):
+            settings.records_store()
+    checked = _settings_cli("--check", "server", env={k: v for k, v in _full_production().items()
+                                                      if k != "ROW_STORE_RECORDS"})
+    assert checked.stdout.splitlines() == ["missing setting: ROW_STORE_RECORDS"]
+    monkeypatch.setenv("PROD", "False")
+    monkeypatch.delenv("ROW_STORE_RECORDS", raising=False)
+    assert settings.records_store() == "google"
     for prod in ("True", "False"):
         monkeypatch.setenv("PROD", prod)
-        monkeypatch.delenv("ROW_STORE_RECORDS", raising=False)
+        monkeypatch.setenv("ROW_STORE_RECORDS", "google")
         assert settings.records_store() == "google"
         monkeypatch.setenv("ROW_STORE_RECORDS", "r2")
         assert settings.records_store() == "r2"
-        for bad in ("", "R2", "gcs"):
+        for bad in ("R2", "gcs"):
             monkeypatch.setenv("ROW_STORE_RECORDS", bad)
             with pytest.raises(settings.BadSetting, match="^ROW_STORE_RECORDS: "):
                 settings.records_store()

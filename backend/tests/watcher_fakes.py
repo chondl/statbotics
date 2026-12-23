@@ -110,6 +110,8 @@ def season_total(objs: Any) -> int:
 
 
 class FakePast:
+    index_header = {"hist_epoch": 1, "hist_epochs": {}}
+
     def seed(self, year: int, live: Any) -> Dict[int, Any]:
         return {}
 

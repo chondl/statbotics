@@ -62,6 +62,16 @@ def test_a_copy_written_again_is_not_older(failures_seen):
     assert store.read(KEY) == store.Stored(b"empty", a)
 
 
+def test_keys_written_once_hold_nothing(failures_seen):
+    """A key written once (a journal part each cycle) leaves nothing held: only a key
+    written over holds the ETags it replaced."""
+    from src.google import state_objects
+
+    for n in range(3):
+        store.write(f"watcher/2027/journal/seen/{n}.jsonl", b"line", None)
+    assert state_objects._replaced_r2 == {}
+
+
 def test_conflict_fails(failures_seen):
     first = store.write(KEY, b"one", None)
     # Absent only: the key exists.

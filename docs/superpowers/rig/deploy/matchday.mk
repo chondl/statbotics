@@ -23,6 +23,7 @@ TEST_MATCHDAY_API_WORKER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen
   && yarn -s vitest run test/matchday
 TEST_MATCHDAY_RIG = python3 -m unittest discover -s $(RIG_DIR) -p "test_matchday_*.py"
 
+.PHONY: matchday-watcher
 .PHONY: test-matchday matchday-traffic matchday-record matchday-local matchday-fetch \
   matchday-report matchday matchday-isolation matchday-calibrate
 
@@ -71,11 +72,17 @@ matchday-report: ## Each pass rule's verdict and the reported figure of a run (u
 	$(MATCHDAY_PY) matchday.report --run $(RUN) --inputs $(MATCHDAY_INPUTS) --sentry-project $(MATCHDAY_SENTRY_PROJECT) \
 	  --project $(PROJECT_ID)
 
-matchday: ## The match-day rehearsal on the real infrastructure: checks, isolation, empty state, the day, the report (unit I). Usage: make matchday DAY=<day> [PIPELINE=google] (the command refuses watcher and watcher-cloudflare until the joining step wires them)
+matchday: ## The match-day rehearsal on the real infrastructure: checks, isolation, empty state, the day, the report (unit I; the watcher's with PIPELINE=watcher or watcher-cloudflare). Usage: make matchday DAY=<day> [PIPELINE=google]
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
 	@$(NEED_PROJECT)
 	python3 $(RIG_DIR)/matchday_command.py --day $(DAY) --pipeline $(or $(PIPELINE),google) --project $(PROJECT_ID) \
 	  --region $(REGION) --production-service $(API_SERVICE)
+
+matchday-watcher: ## The rehearsal's watcher in its containers deployed alone (image at COMMIT, data address, starter) and waited for until ready; no run (watcher plan, unit 7). Usage: make matchday-watcher DAY=<day> COMMIT=<full commit>
+	@test -n "$(DAY)" -a -n "$(COMMIT)" || { echo "ERROR: set DAY=<YYYY-MM-DD> COMMIT=<full commit>" >&2; exit 1; }
+	@$(NEED_PROJECT)
+	python3 $(RIG_DIR)/matchday_command.py --day $(DAY) --pipeline watcher-cloudflare --project $(PROJECT_ID) \
+	  --region $(REGION) --production-service $(API_SERVICE) --watcher-only --watcher-commit $(COMMIT)
 
 matchday-isolation: ## Ask every forbidden write with the rehearsal's credentials and drive the live release's R2 guards with production's names; stop unless each is refused (unit I)
 	@$(NEED_PROJECT)
