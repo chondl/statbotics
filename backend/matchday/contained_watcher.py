@@ -806,6 +806,10 @@ def compare_all(out: Path, day: date) -> int:
     results = []
     for k in range(len(real["saved"])):
         done = out / "points" / f"point-{k:02d}.json"
+        if done.exists() and done.stat().st_mtime > Path(real["saved"][k]).stat().st_mtime:
+            # Compared already, after the moment was saved (`--point k` while the run went on).
+            results.append(json.loads(done.read_text(encoding="utf-8")))
+            continue
         subprocess.run([sys.executable, "-m", "matchday.contained_watcher", "--day", day.isoformat(),
                         "--compare", str(out), "--point", str(k)], check=True)
         results.append(json.loads(done.read_text(encoding="utf-8")))
