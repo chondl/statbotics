@@ -71,11 +71,12 @@ and the season computed 1 s before and 1 s after each score, every file and row 
 | matches and team list, events starting in 8 to 60 days | every 5 minutes | as above | registrations and early schedules |
 | matches and team list, events further out | every 30 minutes | as above | constraint 6 asks far more than daily |
 | `event/{key}/matches`, events ended and not settled | every 5 minutes | `If-None-Match` | corrections; settled is 84 h after the end date (`backend/src/site/freshness.py`) |
-| `event/{key}/rankings` | when the event's matches changed | `If-None-Match` | ranks follow scores |
-| `event/{key}/alliances` | when the matches changed, and every cycle between the last qualification match and the first playoff match | `If-None-Match` | alliances are chosen with no match changing |
+| `event/{key}/rankings` | when the event's matches changed, and every 30 s within its watch window once a match is scored | `If-None-Match` | ranks follow scores, and TBA's cache can answer them older than the matches; the tick reads an active event's rankings at every tick |
+| `event/{key}/alliances` | when the matches changed, and every 30 s within the watch window once the qualification matches are over (or there are none) | `If-None-Match` | alliances are chosen with no match changing |
 | every event of each live season | each night | none | the nightly pass |
 
-The rows above the rankings are **the tiers** the design names.
+The rows above the rankings are **the tiers** the design names. An event without two valid
+dates is asked as one playing.
 
 - **Who asks**: the watcher while it runs; otherwise the starter, by the same table, which
   keeps a SHA-256 of each answer of status 200 and does not read the content. An answer of
@@ -87,9 +88,10 @@ The rows above the rankings are **the tiers** the design names.
 - **7 days, 60 days**: competition events start each week, so 7 days holds the next
   weekend's events; 60 days holds the season's first weeks in January.
 - **Volume** (the recorded Saturday, measured from the recording): 38 events played, 36
-  started the next week. Per 30 s: 74 matches and 74 team lists, plus rankings and
-  alliances for the events that changed and the event list: about 160 requests, about 5 a
-  second, against the tick's 124 per 5 minutes (0.4 a second): about 13 times. The slower
+  started the next week. Per 30 s: 74 matches and 74 team lists, plus the rankings and
+  alliances of the 38 events in their windows (mostly answered 304) and the event list:
+  about 230 requests, about 8 a second, against the tick's 124 per 5 minutes (0.4 a
+  second): about 19 times. The slower
   tiers add under 1 a second. What share TBA's own cache answers is not measured; it is
   believed to be most, since every answer carries a 61 s lifetime.
 - **Answer sizes** (measured): matches median 180 KB, largest 212 KB; rankings 6.7 KB;
@@ -237,9 +239,12 @@ data address confirms it.
   and file it computed for them to `watcher/{year}/frozen.json.zst`, with the cycle's
   number. On a day the watcher is not running, the frozen set is the one it wrote when it
   last stopped. The pass computes each live season whole from those answers and compares
-  its digests with the watcher's and with what is published (the record of what was
-  published, and the row store through its check as built, `send.check_season`): any
-  difference is `watcher-differs` naming the table or file. The grant then tells the
+  its digests with the watcher's and with what is published (the files the index in the
+  site bucket names and the fixed-name files there, the row store's last-sent records, and
+  the row store through its check as built, `send.check_season`): any difference is
+  `watcher-differs` naming the table or file. A file the index still names that the season
+  no longer renders (an event TBA dropped) is not compared: the tick's publish keeps such
+  an entry too. The grant then tells the
   watcher (starting it if stopped) to resynchronise (`POST /resync`): read the records
   again and write every difference between its newest state and what is published.
 - **New data**: the pass then asks every event of each live season without condition
@@ -259,14 +264,20 @@ compare every file (4.5 s); digest every row (1.7 s). About 25 s locally. Nothin
 written before it ends.
 
 **The write right**, which the code calls the lease, its number the holder number: the
-grant gives it with a number that only grows (`POST /lease`, held `WATCHER_LEASE_S`,
-renewed every `WATCHER_RENEW_S`). A watcher writes nothing without a held right. Three
-guards stop an older holder: the right's expiry; the row store, which refuses a
+grant gives it with a number that only grows (`POST /lease`, held `WATCHER_LEASE_S`, 60 s,
+renewed every `WATCHER_RENEW_S`, 10 s, from a thread of its own, whatever a cycle is
+doing). How long it lasts is judged on the wall clock, never the calendar clock a clock
+plan moves. A watcher writes nothing without a held right: each writer asks before every
+batch, the files writer again before the index and before the fixed-name files, and a
+write starts only with more than half the lease left, so a holder whose renewals stopped
+has stopped writing well before the grant can give the right to another. A right lost
+empties the writers' queues. Three guards stop an older holder: the right's expiry; the
+row store, which refuses a
 `POST /publish` carrying a holder number below the highest it has seen (409), for a Worker
 whose setting `ROW_STORE_HOLDER` is `required` (the rehearsal's watcher Worker at once,
 production's at the cutover; `none`, production's value until then, accepts no holder
 field); and the write of `manifest.bin` and of the private manifest object, conditional on
-the ETag the watcher last wrote. The row store's last-sent records and its ledger of owed
+the ETag the watcher last wrote or read, ahead of every fixed-name file. The row store's last-sent records and its ledger of owed
 rows (both as built) are written conditionally too: a conflict there is the failure
 `watcher-lease-lost`, never re-read and re-applied.
 
@@ -288,8 +299,12 @@ of measurement; Cloudflare documents restarts at an irregular cadence and no rat
 - A row batch: three tries as built (`client.TRIES`), then `row-store-failed` naming the
   table; the rows stay pending and the next cycle sends them.
 - A file write: five tries as built, then `write-failed` naming the path; the index is not
-  written for those files, so pages keep reading the previous versions, and the next cycle
-  writes them.
+  written for those files, so pages keep reading the previous versions, and every next
+  cycle hands them over again, whether their inputs change or not, until they are written,
+  which clears `write-failed`.
+- A call to the grant that is not answered proves no right: the watcher writes nothing and
+  asks again; unanswered for 145 s it is `watcher-blind` naming `starter/lease`. An
+  unanswered purge counts as not purged.
 - **`watcher-behind`, counted from the change's appearance at TBA.** A score carries TBA's
   own `post_result_time` (seen on every 2026 match). Deadlines: rows committed 270 s after
   it (300 less the API Worker's 30 s), files purged 235 s after it (300 less the page's
@@ -427,7 +442,11 @@ one line per change first seen (`path`, `seen_ms`), and `watcher/{year}/written.
 (`path` or row key, `committed_ms` or `purged_ms`); the row store's meta as built. Settings
 the tests set small: `WATCHER_CYCLE_S` (30), `WATCHER_NEAR_DAYS` (7), `WATCHER_MID_DAYS`
 (60), `WATCHER_MID_S` (300), `WATCHER_FAR_S` (1800), `WATCHER_ENDED_S` (300),
-`WATCHER_LEASE_S` (30), `WATCHER_RENEW_S` (10), `WATCHER_BLIND_S` (145).
+`WATCHER_LEASE_S` (60), `WATCHER_RENEW_S` (10, at most a third of the lease),
+`WATCHER_BLIND_S` (145). The server's `WATCHER_RUNS` (`none`, `plain`, `starter`) says
+where a watcher is configured to run: the failure check and `/info` judge and show the
+source `watcher` under `plain` and `starter`, and `watcher-nightly` and `starter` under
+`starter` only; production's value is `none` until the cutover.
 
 ## How late a change can be
 
