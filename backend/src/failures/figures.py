@@ -129,6 +129,7 @@ SOURCE_FIGURES: Dict[str, Tuple[str, ...]] = {
     "cycle-trailing": _CYCLE,
     "job-row-store-fill": _ROW_STORE,
     "job-replay": _ROW_STORE,
+    "job-season-figures-fill": ("files_written", "bytes_written"),
     "job-blob-collection": (
         "objects_listed", "objects_referenced", "objects_in_grace", "objects_stale",
         "objects_deleted", "backlog_left", "bytes_freed", "team_parts_deleted", "evidence_deleted",

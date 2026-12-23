@@ -30,6 +30,8 @@ JOB_LIMIT_S: Dict[str, int] = {
     "job-reprocess": REPROCESS_LIMIT_S,
     "job-row-store-fill": 3600,
     "job-replay": 21600,
+    # `make fill-season-figures`, its --task-timeout.
+    "job-season-figures-fill": 3600,
     # The watcher's run is a day of cycles; the nightly pass's container is given 30
     # minutes (about 10 believed); the starter's record holds no run of the backend's.
     "watcher": 86400,

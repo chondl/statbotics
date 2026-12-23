@@ -903,6 +903,33 @@ class Scheduler(MakeCase):
         self.assertIn("YEAR", out + err)
         self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["run", "jobs"]])
 
+    def fill_season_figures_create(self, *args):
+        rc, out, err = self.make("fill-season-figures", *args)
+        self.assertEqual(rc, 0, out + err)
+        return [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "jobs", "create"]][0]
+
+    def test_fill_season_figures_runs_every_past_season_as_a_job_and_pauses_nothing(self):
+        create = self.fill_season_figures_create()
+        names = env_names(create[create.index("--set-env-vars") + 1]) + env_names(create[create.index("--set-secrets") + 1])
+        self.assertEqual(sorted(names), sorted(set(settings_list("job")) | {"RELEASE_COMMIT"}))
+        self.assertIn("statbotics-season-figures-fill", create)
+        self.assertEqual(create[create.index("--args") + 1], "^@@@^-m@@@src.site.season_figures_fill")
+        self.assertLess(self.index("gcloud", "create"), self.index("gcloud", "execute", "--wait"))
+        # The fill takes no pipeline lock and writes no index: the scheduled jobs keep running.
+        self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["scheduler", "jobs"]])
+        self.assertNotIn("failures/pause.json", self.services.cloudflare.buckets["statbotics-private"])
+
+    def test_fill_season_figures_takes_one_season_and_check_only(self):
+        create = self.fill_season_figures_create("YEAR=2019", "CHECK_ONLY=1")
+        self.assertEqual(create[create.index("--args") + 1],
+                         "^@@@^-m@@@src.site.season_figures_fill@@@--year@@@2019@@@--check-only")
+
+    def test_fill_season_figures_refuses_a_year_that_is_not_a_season(self):
+        rc, out, err = self.make("fill-season-figures", "YEAR=all")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("YEAR", out + err)
+        self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["run", "jobs"]])
+
 
 class RowStoreTargets(MakeCase):
     """The row store's and the API Worker's rig targets (interfaces 11)."""

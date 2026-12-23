@@ -141,6 +141,7 @@ def test_every_source_carries_its_figures_and_its_limit(run_lines, clock, source
         assert finish[name] == 0, name
     limits = {"tick": 1800, "cycle-current": 1200, "cycle-trailing": 1200,
               "job-reprocess": 3600, "job-row-store-fill": 3600, "job-replay": 21600,
+              "job-season-figures-fill": 3600,
               "watcher": 86400, "watcher-nightly": 1800, "starter": 60}
     assert finish["limit_s"] == limits.get(source, 1800)
 
@@ -155,6 +156,8 @@ def test_each_job_s_limit_is_its_cloud_run_task_timeout():
     assert f"$(ROW_STORE_FILL_ARGS),{rl.JOB_LIMIT_S['job-row-store-fill']})" in fill
     replay = makefile.split("\nreplay-match-day:", 1)[1].split("\n\n", 1)[0]
     assert f"$(REPLAY_ARGS),{rl.JOB_LIMIT_S['job-replay']})" in replay
+    season_figures = makefile.split("\nfill-season-figures:", 1)[1].split("\n\n", 1)[0]
+    assert f"--task-timeout {rl.JOB_LIMIT_S['job-season-figures-fill']}" in season_figures
     without_deadline = {
         s.name for s in failures.SOURCES.values()
         if s.deadline_s is None and s.late.get("rule") != "change-seen" and s.name in RUN_SOURCES
