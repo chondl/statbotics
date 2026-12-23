@@ -331,3 +331,117 @@ def test_purge_list(monkeypatch, tmp_path, row_store):
     later = purges[len(first):]
     assert any(f"{data}/live/event/2026arli.bin" in urls for urls in later)
     assert all(f"{data}/live/event/2026txmca.bin" not in urls for urls in later)
+
+
+# --- the past seasons as held -----------------------------------------------------------
+
+PAST_YEARS = (2019, 2022, 2023, 2024, 2025)
+
+
+def rich_past_seasons(sl) -> None:
+    """Five past seasons for the slice's teams with every column the watcher reads filled
+    and varied (absent values, both California halves, districts, records, ranks and
+    percentiles at full precision; a team missing from some seasons), written to the tick's
+    tables and copied to the private bucket again, as a past-season reprocess does."""
+    from src.db.models import TeamYear, Year
+    from src.google import parquet
+    from src.watcher import seed_copy
+    from tests.watcher_harness import slice_teams
+
+    teams = slice_teams(sl.rec)
+    for year in PAST_YEARS:
+        team_years = {}
+        for n, t in sorted(teams.items()):
+            h = (n * 7919 + year * 104729) % 1000
+            if h % 13 == 0:
+                continue  # not in this season
+            team_years[f"{n}_{year}"] = TeamYear(
+                team=n, year=year, name=t.name, country=t.country, state=t.state, rookie_year=t.rookie_year,
+                norm_epa=None if h % 11 == 0 else 1200 + h * 0.6180339887498949,
+                unitless_epa=1500 + h / 7,
+                total_epa_rank=None if h % 7 == 0 else h + 1, total_epa_percentile=None if h % 7 == 0 else h / 999,
+                country_epa_rank=h % 400 + 1, country_epa_percentile=(h % 400) / 401,
+                district_epa_rank=None if h % 3 else h % 90 + 1, district_epa_percentile=None if h % 3 else (h % 90) / 91,
+                state_epa_rank=h % 60 + 1, state_epa_percentile=(h % 60) / 61,
+                district=None if h % 3 else ("ca" if h % 2 else "fim"),
+                ca_half=("norcal", "socal", None)[h % 3] if year == 2025 else None,
+                ca_half_epa_rank=h % 50 + 1 if year == 2025 and h % 3 < 2 else None,
+                ca_half_epa_percentile=(h % 50) / 51 if year == 2025 and h % 3 < 2 else None,
+                wins=h % 40, losses=h % 30, ties=h % 3, count=h % 40 + h % 30 + h % 3,
+            )
+        parquet.write_parquet(year, (Year(year=year), team_years, {}, {}, {}, {}), list(teams.values()))
+    with failures.run("job-reprocess", long=True):
+        seed_copy.copy_past_seasons()
+        seed_copy.copy_past_inputs()
+
+
+def past_as_objects(held):
+    """The same past seasons as the pipeline's ``TeamYear`` objects, every column, read
+    from the copy by the pipeline's own reader (``db_duckdb``), the form the tick's render
+    reads them in; every other past input as held."""
+    import os
+    import tempfile
+    from collections import defaultdict
+
+    from src.db_duckdb import main as duck
+    from src.db_duckdb.schema import SPECS
+    from src.watcher import past as past_mod, store
+
+    model_cls, orm = SPECS["team_years"]
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "team_years.parquet")
+        with open(path, "wb") as f:
+            f.write(store.read(past_mod.KEY).body)
+        objects = duck._query(model_cls, orm, f"read_parquet('{path}')", [], [])
+    by_year = defaultdict(dict)
+    for ty in objects:
+        by_year[ty.year][ty.team] = ty
+    return past_mod.Past(
+        dict(by_year), events=held.events, team_event_teams=held.team_event_teams, summaries=held.summaries,
+        all_time_started=held.all_time_started, prev_season=held.prev_season, index_header=held.index_header,
+    )
+
+
+def every_file(w):
+    """Every prepared file of every live season, rendered whole from the watcher's state."""
+    from src import constants
+    from src.watcher import files as files_mod
+
+    out, summaries = {}, {}
+    for year in sorted(w.years()):
+        inputs = files_mod.Inputs(
+            teams=w.teams if year == constants.CURR_YEAR else w.season_teams[year], prev_teams=None,
+            past=w.past, past_by_team=w._past_by_team(), live=dict(w.objs), seeds=w.seeds,
+        )
+        out.update(files_mod.render_whole(year, inputs, summaries).files)
+    return out
+
+
+def test_held_past_seasons_render_identical_bytes(monkeypatch, tmp_path, row_store):
+    """Every prepared file rendered from the past seasons as held (``PastTeamYear``) is
+    byte for byte the file rendered from them as the pipeline's ``TeamYear`` objects, the
+    form the tick's render reads every season in. What this shows that no faster test can:
+    through the real computation and renderers, the held columns give the same EPA seed,
+    the same teams' career figures (``teams/all``, the team files) and the same team
+    files' earlier years."""
+    from src.watcher.past import Past, PastTeamYear
+    from src.watcher import store
+
+    sl = Slice(monkeypatch, tmp_path, row_store)
+    rich_past_seasons(sl)
+    start, _ = sl.day_window()
+    sl.at(start + timedelta(hours=3))
+    held = Past.read(store)
+    assert sorted(held.by_year) == list(PAST_YEARS)
+    assert all(type(ty) is PastTeamYear for tys in held.by_year.values() for ty in tys.values())
+    objects = past_as_objects(held)
+    rendered = {}
+    for name, past in (("held", held), ("objects", objects)):
+        w = sl.watcher(past=lambda past=past: past)
+        with sl.running(w):
+            w.rebuild()
+            rendered[name] = every_file(w)
+    team_files = [p for p in rendered["objects"] if p.startswith("team/") and p.count("/") == 1]
+    assert len(team_files) > 100 and "teams/all" in rendered["objects"]
+    assert set(rendered["held"]) == set(rendered["objects"])
+    assert [p for p in rendered["objects"] if rendered["held"][p] != rendered["objects"][p]] == []

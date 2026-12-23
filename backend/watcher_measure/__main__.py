@@ -31,8 +31,6 @@ import os  # noqa: E402
 
 from watcher_measure import select, steps  # noqa: E402
 
-FIXED_RENDERERS = {"records": "records/", "home": "home/", "events_order": ("team_to_events/", "event_places/")}
-
 
 class Run:
     def __init__(self) -> None:
@@ -198,19 +196,13 @@ class Run:
         self.cycle("week1_held", lambda lb: at_(after, lb), digests, week1, mirror)
 
     def changed_figures(self, label: str, changed: dict, per_path: dict) -> None:
-        fig = self.fig
-        render = fig.data["figures"][f"render_all_{label}"]
+        """The changed files and their share of the render, summed from each file's share
+        of its renderer's batch."""
         changed_s = sum(per_path[k] for k in changed if k in per_path)
-        fixed_s = 0.0
-        for renderer, heads in FIXED_RENDERERS.items():
-            if any(k.startswith("fixed:") and k[len("fixed:"):].startswith(heads) for k in changed):
-                fixed_s += render[renderer]
-        fig.put(f"changed_files_{label}", {
+        self.fig.put(f"changed_files_{label}", {
             "files": len(changed),
             "bytes": sum(len(v) for v in changed.values()),
-            "render_s_summed": round(changed_s + fixed_s, 3),
-            "render_s_from_write_objs": round(changed_s, 3),
-            "render_s_fixed_name_renderers": round(fixed_s, 3),
+            "render_s_summed": round(changed_s, 3),
         })
 
     def r2_sets(self, mirror, files: dict) -> None:

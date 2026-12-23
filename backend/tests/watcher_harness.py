@@ -125,10 +125,8 @@ class StandIn(BaseAdapter):
         return None
 
 
-def past_season(rec: Recording) -> None:
-    """One past season, 2025, for every team of the slice's team pages, each with a
-    made-up normalised EPA (as the contained rehearsal's synthesized season), written to
-    the pipeline's tables in Google's storage (the fake) by the pipeline's own writer."""
+def slice_teams(rec: Recording) -> Dict[int, Team]:
+    """Every team of the slice's team pages, as TBA's team list gives it."""
     teams: Dict[int, Team] = {}
     for path in rec.paths():
         if path.startswith("teams/"):
@@ -137,6 +135,14 @@ def past_season(rec: Recording) -> None:
                     team=t["team_number"], name=t.get("nickname") or str(t["team_number"]),
                     rookie_year=t.get("rookie_year"), country=t.get("country"), state=t.get("state_prov"),
                 )
+    return teams
+
+
+def past_season(rec: Recording) -> None:
+    """One past season, 2025, for every team of the slice's team pages, each with a
+    made-up normalised EPA (as the contained rehearsal's synthesized season), written to
+    the pipeline's tables in Google's storage (the fake) by the pipeline's own writer."""
+    teams = slice_teams(rec)
     year = SEASON - 1
     team_years = {
         f"{n}_{year}": TeamYear(team=n, year=year, name=t.name, country=t.country, state=t.state,
@@ -236,7 +242,12 @@ class Slice:
 
     # --- a watcher ------------------------------------------------------------------
 
-    def watcher(self, s: Optional[Settings] = None, grant: Any = None, data_url: Optional[str] = None) -> Watcher:
+    def watcher(
+        self, s: Optional[Settings] = None, grant: Any = None, data_url: Optional[str] = None,
+        past: Optional[Callable[[], Any]] = None,
+    ) -> Watcher:
+        """``past``: how the watcher reads the past seasons (the private bucket's copy,
+        ``Past.read``, unless given)."""
         s = s or Settings(grant=GRANT_NONE)
         grant = grant or Alone()
         client = HolderClient(ROW_STORE_URL, "row-store-token-for-tests", grant.holder)
@@ -247,7 +258,7 @@ class Slice:
             rows=Rows(client),
             files=Files(store, grant, data_url),
             store=store,
-            past=lambda: Past.read(store),
+            past=past or (lambda: Past.read(store)),
             compute=season.compute_season,
             load_teams=season.load_teams,
             team_pages=season.team_pages,

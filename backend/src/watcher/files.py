@@ -98,7 +98,7 @@ def render_current(
     year: int,
     objs: objs_type,
     teams: List[Team],
-    past_by_team: Dict[int, List[TeamYear]],
+    past_by_team: Dict[int, List[Any]],
     prev_objs: Optional[objs_type],
     prev_teams: Optional[List[Team]],
     published: Dict[str, str],
@@ -258,12 +258,13 @@ def fixed_cache(path: str) -> str:
 class Inputs:
     """What a cycle renders from beside the season's own objects: the published teams (after
     post_process and the prune), the teams last rendered, the past seasons, the past team
-    years by team, every live season's objects and each live season's EPA seed."""
+    years by team (``past.PastTeamYear``, the columns a team file reads), every live
+    season's objects and each live season's EPA seed."""
 
     teams: List[Team]
     prev_teams: Optional[List[Team]]
     past: Any
-    past_by_team: Dict[int, List[TeamYear]]
+    past_by_team: Dict[int, List[Any]]
     live: Dict[int, objs_type]
     seeds: Dict[int, Dict[int, Dict[int, TeamYear]]]
 
@@ -329,11 +330,11 @@ def previous_season(year: int, inputs: Inputs) -> Dict[str, Any]:
     return out
 
 
-def team_years_by_team(inputs: Inputs) -> Dict[int, List[TeamYear]]:
+def team_years_by_team(inputs: Inputs) -> Dict[int, List[Any]]:
     """Each team's team years of every season but the current one, oldest first, as the
     team files embed them: past seasons from the copy, a live earlier season (the trailing
     one) from the watcher's own computation."""
-    out: Dict[int, List[TeamYear]] = {n: list(tys) for n, tys in inputs.past_by_team.items()}
+    out: Dict[int, List[Any]] = {n: list(tys) for n, tys in inputs.past_by_team.items()}
     for y in sorted(inputs.live):
         if y == constants.CURR_YEAR:
             continue
