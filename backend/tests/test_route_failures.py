@@ -277,6 +277,7 @@ def no_work(monkeypatch, quiet_gate):
 
 ENTRY_POINTS = [
     ("/v3/site/update_curr_year", "tick"),
+    ("/v3/data/pay_owed", "tick"),
     ("/v3/data/update_curr_year", "cycle-current"),
     ("/v3/data/update_curr_year_debug", "cycle-current"),
     ("/v3/data/reset_curr_year", "cycle-current"),

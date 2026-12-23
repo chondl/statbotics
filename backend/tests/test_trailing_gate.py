@@ -73,7 +73,16 @@ class Rig:
         self.candidates = []
         self.mp = monkeypatch
 
-        monkeypatch.setattr(dr.requests, "get", lambda url, **kw: self.calls.append(url))
+        # The cycles' self-calls in ``calls``; the payment's that follows them (a tick that
+        # scheduled one pays after it, in a request of its own) in ``sent``, checked by gate().
+        self.sent = []
+
+        def get(url, **kw):
+            self.sent.append(url)
+            if not url.endswith("/v3/data/pay_owed"):
+                self.calls.append(url)
+
+        monkeypatch.setattr(dr.requests, "get", get)
         monkeypatch.setattr(dr.home, "stamp_checked", lambda: False)
         monkeypatch.setattr(dr, "read_snapshot", lambda year: self.snapshots.get(year, Absent()))
         monkeypatch.setattr(storage, "read_manifest", lambda bucket=None: self.read_manifest())
@@ -127,8 +136,15 @@ class Rig:
         return self.manifest
 
     def gate(self):
+        before, cycles = len(self.sent), len(self.calls)
         resp = self.client.get("/v3/site/update_curr_year")
         assert resp.status_code == 200
+        sent = self.sent[before:]
+        if len(self.calls) > cycles:
+            # The payment's self-call, after every cycle this tick started.
+            assert sent[-1].endswith("/v3/data/pay_owed") and sent[:-1] == self.calls[cycles:]
+        else:
+            assert sent == []
         return resp.json()
 
 

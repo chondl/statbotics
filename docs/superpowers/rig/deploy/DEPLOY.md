@@ -715,7 +715,21 @@ while its window is open) and the teams table owe, within the same budget (its r
 tables included, the tick's figure `row_store_owed_read_s`), under the pipeline lock it
 holds; rows owed only for a release are paid by the season's next publishes and the sweep,
 never by a tick. A tick that finds the lock held pays nothing, a tick that scheduled a
-cycle pays after it, and a tick in a daily job's minute pays nothing. A debt has two
+cycle pays after it, and a tick in a daily job's minute pays nothing. Every payment runs
+inside an open request: an idle tick's and a tick's that scheduled nothing inside the tick's
+own, and a tick's that scheduled a cycle inside a request of its own,
+`GET /v3/data/pay_owed`, the server's own call that the tick sends as its last background
+task once its cycles' calls have answered, and that answers when the payment has ended.
+Cloud Run gives the service a processor only while a request is open (the processor is
+throttled between requests, the service's default): work run after an answer, as a route's
+background task, starves. The match-day rehearsal showed it on Tue 2026-12-22, when the
+payment still ran inside the tick's background task: its read of the tables, 2 to 9 s
+with a processor, took 31 minutes (14:03 to 14:35 PT) and again 28 minutes (16:29 to 16:57
+PT), the service's processor use at most 1% throughout, while it held the pipeline lock and
+seven and six ticks skipped. A route's background task therefore only sends one of the
+server's own calls, whose work runs inside that call's request
+(`backend/tests/test_row_store_owed.py`, "a route's background tasks are only the server's
+own calls"). A debt has two
 bounds, each its own failure `row-store-owed` at every publish, tick and sweep while it
 stands: 15 minutes (three ticks) for a live season's or the teams table's rows whose
 inputs changed (subject `row_store/{year}/changed`), and 26 h, which the sweep has had its
@@ -750,7 +764,8 @@ budget (every call, the commit's included, is cut to what is left). A tick's pay
 within its budget too, except that a season's read of the tables, once begun, and the
 digests that follow it cannot be cut short: they can end past the budget by their own
 length, measured at 3 to 9 s for the read and 1.5 to 3 s for the digests (about 12 s at
-most). The reads and writes of the last-sent records and the ledger are bounded by the
+most). Those lengths hold because the payment runs inside an open request, with the
+processor (above, "The row store"); after an answer the same read took 31 minutes. The reads and writes of the last-sent records and the ledger are bounded by the
 storage client's own time-outs, not by the budget. A tick of the match season runs two
 sends, its cycle's publish and its payment, so the next cycle waits on a slow row store for
 at most two budgets and one read and its digests: about 42 s (15 + 15 + 12) while the
@@ -1898,6 +1913,13 @@ only deployment outside `make ship`, and it changes nothing production serves:
   and production's compute account, an editor of the project, may write the rehearsal's
   Google bucket, as project editors own every bucket of the project, a reach from production
   into the rehearsal that nothing of production reads back.
+- The rehearsal pipeline takes production's service flags from the live revision,
+  processor allocation included (`matchday_command.revision_flags`): production's service
+  carries no `run.googleapis.com/cpu-throttling` annotation, which on Cloud Run means
+  throttled between requests, so the rehearsal's is set `--cpu-throttling`. As it answers no
+  API client, a request is open on it only during a tick or one of the server's own calls,
+  as on production's server after the cutover: work run after an answer starves there as it
+  would in production (§3, "The row store").
 - Before anything is deployed, `make matchday-isolation` asks, with the rehearsal's
   credentials, for every forbidden write without making one, and the run stops unless
   each is refused (below).

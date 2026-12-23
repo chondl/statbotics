@@ -765,7 +765,7 @@ def test_a_failed_cycle_writes_no_snapshot_and_the_next_tick_sees_the_change_aga
     sent.clear()
     failures_seen.clear()
     assert client.get("/v3/site/update_curr_year").json()["status"] == "backgrounded"
-    assert sent[-1].endswith("/v3/data/update_curr_year")
+    assert [s.rsplit("/v3/", 1)[1] for s in sent[-2:]] == ["data/update_curr_year", "data/pay_owed"]
     with failures.run("cycle-current", long=True):
         data_main.update_curr_year(partial=True, tba_partial=True)
     assert client.get("/v3/site/update_curr_year").json()["status"] == "skipped"

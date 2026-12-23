@@ -5,8 +5,11 @@ pipeline lock; a live debt older than ``send.OWED_LIVE_S`` (three ticks) is the 
 ``row-store-owed``; a past season's debt is the daily sweep's and fails after
 ``send.OWED_MAX_S`` (26 h), as in phase 2."""
 
+import threading
+
 import pytest
-from fastapi import BackgroundTasks
+from fastapi import BackgroundTasks, FastAPI
+from fastapi.testclient import TestClient
 
 import src.constants as constants
 import src.data.main as data_main
@@ -437,27 +440,137 @@ def test_one_slow_read_leaves_every_later_tick_free_to_pay(gcs, paid, tick, cloc
     assert len(paid.calls) == 31
 
 
-def test_a_tick_that_schedules_a_cycle_pays_after_the_cycle_never_ahead_of_it(gcs, paid, tick, clock, monkeypatch):
+class OpenRequests:
+    """The app behind a count of the requests open: a request is open from its arrival
+    until its answer's last byte is handed on, as Cloud Run counts it. Work Starlette runs
+    after the answer (a route's background tasks) runs with the request closed, where a
+    processor throttled between requests gives it next to no time (the match-day
+    rehearsal's payment of Tue 2026-12-22: a read of 2 to 9 s took 31 minutes)."""
+
+    def __init__(self, app):
+        self.app = app
+        self.open = 0
+        self._lock = threading.Lock()
+
+    def _close(self):
+        with self._lock:
+            self.open -= 1
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        with self._lock:
+            self.open += 1
+        answered = []
+
+        async def counted(message):
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False) and not answered:
+                answered.append(True)
+                self._close()
+
+        try:
+            await self.app(scope, receive, counted)
+        finally:
+            if not answered:
+                self._close()
+
+
+@pytest.fixture
+def served(monkeypatch):
+    """The tick's and the pipeline's routes behind ``OpenRequests``, with the server's own
+    calls (``requests.get`` to ``BACKEND_URL``) made to the same app, each a request of its
+    own, as Cloud Run serves them."""
+    monkeypatch.setenv("BACKEND_URL", "https://server.test")
+    monkeypatch.setenv("RELEASE_COMMIT", "0123456789abcdef0123456789abcdef01234567")
+    app = FastAPI()
+    app.include_router(router.data_router, prefix="/v3/data")
+    app.include_router(router.site_router, prefix="/v3/site")
+    counted = OpenRequests(app)
+    calls = []
+
+    def get(url, headers=None, **kwargs):
+        path = url.removeprefix("https://server.test")
+        calls.append(path)
+        return TestClient(counted, raise_server_exceptions=True).get(path, headers=headers)
+
+    monkeypatch.setattr(router.requests, "get", get)
+    return type("Served", (), {"app": counted, "calls": calls, "client": TestClient(counted)})()
+
+
+def test_a_tick_that_schedules_a_cycle_pays_after_the_cycle_inside_a_request_of_its_own(
+    gcs, paid, tick, clock, monkeypatch, served, failures_seen
+):
     # The review of phase 3, finding 2: the cycle publishing new scores to the pages goes
     # first; the payment follows it, in a run of the tick's own, and reads the tables the
-    # cycle left.
+    # cycle left. Both run inside an open request (the cycle's self-call, then the
+    # payment's), never after the tick has answered: the 14:35 tick of the match-day
+    # rehearsal, Tue 2026-12-22, whose payment ran after its answer and held the pipeline
+    # lock for 31 minutes.
     curr = constants.CURR_YEAR
     record.write_owed("main", _ledger(**{f"y{curr}": 300}))
 
     def scheduling_probe(background_tasks):
         tick.order.append("probe")
-        router._start(background_tasks, lambda: tick.order.append("cycle"))
+        router._start(background_tasks, router.update_curr_year_background)
         return {"status": "backgrounded"}
 
+    def cycle(partial, tba_partial):
+        tick.order.append(("cycle", served.app.open))
+
+    real_pay = router.sweep.pay_owed
+
+    def pay(*a, **k):
+        tick.order.append(("pay-open", served.app.open))
+        return real_pay(*a, **k)
+
     monkeypatch.setattr(router, "_curr_year_gate", scheduling_probe)
-    tasks = BackgroundTasks()
-    router.update_curr_year_site_endpoint(tasks, force=True)
-    assert tick.order == ["probe", "trailing-probe"]
-    assert paid.calls == []
-    for task in tasks.tasks:
-        task.func(*task.args, **task.kwargs)
-    assert tick.order == ["probe", "trailing-probe", "cycle", "pay"]
+    monkeypatch.setattr(router, "update_curr_year", cycle)
+    monkeypatch.setattr(router.sweep, "pay_owed", pay)
+    answer = served.client.get("/v3/site/update_curr_year?force=true")
+    assert answer.status_code == 200 and answer.json()["status"] == "backgrounded"
+    # Each piece of work saw a request open: the tick's had answered, so its own.
+    assert tick.order == ["probe", "trailing-probe", ("cycle", 1), ("pay-open", 1), "pay"]
+    assert served.calls == ["/v3/data/update_curr_year", "/v3/data/pay_owed"]
     assert [c[0] for c in paid.calls] == [str(curr)]
+    assert served.app.open == 0
+    # The payment is a tick run of its own, as before; the cycle's is the cycle's.
+    assert [s for s, what, _, _ in failures_seen if what == "start"] == ["tick", "cycle-current", "tick"]
+
+
+def test_a_route_s_background_tasks_are_only_the_server_s_own_calls():
+    """Starlette runs a route's background tasks after its answer, where the processor is
+    throttled: so a background task may only send one of the server's own calls, whose
+    work runs inside a request of its own (``test_pipeline_user_agent.py`` holds each to
+    the pipeline's user agent). Every ``add_task`` and ``_start`` in ``src`` names one."""
+    import ast
+    from pathlib import Path
+
+    src = Path(router.__file__).resolve().parents[1]
+    self_calls = {
+        "update_curr_year_background",
+        "update_trailing_year_background",
+        "close_trailing_year_background",
+        "reset_curr_year_background",
+        "pay_owed_background",
+    }
+    named = []
+    for path in src.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, (ast.Attribute, ast.Name))):
+                continue
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
+            if name not in ("add_task", "_start"):
+                continue
+            index = 1 if name == "_start" else 0
+            target = node.args[index]
+            label = target.id if isinstance(target, ast.Name) else ast.dump(target)
+            named.append((path.name, label))
+    # _start's own add_task passes on what its callers named.
+    assert sorted(set(named) - {("router.py", "call")}) == sorted(
+        {("router.py", n) for n in self_calls}
+    )
 
 
 @pytest.mark.parametrize("minute", ["04:30", "05:30", "06:30", "07:30"])

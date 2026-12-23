@@ -382,6 +382,15 @@
   "query_params": []
  },
  {
+  "path": "/v3/data/pay_owed",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": []
+ },
+ {
   "path": "/v3/site/update_curr_year",
   "methods": [
    "GET"
