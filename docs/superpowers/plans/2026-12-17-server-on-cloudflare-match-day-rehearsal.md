@@ -104,9 +104,10 @@ flowchart TB
    requests, 5 seconds for 1,000-row pages, at the 99th percentile.
 3. A new score is visible through the API within six minutes of appearing at the
    stand-in: one publish period of five minutes, plus the one minute an answer is allowed
-   to stay cached. A cycle of 200 s or more cannot meet this; how to restate it is a
-   choice for the owner on
-   [staying current on a match day](2026-12-17-server-on-cloudflare-staying-current.md).
+   to stay cached. A cycle of 200 s or more cannot meet this. Its bound becomes whatever
+   the owner promises under the requirement of Tue 2026-12-22, that the API is never more
+   than five minutes behind The Blue Alliance
+   ([the five-minutes page](2026-12-22-api-five-minutes-behind.md)).
 4. At the end, the rehearsal row store equals the pipeline's tables, row for row.
 
 **It also reports one figure for the owner to judge**, which does not by itself fail the
@@ -170,18 +171,25 @@ that cannot stay current on a match day. Before the rehearsal is built, one ques
 answered first, from measurement: whether owed rows can keep falling further behind on a
 busy day without ever catching up. Its findings are a page of their own.
 
-**Where it stands** (Tue 2026-12-22 00:40 PT). Built and shipped in four ships, the last
-the thirteenth (Mon 2026-12-21 23:15 to 23:26 PT), with no change for production. Its
-local run of the whole day on the live release (Mon 2026-12-21 23:27 to Tue 2026-12-22
-00:34 PT; [the progress file](2026-12-17-server-on-cloudflare-progress.md), "The ship of
-PRs 146 and 147, and the whole-day local rehearsal on the live release") passed and wrote
-the record the real run requires: a median of 4,908 rows a publish with scores, a peak of 8,475, 272 rows a scored
-match (the replay's 1,170 counted re-predicted matches of events weeks away, rows that did
-not exist that day), all 1,572 matches in 93 publishes, the rehearsal row store equal to
-the tables at the end, and a peak of about 9.8 GB on a 12 GiB machine, part of its growth
-not yet explained. The first real run waits on the owner's storage key alone: the real
-run's command stops only on it, and the isolation check is incomplete only in the storage
-part that needs it. Then one command runs the day and reports each pass rule.
+**Where it stands** (Tue 2026-12-22 23:00 PT). Built and shipped, with no change for
+production. Its local runs pass: a median of 4,908 rows a publish with scores, a peak of
+8,475, 272 rows a scored match (the replay's 1,170 counted re-predicted matches of events
+weeks away, rows that did not exist that day), all 1,572 matches, the row store equal at
+the end. By the owner's decision of Tue 2026-12-22 it runs with the storage key production
+already uses, not a new one: a process given a rehearsal setting refuses to start unless
+its buckets, row store and Sentry project are the rehearsal's own, and the one storage
+client refuses any bucket but its own (the fourteenth ship).
+
+Its first real run, Tue 2026-12-22 11:58 to 21:51 PT, cost about $5. Rules 2 and 4
+passed: clients were never slowed by the writing (ordinary answers 0.26 s, 1,000-row pages
+0.74 s at the 99th percentile) and all 121 tables ended equal. Rules 1 and 3 failed:
+cycles took a median of 207 s and up to 379 s of the 300 s between ticks, and 332 of 720
+scores reached the API late (longest 27 min 45 s). A defect did the most damage: the
+payment of owed rows ran after the tick had answered, when the service gets no processor,
+and three times held the pipeline for about half an hour. Its fix and the report's fixes
+are being shipped, with a second real run after them, under way at the time of writing
+([the progress file](2026-12-17-server-on-cloudflare-progress.md), "The match-day
+rehearsal's first real run, Tue 2026-12-22").
 
 ## The out-of-date steps of phase 1
 
