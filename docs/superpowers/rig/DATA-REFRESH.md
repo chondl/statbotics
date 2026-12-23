@@ -86,6 +86,13 @@ leaving every rating unchanged.
 
 ## 3. When it runs — the tick and the gate
 
+The tick below is what runs in production. The match-day watcher
+(`backend/src/watcher/`, [its design](../specs/2026-12-23-match-day-watcher-design.md)),
+which holds TBA's answers and computes the live seasons every 30 s with the same rating
+code, is meant to replace it at the cutover; until then it runs only in the match-day
+rehearsal ([DEPLOY.md](deploy/DEPLOY.md) §12, "The rehearsal's watcher"), and production's
+tick, jobs and files are as described here.
+
 The automatic trigger calls the **gate**,
 `GET /v3/site/update_curr_year`. It probes the current year, then the
 trailing year, and schedules each heavy cycle as its own background

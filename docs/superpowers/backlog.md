@@ -120,6 +120,88 @@ average, instead of about 20,000 rows.
   computes part of an answer instead of serving the row as stored, and the row store's
   schema and the publish step change with it.
 
+## The match-day watcher: open items
+
+Recorded Wed 2026-12-23, left open by the build of the match-day watcher
+([the design](specs/2026-12-23-match-day-watcher-design.md),
+[the plan](plans/2026-12-23-match-day-watcher-plan.md)). Each is small and has its own test
+when built; none changes production before the cutover.
+
+### Retention of the journal's parts
+
+Each cycle with lines writes a part of its own under `watcher/{year}/seen/` and
+`watcher/{year}/written/` in the private bucket (`backend/src/watcher/journal.py`), and
+nothing deletes them, so they grow by up to two objects a cycle all season. Wanted: a rule
+that removes parts no reader needs any more. Open: how long a part is kept, and whether a
+day's parts are joined into one object first.
+
+### A watcher that never finished a cycle judged late
+
+The failure check's rule `watch-day` judges the watcher late only from its record's
+`last_finished` (`backend/src/failures/__init__.py`): a watcher that started and never
+finished a cycle has none, and is not judged late however long it runs. Wanted: such a
+watcher is late inside a watch window. Open: what the lateness counts from (the run's start,
+the window's start).
+
+### `home/live`'s `checked_at`
+
+The live home file carries `checked_at`, the time of the publish that wrote it, so it
+differs at every publish and the watcher writes and purges it every cycle
+(`backend/src/watcher/files.py`, `home_files`). Wanted: the file written only when what a
+page shows changes. Open: what pages read `checked_at` for, and whether that need can be
+met another way under the rule that prepared files change only by adding.
+
+### The rebuild's request order
+
+The rebuild asks every path the ingest reads before the watcher is ready. Open: whether
+asking the events in play first, and the rest after, brings the watcher to its first cycle
+sooner after a start or a restart; to be measured before it is changed.
+
+### The cycle line's `class_a` count
+
+The cycle line's `class_a` counts the files writer's puts, the index and the live copies
+(`backend/src/watcher/files.py`). The journal's parts, the row store's records, the ledger,
+the private manifest and the lists are R2 Class A operations too and are not counted, so the
+figure is below R2's own count. Wanted: `class_a` counts every Class A operation of the
+cycle, so the volume figures can be checked against it.
+
+### Row batch size and pause tuned from a real run
+
+`WATCHER_ROW_BATCH_ROWS` (500) and `WATCHER_ROW_PAUSE_S` (0.05 s) are the tick's values
+(`backend/src/settings.py`). Wanted: both set from a timed send to the rehearsal's row store
+at 500 and 1,000 rows a batch (the row store refuses more than 1,000), recorded in the
+[measurements](research/2026-12-23-match-day-watcher/measurements.md).
+
+### The measuring tool measuring through the upload process
+
+`make watcher-measure` times uploads with a thread pool of its own
+(`backend/watcher_measure/steps.py`, `write_objects`), not through the watcher's upload
+process (`backend/src/watcher/uploads.py`) with `WATCHER_UPLOAD_WORKERS`. Wanted: the
+measurement uses the upload process, so its figures are the watcher's.
+
+### The starter asking rankings only on match changes
+
+When no watcher runs, the starter asks each event's matches and team list
+(`watcher-starter/src/asking.ts`). Open: asking an event's rankings only when its matches
+change, so a change in the rankings alone is followed without asking them every cycle.
+
+### The saved point
+
+A later improvement: the watcher resumes the season's rating from a point saved before the
+first unplayed match instead of rating the whole season every cycle, which saves about 7.5 s
+of the chain. The work stands at a clean stopping point in draft pull request 152, with its
+equivalence tests ([the design details](specs/2026-12-23-match-day-watcher-design-details.md),
+"The later improvement").
+
+### Season-wide figures in their own files
+
+A later improvement ([the design details](specs/2026-12-23-match-day-watcher-design-details.md),
+"The later improvement"): one file per season for every team's ranks, percentiles and
+normalised EPA, and one for the year's metrics and percentiles, so a score renders its own
+files and the season files instead of about 1,831 other teams' files. Under the rule that
+prepared files change only by adding: add the files for every season, ship pages that read
+them, wait 7 days, then stop writing the embedded copies.
+
 ## Ideas to revisit
 
 ### Multi-event live cast
