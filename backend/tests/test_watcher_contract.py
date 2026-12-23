@@ -44,17 +44,17 @@ def test_the_grant_client_sends_and_reads_as_written():
         assert (path, body) == (x["path"], x["body"])
         return x["status"], x["answer"]
 
-    grant = Grant(GRANT["watcher_instance"], post=post)
-    now = _ms(GRANT["watcher_to_grant"]["start"])
+    wall = [_ms(GRANT["watcher_to_grant"]["start"])]
+    grant = Grant(GRANT["watcher_instance"], post=post, now_ms=lambda: wall[0])
     for x in exchanges:
-        now += x["advance_ms"]
+        wall[0] += x["advance_ms"]
         if x["client"] == "take":
             assert grant.take() is True
             assert (grant.holder(), grant.right.until_ms) == (x["answer"]["holder"], x["answer"]["until_ms"])
-            assert grant.held(now)
+            assert grant.held()
         elif x["client"] == "renew":
             assert grant.renew() is (x["status"] == 200)
-            assert grant.held(now) is (x["status"] == 200)
+            assert grant.held() is (x["status"] == 200)
         elif x["client"] == "purge":
             data_url = GRANT["container_env"]["WATCHER_DATA_URL"]
             # The addresses as the watcher's files build them (files.Files: the index, then

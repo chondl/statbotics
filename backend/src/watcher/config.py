@@ -41,13 +41,22 @@ class Settings:
     mid_s: float = 300
     far_s: float = 1800
     ended_s: float = 300
-    lease_s: float = 30
+    lease_s: float = 60
     renew_s: float = 10
     blind_s: float = 145
     cycle_lines_per_day: int = 2880
     grant: str = GRANT_STARTER
     rows_behind_s: float = 270
     files_behind_s: float = 235
+
+    def __post_init__(self) -> None:
+        # The right is renewed from its own thread every renew_s and a write starts only
+        # with more than half the lease left (src/watcher/grant.py): renewal at most a
+        # third of the lease keeps writes going through one unanswered renewal and more.
+        if self.renew_s * 3 > self.lease_s:
+            raise settings.BadSetting(
+                f"WATCHER_RENEW_S: {self.renew_s:g} is more than a third of WATCHER_LEASE_S ({self.lease_s:g})"
+            )
 
     @classmethod
     def from_environment(cls) -> "Settings":

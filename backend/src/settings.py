@@ -145,7 +145,10 @@ TUNABLE_DEFAULTS: Dict[str, str] = {
     "WATCHER_MID_S": "300",
     "WATCHER_FAR_S": "1800",
     "WATCHER_ENDED_S": "300",
-    "WATCHER_LEASE_S": "30",
+    # The write right lasts WATCHER_LEASE_S from its last renewal, renewed every
+    # WATCHER_RENEW_S from a thread of its own (src/watcher/grant.py): at most a third of
+    # the lease, so two renewals may go unanswered while writes go on.
+    "WATCHER_LEASE_S": "60",
     "WATCHER_RENEW_S": "10",
     "WATCHER_BLIND_S": "145",
     # The cycle lines one watcher process sends in a UTC day at most (a day of 30 s

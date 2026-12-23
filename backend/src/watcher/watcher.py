@@ -39,6 +39,7 @@ from src.watcher import asking, files as files_mod, journal
 from src.watcher.answers import Answers
 from src.watcher.asking import Ask
 from src.watcher.config import Settings
+from src.watcher.grant import Keeper
 from src.watcher.lines import CycleLines
 from src.watcher.writers import Batch, Outcome, Writer
 
@@ -148,7 +149,12 @@ class Watcher:
         self.resync_next = False
         self.cycle_n = 0
         self._had_right = False
-        self._last_renew_ms: Optional[int] = None
+        self._grant_blind = False
+        # Renews the right from its own thread (started by the loop, `__main__`).
+        self.keeper = Keeper(grant, s.renew_s)
+        # Each writer asks before every batch whether this watcher may write (H: the right).
+        rows.may_write = self.may_write
+        files.may_write = self.may_write
         self.followed: Dict[str, str] = {}
         self.followed_since_ms: Optional[int] = None
         self._blind_reported: Set[str] = set()
@@ -242,6 +248,11 @@ class Watcher:
         """Whether a conditional write found another writer's version: the right is gone."""
         return bool(self.files.lost or self.rows.lost or self._lost_own)
 
+    def may_write(self) -> bool:
+        """Whether a write may start now: the right held with time to spare
+        (`Grant.writable`, on the wall clock) and no other writer's version met."""
+        return self.grant.writable() and not self.lost()
+
     def resync(self) -> None:
         self.resync_next = True
 
@@ -256,7 +267,7 @@ class Watcher:
         season, to ``watcher/{year}/frozen.json.zst``; the keys written. None when this
         watcher does not hold the write right (the grant asks the one that does) or the
         write met another writer's version (``watcher-lease-lost``)."""
-        if not self.grant.held(clock.now_ms()) or self.lost():
+        if not self.may_write():
             return None
         out = []
         file_digests = self.files.digests()
@@ -297,7 +308,7 @@ class Watcher:
         rows_before, written_before = self.rows.upserted, self.rows.rows_written
         files_before, class_a_before = self.files.files_written, self.files.class_a
         behind_s = self._collect(now_ms)
-        holds = self._keep_right(now_ms)
+        holds = self._keep_right()
         changed, scores = self._ask(now_ms)
         touched = {y for y in (year_of(p) for p in changed) if y is not None}
         if any(not p.startswith(("event/", "events/")) for p in changed):
@@ -330,19 +341,22 @@ class Watcher:
         self.last_cycle = figures
         return figures
 
-    def _keep_right(self, now_ms: int) -> bool:
-        if self.stopping:
-            return self.grant.held(now_ms)
-        if not self.grant.held(now_ms):
-            self.grant.take()
-            self._last_renew_ms = now_ms
-        elif self._last_renew_ms is None or now_ms - self._last_renew_ms >= self.s.renew_s * 1000:
-            self.grant.renew()
-            self._last_renew_ms = now_ms
-        holds = self.grant.held(now_ms) and not self.lost()
-        if holds and not self._had_right:
-            # A right newly given (the start, or a handover): what was published is read
-            # again before the first write, which writes every difference.
+    def _keep_right(self) -> bool:
+        """Ask for the right when none is held (its renewal is the keeper's, on its own
+        thread); whether this cycle may hand work over. A right lost or run out empties the
+        writers' queues: nothing handed over under it is written."""
+        self.keeper.check()
+        given = False
+        if not self.stopping and not self.lost() and not self.grant.held():
+            given = self.grant.take()
+        holds = self.may_write()
+        if not holds:
+            self.rows_writer.drop_pending()
+            self.files_writer.drop_pending()
+        elif given or not self._had_right:
+            # A right newly given (the start, a handover, or a right that ran out and was
+            # given again): what was published is read again before the first write,
+            # which writes every difference.
             self._load_records()
         self._had_right = holds
         return holds
@@ -502,6 +516,14 @@ class Watcher:
                 failures.current().fail("watcher-blind", event)
         # An event answered again may go blind again later; one the starter named stays.
         self._blind_reported &= set(blind) | {asking.event_of(p) for p in self.followed}
+        # The grant unanswered as long: this watcher cannot prove a right, so it writes
+        # nothing and keeps asking (`grant.py`).
+        unanswered = self.grant.unanswered_ms()
+        if unanswered is None:
+            self._grant_blind = False
+        elif unanswered >= self.s.blind_s * 1000 and not self._grant_blind:
+            self._grant_blind = True
+            failures.current().fail("watcher-blind", "starter/lease")
 
     def _flush_jsonl(self) -> None:
         """This cycle's lines of ``seen`` and ``written``, each a part of its own

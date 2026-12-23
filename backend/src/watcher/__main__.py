@@ -32,7 +32,7 @@ from src.watcher.watcher import Watcher
 
 
 def build(s: Settings, store: Any, instance: str) -> Watcher:
-    grant = Alone() if s.grant == GRANT_NONE else Grant(instance)
+    grant = Alone() if s.grant == GRANT_NONE else Grant(instance, lease_s=s.lease_s)
     data_url = None if s.grant == GRANT_NONE else settings.required("WATCHER_DATA_URL")
     client = HolderClient(
         settings.required("ROW_STORE_URL"),
@@ -61,6 +61,7 @@ def watch_day(w: Watcher) -> bool:
 def loop(w: Watcher, calls: Calls, s: Settings, wait: Any, monotonic: Any = time.monotonic) -> None:
     """The rebuild, then cycles until the watcher stops; each UTC day its own run."""
     first = True
+    w.keeper.start()
     while not w.stopping:
         day = clock.wall_now().date()
         with failures.run("watcher", long=True) as run:
@@ -78,7 +79,9 @@ def loop(w: Watcher, calls: Calls, s: Settings, wait: Any, monotonic: Any = time
             if w.stopping:
                 w.drain()
                 calls.run_waiting()
+                w.keeper.stop()
                 w.grant.release()
+    w.keeper.stop()
     w.close()
 
 
