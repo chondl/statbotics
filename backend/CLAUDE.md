@@ -282,8 +282,9 @@ Use `trailing.is_live_year(year)`, not `year == CURR_YEAR`, for behaviour an ong
 
 **Chained current-year re-render.** When a trailing cycle or window close changes the trailing year's `parquet/{Y}/team_years` digest, team pages (which embed every season) need a full current-year re-render plus `refresh_teams`. From the endpoints it is a separate HTTP request, `GET /v3/data/reset_curr_year`, sent from a daemon thread after the lock is released (inside the lock it would skip as busy). From `reprocess_year` / a Cloud Run job it runs inline (`chain="inline"`), because the job's process exits when the driver returns. The need for the chain lives in the manifest, so a crash between the publish and the chain loses nothing: the manifest write that changes a past or trailing year's `team_years` digest (the trailing publish, `write_parquet`) sets `chain_pending: true`; the full current-year publish (`publish_curr_year`) clears it in its own manifest write; a trailing cycle or window close chains whenever the flag is set after its work, and the gate schedules `GET /v3/data/reset_curr_year` whenever the flag is set, the lock is free and it scheduled no trailing action.
 
-**The server's own calls** (the tick's four background calls in `src/data/router.py` and
-the chain's in `src/data/main.py`) go to `BACKEND_URL`, which every roll sets to the
+**The server's own calls** (the tick's five background calls in `src/data/router.py`, the
+payment's `GET /v3/data/pay_owed` among them, and the chain's in `src/data/main.py`) go to
+`BACKEND_URL`, which every roll sets to the
 server's own `run.app` address, and carry `data_main.pipeline_headers(trigger)`:
 `X-Statbotics-Trigger` and `User-Agent: statbotics-pipeline/<RELEASE_COMMIT's first 12>`.
 So a request for a pipeline path with another user agent, or reaching the server through
@@ -1077,7 +1078,17 @@ it, while the server keeps the pipeline and this step.
   for a season at the measured rates, and the sweep the rest
   (`test_row_store_changed_rows.py`). The tick's read of a season's tables is inside its
   budget, its length the figure `row_store_owed_read_s`; a tick that scheduled a cycle pays
-  after it, in a tick run of its own; a tick in a daily job's minute pays nothing.
+  after it, in a tick run of its own, inside a request of its own (`pay_owed_endpoint`,
+  `GET /v3/data/pay_owed`, the tick's last background call); a tick in a daily job's minute
+  pays nothing.
+- **No work after an answer.** Cloud Run gives the service a processor only while a request
+  is open (it is throttled between requests), and Starlette runs a route's background tasks
+  after its answer. So a background task only sends one of the server's own calls, whose
+  work runs inside that call's request (`_start` in `src/data/router.py`;
+  `test_row_store_owed.py` "a route's background tasks are only the server's own calls").
+  The payment once ran in the tick's background task itself: in the match-day rehearsal of
+  Tue 2026-12-22 its read of the tables, 2 to 9 s with a processor, took 31 minutes while it
+  held the pipeline lock and seven ticks skipped.
 - **What a client of the API sees when the row store is behind** (from phase 3; the
   plan's "Differences from the approved design", item 11, the owner's ruling of Thu
   2026-12-17: live pages served fast outrank the API's freshness). The send stays after

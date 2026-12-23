@@ -1382,8 +1382,13 @@ Swagger UI and ReDoc from the address FastAPI's pages name, as the server's do.
   figure `row_store_owed_read_s` on the tick's line, and a read that spends what was left
   sends nothing (the debt keeps its age). **When**: an idle tick and a tick that scheduled
   nothing pay in their own run, after the probes; a tick that scheduled a cycle (or a
-  chain) pays after it, as the last background task, in a tick run of its own, never ahead
-  of the cycle that publishes to the pages. A tick in the minute a daily job starts (each
+  chain) pays after it, in a tick run of its own, never ahead of the cycle that publishes
+  to the pages: its last background task sends the server's own call
+  `GET /v3/data/pay_owed` (trigger `tick`, the pipeline's user agent), which pays inside
+  that request and answers when the payment has ended. Every payment so runs inside an open
+  request, with the processor Cloud Run gives a service only then; a payment run in the
+  background task itself, after the tick's answer, read for 31 minutes in the match-day
+  rehearsal (Tue 2026-12-22) while it held the pipeline lock. A tick in the minute a daily job starts (each
   `M H * * *` schedule of `sources.json`, UTC) pays nothing, so the job finds the lock free;
   a tick that does not hold the lock pays nothing. A payment's own failure
   (`row-store-failed`) answers the tick 500 but leaves the hourly probe as it was.

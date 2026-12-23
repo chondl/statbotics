@@ -212,6 +212,10 @@ def reset_curr_year_background():
     requests.get(f"{constants.backend_url()}/v3/data/reset_curr_year", headers=data_main.pipeline_headers(TICK))
 
 
+def pay_owed_background():
+    requests.get(f"{constants.backend_url()}/v3/data/pay_owed", headers=data_main.pipeline_headers(TICK))
+
+
 def chain_gate_pending() -> bool:
     """The manifest's chain_pending: a trailing or past-year team_years
     change whose chained current-year re-render has not published (it
@@ -284,7 +288,10 @@ def _probe(year: int, event_objs: List[Any], etags: List[Any]) -> bool:
 
 def _start(background_tasks: BackgroundTasks, call: Any, *args: Any) -> None:
     """A cycle or chain the tick starts after it answers, counted in its run
-    line."""
+    line. Starlette runs a background task after the answer, when Cloud Run
+    throttles the processor (no request is open), so ``call`` is always one of
+    the server's own calls above: it only sends the request, and the work runs
+    inside that request, which answers when the work is done."""
     failures.count("scheduled")
     background_tasks.add_task(call, *args)
 
@@ -524,18 +531,24 @@ def _gate(background_tasks: BackgroundTasks, force: bool) -> Dict[str, Any]:
         # A cycle (or chain) this tick scheduled publishes first; the payment follows it,
         # never ahead of it, and reads the tables the cycle left (the phase 3 review's
         # finding 2). Background tasks run in order, each self-call answered when its
-        # cycle has ended.
-        background_tasks.add_task(_pay_live_debts_after_cycles)
+        # cycle has ended. The payment is a self-call too (GET /v3/data/pay_owed): run
+        # in the background task itself, after the tick's answer, it had no processor
+        # and held the pipeline lock for half an hour (the match-day rehearsal, Tue
+        # 2026-12-22).
+        background_tasks.add_task(pay_owed_background)
     else:
         _pay_live_debts()
     return result
 
 
-def _pay_live_debts_after_cycles() -> None:
+@data_router.get("/pay_owed")
+def pay_owed_endpoint():
     """The payment of a tick that scheduled a cycle, after it, in a tick run of its own
-    (the tick's run ended when it answered)."""
-    with failures.run("tick"):
+    (the tick's run ended when it answered), inside this request: the tick's last
+    background task calls it and it answers when the payment has ended."""
+    with failures.run("tick") as run:
         _pay_live_debts()
+    return _answer({"status": "success"}, run.failed)
 
 
 # The clock the daily jobs' minutes are read against (UTC, as Cloud Scheduler runs them:
@@ -562,8 +575,8 @@ def _pay_live_debts() -> None:
     "Settled after the preparatory ship"): a changed row a publish's budget stopped, or
     one whose send failed, is paid within minutes, and one three ticks have not paid is
     row-store-owed; rows owed only for a release are the season's next publish's and the
-    sweep's. A tick that scheduled a cycle pays after it
-    (``_pay_live_debts_after_cycles``). Another holder of the lock (a cycle, the sweep)
+    sweep's. A tick that scheduled a cycle pays after it, inside a request of the
+    payment's own (``pay_owed_endpoint``). Another holder of the lock (a cycle, the sweep)
     is publishing, and its own publish pays its season: the tick pays nothing and the
     debts keep their age. In the minute a daily job starts (``daily_job_minutes``, the
     second a tick starts too) the tick pays nothing, so the job finds the lock free and

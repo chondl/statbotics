@@ -284,7 +284,8 @@ def test_each_of_the_three_states_gives_its_outcome_at_each_caller(
         assert resp.status_code == 200
         assert resp.json()["reason"] == f"snapshot-{state}"
         assert recorded("tick") == [("note", f"snapshot-{state}", str(curr))]
-        assert [c.rsplit("/v3/", 1)[1] for c in calls] == ["data/reset_curr_year"]
+        # The cycle, then the tick's payment after it (a request of its own).
+        assert [c.rsplit("/v3/", 1)[1] for c in calls] == ["data/reset_curr_year", "data/pay_owed"]
 
     # The gate, trailing season (the current season's snapshot loads).
     failures_seen.clear()
@@ -298,7 +299,7 @@ def test_each_of_the_three_states_gives_its_outcome_at_each_caller(
     else:
         assert resp.status_code == 200 and resp.json()["trailing"] == "full"
         assert recorded("tick") == [("note", f"snapshot-{state}", str(ty))]
-        assert [c.rsplit("/v3/", 1)[1] for c in calls] == ["data/update_trailing_year?full=1"]
+        assert [c.rsplit("/v3/", 1)[1] for c in calls] == ["data/update_trailing_year?full=1", "data/pay_owed"]
 
     # A partial current-season cycle: it never runs from anything but a
     # loaded snapshot.

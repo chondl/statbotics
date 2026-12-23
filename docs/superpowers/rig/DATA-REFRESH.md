@@ -130,7 +130,9 @@ stopping at the first payment that fails.
 Rows owed only because a release rebuilt them are paid by the season's next
 publishes and the daily sweep, never by a tick; a tick that finds the lock held
 pays nothing, and the debt's age keeps counting. A tick that scheduled a cycle pays
-after the cycle, never ahead of it; a tick in the minute a daily job starts (04:30,
+after the cycle, never ahead of it, inside a request of its own (`GET /v3/data/pay_owed`,
+the tick's last call to the server, which answers when the payment has ended): work run
+after a request's answer gets next to no processor at Cloud Run; a tick in the minute a daily job starts (04:30,
 05:30, 06:30, 07:30 UTC) pays nothing, so the job finds the lock free. A live season's
 or the teams table's rows whose inputs changed, owed longer than 15 minutes (three
 ticks; subject `row_store/{year}/changed`), or any debt older than 26 h (a past

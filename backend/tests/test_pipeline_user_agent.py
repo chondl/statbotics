@@ -43,22 +43,23 @@ def test_every_call_through_backend_url_carries_the_pipeline_s_user_agent(calls)
     router.update_trailing_year_background(True)
     router.close_trailing_year_background()
     router.reset_curr_year_background()
+    router.pay_owed_background()
     data_main._schedule_reset_curr_year()
     assert [u.split("/v3/data/")[1] for u, _ in calls] == [
         "update_curr_year", "update_trailing_year?full=1", "close_trailing_year", "reset_curr_year",
-        "reset_curr_year",
+        "pay_owed", "reset_curr_year",
     ]
     assert all(u.startswith("https://server.test/") for u, _ in calls)
     assert {h["User-Agent"] for _, h in calls} == {"statbotics-pipeline/0123456789ab"}
     # The trigger stays as it was: the tick's calls and the chain's.
-    assert [h["X-Statbotics-Trigger"] for _, h in calls] == ["tick"] * 4 + ["chain"]
+    assert [h["X-Statbotics-Trigger"] for _, h in calls] == ["tick"] * 5 + ["chain"]
 
 
-def test_the_five_calls_above_are_every_call_through_backend_url():
+def test_the_six_calls_above_are_every_call_through_backend_url():
     # A new call through BACKEND_URL joins the test above.
     sites = {}
     for p in SRC.rglob("*.py"):
         n = len(re.findall(r"\bbackend_url\(\)", p.read_text()))
         if n and p.name != "constants.py":
             sites[str(p.relative_to(SRC))] = n
-    assert sites == {"data/router.py": 4, "data/main.py": 1}
+    assert sites == {"data/router.py": 5, "data/main.py": 1}

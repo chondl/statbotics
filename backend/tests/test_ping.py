@@ -70,7 +70,7 @@ def test_site_update_dbless_snapshot_hit_probes_and_backgrounds(monkeypatch, fai
     client, calls = make_client(monkeypatch)
     resp = client.get("/v3/site/update_curr_year")
     assert resp.json() == {"status": "backgrounded", "trailing": None, "chain": False}
-    assert len(calls) == 1
-    assert calls[0].endswith("/v3/data/update_curr_year")
+    # The cycle, then the tick's payment after it, each a request of its own.
+    assert [c.rsplit("/v3/", 1)[1] for c in calls] == ["data/update_curr_year", "data/pay_owed"]
     # The gate runs in the tick's run.
     assert failures_seen[0] == ("tick", "start", None, None)
