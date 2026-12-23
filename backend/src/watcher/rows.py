@@ -1,0 +1,215 @@
+"""The watcher's rows (the details, "Writing", "Rows").
+
+Rows are built only where the input digest changed and handed to the rows writer only
+where the built row's hash changed, by the row store's own rule
+(`send.plan_publish` against what the watcher last handed over, kept in memory), and sent
+with `send.send_plan` in publishes the writer makes one at a time: one for the score's own
+rows, then one for the season-wide rows, so the API's publish number advances for the
+first before the second is built.
+
+Two views of each table are kept: ``planned``, what the watcher last handed to the writer
+(the next cycle's plan is made against it), and ``written``, the row store's last-sent
+record as the watcher last wrote it (read at the start and again at a handover, through
+`record`, the store unit 3 chooses for the process). A publish that fails puts its rows
+back to their ``written`` state in ``planned``, so the next cycle builds and sends them
+again.
+
+A publish carries the holder's number when the watcher holds the right from the grant
+(the row store refuses an older holder, 409).
+"""
+
+import threading
+from copy import deepcopy
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+from src import clock, failures
+from src.data.utils import objs_type
+from src.db.models import Team
+from src.row_store import record
+from src.row_store import send
+from src.row_store.client import PublishStepFailed, RowStoreClient
+from src.row_store.rows import SEASONAL, Row
+from src.watcher.writers import Batch, Outcome
+
+# A row's key in the writer: (season, table, row key).
+RowKey = Tuple[int, str, str]
+# A row handed over: the row (None: deleted) and its "d:v:g" input tag.
+Item = Tuple[Optional[Row], Optional[str]]
+
+
+def names(year: int, teams: Optional[List[Team]]) -> List[str]:
+    """The tables a season's publish holds: the seasonal ones, and the teams table with
+    the newest season's."""
+    return list(SEASONAL) + ([] if teams is None else ["teams"])
+
+
+class HolderClient(RowStoreClient):
+    """The row store's client whose publish opening carries the holder's number."""
+
+    def __init__(self, url: str, token: str, holder: Callable[[], Optional[int]]) -> None:
+        super().__init__(url, token, send.STORE)
+        self._holder = holder
+
+    def begin(self, source: str, meta: Dict[str, Any]) -> int:
+        n = self._holder()
+        return super().begin(source, meta if n is None else {**meta, "holder": n})
+
+
+class Rows:
+    def __init__(self, client: RowStoreClient, source: str = "watcher") -> None:
+        self.client = client
+        self.source = source
+        self._lock = threading.Lock()
+        self.planned: Dict[Tuple[int, str], record.Held] = {}
+        self.written: Dict[Tuple[int, str], record.Held] = {}
+        # Rows upserted and rows written as the row store metered them, all publishes.
+        self.upserted = 0
+        self.rows_written = 0
+        self.lost = False
+
+    def load(self, year: int, tables: List[str]) -> None:
+        """The season's last-sent records, read at the start and again at a handover (what
+        the process held of them forgotten first, so they are read from the bucket)."""
+        record.release_all(send.STORE)
+        with self._lock:
+            for table in tables:
+                held = record.read_held(send.STORE, table, send.season_of(table, year))
+                self.written[(year, table)] = held
+                self.planned[(year, table)] = deepcopy(held)
+
+    def changed(self, year: int, objs: objs_type, teams: Optional[List[Team]]) -> Dict[RowKey, Item]:
+        """Every row of the season whose inputs changed since it was last handed over and
+        whose hash differs, and every row the season no longer holds (None)."""
+        tables = names(year, teams)
+        with self._lock:
+            held = {t: self.planned[(year, t)] for t in tables}
+            plan = send.plan_publish(year, objs, teams, tables, held)
+            out: Dict[RowKey, Item] = {}
+            for table, tp in plan.items():
+                h = held[table]
+                keys = tp.candidates + tp.rebuild
+                built = tp.build(keys) if keys else {}
+                for k in keys:
+                    row = built[k]
+                    if h.rows.get(k) != row.h:
+                        out[(year, table, k)] = (row, tp.inputs[k])
+                    h.rows[k] = row.h
+                    h.inputs[k] = tp.inputs[k]
+                for k in sorted(set(h.rows) - tp.keys):
+                    out[(year, table, k)] = (None, None)
+                    h.rows.pop(k)
+                    h.inputs.pop(k, None)
+        return out
+
+    def hashes(self, year: int) -> Dict[str, str]:
+        """``table/key`` -> hash of every row the watcher computed for the season (the
+        freeze)."""
+        with self._lock:
+            return {
+                f"{table}/{k}": h
+                for (y, table), held in self.planned.items()
+                if y == year
+                for k, h in held.rows.items()
+            }
+
+    def write(self, batch: Batch) -> Outcome:
+        """One publish per season of the batch's rows (the writer's thread)."""
+        by_year: Dict[int, Dict[str, Dict[str, Item]]] = {}
+        for (year, table, k), item in batch.items.items():
+            by_year.setdefault(year, {}).setdefault(table, {})[k] = item
+        written: Set[RowKey] = set()
+        failed: Set[RowKey] = set()
+        for year in sorted(by_year):
+            ok, bad = self._publish(year, by_year[year])
+            written |= ok
+            failed |= bad
+        return Outcome(batch=batch, written=written, failed=failed, done_ms=clock.now_ms())
+
+    def _publish(self, year: int, tables: Dict[str, Dict[str, Item]]) -> Tuple[Set[RowKey], Set[RowKey]]:
+        with self._lock:
+            before = {t: deepcopy(self.written[(year, t)]) for t in tables}
+        plan: send.Plan = {}
+        for table, items in tables.items():
+            upserts = {k: row for k, (row, _) in items.items() if row is not None}
+            deletes = {k for k, (row, _) in items.items() if row is None}
+            plan[table] = send.TablePlan(
+                keys=(set(before[table].rows) | set(upserts)) - deletes,
+                candidates=sorted(upserts),
+                build=lambda keys, upserts=upserts: {k: upserts[k] for k in keys},
+                inputs={k: tag for k, (row, tag) in items.items() if row is not None and tag is not None},
+            )
+        try:
+            result = send.send_plan(
+                year,
+                plan,
+                previous=lambda table, season: before[table].rows,
+                client=self.client,
+                source=self.source,
+                budget_s=None,
+            )
+        except PublishStepFailed as e:
+            # Tried again as built (client.TRIES), then recorded with its table; the rows
+            # it did not send go back to their written state and the next cycle sends
+            # them (the design, "Failures stay visible"; kept, allowed_fallbacks.json).
+            table = e.table if getattr(e, "table", None) else sorted(tables)[0]
+            print(f"WATCHER ROWS {year}: publish not made: {e}")
+            failures.current().fail("row-store-failed", send.subject(table, year))
+            partial: send.SendResult = getattr(e, "result", None) or send.SendResult()
+            return self._settle(year, tables, before, partial)
+        return self._settle(year, tables, before, result)
+
+    def _settle(
+        self,
+        year: int,
+        tables: Dict[str, Dict[str, Item]],
+        before: Dict[str, record.Held],
+        result: send.SendResult,
+    ) -> Tuple[Set[RowKey], Set[RowKey]]:
+        """The record takes what the row store acknowledged; what it did not goes back."""
+        if result.publish is not None and result.complete:
+            try:
+                send.record_sent(send.STORE, year, result, before, None)
+            except record.LeaseLost as e:
+                # Another watcher wrote a record since this one read it: the right is
+                # gone. Never read again and applied again; the watcher stops writing
+                # (the details, "The write right"; kept, allowed_fallbacks.json).
+                print(f"WATCHER ROWS {year}: {e}")
+                failures.current().fail("watcher-lease-lost", "row_store/main")
+                self.lost = True
+        written: Set[RowKey] = set()
+        failed: Set[RowKey] = set()
+        with self._lock:
+            for table, items in tables.items():
+                acked = result.acknowledged.get(table, {}) if result.complete else {}
+                settled = result.settled.get(table, {}) if result.complete else {}
+                w = self.written[(year, table)]
+                p = self.planned[(year, table)]
+                for k, (row, tag) in items.items():
+                    expected = None if row is None else row.h
+                    sent_or_same = k in acked or (row is not None and before[table].rows.get(k) == row.h)
+                    if sent_or_same and (k not in acked or acked[k] == expected):
+                        if row is None:
+                            w.rows.pop(k, None)
+                            w.inputs.pop(k, None)
+                        else:
+                            w.rows[k] = row.h
+                            if k in settled:
+                                w.inputs[k] = settled[k]
+                        written.add((year, table, k))
+                        continue
+                    failed.add((year, table, k))
+                    if p.rows.get(k) == expected:
+                        # Not handed over again since: back to what the row store holds.
+                        if k in w.rows:
+                            p.rows[k] = w.rows[k]
+                            if k in w.inputs:
+                                p.inputs[k] = w.inputs[k]
+                            else:
+                                p.inputs.pop(k, None)
+                        else:
+                            p.rows.pop(k, None)
+                            p.inputs.pop(k, None)
+            for t in result.tables.values():
+                self.upserted += t["upserts"]
+                self.rows_written += t["rows_written"]
+        return written, failed

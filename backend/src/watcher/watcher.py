@@ -1,0 +1,552 @@
+"""The watcher: the rebuild, the cycle and the calls the grant makes (the design, "The
+design"; the details, "Writing", "Starting, deploys and restarts", "Failures").
+
+**The rebuild** (`rebuild`): read the records (the row store's last-sent records, the
+private manifest), the past seasons' team years, ask TBA afresh for every path the tiers
+name, compute each live season whole. Nothing is written before it ends; ``ready`` then
+answers 200.
+
+**A cycle** (`cycle`): take what the writers finished (recording what they wrote and
+judging lateness); keep the write right; ask TBA by the tiers, then the rankings and
+alliances that follow; compute each live season whose answers changed, whole
+(`season.compute_season`); then, holding the right, hand the writers, in order, the
+score's own rows, its own files, the season-wide rows and the season-wide files (in week
+1 the season-wide files before the season-wide rows). The cycle never waits for a write.
+It ends with its line, the events gone blind, and a checkpoint of the run's record.
+
+**The calls** (`server.py`): ``ready``, ``stop`` (start no new cycle, finish the writes,
+give up the right), ``freeze`` (the answers held and the digests computed for them, for
+the nightly pass), ``resync`` (read the records again and write every difference) and
+``changed`` (paths the starter saw change, asked until the watcher's answers carry the
+same digests).
+"""
+
+import json
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+import zstandard
+
+import src.constants as constants
+from src import clock, failures
+from src.data import trailing
+from src.data.utils import objs_type
+from src.db.models import Team
+from src.google import storage
+from src.watcher import asking, files as files_mod
+from src.watcher.answers import Answers
+from src.watcher.asking import Ask
+from src.watcher.config import Settings
+from src.watcher.lines import CycleLines
+from src.watcher.writers import Batch, Outcome, Writer
+
+OWN = "own"
+SEASON = "season"
+
+
+def seen_key(year: int) -> str:
+    return f"watcher/{year}/seen.jsonl"
+
+
+def written_key(year: int) -> str:
+    return f"watcher/{year}/written.jsonl"
+
+
+def frozen_key(year: int) -> str:
+    return f"watcher/{year}/frozen.json.zst"
+
+
+def year_of(path: str) -> Optional[int]:
+    parts = path.split("/")
+    if parts[0] == "events" and len(parts) == 2 and parts[1].isdigit():
+        return int(parts[1])
+    if parts[0] == "event" and len(parts) >= 2 and parts[1][:4].isdigit():
+        return int(parts[1][:4])
+    return None
+
+
+def _scored(match: Dict[str, Any]) -> bool:
+    a = match.get("alliances") or {}
+    return any(((a.get(c) or {}).get("score") or -1) >= 0 for c in ("red", "blue"))
+
+
+def _score(match: Dict[str, Any]) -> Tuple[Any, Any]:
+    a = match.get("alliances") or {}
+    return ((a.get("red") or {}).get("score"), (a.get("blue") or {}).get("score"))
+
+
+def new_scores(before: Any, after: Any, asked_before_ms: Optional[int]) -> Dict[str, int]:
+    """Matches scored, or scored differently, in ``after`` and not in ``before``, each with
+    the moment it appeared at TBA: its ``post_result_time``, else (a lower bound) the last
+    ask that did not show it."""
+    old = {m.get("key"): _score(m) for m in before} if isinstance(before, list) else {}
+    out: Dict[str, int] = {}
+    for m in after if isinstance(after, list) else []:
+        if not isinstance(m, dict) or not _scored(m) or old.get(m.get("key")) == _score(m):
+            continue
+        posted = m.get("post_result_time")
+        if isinstance(posted, (int, float)) and posted > 0:
+            out[m["key"]] = int(posted * 1000)
+        elif asked_before_ms is not None:
+            out[m["key"]] = asked_before_ms
+    return out
+
+
+@dataclass
+class Pending:
+    """A score being written: when it appeared, its event, and when its rows were
+    committed and its files purged."""
+
+    event: str
+    year: int
+    appeared_ms: int
+    rows_ms: Optional[int] = None
+    files_ms: Optional[int] = None
+    reported: Set[str] = field(default_factory=set)
+
+
+class Watcher:
+    def __init__(
+        self,
+        s: Settings,
+        *,
+        answers: Answers,
+        grant: Any,
+        rows: Any,
+        files: Any,
+        store: Any,
+        past: Callable[[], Any],
+        compute: Callable[..., Tuple[List[Team], objs_type]],
+        load_teams: Callable[[Answers], List[Team]],
+        team_pages: Callable[[], List[str]],
+        lines: Optional[CycleLines] = None,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.s = s
+        self.answers = answers
+        self.grant = grant
+        self.rows = rows
+        self.files = files
+        self.store = store
+        self._past_loader = past
+        self._compute = compute
+        self._load_teams = load_teams
+        self._team_pages = team_pages
+        self.lines = lines or CycleLines(s.cycle_lines_per_day)
+        self._monotonic = monotonic
+        self.run: Optional[failures.Run] = None
+        self.past: Any = None
+        self._by_team: Optional[Tuple[Tuple[int, ...], Dict[int, List[Any]]]] = None
+        self.teams: List[Team] = []
+        self.objs: Dict[int, objs_type] = {}
+        # What the files were last rendered from, per season (None: render every file).
+        self.rendered_from: Dict[int, Optional[objs_type]] = {}
+        self.rendered_teams: Optional[List[Team]] = None
+        self.ready = False
+        self.stopping = False
+        self.stopped = False
+        self.resync_next = False
+        self.cycle_n = 0
+        self._had_right = False
+        self._last_renew_ms: Optional[int] = None
+        self.followed: Dict[str, str] = {}
+        self.followed_since_ms: Optional[int] = None
+        self._blind_reported: Set[str] = set()
+        self.pending: Dict[str, Pending] = {}
+        self._seen: Dict[int, List[Dict[str, Any]]] = {}
+        self._written: Dict[int, List[Dict[str, Any]]] = {}
+        self._jsonl_etags: Dict[str, Optional[str]] = {}
+        self._jsonl: Dict[str, bytes] = {}
+        self._lock = threading.Lock()
+        self.rows_writer: Writer = Writer("rows", rows.write, self._the_run)
+        self.files_writer: Writer = Writer("files", files.write, self._the_run)
+        self.last_cycle: Dict[str, Any] = {}
+
+    # --- the seasons --------------------------------------------------------------
+
+    def _the_run(self) -> failures.Run:
+        if self.run is None:
+            raise RuntimeError("the watcher's cycle runs inside its run")
+        return self.run
+
+    def years(self) -> List[int]:
+        curr = constants.CURR_YEAR
+        return [curr - 1, curr] if trailing.is_live_year(curr - 1) else [curr]
+
+    def _events(self, year: int) -> List[Dict[str, Any]]:
+        data = self.answers.data(asking.events_path(year))
+        return [e for e in data if isinstance(e, dict) and "key" in e] if isinstance(data, list) else []
+
+    def _past_by_team(self) -> Dict[int, List[Any]]:
+        """The past seasons' team years by team, made once per set of live seasons (the
+        copy is read once, at the rebuild)."""
+        years = tuple(self.years())
+        if self._by_team is None or self._by_team[0] != years:
+            self._by_team = (years, self.past.by_team(list(years)))
+        return self._by_team[1]
+
+    def _compute_year(self, year: int) -> None:
+        live = {y: {ty.team: ty for ty in o[1].values()} for y, o in self.objs.items() if y != year}
+        seed = self.past.seed(year, live)
+        teams, objs = self._compute(year, self.answers, self.teams, seed)
+        self.teams = teams
+        self.objs[year] = objs
+
+    # --- the rebuild --------------------------------------------------------------
+
+    def rebuild(self) -> None:
+        """Everything read and computed afresh; nothing written."""
+        now_ms = clock.now_ms()
+        self.past = self._past_loader()
+        self._by_team = None
+        self._load_records()
+        self.answers.ask([Ask(p, False) for p in self._team_pages()], now_ms)
+        self.teams = self._load_teams(self.answers)
+        for year in self.years():
+            self.answers.ask([Ask(asking.events_path(year), False)], now_ms)
+            first = [a for a in asking.first_asks(year, self._events(year), now_ms, {}, self.s) if a.path != asking.events_path(year)]
+            self.answers.ask(first, now_ms)
+            keys = [asking.event_of(a.path) for a in first if a.path.endswith("/matches")]
+            self.answers.ask(asking.follow_asks([k for k in keys if k], []), now_ms)
+        for year in self.years():
+            self._compute_year(year)
+        self.rendered_from = {y: None for y in self.years()}
+        self.ready = True
+
+    def _load_records(self) -> None:
+        for year in self.years():
+            self.rows.load(year, self._tables(year))
+        self.files.load()
+        self.rendered_from = {y: None for y in self.years()}
+
+    def _tables(self, year: int) -> List[str]:
+        from src.watcher.rows import names
+
+        return names(year, [] if year == constants.CURR_YEAR else None)
+
+    # --- the calls ------------------------------------------------------------------
+
+    def stop(self) -> None:
+        self.stopping = True
+
+    def lost(self) -> bool:
+        """Whether a conditional write found another writer's version: the right is gone."""
+        return bool(self.files.lost or self.rows.lost)
+
+    def resync(self) -> None:
+        self.resync_next = True
+
+    def changed_paths(self, paths: Dict[str, str]) -> None:
+        with self._lock:
+            self.followed.update(paths)
+            if self.followed_since_ms is None:
+                self.followed_since_ms = clock.now_ms()
+
+    def freeze(self) -> List[str]:
+        """The answers held and the digests of every row and file computed for them, per
+        season, to ``watcher/{year}/frozen.json.zst``; the keys written."""
+        out = []
+        file_digests = self.files.digests()
+        for year in self.years():
+            body = {
+                "cycle": self.cycle_n,
+                "year": year,
+                "at_ms": clock.now_ms(),
+                "answers": {
+                    p: h.raw.decode("utf-8")
+                    for p, h in sorted(self.answers.held.items())
+                    if year_of(p) in (year, None)
+                },
+                "rows": self.rows.hashes(year),
+                "files": {p: d for p, d in sorted(file_digests.items()) if _file_year(p) in (year, None)},
+            }
+            raw = zstandard.ZstdCompressor(level=3).compress(json.dumps(body, sort_keys=True).encode("utf-8"))
+            key = frozen_key(year)
+            got = self.store.read(key)
+            self.store.write(key, raw, None if got is None else got.etag)
+            out.append(key)
+        return out
+
+    # --- a cycle ---------------------------------------------------------------------
+
+    def cycle(self) -> Dict[str, Any]:
+        """One cycle; its line's figures."""
+        if not self.ready:
+            raise RuntimeError("a cycle before the rebuild ended")
+        started = self._monotonic()
+        self.cycle_n += 1
+        now_ms = clock.now_ms()
+        rows_before, written_before = self.rows.upserted, self.rows.rows_written
+        files_before, class_a_before = self.files.files_written, self.files.class_a
+        behind_s = self._collect(now_ms)
+        holds = self._keep_right(now_ms)
+        changed, scores = self._ask(now_ms)
+        touched = {y for y in (year_of(p) for p in changed) if y is not None}
+        if any(not p.startswith(("event/", "events/")) for p in changed):
+            touched |= set(self.years())
+        if self.resync_next and holds:
+            self._load_records()
+            self.resync_next = False
+            touched |= set(self.years())
+        for year in sorted(touched & set(self.years())):
+            self._compute_year(year)
+        if holds and not self.stopping:
+            self._hand_over(changed, scores, now_ms)
+        self._judge(now_ms)
+        if holds:
+            self._flush_jsonl()
+        figures = {
+            "cycle_s": round(self._monotonic() - started, 3),
+            "changes": len(changed),
+            "scores_seen": len(scores),
+            "rows_upserted": self.rows.upserted - rows_before,
+            "rows_written": self.rows.rows_written - written_before,
+            "files_written": self.files.files_written - files_before,
+            "class_a": self.files.class_a - class_a_before,
+            "behind_s": behind_s,
+        }
+        self.lines.send(self.cycle_n, figures, clock.wall_now())
+        self._the_run().checkpoint()
+        self.last_cycle = figures
+        return figures
+
+    def _keep_right(self, now_ms: int) -> bool:
+        if self.stopping:
+            return self.grant.held(now_ms)
+        if not self.grant.held(now_ms):
+            self.grant.take()
+            self._last_renew_ms = now_ms
+        elif self._last_renew_ms is None or now_ms - self._last_renew_ms >= self.s.renew_s * 1000:
+            self.grant.renew()
+            self._last_renew_ms = now_ms
+        holds = self.grant.held(now_ms) and not self.lost()
+        if holds and not self._had_right:
+            # A right newly given (the start, or a handover): what was published is read
+            # again before the first write, which writes every difference.
+            self._load_records()
+        self._had_right = holds
+        return holds
+
+    def _ask(self, now_ms: int) -> Tuple[List[str], Dict[str, int]]:
+        before = {p: h.data for p, h in self.answers.held.items() if p.endswith("/matches")}
+        asked_before = dict(self.answers.asked_ms)
+        asks: List[Ask] = []
+        for year in self.years():
+            asks += asking.first_asks(year, self._events(year), now_ms, self.answers.asked_ms, self.s)
+        with self._lock:
+            followed = dict(self.followed)
+        listed = {a.path for a in asks}
+        asks += [Ask(p, False) for p in sorted(followed) if p not in listed]
+        changed = self.answers.ask(asks, now_ms)
+        changed_events = [asking.event_of(p) for p in changed if p.endswith("/matches")]
+        choosing = [
+            asking.event_of(p)
+            for p, h in self.answers.held.items()
+            if p.endswith("/matches") and asking.choosing_alliances(h.data)
+        ]
+        follow = asking.follow_asks([k for k in changed_events if k], [k for k in choosing if k])
+        changed += self.answers.ask(follow, now_ms)
+        self._follow(now_ms)
+        scores: Dict[str, int] = {}
+        for p in changed:
+            if p.endswith("/matches"):
+                key = asking.event_of(p)
+                found = new_scores(before.get(p), self.answers.data(p), asked_before.get(p))
+                for match, appeared in found.items():
+                    scores[match] = appeared
+                    self.pending[match] = Pending(event=key or "", year=year_of(p) or constants.CURR_YEAR, appeared_ms=appeared)
+        for p in changed:
+            y = year_of(p) or constants.CURR_YEAR
+            self._seen.setdefault(y, []).append({"path": p, "seen_ms": now_ms})
+        return changed, scores
+
+    def _follow(self, now_ms: int) -> None:
+        """The paths the starter named: done once the answer held carries its digest; a
+        path still differing ``blind_s`` after the start is ``watcher-blind``."""
+        with self._lock:
+            for path, sha in list(self.followed.items()):
+                held = self.answers.held.get(path)
+                if held is not None and held.sha == sha:
+                    del self.followed[path]
+            since = self.followed_since_ms
+            left = sorted(self.followed)
+            if not left:
+                self.followed_since_ms = None
+        if since is not None and left and now_ms - since >= self.s.blind_s * 1000:
+            for path in left:
+                event = asking.event_of(path) or str(year_of(path) or constants.CURR_YEAR)
+                if event not in self._blind_reported:
+                    self._blind_reported.add(event)
+                    failures.current().fail("watcher-blind", event)
+
+    # --- handing the writers their work -------------------------------------------
+
+    def _hand_over(self, changed: List[str], scores: Dict[str, int], now_ms: int) -> None:
+        own_events = {k for k in (asking.event_of(p) for p in changed) if k}
+        for year in self.years():
+            objs = self.objs[year]
+            teams = self.teams if year == constants.CURR_YEAR else None
+            rows = self.rows.changed(year, objs, teams)
+            others = [self.objs[y] for y in self.years() if y != year and y in self.objs]
+            files = self.files.render(
+                year, objs, self.teams, self.rendered_from.get(year), self.rendered_teams,
+                self._past_by_team(), others[0] if others else None,
+            )
+            self.rendered_from[year] = objs
+            own_rows, own_files = own_keys(year, objs, own_events)
+            appeared = {
+                key: p.appeared_ms for key, p in self.pending.items() if p.year == year and key in scores
+            }
+            row_appeared = {(year, "matches", k): t for k, t in appeared.items()}
+            file_appeared = {f"event/{self.pending[k].event}": t for k, t in appeared.items()}
+            rows_own = {k: v for k, v in rows.items() if k in own_rows}
+            rows_rest = {k: v for k, v in rows.items() if k not in own_rows}
+            files_own = {k: v for k, v in files.items() if k in own_files}
+            files_rest = {k: v for k, v in files.items() if k not in own_files}
+            week1 = any(objs[2][e].week == 1 for e in own_events if e in objs[2])
+            n = self.cycle_n
+            self.rows_writer.submit(Batch(OWN, n, rows_own, {k: t for k, t in row_appeared.items() if k in rows_own}))
+            self.files_writer.submit(Batch(OWN, n, files_own, {k: t for k, t in file_appeared.items() if k in files_own}))
+            if week1:
+                self.files_writer.submit(Batch(SEASON, n, files_rest, {k: t for k, t in file_appeared.items() if k in files_rest}))
+                self.rows_writer.submit(Batch(SEASON, n, rows_rest, {k: t for k, t in row_appeared.items() if k in rows_rest}))
+            else:
+                self.rows_writer.submit(Batch(SEASON, n, rows_rest, {k: t for k, t in row_appeared.items() if k in rows_rest}))
+                self.files_writer.submit(Batch(SEASON, n, files_rest, {k: t for k, t in file_appeared.items() if k in files_rest}))
+        self.rendered_teams = list(self.teams)
+
+    # --- what the writers finished ---------------------------------------------------
+
+    def _collect(self, now_ms: int) -> float:
+        """Record what the writers finished; the largest lateness among the scores they
+        finished, in seconds."""
+        return self._take(self.rows_writer.collect(), self.files_writer.collect())
+
+    def drain(self) -> float:
+        """Wait for every write handed over, and record it (the stop, the freeze)."""
+        return self._take(self.rows_writer.drain(), self.files_writer.drain())
+
+    def _take(self, rows_done: List[Outcome], files_done: List[Outcome]) -> float:
+        worst = 0.0
+        for o in rows_done:
+            for key in sorted(o.written):
+                year, table, k = key
+                if o.batch.step == OWN:
+                    # written.jsonl holds the changes' own rows and files: what the
+                    # rehearsal times a change's appearance to, bounded by the scores.
+                    self._written.setdefault(year, []).append({"path": f"{table}/{k}", "committed_ms": o.done_ms})
+                if table == "matches" and k in self.pending and self.pending[k].rows_ms is None:
+                    p = self.pending[k]
+                    p.rows_ms = o.done_ms
+                    worst = max(worst, (o.done_ms - p.appeared_ms) / 1000)
+                    self._behind(k, p, "rows", o.done_ms - p.appeared_ms > self.s.rows_behind_s * 1000)
+        for o in files_done:
+            done = o.extra.get("purged")
+            if done is False:
+                continue  # not purged: the edge serves the old copy; judged by the deadline
+            stamp = "purged_ms" if done else "indexed_ms"
+            for path in sorted(o.written) if o.batch.step == OWN else []:
+                year = _file_year(path) or constants.CURR_YEAR
+                self._written.setdefault(year, []).append({"path": path, stamp: o.done_ms})
+            events = {p[len("event/") :] for p in o.written if p.startswith("event/")}
+            for k, p in self.pending.items():
+                if p.files_ms is None and p.event in events:
+                    p.files_ms = o.done_ms
+                    worst = max(worst, (o.done_ms - p.appeared_ms) / 1000)
+                    self._behind(k, p, "files", o.done_ms - p.appeared_ms > self.s.files_behind_s * 1000)
+        for k in [k for k, p in self.pending.items() if p.rows_ms is not None and p.files_ms is not None]:
+            del self.pending[k]
+        return round(worst, 3)
+
+    def _behind(self, match: str, p: Pending, what: str, late: bool) -> None:
+        if late and what not in p.reported:
+            p.reported.add(what)
+            failures.current().fail("watcher-behind", f"match/{match}")
+
+    def _judge(self, now_ms: int) -> None:
+        """Scores past their deadlines and not yet written, and events gone blind."""
+        for k, p in self.pending.items():
+            if p.rows_ms is None:
+                self._behind(k, p, "rows", now_ms - p.appeared_ms > self.s.rows_behind_s * 1000)
+            if p.files_ms is None:
+                self._behind(k, p, "files", now_ms - p.appeared_ms > self.s.files_behind_s * 1000)
+        blind = self.answers.blind_events(now_ms, self.s.blind_s)
+        for event in blind:
+            if event not in self._blind_reported:
+                self._blind_reported.add(event)
+                failures.current().fail("watcher-blind", event)
+        # An event answered again may go blind again later; one the starter named stays.
+        self._blind_reported &= set(blind) | {asking.event_of(p) for p in self.followed}
+
+    def _flush_jsonl(self) -> None:
+        for lines, key_of in ((self._seen, seen_key), (self._written, written_key)):
+            for year in sorted(lines):
+                if not lines[year]:
+                    continue
+                key = key_of(year)
+                if key not in self._jsonl:
+                    got = self.store.read(key)
+                    self._jsonl[key] = b"" if got is None else got.body
+                    self._jsonl_etags[key] = None if got is None else got.etag
+                body = self._jsonl[key] + b"".join(
+                    json.dumps(line, sort_keys=True).encode("utf-8") + b"\n" for line in lines[year]
+                )
+                self._jsonl_etags[key] = self.store.write(key, body, self._jsonl_etags[key])
+                self._jsonl[key] = body
+                lines[year] = []
+
+    # --- whether a watcher started for a change has done its work ------------------------
+
+    def done(self, watch_day: bool) -> bool:
+        """A watcher started on a day without play stops once the paths it was started for
+        are seen and written, and a cycle found nothing new."""
+        return (
+            not watch_day
+            and not self.followed
+            and self.last_cycle.get("changes", 1) == 0
+            and not self.rows_writer.pending_keys()
+            and not self.files_writer.pending_keys()
+        )
+
+    def close(self) -> None:
+        self.rows_writer.close()
+        self.files_writer.close()
+
+
+def _file_year(path: str) -> Optional[int]:
+    """The season a prepared file is of, by its family: ``event/{key}``,
+    ``team/{num}/{year}``, ``events/{year}``, ``team_years/{year}…`` and
+    ``noteworthy_matches/{year}``; None for the files of no one season (``team/{num}``,
+    ``teams/all``, ``team_to_events``, the Upcoming files), which the current season's
+    render holds."""
+    parts = path.split("/")
+    if parts[0] == "event" and len(parts) == 2 and parts[1][:4].isdigit():
+        return int(parts[1][:4])
+    if parts[0] == "team" and len(parts) == 3 and parts[2].isdigit():
+        return int(parts[2])
+    if parts[0] in ("events", "team_years", "noteworthy_matches") and len(parts) == 2:
+        head = parts[1].split(".")[0]
+        return int(head) if head.isdigit() else None
+    return None
+
+
+def own_keys(year: int, objs: objs_type, own_events: Set[str]) -> Tuple[Set[Any], Set[str]]:
+    """The rows and files a cycle's own changes change directly (the design's "a score's
+    own changes"): the events' rows, matches and team events, their teams' team years;
+    the events' files, their teams' files, the season's lists and Upcoming files."""
+    teams = {te.team for te in objs[3].values() if te.event in own_events}
+    rows: Set[Any] = set()
+    rows |= {(year, "events", e) for e in own_events if e in objs[2]}
+    rows |= {(year, "matches", m.key) for m in objs[4].values() if m.event in own_events}
+    rows |= {(year, "team_events", te.pk()) for te in objs[3].values() if te.event in own_events}
+    rows |= {(year, "team_years", ty.pk()) for ty in objs[1].values() if ty.team in teams}
+    paths: Set[str] = {f"event/{e}" for e in own_events}
+    paths |= {f"team/{n}" for n in teams}
+    if year == constants.CURR_YEAR:
+        paths |= {f"events/{year}", "team_to_events", f"noteworthy_matches/{year}"}
+        paths |= set(files_mod.season_paths(year)) | set(storage.UPCOMING_PATHS.values())
+    else:
+        paths |= {f"team/{n}/{year}" for n in teams}
+    return rows, paths

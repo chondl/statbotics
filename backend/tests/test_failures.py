@@ -88,6 +88,9 @@ def test_the_sources_table_is_loaded_from_sources_json():
         "job-row-store-fill",
         "job-replay",
         "api",
+        "watcher",
+        "watcher-nightly",
+        "starter",
     ]
     # The API's leading indicator's source: no run, no schedule, never late or counted.
     api = failures.SOURCES["api"]

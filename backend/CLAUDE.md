@@ -1198,6 +1198,35 @@ it, while the server keeps the pipeline and this step.
   that mounts its own replaces it) and move the client's clock
   (`client._monotonic`, `client._sleep`).
 
+## The match-day watcher (`src/watcher/`)
+
+The process that replaces the tick in the rehearsal now and in production at the cutover
+([the design](../docs/superpowers/specs/2026-12-23-match-day-watcher-design.md)):
+`python -m src.watcher` (the cycle loop) and `python -m src.watcher --nightly`. No module of
+the tick imports it (`tests/test_watcher_isolation.py`).
+
+- **It computes the whole season every cycle with the tick's own steps**
+  (`season.compute_season`): the tick's reader runs over the watcher's held answers, served
+  through `src.tba.main.session` (`season.serving`, the reader's force flag on), then
+  `apply_locations`, `avg`, `wins`, `epa`. No rating code is changed or patched.
+- **A long-running process meets state a short run never does.** `models/epa/init.py`
+  `get_constants` was `lru_cache`d on the `Year`, which compares by its fields and is
+  changed in place: a process computing a season more than once got an old season's
+  averages back for a `Year` changed after it was cached, and the cache grew by one entry
+  per computation. It is no longer cached. The equivalence tests run many cycles in one
+  process so any such state shows as a difference with the tick's publish.
+- **Tests**: `tests/watcher_fakes.py` (the cycle's rules in milliseconds, every part a
+  fake) and `tests/watcher_harness.py` (the recorded slice through the stand-in, the real
+  reader, rating code, renderers, row store protocol and store, compared with the tick's
+  whole-season publish).
+- **Failures**: kinds `watcher-behind`, `watcher-differs`, `watcher-blind`,
+  `watcher-lease-lost`, `purge-failed`; sources `watcher` (a run a UTC day; each cycle
+  writes the record through `Run.checkpoint`, and the rule `watch-day` judges it late after
+  145 s without a cycle inside a watch window of `watcher/calendar.json`), `watcher-nightly`
+  and `starter`. A writer thread records into the day's run through `failures.joined`.
+- `src/google/storage.py` reads `GCS_BUCKET` when it opens the bucket, not at import: the
+  watcher imports its renderers and holds no Google setting.
+
 ## The calendar clock and the rehearsal's settings (`src/clock.py`)
 
 The pipeline reads the wall clock for two purposes

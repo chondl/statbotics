@@ -143,6 +143,12 @@ SOURCE_FIGURES: Dict[str, Tuple[str, ...]] = {
         "events", "matches", *_TBA, "files_built", "files_written", "bytes_written",
         "health_checks", "health_checks_failed", *_ROW_STORE,
     ),
+    # The match-day watcher (src/watcher/): a day's run of its cycles, and the nightly
+    # pass; each cycle's own figures are on its cycle line (src/watcher/lines.py).
+    "watcher": (*_TBA, "files_built", "files_unchanged", "files_written", "bytes_written", "live_copied", "live_deleted"),
+    "watcher-nightly": (*_TBA,),
+    # The starter's record is written by the starter itself (watcher-starter/).
+    "starter": (),
 }
 
 
