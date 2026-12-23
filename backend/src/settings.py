@@ -37,8 +37,8 @@ Standard library only: the image's start command runs
   ``r2``; required with no default in production: every roll and job sets
   ``google``, the watcher's settings ``r2``), the
   ``WATCHER_TUNABLES`` (``watcher_setting``), and ``REQUIRED_WATCHER``, which
-  ``--check watcher`` checks (with ``ROW_STORE_RECORDS=r2``) and ``--list
-  watcher`` prints with the tunables: what the grant passes at each start.
+  ``--check watcher`` checks (with ``ROW_STORE_RECORDS=r2``); ``WATCHER_PASSED``,
+  which ``--list watcher`` prints and the rig gives: what the grant passes at each start.
 - ``SEASON_WIDE_FIELDS`` (``season_wide_left_out``): ``embedded`` by default, ``left_out``
   only in a rehearsal process (``rehearsal_problems`` refuses it elsewhere), from ship 1 of
   the season-file design to ship 3.
@@ -219,6 +219,10 @@ REQUIRED_WATCHER: Tuple[str, ...] = (
     "ROW_STORE_SEND_BUDGET_S",
     "ROW_STORE_RECORDS",
 )
+# What the grant passes a watcher at every start (`--list watcher`), the one definition the
+# rig reads too (matchday_watcher.watcher_settings): the required settings, the tunables, and
+# SEASON_WIDE_FIELDS last, so the rehearsal's value reaches the watcher's container.
+WATCHER_PASSED: Tuple[str, ...] = REQUIRED_WATCHER + WATCHER_TUNABLES + ("SEASON_WIDE_FIELDS",)
 # The tunables the roll sets from ship.env (`--list roll`), so changing one is
 # a one-line change to ship.env and a ship.
 ROLL_TUNABLES: Tuple[str, ...] = (
@@ -642,9 +646,7 @@ def main(argv: Tuple[str, ...]) -> int:
         elif argv[1] == "roll":
             names = SET_BY_ROLL + ROLL_TUNABLES
         elif argv[1] == "watcher":
-            # What the grant passes a watcher at every start; SEASON_WIDE_FIELDS last, so the
-            # rehearsal's value reaches the watcher's container.
-            names = REQUIRED_WATCHER + WATCHER_TUNABLES + ("SEASON_WIDE_FIELDS",)
+            names = WATCHER_PASSED
         else:
             names = SET_BY_ROLL_SECRETS
         print("\n".join(names))

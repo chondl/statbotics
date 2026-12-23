@@ -1148,9 +1148,8 @@ class WatcherSettingsTest(unittest.TestCase):
 
     def test_a_watcher_gets_every_setting_check_watcher_names_and_its_records_in_r2(self):
         s = settings()
-        listed = subprocess.run([sys.executable, "-m", "src.settings", "--list", "watcher"], capture_output=True,
-                                text=True, cwd=Path(mc.MAIN_DIR) / "backend", env={"PATH": os.environ["PATH"]},
-                                check=True).stdout.split()
+        # `--list watcher` prints the same tuple (backend/tests/test_settings.py).
+        listed = mw.backend_settings().WATCHER_PASSED
         for pipeline in ("watcher", "watcher-cloudflare"):
             env, secrets = mw.watcher_settings(s, watcher_cfg(pipeline), pipeline)
             self.assertLessEqual(set(listed), set(env) | set(secrets), pipeline)
