@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { deflateSync } from "node:zlib";
 
 import { SEASON_WIDE_VALUES, T0, stateName } from "./makeFixtures.mjs";
-import { DATA_ORIGIN, listed, suite } from "./suite.mjs";
+import { DATA_ORIGIN, SITE_ORIGIN, isIconRequest, listed, suite } from "./suite.mjs";
 
 const S = await suite();
 // A failure bound only: a passing test never waits it out.
@@ -62,9 +62,12 @@ for (const value of SEASON_WIDE_VALUES) {
     S.data.use(stateName("A", value));
     const pg = await S.open();
     try {
-      await pg.load("/compare", { clock: T0 });
+      // The Compare page has no "content drawn" of its own before a team is chosen.
+      await pg.setClock(T0);
+      await pg.page.goto(`${SITE_ORIGIN}/compare`, { waitUntil: "load" });
       await pg.page.getByText("All Time", { exact: true }).click();
-      const input = pg.page.locator("#react-select-team-select-input");
+      // The This Year tab's select shares the id; the All Time tab's comes after it.
+      const input = pg.page.locator("#react-select-team-select-input:visible").last();
       await input.waitFor({ timeout: LIMIT_MS });
       const mark = S.data.mark();
       await input.fill("254");
@@ -74,11 +77,12 @@ for (const value of SEASON_WIDE_VALUES) {
       const asked = S.data
         .since(mark)
         .map((e) => e.path.replace(/\.bin$/, ""))
-        .filter((p) => p !== "manifest")
+        .filter((p) => p !== "manifest" && !isIconRequest(p))
         .sort();
       assert.deepEqual(asked, [partFile, k("team/254"), k(PART)].sort(), "cold");
       // Warm: both stored copies drawn, settled.
-      await pg.load("/compare", { clock: await pg.later(61_000), how: "reload" });
+      await pg.setClock(await pg.later(61_000));
+      await pg.page.reload({ waitUntil: "load" });
       await pg.page.getByText("All Time", { exact: true }).click();
       await input.waitFor({ timeout: LIMIT_MS });
       const again = S.data.mark();
@@ -86,7 +90,10 @@ for (const value of SEASON_WIDE_VALUES) {
       await input.press("Enter");
       await pg.page.waitForFunction(() => document.querySelector("svg path") !== null, null, { timeout: LIMIT_MS });
       await pg.waitQuiet();
-      const warm = S.data.since(again).map((e) => e.path.replace(/\.bin$/, "")).filter((p) => p !== "manifest");
+      const warm = S.data
+        .since(again)
+        .map((e) => e.path.replace(/\.bin$/, ""))
+        .filter((p) => p !== "manifest" && !isIconRequest(p));
       assert.deepEqual(warm, [], "warm");
       assert.doesNotMatch(await pg.page.innerText("body"), /Could not load/);
     } finally {

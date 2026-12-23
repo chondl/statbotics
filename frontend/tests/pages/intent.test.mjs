@@ -174,19 +174,25 @@ const ROWS = [
       k("event/2027bbb"),
       k("season_figures/2027"),
     ],
+    // Once the page has its data: its team figures part (the Summary view's), not a first
+    // read of the page.
+    click: [k("team_figures/2027.part=0")],
   },
 ];
 
 for (const row of ROWS) {
-  test(`intent requests: hover for the dwell then click, ${row.id}: the request starts at the hover, none at the click`, async () => {
+  test(`intent requests: hover for the dwell then click, ${row.id}: the request starts at the hover, no first read at the click`, async () => {
     S.data.use("A");
     const pg = await S.open();
     try {
       await pg.load(row.from, { clock: T0 });
       assert.deepEqual(await hover(pg, row.link), [...row.intent].sort(), `${row.id}: at the hover`);
       const moved = await pg.click(linkTo(pg, row.link), row.link);
-      assert.deepEqual(listed(moved.before), [], `${row.id}: at the click, before content drawn`);
-      assert.deepEqual(listed(moved.after), [], `${row.id}: at the click, after content drawn`);
+      assert.deepEqual(
+        listed([...moved.before, ...moved.after]),
+        [...(row.click ?? [])].sort(),
+        `${row.id}: at the click`
+      );
     } finally {
       await pg.close();
     }

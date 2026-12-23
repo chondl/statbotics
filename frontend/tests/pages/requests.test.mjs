@@ -290,6 +290,8 @@ test("a page holding the season's windows, all closed, probes no event", async (
         k("event/2027aaa", "before"),
         // Read with the event file, at its address.
         k("season_figures/2027", "before"),
+        // The team's team figures part, once the page has its data (the Summary view's).
+        k("team_figures/2027.part=0", "before"),
       ].sort()
     );
     // Back to one of the team's events: the page holds it, nothing is asked.
