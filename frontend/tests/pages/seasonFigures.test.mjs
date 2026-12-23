@@ -144,10 +144,15 @@ for (const value of SEASON_WIDE_VALUES) {
       assert.deepEqual(listed(toMatch.before), [], "event to match: from memory");
       const back = await pg.inSite("/event/2027aaa");
       assert.deepEqual(listed(back.before), [], "match to event: from memory");
-      // Another event, nothing known of it: probed, its season figures file in the same stage
-      // (the index held from the first load).
+      // Another event, nothing known of it: probed, its season figures file in the same stage.
+      // The index is held from the first load, so each probe's versioned file is asked at
+      // once, beside its live copy.
       const other = await pg.inSite("/event/2027bbb");
-      assert.deepEqual(listed(other.before), ["live/event/2027bbb 404", SF, k("event/2027bbb")].sort(), "event to event");
+      assert.deepEqual(
+        listed(other.before),
+        ["live/event/2027bbb 404", SF, k("event/2027bbb"), k("season_figures/2027")].sort(),
+        "event to event"
+      );
       // The team page, then its event after the minute: the event at its live copy (the
       // season part dates it), the season figures file beside it.
       await pg.inSite("/team/254");

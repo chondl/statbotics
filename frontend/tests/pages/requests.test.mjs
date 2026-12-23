@@ -258,7 +258,11 @@ test("a probe that gets 404 continues through the index with no added stage: in-
   try {
     await pg.load("/team/254/2024", { clock: T0 });
     const move = await versionedBeforeProbeAnswer(() => pg.inSite("/event/2027bbb"));
-    assert.deepEqual(listed(move.before), ["live/event/2027bbb 404", SF, k("event/2027bbb")].sort());
+    // The season figures file's probe too asks for its versioned file at once (index held).
+    assert.deepEqual(
+      listed(move.before),
+      ["live/event/2027bbb 404", SF, k("event/2027bbb"), k("season_figures/2027")].sort()
+    );
   } finally {
     await pg.close();
   }

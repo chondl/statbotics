@@ -92,6 +92,7 @@ function world({
   at = T0,
   // The index the reader holds: its trailing_year names the live trailing season.
   manifest = { schema: 2, trailing_year: null },
+  storeMs = 0,
 } = {}) {
   const logs = [];
   const clock = { t: at };
@@ -152,6 +153,8 @@ function world({
   const store = {
     get: async (k) => {
       gets.push(k);
+      // Every read takes storeMs of the timers' time (a store slow on every read).
+      if (storeMs) await new Promise((r) => timers.push({ fn: r, ms: storeMs, due: timerNow + storeMs, cancelled: false }));
       if (faults.includes("get")) throw new DOMException("The store cannot be read", "UnknownError");
       if (faults.includes("getNever")) return new Promise(() => {});
       if (storeGate) await storeGate;
@@ -1766,6 +1769,23 @@ test("an intent read's event and season figures reads are the page's: each reque
   releaseAgain();
   assert.equal((await p2).status, "ok");
   assert.deepEqual(v.calls, [`probe ${AAA}`, `probe ${SF}`, `live ${SF}`]);
+});
+
+test("the season figures file's look at the store starts with its event's and has the event's head start", async () => {
+  // Every read of the store takes longer than a small file's head start and less than an
+  // event file's: the store answers both, read at once.
+  const w = world({
+    storeMs: STORE_HEAD_START_MS + 30,
+    idb: new Map([
+      [`v7_${AAA}`, rec(aaa(1), T0 - 10_000)],
+      [`v7_${SF}`, rec(figuresFile(1), T0 - 10_000)],
+    ]),
+  });
+  const p = readEvent(w.store, "2027aaa");
+  await w.advance(STORE_HEAD_START_LARGE_MS);
+  assert.equal((await p).status, "ok");
+  assert.deepEqual(w.calls, []);
+  assert.equal(w.gets.filter((k) => k === `v7_${SF}`).length, 1);
 });
 
 test("the join gives each team event its normalised EPA from the table", async () => {

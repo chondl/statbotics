@@ -222,6 +222,9 @@ type MemoEntry = { promise: Promise<Answer>; done: Answer | null; intent: boolea
 // `windows`: the file's windows once its read has ended (null: fresh, or no data).
 type Co = {
   path: string;
+  // Its look at the store, started with its file's (the same head start), so a healthy
+  // store answers both before either reads the network.
+  look: Look<unknown>;
   intent: boolean;
   started: boolean;
   answer: Promise<Answer>;
@@ -234,7 +237,8 @@ type Co = {
 // read holding no copy of its own (a companion judged by its event's window). `t`: the
 // moment the read counts as made (a companion's is its file's, so both are current until
 // the same moment).
-type How = { co?: Co | null; forced?: Address; held?: boolean | null; t?: number };
+// `look`: a look at the store started earlier (a companion's, started with its file's).
+type How = { co?: Co | null; forced?: Address; held?: boolean | null; t?: number; look?: Look<unknown> };
 
 export function windowsOf<T>(freshness: Freshness<T>, data: T): Windows {
   if (freshness.kind === "given") return freshness.windows;
@@ -354,7 +358,8 @@ export function makeStore(deps: StoreDeps) {
   // One look at the store, with its head start (storeHeadStartMs) and silent bound; both
   // timers are cancelled when the store answers. While another look is past its head start
   // unanswered, this one's head start is already over (the head starts never add up).
-  function lookStore<T>(path: string): Look<T> {
+  // `headStartMs`: a companion's look takes its file's head start.
+  function lookStore<T>(path: string, headStartMs: number = storeHeadStartMs(path)): Look<T> {
     let answered = false;
     let slow = false;
     let cancelLate: (() => void) | undefined;
@@ -367,7 +372,7 @@ export function makeStore(deps: StoreDeps) {
         resolve(LATE);
       };
       if (slowLooks > 0) over();
-      else cancelLate = deps.timer(over, storeHeadStartMs(path));
+      else cancelLate = deps.timer(over, headStartMs);
     });
     const silent = new Promise<typeof SILENT>((resolve) => {
       cancelSilent = deps.timer(() => {
@@ -659,7 +664,7 @@ export function makeStore(deps: StoreDeps) {
       return hit.promise.then((a) => a.result as Fetched<T>);
     }
     const companion = freshness.kind === "own" && freshness.companion ? freshness.companion(path) : null;
-    const co = companion ? makeCo(companion, intent) : null;
+    const co = companion ? makeCo(companion, intent, storeHeadStartMs(path)) : null;
     if (co) coOf.set(path, co);
     const entry = begin(path, freshness, intent, { ...how, co });
     if (co) void entry.promise.then((a) => endCo(path, co, freshness, a));
@@ -671,7 +676,7 @@ export function makeStore(deps: StoreDeps) {
     // A read that throws ends as a failed read does: missing, so the page shows its status
     // line (which reports it), and the error itself is reported (readThrew, the collector's
     // caught error). Left to reject, it left the page on "Loading" with neither.
-    const look = lookStore<T>(path);
+    const look = (how.look as Look<T> | undefined) ?? lookStore<T>(path);
     const read = load(path, freshness, look, how).catch((e): Answer => {
       deps.readThrew(e);
       return { result: { status: "missing", path }, fetchedAt: deps.now() };
@@ -691,10 +696,10 @@ export function makeStore(deps: StoreDeps) {
     return entry;
   }
 
-  function makeCo(path: string, intent: boolean): Co {
+  function makeCo(path: string, intent: boolean, headStartMs: number): Co {
     let resolve: (a: Promise<Answer>) => void = () => undefined;
     const answer = new Promise<Answer>((r) => (resolve = r));
-    return { path, intent, started: false, answer, resolve };
+    return { path, look: lookStore(path, headStartMs), intent, started: false, answer, resolve };
   }
 
   // The companion read at its file's address, in the same tick as the file's request. A
@@ -705,7 +710,7 @@ export function makeStore(deps: StoreDeps) {
     co.started = true;
     const hit = memo.get(co.path);
     if (hit && !hit.done) return co.resolve(hit.promise);
-    co.resolve(begin(co.path, { kind: "given", windows: null }, co.intent, { forced: address, t }).promise);
+    co.resolve(begin(co.path, { kind: "given", windows: null }, co.intent, { forced: address, t, look: co.look }).promise);
   }
 
   // The companion of a file drawn with no request: read on its own, judged by the file's
@@ -719,7 +724,7 @@ export function makeStore(deps: StoreDeps) {
     const entry =
       hit && memoValid(hit, freshness)
         ? hit
-        : begin(co.path, freshness, co.intent, { held: isFresh(windows, deps.now()) });
+        : begin(co.path, freshness, co.intent, { held: isFresh(windows, deps.now()), look: co.look });
     co.resolve(entry.promise);
   }
 
