@@ -38,6 +38,27 @@ Its steps, in order; the first that fails stops the command with
    stop the command, the report fails rule 4 on it.
 10. `report`: `python -m matchday.report` for the run; its exit status is the command's.
 
+With a watcher PIPELINE (the watcher's plan, units 5 and 7) the steps are the same, with these
+additions: `checks` asks the release for the watcher's code too (`WATCHER_HOLDS`); `plan` holds
+the posting scenario, the stretch in which the watcher is stopped and the restart; `starting
+data` sets the rehearsal Worker's holder setting (`none` through the fill, then
+`matchday_watcher.HOLDER` of the pipeline) and copies the watcher's past seasons
+(`src.watcher.seed_copy`, as the fill job); the conductor is given how it stops and restarts
+the watcher; after `comparison`, `watcher lines` copies the watcher's `seen.jsonl` and
+`written.jsonl` into the run.
+
+- `watcher`: the watcher is a plain process, the Cloud Run job `MATCHDAY_WATCHER_JOB` from the
+  same live image (`WATCHER_GRANT=none`, its row store records in R2), run at `start`.
+- `watcher-cloudflare`: at `deploy`, the watcher's image is built from the release live in
+  production and pushed (`deploy.sh watcher-image`) and the data address attached
+  (`deploy.sh matchday-data-address`); at `start` the starter and its container application
+  are deployed with the run's plan (`deploy.sh watcher-deploy`) and any running instance is
+  stopped, so the grant starts one with the run's settings.
+
+`--watcher-only --watcher-commit SHA` (`make matchday-watcher`) runs no rehearsal: with the
+plan held at the window's start it builds the image at SHA, deploys the starter and waits until
+the grant's calendar names a ready watcher (`WATCHER_ONLY_STEPS`).
+
 Once `deploy` has run, the stand-in is scaled to zero on every exit (`deploy.sh
 matchday-scale-down`); the pipeline has no minimum and scales to zero by itself.
 
@@ -55,6 +76,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 import matchday_isolation as iso
+import matchday_watcher as mw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAIN_DIR = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
@@ -70,7 +92,15 @@ LOCAL_ROOT = os.path.join(os.path.expanduser("~"), ".cache", "statbotics-matchda
 # it three times over. Not measured yet: the first run's `start` line gives the real time.
 HELD_FOR = timedelta(hours=24)
 START_AHEAD = timedelta(minutes=30)
-PIPELINES = ("google",)
+# Where the rehearsal pipeline runs: the tick at Google; the watcher as a plain process, a
+# Cloud Run job of the rehearsal (`watcher`); the watcher in the rehearsal's Cloudflare
+# containers through its starter (`watcher-cloudflare`).
+WATCHER_PIPELINES = ("watcher", "watcher-cloudflare")
+PIPELINES = ("google",) + WATCHER_PIPELINES
+# How long the standalone deploy (`--watcher-only`) waits for the grant's calendar to name a
+# ready watcher: a start (12 s at most, measured Wed 2026-12-16) and a rebuild (about 2
+# minutes believed, unit 1 measures it), several times over.
+READY_BOUND_S = 900
 
 # The settings the design's table gives the rehearsal pipeline in place of production's
 # (design, "One image, settings only"). Every other setting of the live revision is copied.
@@ -254,10 +284,14 @@ def jobs_spec(revision, s, cfg):
     limits = revision_container(revision)["resources"]["limits"]
     # The conductor's settings (matchday.conductor); its arguments are given at each execution
     # (`conductor_morning_args`, `conductor_day_args`).
+    conductor_secrets = {"ROW_STORE_TOKEN": s["MATCHDAY_ROW_STORE_TOKEN_SECRET"] + ":latest"}
+    if pipeline_of(cfg) == "watcher-cloudflare":
+        # The deliberate restart is asked of the starter with its rehearsal token.
+        conductor_secrets["STARTER_REHEARSAL_TOKEN"] = s["MATCHDAY_STARTER_TOKEN_SECRET"] + ":latest"
     conductor = {
         "name": s["MATCHDAY_CONDUCTOR_JOB"],
         "env": {"CLOCK_PLAN": cfg["plan_text"], "STAND_IN_DISTURBANCES": cfg["disturbances_text"]},
-        "secrets": {"ROW_STORE_TOKEN": s["MATCHDAY_ROW_STORE_TOKEN_SECRET"] + ":latest"},
+        "secrets": conductor_secrets,
         "flags": CONDUCTOR_RESOURCES + [f"--task-timeout={CONDUCTOR_TASK_TIMEOUT_S}s", "--max-retries=0",
                                         f"--service-account={account}", "--command=python,-m,matchday.conductor"],
     }
@@ -286,13 +320,37 @@ def jobs_spec(revision, s, cfg):
                   f"--task-timeout={FILL_TASK_TIMEOUT_S}s", "--max-retries=0", f"--service-account={account}",
                   "--command=python"],
     }
-    return {"image": cfg["image"], "jobs": [conductor, setup, fill]}
+    jobs = [conductor, setup, fill]
+    if pipeline_of(cfg) == "watcher":
+        # The plain process, from the same image: the release live in production holds the
+        # watcher (`WATCHER_HOLDS`).
+        jobs.append(mw.job_spec(s, watcher_cfg(cfg, env["R2_ACCOUNT_ID"], cfg["release"]), account))
+    return {"image": cfg["image"], "jobs": jobs}
+
+
+def pipeline_of(cfg):
+    return cfg["pipeline"] if "pipeline" in cfg else "google"
+
+
+def watcher_cfg(cfg, r2_account_id, release):
+    """What `matchday_watcher.watcher_settings` reads, from the run's configuration."""
+    return {"r2_account_id": r2_account_id, "watcher_release": release, "season": cfg["season"],
+            "plan_text": cfg["plan_text"], "stand_in_url": cfg["stand_in_url"],
+            "zone_id": cfg["zone_id"] if "zone_id" in cfg else None,
+            "without_play": without_play(cfg) if "stopped" in cfg else None}
+
+
+def without_play(cfg):
+    """The starter's WITHOUT_PLAY: the conductor's stopped stretch (rehearsal times, UTC)."""
+    return json.dumps([cfg["stopped"]], separators=(",", ":"))
 
 
 def setup_args(s, cfg):
-    """The setup job's arguments: production's bucket to copy from and the three to empty."""
+    """The setup job's arguments: production's bucket to copy from, the three to empty, and the
+    pipeline (a watcher run keeps the watcher's copy of past seasons in the private bucket)."""
     return ["--production", cfg["production_bucket"], "--rehearsal", s["MATCHDAY_GCS_BUCKET"],
-            "--site", s["MATCHDAY_R2_BUCKET"], "--private", s["MATCHDAY_R2_PRIVATE_BUCKET"]]
+            "--site", s["MATCHDAY_R2_BUCKET"], "--private", s["MATCHDAY_R2_PRIVATE_BUCKET"],
+            "--pipeline", pipeline_of(cfg)]
 
 
 def conductor_morning_args(cfg):
@@ -304,14 +362,34 @@ def conductor_day_args(s, cfg):
             "--pipeline", cfg["pipeline"], "--pipeline-url", cfg["pipeline_url"], "--stand-in", cfg["stand_in_url"],
             "--recording", cfg["recording"], "--inputs", s["MATCHDAY_INPUTS_BUCKET"],
             "--traffic", s["MATCHDAY_TRAFFIC_FILE"], "--multiplier", s["MATCHDAY_MULTIPLIER"],
-            "--release", cfg["release"]]
+            "--release", cfg["release"]] + conductor_watcher_args(s, cfg)
+
+
+def conductor_watcher_args(s, cfg):
+    """A watcher run's arguments of the conductor (`matchday.conductor run`): how it stops,
+    starts and restarts the watcher, and where it reads the prepared files."""
+    pipeline = pipeline_of(cfg)
+    if pipeline == "watcher":
+        return ["--watcher-job", s["MATCHDAY_WATCHER_JOB"], "--project", cfg["project"], "--region", cfg["region"]]
+    if pipeline == "watcher-cloudflare":
+        return ["--starter", cfg["starter_url"], "--data-address", s["MATCHDAY_DATA_ADDRESS"]]
+    return []
 
 
 FILL_ARGS = ["-m", "src.row_store.fill"]
+# The watcher's copy of the past seasons into the private bucket (unit 3's), from the
+# rehearsal's tables the setup copied: run as the fill job, which holds Google's identity and
+# the R2 key, as production's reprocess job does.
+SEED_COPY_ARGS = ["-m", "src.watcher.seed_copy"]
 
 
 def comparison_args(s, cfg):
     return ["-m", "matchday.compare", "--run", cfg["run"], "--inputs", s["MATCHDAY_INPUTS_BUCKET"]]
+
+
+def watcher_lines_args(s, cfg):
+    return ["-m", "matchday.watcher_lines", "--run", cfg["run"], "--inputs", s["MATCHDAY_INPUTS_BUCKET"],
+            "--season", str(cfg["season"])]
 
 
 # ------------------------------------------------------------------------- the command
@@ -334,6 +412,13 @@ class Command:
         self.deployed = False
         self.step = None
 
+    def cloudflare(self):
+        """Cloudflare's interface with the rig's token (matchday_watcher.Cloudflare)."""
+        for name in (iso.CF_TOKEN_VAR, iso.CF_ACCOUNT_VAR):
+            if name not in self.environ or not self.environ[name]:
+                raise Stop(f"{name} is not set")
+        return mw.Cloudflare(self.environ[iso.CF_TOKEN_VAR], self.environ[iso.CF_ACCOUNT_VAR], self.opener)
+
     def run(self, argv, what=None, env=None):
         code, out, err = self.call(argv, env)
         if code != 0:
@@ -343,15 +428,26 @@ class Command:
     def gcloud(self, *args, what=None):
         return self.run(["gcloud", f"--project={self.args.project}", *args], what=what)
 
-    def deploy_sh(self, step, spec):
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump(spec, f)
-        env = {"PROJECT_ID": self.args.project, "REGION": self.args.region, "MATCHDAY_SPEC": f.name}
+    def deploy_sh(self, step, spec=None, **extra):
+        """A deploy.sh step, given the spec (as MATCHDAY_SPEC) and `extra` settings; prints and
+        answers its output."""
+        env = {"PROJECT_ID": self.args.project, "REGION": self.args.region, **extra}
+        path = None
+        if spec is not None:
+            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+                json.dump(spec, f)
+            path = env["MATCHDAY_SPEC"] = f.name
         try:
             out = self.run(["bash", DEPLOY_SH, step], what=f"deploy.sh {step}", env=env)
         finally:
-            os.unlink(f.name)
+            if path is not None:
+                os.unlink(path)
         self.say(out.rstrip())
+        return out
+
+    def watcher_py(self, *args, what):
+        """matchday_watcher.py on this machine (its reads: the starter's address)."""
+        return self.run(["python3", os.path.join(HERE, "matchday_watcher.py"), *args], what=what)
 
     def service_url(self, name):
         url = self.gcloud("run", "services", "describe", name, f"--region={self.args.region}",
@@ -408,12 +504,22 @@ RELEASE_HOLDS = (
     ("backend/src/google/site_store.py", "settings.rehearsal_r2_bucket(bucket)"),
     ("backend/matchday/isolation.py", None),
 )
+# What a watcher run needs of the release besides (the watcher plan's units 3 to 5): the watcher,
+# its store and copy of past seasons, the conductor's controls and the watcher's line files.
+WATCHER_HOLDS = (
+    ("backend/src/watcher/__main__.py", None),
+    ("backend/src/watcher/seed_copy.py", None),
+    ("backend/src/settings.py", "ROW_STORE_RECORDS"),
+    ("backend/matchday/control.py", None),
+    ("backend/matchday/watcher_lines.py", None),
+)
 
 
 def release_holds(cmd, commit):
     """The names of what the release lacks, read from the checkout's git objects."""
     lacking = []
-    for path, text in RELEASE_HOLDS:
+    holds = RELEASE_HOLDS + (WATCHER_HOLDS if cmd.args.pipeline in WATCHER_PIPELINES else ())
+    for path, text in holds:
         code, out, _ = cmd.call(["git", "-C", MAIN_DIR, "show", f"{commit}:{path}"], None)
         if code != 0 or (text is not None and text not in out):
             lacking.append(path if text is None else f"{text} in {path}")
@@ -423,7 +529,7 @@ def release_holds(cmd, commit):
 def step_checks(cmd):
     s, inputs = cmd.s, f"gs://{cmd.s['MATCHDAY_INPUTS_BUCKET']}"
     if cmd.args.pipeline not in PIPELINES:
-        raise Stop(f"PIPELINE={cmd.args.pipeline} is not built (phase 4 adds cloudflare); use google")
+        raise Stop(f"PIPELINE={cmd.args.pipeline} is not one of {', '.join(PIPELINES)}")
     recording = f"{inputs}/{s['MATCHDAY_RECORDINGS_PREFIX']}/{cmd.cfg['season']}/"
     cmd.cfg["recording"] = recording
     cmd.gcloud("storage", "ls", recording + "manifest.json", what=f"the recording {recording}manifest.json")
@@ -434,7 +540,10 @@ def step_checks(cmd):
     if not set(r2) <= held:
         raise Stop("the rehearsal's R2 key is not stored (secrets " + ", ".join(sorted(set(r2) - held)) + "):"
                    " deploy.sh matchday-secrets derives it from POPCORNPENGUINS_CLOUDFLARE_API_TOKEN and stores it")
-    others = [n for n in (s["MATCHDAY_TBA_KEY_SECRET"], s["MATCHDAY_ROW_STORE_TOKEN_SECRET"]) if n not in held]
+    wanted = [s["MATCHDAY_TBA_KEY_SECRET"], s["MATCHDAY_ROW_STORE_TOKEN_SECRET"]]
+    if cmd.args.pipeline == "watcher-cloudflare":
+        wanted.append(s["MATCHDAY_STARTER_TOKEN_SECRET"])
+    others = [n for n in wanted if n not in held]
     if others:
         raise Stop(f"secret(s) {', '.join(others)} absent (deploy.sh matchday-secrets; make matchday-token)")
     cmd.revision = live_revision(cmd)
@@ -450,8 +559,10 @@ def step_checks(cmd):
     # The whole day's volume figures held contained for this release before any run on the real
     # infrastructure (design, "The volume figures"): `make matchday-local` writes the record only
     # when every bound holds.
+    # The watcher's contained run (`make matchday-local PIPELINE=watcher`) writes no such record:
+    # its rules judge a stub watcher, not volume figures, so a watcher run is not held to it.
     held = os.path.join(LOCAL_ROOT, cmd.args.day, f"held-{release}.json")
-    if not os.path.exists(held):
+    if cmd.args.pipeline == "google" and not os.path.exists(held):
         raise Stop(f"make matchday-local DAY={cmd.args.day} has not held for the release live in production"
                    f" ({release[:12]}): no {held}; run it from a checkout of that commit first")
     plain_vars, _ = iso.worker_bindings(iso.Context.from_command(cmd).cloudflare(), cmd.s["MATCHDAY_WORKER"])
@@ -486,13 +597,17 @@ def step_plan(cmd):
     stays at the window's start while the parts are deployed and the starting data is made
     (design, "The starting data and the empty state"). The step `start` sets the real start."""
     held = (cmd.now() + HELD_FOR).replace(second=0, microsecond=0)
+    watcher = ["--watcher"] if cmd.args.pipeline in WATCHER_PIPELINES else []
     out = cmd.backend("-m", "matchday.plan", "--recording", cmd.cfg["recording"], "--day", cmd.args.day,
-                      "--start", z(held), what="the plan from the recording")
+                      "--start", z(held), *watcher, what="the plan from the recording")
     computed = json.loads(out)
     cmd.cfg.update(
         plan_text=json.dumps(computed["plan"], separators=(",", ":")),
         disturbances_text=json.dumps(computed["disturbances"], separators=(",", ":")),
         window=computed["window"], real_pace_hours=computed["real_pace_hours"])
+    if watcher:
+        # The stretch in which the watcher is stopped and the restart (rehearsal times).
+        cmd.cfg.update(stopped=computed["stopped"], restart=computed["restart"])
     cmd.say(f"plan: window {computed['window'][0]} to {computed['window'][1]},"
             f" real pace {computed['real_pace_hours'][0]} to {computed['real_pace_hours'][1]},"
             f" held at the window's start until the starting data is made")
@@ -521,6 +636,57 @@ def step_deploy(cmd):
     cmd.cfg["pipeline_url"] = pipeline_url(cmd.s, cmd.cfg)
     cmd.deployed = True
     deploy_parts(cmd)
+    if cmd.args.pipeline == "watcher-cloudflare":
+        prepare_cloudflare(cmd, cmd.cfg["release"])
+
+
+def prepare_cloudflare(cmd, commit):
+    """The watcher's image at `commit` (the release live in production in a run), the data
+    address on the site bucket, and the starter's address and zone; the starter itself is
+    deployed at `start`, with the run's plan."""
+    out = cmd.deploy_sh("watcher-image", COMMIT=commit)
+    ref = out.strip().splitlines()[-1] if out.strip() else ""
+    if "@sha256:" not in ref:
+        raise Stop(f"deploy.sh watcher-image printed no image digest: {ref!r}")
+    cmd.cfg["watcher_image"] = ref
+    cmd.deploy_sh("matchday-data-address")
+    cf = cmd.cloudflare()
+    cmd.cfg["zone_id"] = cf.zone_id()
+    cmd.cfg["starter_url"] = mw.starter_address(cf, cmd.s)
+
+
+def starter_spec(cmd, release):
+    """What `deploy.sh watcher-deploy` deploys: the image and the starter's variables."""
+    account = cmd.environ[iso.CF_ACCOUNT_VAR] if iso.CF_ACCOUNT_VAR in cmd.environ else ""
+    if not account:
+        raise Stop(f"{iso.CF_ACCOUNT_VAR} is not set (the R2 account the watcher's container writes)")
+    return {"image": cmd.cfg["watcher_image"],
+            "vars": mw.starter_vars(cmd.s, watcher_cfg(cmd.cfg, account, release))}
+
+
+def deploy_starter(cmd, release):
+    """The starter with the run's plan, then the running instance (if any) stopped, so the
+    grant starts one with these settings at its next alarm: a deploy does not replace a
+    running instance under the `durable_object` policy (measured Wed 2026-12-16)."""
+    cmd.deploy_sh("watcher-deploy", starter_spec(cmd, release))
+    status, body = restart_starter(cmd)
+    if status not in (200, 409):
+        raise Stop(f"the starter's restart answered {status}: {body[:200]!r}")
+    cmd.say(f"starter: {'the running instance stopped' if status == 200 else 'no instance was running'};"
+            " the grant starts one with this deploy's settings")
+
+
+def restart_starter(cmd):
+    token = cmd.run(["gcloud", f"--project={cmd.args.project}", "secrets", "versions", "access", "latest",
+                     f"--secret={cmd.s['MATCHDAY_STARTER_TOKEN_SECRET']}"], what="the starter's rehearsal token")
+    req = urllib.request.Request(cmd.cfg["starter_url"] + "/rehearsal/restart", data=b"", method="POST",
+                                 headers={"Authorization": f"Bearer {token.strip()}", "User-Agent": iso.USER_AGENT})
+    return iso.http(cmd.opener, req)
+
+
+def set_holder(cmd):
+    """The rehearsal Worker's holder setting for this run's pipeline (`matchday_watcher.HOLDER`)."""
+    cmd.deploy_sh("matchday-holder", HOLDER=mw.HOLDER[cmd.args.pipeline])
 
 
 def step_start(cmd):
@@ -532,6 +698,13 @@ def step_start(cmd):
                    plan_text=with_start(cmd.cfg["plan_text"], start))
     deploy_parts(cmd)
     step_read_back(cmd)
+    if cmd.args.pipeline == "watcher":
+        # The plain process runs from now, its clock held at the window's start until the
+        # run's start; the conductor stops it through the stretch and restarts it once.
+        cmd.gcloud("run", "jobs", "execute", cmd.s["MATCHDAY_WATCHER_JOB"], f"--region={cmd.args.region}",
+                   "--async", what=f"the job {cmd.s['MATCHDAY_WATCHER_JOB']}")
+    elif cmd.args.pipeline == "watcher-cloudflare":
+        deploy_starter(cmd, cmd.cfg["release"])
     cmd.say(f"start: run {cmd.cfg['run']}, the rehearsal clock moves from {z(start)},"
             f" plan {plan_hash(cmd.cfg['plan_text'])}")
 
@@ -566,10 +739,18 @@ def step_read_back(cmd):
 
 
 def step_starting_data(cmd):
+    """Emptied, past seasons copied, the morning built by the tick, the row store filled to it;
+    for a watcher run also the watcher's copy of past seasons. The rehearsal Worker takes no
+    holder through the fill (which sends none), then the run's pipeline's holder setting."""
+    cmd.deploy_sh("matchday-holder", HOLDER="none")
     cmd.execute(cmd.s["MATCHDAY_SETUP_JOB"], *setup_args(cmd.s, cmd.cfg))
     cmd.execute(cmd.s["MATCHDAY_CONDUCTOR_JOB"], *conductor_morning_args(cmd.cfg))
     cmd.execute(cmd.s["MATCHDAY_FILL_JOB"], *FILL_ARGS)
-    cmd.say("starting data: emptied, past seasons copied, the morning built, the row store equal")
+    if cmd.args.pipeline in WATCHER_PIPELINES:
+        cmd.execute(cmd.s["MATCHDAY_FILL_JOB"], *SEED_COPY_ARGS)
+    set_holder(cmd)
+    cmd.say("starting data: emptied, past seasons copied, the morning built, the row store equal"
+            + (", the watcher's past seasons copied" if cmd.args.pipeline in WATCHER_PIPELINES else ""))
 
 
 def step_comparison(cmd):
@@ -588,6 +769,16 @@ def step_comparison(cmd):
         cmd.say("comparison: the row store equals the pipeline's tables")
 
 
+def step_watcher_lines(cmd):
+    """A watcher run's `seen.jsonl` and `written.jsonl`, copied from the private bucket into the
+    run's observations (`python -m matchday.watcher_lines`, as the fill job), which the report's
+    rule 1 reads; nothing for the tick's run."""
+    if cmd.args.pipeline not in WATCHER_PIPELINES:
+        return
+    cmd.execute(cmd.s["MATCHDAY_FILL_JOB"], *watcher_lines_args(cmd.s, cmd.cfg))
+    cmd.say("watcher lines: seen.jsonl and written.jsonl copied into the run")
+
+
 def step_report(cmd):
     out = cmd.backend("-m", "matchday.report", "--run", cmd.cfg["run"],
                       "--inputs", f"gs://{cmd.s['MATCHDAY_INPUTS_BUCKET']}",
@@ -598,7 +789,39 @@ def step_report(cmd):
 STEPS = (("checks", step_checks), ("isolation", step_isolation), ("plan", step_plan), ("deploy", step_deploy),
          ("read-back", step_read_back), ("starting data", step_starting_data), ("start", step_start),
          ("day", step_day),
-         ("comparison", step_comparison), ("report", step_report))
+         ("comparison", step_comparison), ("watcher lines", step_watcher_lines), ("report", step_report))
+
+
+# `make matchday-watcher DAY=… COMMIT=…`: the rehearsal's watcher in its containers deployed
+# alone, to prove the deploy and `/ready` through the starter, with no run: the plan held at the
+# window's start (a watch day), the stand-in already deployed by an earlier run.
+def step_watcher_checks(cmd):
+    if cmd.args.pipeline != "watcher-cloudflare":
+        raise Stop("--watcher-only deploys PIPELINE=watcher-cloudflare only")
+    s, inputs = cmd.s, f"gs://{cmd.s['MATCHDAY_INPUTS_BUCKET']}"
+    cmd.cfg["recording"] = f"{inputs}/{s['MATCHDAY_RECORDINGS_PREFIX']}/{cmd.cfg['season']}/"
+    listed = cmd.gcloud("secrets", "list", "--filter=name:matchday-", "--format=value(name)").split()
+    held = {n.rsplit("/", 1)[-1] for n in listed}
+    wanted = [s[n] for n in ("MATCHDAY_TBA_KEY_SECRET", "MATCHDAY_ROW_STORE_TOKEN_SECRET", "MATCHDAY_R2_KEY_ID_SECRET",
+                             "MATCHDAY_R2_SECRET_SECRET", "MATCHDAY_STARTER_TOKEN_SECRET")]
+    absent = [n for n in wanted if n not in held]
+    if absent:
+        raise Stop(f"secret(s) {', '.join(absent)} absent (deploy.sh matchday-secrets; make matchday-token)")
+    cmd.cfg["stand_in_url"] = cmd.service_url(s["MATCHDAY_STAND_IN_SERVICE"])
+    cmd.say(f"checks: ok (watcher at {cmd.args.watcher_commit[:12]}, stand-in {cmd.cfg['stand_in_url']})")
+
+
+def step_watcher_deploy(cmd):
+    prepare_cloudflare(cmd, cmd.args.watcher_commit)
+    deploy_starter(cmd, cmd.args.watcher_commit)
+
+
+def step_watcher_ready(cmd):
+    cmd.deploy_sh("watcher-ready", READY_BOUND_S=str(READY_BOUND_S))
+
+
+WATCHER_ONLY_STEPS = (("checks", step_watcher_checks), ("plan", step_plan), ("deploy", step_watcher_deploy),
+                      ("ready", step_watcher_ready))
 
 
 def scale_down(cmd):
@@ -640,8 +863,15 @@ def main(argv=None):
     ap.add_argument("--region", required=True)
     ap.add_argument("--production-service", required=True)
     ap.add_argument("--production-bucket", default="statbotics-staging-site")
+    ap.add_argument("--watcher-only", action="store_true",
+                    help="deploy the rehearsal's watcher in its containers alone and wait for it to be ready; no run")
+    ap.add_argument("--watcher-commit", help="with --watcher-only: the full commit the watcher's image is built from")
     args = ap.parse_args(argv)
     cmd = Command(args, iso.settings(), iso.subprocess_call, lambda: datetime.now(timezone.utc))
+    if args.watcher_only:
+        if not args.watcher_commit:
+            sys.exit("matchday: --watcher-only needs --watcher-commit")
+        return run_steps(cmd, WATCHER_ONLY_STEPS)
     return run_steps(cmd)
 
 
