@@ -213,6 +213,85 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## The ship of PRs 149 and 150
+
+**The fifteenth ship of the build**, Tue 2026-12-22 night. Two changes from the rehearsal's
+first real run:
+
+- PR #149 (`soc/payment-in-request`): the payment of owed rows after a cycle runs inside a
+  request of its own (`GET /v3/data/pay_owed`, the tick's last background task), so it has a
+  processor while it runs (defect 1 of the first real run).
+- PR #150 (`soc/matchday-report`): the report tells a tick's own run from a payment run and
+  counts cycles by source; rule 1 fails a tick whose own run failed; every rig step gives
+  Google the project; the command's output is unbuffered (defects 2, 3 and 4).
+
+`ship.env` unchanged.
+
+**Pre-deploy checklist** (DEPLOY.md §2):
+
+- One tree: `origin/cph-staging` and `origin/soc/matchday-report` merged into
+  `soc/payment-in-request` with no conflict (head `5edb3e6c`); `frontend/node_modules` and
+  `api-worker/node_modules` installed from their lockfiles.
+- Suites: `make test` on `5edb3e6c`, Tue 12-22 22:38 to 22:45 PT, **386 s in all**:
+  - `test-backend`: 1,978 passed (111 s);
+  - `test-frontend`: passed (5 s);
+  - `test-deploy`: 566 + 6 + 3 OK (42 s);
+  - `test-api-worker`: 46 files, 395 tests passed (29 s);
+  - `test-pages`: 100 tests, 100 pass (199 s).
+  - Slowest: the team page's robot photo tests at 390, 1,024 and 1,280 px, 20.5 s each.
+- Route on the static site: `statbotics.popcornpenguins.com/* -> statbotics-site`.
+- `make sentry-usage`: the mirror 83 of 5,000; `statbotics-matchday` 82; the organisation 181.
+- `make sentry-open` before the ship: nothing open.
+- Merged, both on base `cph-staging`: PR #150 (merge commit `af0f6db1`), then PR #149 (merge
+  commit `e6689f2d`), Tue 12-22 22:45 PT, branches deleted; the primary checkout pulled.
+
+**The ship**: `make ship` from the primary checkout, Tue 2026-12-22 22:45:25 to 22:57 PT, log
+`ship-logs/20261223T064525Z-e6689f2df391.log`:
+
+- `api-routes: … names statbotics-proxy (unchanged)`;
+- `files-check: ok`;
+- `ship: live in 555 s`, with `ship: finding: over 5 minutes to live`;
+- `api-worker-check: ok` (the test address serves `e6689f2df391` after 0 s);
+- `commit: e6689f2df391 on the server after 3 s and the pages after 0 s`;
+- `check-prepared: ok (10500 files)` (1,423 reads in 32 s, none retried);
+- `failure-check: ok`;
+- `deploy-matchday-worker` uploaded `statbotics-api-worker-matchday`;
+- last line `ship: ok`.
+
+**In production**, Tue 12-22 22:58 to 23:40 PT:
+
+- `make smoke`: `OK: 10/10 checks passed`.
+- `make verify-web`: the site and both API addresses 200; the legacy site 301 to the primary.
+- `/info`: `RELEASE_COMMIT` `e6689f2df391…`.
+- `make copy-differences HOURS=1`: legacy 491 copies, primary 119, all equal; no
+  `copy-difference` line.
+- `make api-latency HOURS=1`: public API 5xx 0.0% at the server (1,071 requests) and at the
+  API Worker (648). The server's longest answer, 20.6 s, came during the roll.
+- `make failure-check`: ok (at 22:58 and 23:38 PT).
+- `make sentry-open`: nothing open.
+- `make runs HOURS=1` at 23:38 PT: 12 ticks, 12 `ok`; none skipped as busy; no publish
+  planned, so no row owed; `job-icon-update` at 23:32 PT `ok` (113 s, the pipeline request
+  of 114 s in the latency lines). After each response nothing of the pipeline was left
+  running: the pipeline's latency lines say `no run open`.
+- **Not shown in production**: the payment as its own request. No tick after the ship
+  scheduled a cycle (the season is between events: ticks were idle or probed and found nothing
+  changed), so `GET /v3/data/pay_owed` was not called. Its proof is the backend's tests
+  (`test_row_store_owed.py`) until a tick schedules a cycle.
+
+**Stopped by the coordinator's change of plan**, Tue 12-22 23:39 PT: the architecture is being
+reconsidered, so neither the whole-day local rehearsal nor the second real run goes ahead.
+
+- `make matchday-local DAY=2026-03-21` had started at 22:58 PT; its own process was stopped
+  by its pid after 40 min 10 s (peak memory 7,961 MB so far). It wrote no record for
+  `e6689f2d`, and its output, held in Python's buffer, was lost, so it says nothing about
+  where the time goes.
+- The isolation check and the second real run were not run.
+- The rehearsal's services stay as the first real run left them: the stand-in and the pipeline
+  with no minimum instances; no rehearsal job running.
+
+**Removed**: the worktrees of PRs #149 and #150 and their local branches, after the merges
+were verified.
+
 ## The match-day rehearsal's first real run, Tue 2026-12-22
 
 **Verdict: none printed.** The run went through its whole plan, but the report crashed before
