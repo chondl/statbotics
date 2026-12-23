@@ -18,25 +18,26 @@
 // The container reaches the grant through StarterEntrypoint at `starter.internal`:
 // `/lease`, `/lease/renew` and `/purge` (the write right and the purge), and from the
 // nightly pass `/changed` and `/resync`, which the grant hands to the watcher. A purge
-// Cloudflare refuses is the failure `purge-failed` of the source `starter`, a note of the
-// record the calendar carries.
+// Cloudflare refuses is the failure `purge-failed` of the source `starter`, in the record it
+// writes beside the calendar (`failures/starter.json`, record.ts). The settled requests and
+// answers are `backend/tests/data/watcher_grant_contract.json`, which both suites hold to.
 import { DurableObject } from "cloudflare:workers";
 import { absorb, askAll, duePaths, eventsOf, type Answer, type Kept } from "./asking";
-import { dated, liveSeasons, NIGHTLY_HOUR, nightlyDue, pacific, watchDay, type Event } from "./calendar";
+import { dated, liveSeasons, NIGHTLY_HOUR, nightlyDue, pacific, watchDay, watchWindows, type Event } from "./calendar";
 
 const DAY_MS = 24 * 3_600_000;
 import { calendarTime, wall } from "./clock";
 import type { Ended, InstanceState, Kind, Reply } from "./instance";
 import { ended, lease, renew, type LeaseState } from "./lease";
 import { purge } from "./purge";
+import { RECORD_KEY, recordOf, type Note } from "./record";
 import { settingsOf, type Env, type Settings } from "./settings";
 
 export const CALENDAR_KEY = "watcher/calendar.json";
 export const WATCHER_ENTRYPOINT = ["python", "-m", "src.watcher"];
 export const NIGHTLY_ENTRYPOINT = ["python", "-m", "src.watcher", "--nightly"];
 
-// A note of the source `starter`'s record: what failed, its subject, since when.
-export type Note = { kind: string; subject: string; first_ms: number; last_ms: number; detail: string };
+export type { Note };
 
 type Running = { name: string; release: string; ready: boolean };
 
@@ -54,6 +55,14 @@ export type GrantState = {
 };
 
 export type ContainerReply = { status: number; body: unknown };
+
+// The settings a container starts with: those WATCHER_SETTING_NAMES names, with the
+// Worker's values, and three the grant sets itself for each start: the right comes from the
+// grant (WATCHER_GRANT), the instance's own name (WATCHER_INSTANCE, which the intercept
+// fixes for its requests) and the data address the purge names (WATCHER_DATA_URL).
+export function containerEnvOf(s: Settings, name: string): Record<string, string> {
+  return { ...s.containerEnv, WATCHER_GRANT: "starter", WATCHER_INSTANCE: name, WATCHER_DATA_URL: `https://${s.dataAddress}` };
+}
 
 const fresh = (): GrantState => ({
   lease: { right: null, highest: 0, designated: null },
@@ -102,7 +111,7 @@ export class Grant extends DurableObject<Env> {
   private note(state: GrantState, kind: string, subject: string, detail: string, now: number): void {
     const key = `${kind} ${subject}`;
     const before = state.record[key];
-    state.record[key] = { kind, subject, first_ms: before?.first_ms ?? now, last_ms: now, detail };
+    state.record[key] = { kind, subject, first_ms: before?.first_ms ?? now, last_ms: now, count: (before?.count ?? 0) + 1, detail };
     if (before === undefined) line({ note: kind, subject, detail });
   }
 
@@ -212,8 +221,8 @@ export class Grant extends DurableObject<Env> {
 
   private async launch(state: GrantState, s: Settings, kind: Kind, name: string): Promise<void> {
     const spec = {
-      instance: kind === "watcher" ? s.watcherInstance : s.nightlyInstance,
-      env: s.containerEnv,
+      instance: kind === "watcher" ? s.watcherInstanceType : s.nightlyInstanceType,
+      env: containerEnvOf(s, name),
       entrypoint: kind === "watcher" ? WATCHER_ENTRYPOINT : NIGHTLY_ENTRYPOINT,
     };
     await this.instance(name).launch({ name, kind, release: s.release, spec });
@@ -323,6 +332,11 @@ export class Grant extends DurableObject<Env> {
     now: number,
   ): Promise<void> {
     const body = {
+      schema: 1,
+      watch_windows: watchWindows(
+        live.flatMap((y) => seasons[y]),
+        s,
+      ),
       written_ms: now,
       calendar_ms: cal,
       release: s.release,
@@ -337,9 +351,15 @@ export class Grant extends DurableObject<Env> {
       pending_paths: Object.keys(state.pending.paths).length,
       pending_resync: state.pending.resync,
       nightly: state.nightly,
-      record: Object.values(state.record),
     };
     await this.env.PRIVATE.put(CALENDAR_KEY, JSON.stringify(body), { httpMetadata: { contentType: "application/json" } });
+    // The source `starter`'s record, written when it changed (a note's `last` moves with
+    // each occurrence, so a standing failure stays visible to the failure check).
+    const record = JSON.stringify(recordOf(Object.values(state.record)));
+    if (record !== (await this.ctx.storage.get<string>("record_written"))) {
+      await this.env.PRIVATE.put(RECORD_KEY, record, { httpMetadata: { contentType: "application/json" } });
+      await this.ctx.storage.put("record_written", record);
+    }
   }
 
   // A request from a container (StarterEntrypoint), the instance it came from fixed by the
@@ -354,8 +374,8 @@ export class Grant extends DurableObject<Env> {
       if (r.status === 502 || r.status === 200) {
         await this.locked(async () => {
           const state = await this.load();
-          if (r.status === 502) this.note(state, "purge-failed", s.dataAddress, r.detail, wall.now());
-          else this.clear(state, "purge-failed", s.dataAddress);
+          if (r.status === 502) this.note(state, "purge-failed", "purge", r.detail, wall.now());
+          else this.clear(state, "purge-failed", "purge");
           await this.save(state);
         });
       }
@@ -366,7 +386,11 @@ export class Grant extends DurableObject<Env> {
       const now = wall.now();
       let reply: ContainerReply;
       if (path === "/lease") reply = lease(state.lease, instance, now, s.leaseMs);
-      else if (path === "/lease/renew") reply = renew(state.lease, instance, now, s.leaseMs);
+      else if (path === "/lease/renew") {
+        const holder = (body as { holder?: unknown } | null)?.holder;
+        if (typeof holder !== "number" || !Number.isInteger(holder) || holder < 1) return { status: 400, body: { detail: "holder must be the whole number of the right renewed" } };
+        reply = renew(state.lease, instance, holder, now, s.leaseMs);
+      }
       else if (path === "/changed" || path === "/resync") reply = this.handed(state, instance, path, body);
       else return { status: 404, body: { detail: "Not Found" } };
       await this.save(state);

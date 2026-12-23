@@ -22,7 +22,7 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 const lease = (name: string) => machines.toStarter(name, "/lease", { instance: name });
-const renew = (name: string) => machines.toStarter(name, "/lease/renew", { instance: name });
+const renew = (name: string, holder = 1) => machines.toStarter(name, "/lease/renew", { instance: name, holder });
 
 describe("the write right", () => {
   it("goes to the chosen instance only, is renewed while held, and is lost by its time", async () => {

@@ -352,25 +352,55 @@ store's records when the process is the watcher), `watcher/parquet/{year}/{table
 `GET /ready` (200 once rebuilt), `POST /stop`, `POST /freeze`, `POST /resync` (read the
 records again and write every difference) and `POST /changed` (`{"paths": {path: sha256}}`). The grant answers the
 container at the intercepted host `starter.internal`: `POST /lease {"instance": id}` gives
-`{"holder": n, "until_ms": t}` or 409 naming the holder; `POST /lease/renew` the new
-`until_ms` or 409; `POST /purge {"urls": [...]}` 200 when Cloudflare accepted it, else the
-failure. A request's `instance` must be the container's own (the intercept fixes it), else
-403. From the nightly pass only, `POST /changed {"paths": {path: sha256}}` and `POST /resync`,
-which the grant hands to the watcher at its next cycle, starting it if stopped. A path is
-TBA's, relative to `TBA_URL` (`event/2027casj/matches`), and its digest the SHA-256 of the
-answer's body, in hex. Settings the grant passes at each start: every setting
+`{"holder": n, "until_ms": t}` or 409 naming the holder; `POST /lease/renew {"instance": id,
+"holder": n}` `{"holder": n, "until_ms": t}`, or 409 when the right held is not this
+instance's number `n` or has run out (400 without a whole `holder`); `POST /purge {"urls":
+[...]}` `{"purged": k}` when Cloudflare accepted it, 403 naming the first address that is
+not `manifest.bin` or a live copy at the starter's own data address, 400 for an empty list
+or more than 100, 502 with Cloudflare's words when Cloudflare refused it. A request's
+`instance` must be the container's own (the intercept fixes it), else 403. The right has no
+release call: it ends with the holder's container, which the grant sees end, or with its
+time. From the nightly pass only (403 from any other instance), `POST /changed {"paths":
+{path: sha256}}` when answers changed and `POST /resync {}` when anything differed, which
+the grant hands to the watcher at its next cycle, starting it if stopped. A path is TBA's,
+relative to `TBA_URL` (`event/2027casj/matches`), and its digest the SHA-256 of the answer's
+body, in hex. Settings the grant passes at each start: every setting
 `python3 -m src.settings --check watcher` names, listed in the starter's setting
-`WATCHER_SETTING_NAMES`.
+`WATCHER_SETTING_NAMES`, with the Worker's values, and three it sets itself, which that list
+may not name: `WATCHER_GRANT` `starter`, `WATCHER_INSTANCE` the instance's name
+(`watcher-{release 12}-{n}`, `nightly-{date}`) and `WATCHER_DATA_URL`
+`https://{DATA_ADDRESS}`. The container's size is the starter's `WATCHER_INSTANCE_TYPE` and
+`NIGHTLY_INSTANCE_TYPE` (a named instance type or `{"vcpu", "memoryMib", "diskMb"}`). The
+plain process takes `WATCHER_GRANT` `none` and none of the other two.
 
 **The calendar** (unit 6, read by unit 4's failure check): `watcher/calendar.json`, written
-at each of the grant's cycles: `written_ms`, `calendar_ms` (the calendar clock, the rehearsal
-clock under `CLOCK_PLAN`), `release`, `cycle_s`, `live_seasons`, `watch_day`, `events` (a count
-per season), `undated` (events without two valid dates, asked every cycle), `watcher`
-(`instance`, `release`, `ready`, or null), `handing_over_from`, `holder`, `pending_paths`,
-`pending_resync`, `nightly` (`date`, `name`, `frozen`) and `record`, the source `starter`'s
-notes (`kind`, `subject`, `first_ms`, `last_ms`, `detail`): `purge-failed`, `tba-limited`,
-`tba-unavailable`, `tba-status`, `instance-ended`, and a refused `/stop`, `/freeze`,
-`/changed` or `/resync` (`stop-refused`, …).
+at each of the grant's cycles: `schema` 1, `watch_windows` (`[[from_ms, until_ms], …]`, on
+the calendar clock: each dated event of the live seasons from 14 hours before its start
+date's 00:00 UTC to 36 hours after its end date's, overlapping ones joined, the rehearsal's
+stretches without play cut out; the failure check judges the source `watcher` late only
+when the calendar clock's reading of its own time falls inside one, so a grant that stops
+writing still leaves the watch days it knew), `written_ms`, `calendar_ms` (the calendar
+clock, the rehearsal clock under `CLOCK_PLAN`), `release`, `cycle_s`, `live_seasons`,
+`watch_day`, `events` (a count per season), `undated` (events without two valid dates, asked
+every cycle), `watcher` (`instance`, `release`, `ready`, or null), `handing_over_from`,
+`holder`, `pending_paths`, `pending_resync` and `nightly` (`date`, `name`, `frozen`).
+
+**The source `starter`'s record** (unit 6, read by the failure check like every source's):
+`failures/starter.json`, written when it changes, in the record's shape (`schema`, `source`,
+`last_started` and `last_finished` null, `failures`, `notes`, each entry `kind`, `subject`,
+`first`, `last`, `count`, `detail`). Its failure is `purge-failed` (subject `purge`); its
+notes are `tba-limited`, `tba-unavailable`, `tba-status` (subject the path),
+`instance-ended` and a refused `/stop`, `/freeze`, `/changed` or `/resync` (`stop-refused`,
+…; subject the instance).
+
+**The settled requests and answers** are checked in as
+`backend/tests/data/watcher_grant_contract.json` (the routes both ways, bodies, statuses,
+the purge's request to Cloudflare, the container's settings, the calendar and the record)
+and `backend/tests/data/row_store_holder_contract.json` (the publish openings and the
+holder check's answers). `backend/tests/test_watcher_contract.py` holds the watcher to
+them, `watcher-starter/test/contract.test.ts` the starter and
+`api-worker/test/row_store/holder_contract.test.ts` the row store, so a change on one side
+alone fails a contained test.
 
 **The starter and the rehearsal** (units 5, 6 and 7): two settings only the rehearsal's
 starter holds, required there and refused on any other (a rehearsal starter is one with a
@@ -385,7 +415,10 @@ that path 404.
 
 **The row store** (unit 6, `api-worker/src/row_store/`): `POST /publish` takes `"holder": n`
 when `ROW_STORE_HOLDER` is `required`, and answers 409 `{"detail": "holder n is older than
-m"}` below the highest seen; with `none` a body carrying `holder` is refused.
+m"}` below the highest seen, which the watcher records as `watcher-lease-lost` (subject
+`row_store/holder`) and stops; with `none` a body carrying `holder` is refused (400) and
+every other opening is as before. The watcher holding the right from the grant sends its
+holder number at the top level of the opening; the plain process sends none.
 
 **The watcher and the rehearsal** (units 4 and 5): the cycle lines (source `watcher`:
 `cycle_s`, `changes`, `scores_seen`, `rows_upserted`, `rows_written`, `files_written`,

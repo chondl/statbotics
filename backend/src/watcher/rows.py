@@ -15,9 +15,11 @@ back to their ``written`` state in ``planned``, so the next cycle builds and sen
 again.
 
 A publish carries the holder's number when the watcher holds the right from the grant
-(the row store refuses an older holder, 409).
+(the row store refuses an older holder, 409, which is ``watcher-lease-lost``: the right is
+gone and the watcher stops).
 """
 
+import re
 import threading
 from copy import deepcopy
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
@@ -27,7 +29,7 @@ from src.data.utils import objs_type
 from src.db.models import Team
 from src.row_store import record
 from src.row_store import send
-from src.row_store.client import PublishStepFailed, RowStoreClient
+from src.row_store.client import PublishStepFailed, RowStoreClient, RowStoreRefused
 from src.row_store.rows import SEASONAL, Row
 from src.watcher.writers import Batch, Outcome
 
@@ -43,6 +45,16 @@ def names(year: int, teams: Optional[List[Team]]) -> List[str]:
     return list(SEASONAL) + ([] if teams is None else ["teams"])
 
 
+class HolderOlder(RowStoreRefused):
+    """The row store refused the publish's opening because a newer holder has published
+    (409 ``holder n is older than m``): this watcher's write right is gone."""
+
+
+# The row store's refusal of an older holder (api-worker/src/row_store/holder.ts), as the
+# client words a 4xx: tests/data/row_store_holder_contract.json holds both sides to it.
+HOLDER_OLDER = re.compile(r"^POST /publish: answered 409 .*holder \d+ is older than \d+")
+
+
 class HolderClient(RowStoreClient):
     """The row store's client whose publish opening carries the holder's number."""
 
@@ -52,7 +64,12 @@ class HolderClient(RowStoreClient):
 
     def begin(self, source: str, meta: Dict[str, Any]) -> int:
         n = self._holder()
-        return super().begin(source, meta if n is None else {**meta, "holder": n})
+        try:
+            return super().begin(source, meta if n is None else {**meta, "holder": n})
+        except RowStoreRefused as e:
+            if n is not None and HOLDER_OLDER.match(str(e)):
+                raise HolderOlder(str(e)) from e
+            raise
 
 
 class Rows:
@@ -147,6 +164,14 @@ class Rows:
                 source=self.source,
                 budget_s=None,
             )
+        except HolderOlder as e:
+            # A newer holder has published: this watcher's right is gone, as at a
+            # conflicting record write. It writes nothing more and stops (the details, "The
+            # write right"; kept, allowed_fallbacks.json).
+            print(f"WATCHER ROWS {year}: {e}")
+            failures.current().fail("watcher-lease-lost", "row_store/holder")
+            self.lost = True
+            return self._settle(year, tables, before, getattr(e, "result", None) or send.SendResult())
         except PublishStepFailed as e:
             # Tried again as built (client.TRIES), then recorded with its table; the rows
             # it did not send go back to their written state and the next cycle sends

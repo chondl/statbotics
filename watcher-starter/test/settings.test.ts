@@ -5,14 +5,14 @@ import { settingsOf } from "../src/settings";
 
 describe("settings", () => {
   it("refuses a setting left out, naming it", () => {
-    for (const name of ["CURRENT_SEASON", "TBA_URL", "TBA_AUTH_KEY", "PURGE_TOKEN", "WATCHER_CYCLE_S", "WATCHER_INSTANCE"]) {
+    for (const name of ["CURRENT_SEASON", "TBA_URL", "TBA_AUTH_KEY", "PURGE_TOKEN", "WATCHER_CYCLE_S", "WATCHER_INSTANCE_TYPE"]) {
       expect(() => settingsOf({ ...env, [name]: undefined }), name).toThrow(name);
     }
   });
 
   it("refuses malformed values", () => {
     expect(() => settingsOf({ ...env, WATCHER_CYCLE_S: "0" })).toThrow("WATCHER_CYCLE_S");
-    expect(() => settingsOf({ ...env, WATCHER_INSTANCE: '{"vcpu": 1}' })).toThrow("WATCHER_INSTANCE");
+    expect(() => settingsOf({ ...env, WATCHER_INSTANCE_TYPE: '{"vcpu": 1}' })).toThrow("WATCHER_INSTANCE_TYPE");
     expect(() => settingsOf({ ...env, TBA_URL: "https://tba.test/" })).toThrow("TBA_URL");
     expect(() => settingsOf({ ...env, WITHOUT_PLAY: '[["2026-03-21T17:00:00Z"]]' })).toThrow("WITHOUT_PLAY");
     expect(() => settingsOf({ ...env, CLOCK_PLAN: "{}" })).toThrow("CLOCK_PLAN");
@@ -47,6 +47,12 @@ describe("settings", () => {
       TBA_URL: "https://tba.test/api/v3/",
       TBA_AUTH_KEY: "tba-key-for-tests",
     });
-    expect(settingsOf({ ...env, WATCHER_INSTANCE: "standard-1" }).watcherInstance).toBe("standard-1");
+    expect(settingsOf({ ...env, WATCHER_INSTANCE_TYPE: "standard-1" }).watcherInstanceType).toBe("standard-1");
+  });
+
+  it("refuses a named setting that the grant sets itself at each start", () => {
+    for (const name of ["WATCHER_GRANT", "WATCHER_INSTANCE", "WATCHER_DATA_URL"]) {
+      expect(() => settingsOf({ ...env, [name]: "x", WATCHER_SETTING_NAMES: `CURRENT_SEASON,${name}` }), name).toThrow(name);
+    }
   });
 });

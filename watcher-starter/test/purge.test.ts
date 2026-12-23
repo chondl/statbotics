@@ -82,15 +82,17 @@ describe("the purge through the grant", () => {
     expect(r.status).toBe(502);
     expect(String(r.body.detail)).toContain("Authentication error");
     const notes = Object.values((await grant().state()).record);
-    expect(notes.map((n) => [n.kind, n.subject])).toEqual([["purge-failed", OWN]]);
+    expect(notes.map((n) => [n.kind, n.subject])).toEqual([["purge-failed", "purge"]]);
 
-    // The calendar carries the note for the failure check.
+    // The source `starter`'s record carries the failure for the failure check.
     await cycle();
-    const cal = (await (await env.PRIVATE.get("watcher/calendar.json"))!.json()) as { record: { kind: string }[] };
-    expect(cal.record.map((n) => n.kind)).toContain("purge-failed");
+    const rec = (await (await env.PRIVATE.get("failures/starter.json"))!.json()) as { failures: { kind: string }[] };
+    expect(rec.failures.map((n) => n.kind)).toEqual(["purge-failed"]);
 
     purge.answer = { status: 200, body: { success: true, errors: [] } };
     expect((await machines.toStarter(name, "/purge", { urls: [`${DATA}/manifest.bin`] })).status).toBe(200);
     expect((await grant().state()).record).toEqual({});
+    await cycle();
+    expect(((await (await env.PRIVATE.get("failures/starter.json"))!.json()) as { failures: unknown[] }).failures).toEqual([]);
   });
 });
