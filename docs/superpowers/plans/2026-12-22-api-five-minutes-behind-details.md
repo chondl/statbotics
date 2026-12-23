@@ -88,12 +88,20 @@ open most of the time and a payment there gets CPU. From the cutover the API Wor
 those clients and the server sees only ticks and its own self-calls, as the rehearsal's
 pipeline does: the rehearsal is faithful to production after the cutover.
 
-**The second occurrence.** The cycle that ended 16:28:58 stopped at team seasons after
-15.1 s of its 30 s budget (`the budget of 30 s stopped the publish at team_years; 4782 rows
-owed`; why it stopped at half the budget was not examined). Its payment read from 16:28:58
-to 16:56:54 (27.9 minutes), six ticks answered `pipeline-busy` (16:30 to 16:55), the
-payment's run failed `row-store-owed` at 16:58, and the cycle of 17:00 sent 12,794 rows in
-26.2 s. This fell in the clump hour, so its scores were late twice over.
+**The second stall.** The cycle that ended 16:28:58 (231 s: files 142.6 s, snapshot
+3.1 s) ran its sending step from 16:28:39 to 16:28:54: planning 1.39 s, 611 rows built and
+611 sent in 15.1 s, then `the budget of 30 s stopped the publish at team_years; 4782 rows
+owed`. So the stop rule, not a refused or unanswered call, ended it at half its budget. The
+rehearsal Worker logged no call of 1 s or more in that window (it logs every one), so the
+row store answered quickly and the 13.7 s after planning went inside the pipeline: building
+611 rows, which takes well under a second at the run's usual rate, or waiting. The cycle
+recorded `memory-high` (75% of its 8 GiB) at 16:28:57. The stop rule keeps back time for
+the next batch at the slowest build so far, so one slow build under memory pressure would
+stop it this way; that is an inference, not verified, and the cause is not known. Its
+payment read from 16:28:58 to 16:56:54 (27.9 minutes), six ticks answered `pipeline-busy`
+(16:30 to 16:55), the payment's run failed `row-store-owed` at 16:58, and the cycle of
+17:00 sent 12,794 rows in 26.2 s. This fell in the clump hour, so its scores were late
+twice over.
 
 **The report's reading.** `make matchday-report` at about 17:00 printed for rule 1 that the
 cycles each tick started have "no finish line", while Sentry holds 30 cycle finish lines
@@ -128,8 +136,8 @@ rate after the first failure: 12,822 rows in 25.4 s, planning and building inclu
 2.0 ms a row. Peak memory rose from 4.8 GB to 6.4 GB of 8 GiB over the run, with the note
 `memory-high` from 16:28.
 
-**From a score at the stand-in to the API.** The rehearsal's watcher asks the rehearsal
-Worker for each new score every 15 s, for 30 minutes. Of 732 scores watched, 625 were seen;
+**From a score at the stand-in to the API.** The rehearsal's score watch asks the
+rehearsal Worker for each new score every 15 s, for 30 minutes. Of 732 scores watched, 625 were seen;
 107 were not seen within the 30 minutes (71 appearing 13:56 to 14:19, behind the 14:03
 failure; 36 appearing 16:20 to 16:29, behind the 16:28 one). Each seen score split into its
 links (the next tick that started a cycle; that cycle's publish committed; seen through the
@@ -153,12 +161,14 @@ rule needs. No 429; 1,193 requests queued by the limits.
 **The API's cache.** `api-worker/src/cache.ts` keeps answers under the publish number in
 force when they were made; a number under 5 s old is used, 5 to 30 s old is used and read
 again in the background, 30 s or more is waited for. So an answer outlasts a commit by at
-most 30 s; measured commit to seen 0 to 31 s, the watcher's 15 s asking included.
+most 30 s; measured commit to seen 0 to 31 s, the score watch's 15 s asking included.
+[The staying-current page](2026-12-17-server-on-cloudflare-staying-current.md) counted a
+minute for this link; the code holds it to 30 s.
 
-**TBA's own copy.** Two of TBA's API answers asked at about 17:15 (an event's matches, a
+**TBA's own cache.** Two of TBA's API answers asked at about 17:15 (an event's matches, a
 season's events) carried `cache-control: public, max-age=61, s-maxage=61` and
 `cf-cache-status: MISS`: TBA serves its answers through Cloudflare's cache for up to 61 s.
-Whether answers to keyed requests during events are served from that copy, so that a new
+Whether answers to keyed requests during events are served from that cache, so that a new
 score can reach the mirror up to 61 s after TBA first serves it elsewhere, is believed, not
 verified.
 
@@ -166,11 +176,13 @@ verified.
 list's tag, then each unfinished event's matches, rankings and alliances, with
 `If-None-Match`, and stops at the first change: the 14:00 tick made 12 requests (1 answer
 of 200, 11 of 304). The cycle's own asking then made 124 requests in 48 s, one at a time.
-In December production's cycles asked for 39 to 85 s.
+In December production's cycles asked for 39 to 85 s. The worst-case chain takes
+production's 85 s, not the stand-in's 70 s: the longest cycle, 268 s, becomes 283 s.
 
 **The pages beside it.** A cycle writes the prepared files before the sending step, so a
 page can read a new score about 40 s before the API (the median cycle's send and what
-follows the files); the page then waits on its edge copy and its own copy, up to 60 s each
+follows the files); the page then waits on Cloudflare's cached copy and the browser's copy,
+up to 60 s each
 ([the design](../specs/2026-12-16-server-on-cloudflare-design.md), "Expected latency:
 pages").
 
@@ -198,20 +210,20 @@ Verified on its documentation, Tue 2026-12-22 about 17:15:
 
 | Option | Link it changes | Worst case, s | What it costs or risks |
 |---|---|---|---|
-| A one-minute watcher while matches are played, asking only the events being played, all at once | Waiting for the asking: 300 to 60; the asking about 10 | 240 saved | TBA requests: about 40 to 110 a minute at the peak, each 304 when nothing changed; at Google a request a minute keeps the instance billed a few seconds more each minute (about $0.30 an offseason match day); at Cloudflare a scheduled Worker, no charge (the design) |
+| A minute's asking while matches are played, only the events being played, all at once | Waiting for the next asking: 300 to 60; the asking about 10 | 240 saved | TBA requests: about 40 to 110 a minute at the peak, each 304 when nothing changed; at Google a request a minute keeps the instance billed a few seconds more each minute (about $0.30 an offseason match day); at Cloudflare a scheduled Worker, no charge (the design) |
 | A cycle that follows at once when a change came while one ran | Removes waiting for the next asking after a cycle | 0 to 60 | None beyond keeping the machine busy all match day |
-| TBA's webhook | TBA's own copy and the asking, for notifications that arrive | 0 to 121 saved when it arrives; nothing when it is lost | An account subscription each season; an address that must answer within 10 s or be deleted; no stated delivery guarantee, so the watcher stays the bound |
-| The cycle asks TBA only for what changed, many requests at once | Ask TBA: 48 to 70 down to about 10 (modelled) | about 60 | TBA's tolerance of parallel requests not known |
+| TBA's webhook | TBA's own cache and the asking, for notifications that arrive | 0 to 121 saved when it arrives; nothing when it is lost | An account subscription each season; an address that must answer within 10 s or be deleted; no stated delivery guarantee, so the minute's asking stays the bound |
+| The cycle asks TBA only for what changed, many requests at once | Ask TBA: 85 at worst down to about 10 (modelled) | about 75 | TBA's tolerance of parallel requests not known |
 | Rows sent before the files, or beside them in a process of their own | Files no longer before the rows | 105 to 200 | Pages lose nothing only if the send has its own CPU and memory and a failing row store cannot hold the files |
-| Matches first in the send | A score's row in the first calls, not the last | up to 30 | None found; the check and exactness unchanged |
-| No send limit, no payment between cycles; the next cycle pays | Removes owed rows and the long payment | removes a tail of 30 to 47 minutes | A slow row store then delays the API, not the pages, if the rows go beside the files |
+| Matches first in the send | A send stopped part way already holds the scores, for the next commit | nothing in the bound, which is the commit's | None found; the check and exactness unchanged |
+| No send limit, no payment between cycles; the next cycle pays | Removes owed rows and the long payment | removes a tail of 30 to 47 minutes | A slow row store then delays the API, not the pages, if the rows go beside the files; while the send still runs after the files (the repairs), a 60 s limit keeps a slow row store from holding the next cycle's pages more than 60 s |
 | The payment run inside an open request, its read bounded | Removes the 31-minute read | same tail | Small |
 | Team seasons sent less often | The send: about half its rows | about 8 | Ratings and ranks up to 15 minutes old; its exactness proof redone ([the staying-current page](2026-12-17-server-on-cloudflare-staying-current.md), option C) |
 | A shorter hold of the publish number | The cache: 30 to 5 | 25 | A read of the publish number every 5 s per Worker instance |
-| Overlapped cycles: the next cycle starts once the last one's recompute and rows are done, its files still being written | Waiting behind work under way: up to a whole cycle down to its ask, recompute and send | 150 to 200 | Two cycles' objects in memory: a 12 GiB machine; the snapshot's order and the pipeline lock redesigned |
+| Files in a lane of their own: the next cycle starts once the last one's rows are committed; the lane writes the newest finished cycle | Waiting behind work under way: up to a whole cycle down to its ask, recompute and send | about 200 | Up to three cycles' data in memory: a 12 GiB machine, not known to suffice; the snapshot's order and the pipeline lock redesigned |
 | A larger machine (4 CPUs, 12 GiB) | Lets files and rows run at once | enables the two above | Cloudflare: $3.60 for a 14-hour match day with two CPUs busy; Google (4 CPUs, 16 GiB): about $6.85 |
-| Scores sent at once by the watcher | The score's own row, apart from the cycle | the whole cycle | A scored match's answer for up to one cycle without its post-match ratings (`epas`), which `to_dict` includes; the row store's record and check must allow it |
-| Week 1 (about 18,000 rows a publish) | The send: about 36 s at the run's 2.0 ms a row | +4 to +20 | As built, the 30 s limit leaves rows owed at every publish and starts the long payment |
+| Scores written at once by the minute's asking | The score's own row, apart from the cycle | the whole cycle | A scored match's answer for up to one cycle without its post-match ratings (`epas`), which `to_dict` includes: not exact; the row store's record and check must allow it |
+| Week 1 (about 18,000 rows a publish) | The send: 32 to 36 s at this run's rate, 49 to 67 s in the staying-current model | +0 to +34 a send | As built, the 30 s limit leaves rows owed at every publish and starts the long payment |
 
 The row store's write rate limits nothing found: 12,822 rows in 25.4 s end to end, against
 a derived capacity of about 450,000 rows in five minutes
@@ -220,47 +232,102 @@ a derived capacity of about 450,000 rows in five minutes
 
 ## The designs' chains
 
-Worst case of weeks 2 to 8, in seconds; week 1 in the last rows. "Waiting behind work under
-way" is the longest a change can wait for work that started before it: as built nothing,
-as no cycle passed 300 s; with back-to-back cycles, the rest of a cycle after its asking.
+The page's three designs are the repairs, rows first and scores at once; they are not the
+staying-current page's options A to C. Worst case, in seconds. "Waiting behind work under
+way" is the longest a change can wait for work that began before it: as built nothing, as
+no cycle passed 300 s; with back-to-back cycles, the rest of a cycle after its asking
+(the longest cycle, 283 s, less the median asking, 48 s).
 
-| Link | As built | Design A | Design B | Design C |
+| Link | As built | The repairs | Rows first | Scores at once |
 |---|---|---|---|---|
-| TBA's own copy | 61 | 61 | 61 | 61 |
-| Waiting for the asking | 300 | 60 | 60 | 60 |
+| TBA's own cache | 61 | 61 | 61 | 61 |
+| Waiting for the next asking | 300 | 60 | 60 | 60 |
 | The asking | in the cycle | 10 | 10 | 10 |
-| Waiting behind work under way | 0, or 300 a skipped tick | 220 (268 less 48) | 64 (10 + 14 + 4 + 36) | 0 |
-| The cycle to the score's row | 268 | 268 | 31 (10 + 14 + 4 + 3) | 5 |
+| Waiting behind work under way | 0, or 300 a skipped tick | 235 | 64 | 0 |
+| The cycle to its rows committed | 283 | 283 | 64 | 5 (the score's row alone) |
 | The API's cache | 30 | 30 | 30 | 30 |
-| **The score, weeks 2 to 8** | **659** | **649** | **256** | **166** |
-| Every row the score moves | 659 | 649 | 289 (31 + 33) | as Design A or B |
-| The score, week 1 | owed, tens of minutes | about 670 | about 260 | 166 |
-| Every row, week 1 | owed, tens of minutes | about 670 | about 292 | as A or B |
+| **Every row the score moves, weeks 2 to 8** | **674** | **679** | **289** | as the repairs, 679 |
 
-Design B's 36 s is the send of a week-1-sized publish at the run's measured rate, kept for
-weeks 2 to 8 to cover the longest send seen (31.8 s); its 10 s asking and 3 s to the
-score's first batch are modelled.
+Rows first's 64 s is asking 10 (modelled), recomputing 14 (the run's longest), planning 4
+(the run's longest, 3.45) and the send 36 (the run's longest, 31.8, rounded up to the week 1
+figure at the run's rate).
+
+**Why the score alone has no smaller bound under rows first.** The API's answers change at
+a publish's commit: the API Worker keeps answers under the publish number in force, and the
+run saw every score at a commit. A score's row sent first but served before the commit
+would sit beside ratings and ranks it has not yet moved, an answer of no publish, which
+exact answers forbid. Matches first still helps: a send stopped part way has the scores
+already in, for the next commit. So the score's bound is the commit's, 289 s.
+
+**Why files need a lane of their own.** A rows-first cycle has its rows committed about 64
+s after it starts, but its files take up to about 200 s (files 164, other files 14,
+snapshot 25). On a busy day a change arrives every cycle, so:
+
+- If each cycle waits for the last one's files, a change that just missed a cycle's asking
+  waits for the rest of that cycle, files included (283 less 10 = about 270 s), then its
+  own cycle's 64 s: 61 + 60 + 10 + 270 + 64 + 30 = 495 s.
+- If the next cycle starts once the last one's rows are committed and files go to a lane of
+  their own, the lane writes the newest finished cycle's data whenever it is free and skips
+  any older one waiting. Then a cycle never waits for files, and at most three cycles' data
+  are held: the one being computed, the one being written, and one finished and waiting.
+  Two cycles' worth is not known to fit in 12 GiB; three less so. The run held 6.4 GB of
+  8 GiB with one.
+- Pages under the lane: a change waits for the lane to finish the file set it is writing
+  (up to 200 s) and then for its own (200 s), against today's tick and cycle (300 + 283 s):
+  modelled no later than today, not better.
+
+**When a send fails.** Rows first has no send limit and no payment: a send that gets no
+connection ends after its three tries (about 30 s) and the next cycle sends its rows with
+its own: 289 + 30 + 64 = 383 s for one failure, 94 s more for each further one in a row,
+and the length of any outage of the row store on top. The repairs: a failed send leaves
+rows for the next cycle: 679 + 30 + 283 = about 990 s. Scores at once: the score's own
+write does not wait for the cycle, so a failed cycle send leaves it at 166 s, unless that
+write fails too.
+
+**Week 1.** About 18,000 rows change in every publish. Two figures for their send, neither
+measured on such a publish:
+
+- **The staying-current model:** 49 to 67 s before planning, at 2.7 to 3.7 ms a row
+  (building 1.3 to 3 ms a row, calls about 0.5 ms a row and 0.1 s each), the source of the
+  overview's "about 50 to 70 s".
+- **This run's rate:** the two largest sends, 12,822 rows in 25.4 s and 12,794 in 26.2 s,
+  planning, building and calls included, are 2.0 ms a row; the median send, 4,574 rows in
+  15.7 s, puts a fixed cost of about 10 s beside about 1.2 ms a row. Either way 18,000 rows
+  take about 32 to 36 s.
+- Week 1's rows are the season's team rows and every existing match, larger on average than
+  a weeks 2 to 8 publish's, so the run's rate may be optimistic; which figure holds is not
+  known. Rows first's chain: with 36 s, 292 s; with 50 to 70 s, the 64 s becomes 78 to 98
+  and the chain 317 to 357 s, over five minutes. The repairs: the cycle grows by 18 to 38 s
+  to 301 to 321 s, and the chain to 715 to 755 s. As built, the 30 s limit leaves rows owed
+  at every week 1 publish, and each owed publish starts the long payment.
+- What would bring week 1 inside five minutes under rows first: fewer rows a publish, by
+  moving the season's average every 15 minutes or storing ratings apart from it (the
+  overview's week 1 remedies), or team seasons sent less often.
 
 ## Costs
 
 **Google, today's machine** (2 CPUs, 8 GiB, billed while a request is open, $0.000024 a
 CPU-second and $0.0000025 a GiB-second: $0.245 an hour active). On the rehearsal's busy day
 cycles kept it active about 70% of 14 hours (206 s in each 300 s): about $2.40 a match day.
-Design A keeps it active all 14 hours: $3.43, so about $1 more a busy match day, about $50
-for 48 competition match days before the free allowance (180,000 CPU-seconds and 360,000
-GiB-seconds a month). Design B at Google needs 4 CPUs and 16 GiB: $0.49 an hour, $6.85 a
-match day, about $210 a season more.
+The repairs keep it active all 14 hours: $3.43, so about $1 more a busy match day, about
+$50 for 48 competition match days before the free allowance (180,000 CPU-seconds and
+360,000 GiB-seconds a month), about $4 a month over a year. Rows first at Google needs 4
+CPUs and 16 GiB: $0.49 an hour, $6.85 a match day, about $210 a season more, about $18 a
+month.
 
 **Cloudflare after phase 4** (Containers on the Workers Paid plan: $0.000020 a CPU-second
 of active use, $0.0000025 a GiB-second and $0.00000007 a GB-second of disk provisioned).
-The design's container (2 CPUs, 8 GiB) costs $1.06 to $2.07 for 14 awake hours; Design A
-keeps one CPU busy all day, the top of that range. Design B's 4 CPUs and 12 GiB with two
-busy: $0.108 memory, $0.005 disk and $0.144 CPU an hour, $3.60 a match day, $1.53 to $2.54
-more than the design, $73 to $122 more over 48 match days: $6 to $10 a month over a year,
-taking the design's $19 to $48 a month to $25 to $58. More publishes a day under any design
-with back-to-back cycles (up to about twice today's, each smaller) move row and file writes
-toward the high end of the design's ranges, which already assume every scored match its
-own publish. Design C adds one row write per scored match (about 20,000 a season, $0.02).
+The design's container (2 CPUs, 8 GiB) costs $1.06 to $2.07 for 14 awake hours; the
+repairs keep one CPU busy all day, the top of that range. Rows first's 4 CPUs and 12 GiB
+with two busy: $0.108 memory, $0.005 disk and $0.144 CPU an hour, $3.60 a match day, $1.53
+to $2.54 more than the design, $73 to $122 more over 48 match days: $6 to $10 a month over a
+year, taking the design's $19 to $48 a month to $25 to $58. The overview adds "up to $3
+found during the build" to the design's figure, which makes $22 to $51 for the repairs and
+$25 to $61 for rows first; rows first then passes $50 a month whenever the design's own
+cost lands above about $40 to $44. More publishes a day under any design with back-to-back
+cycles (up to about twice today's, each smaller) move row and file writes toward the high
+end of the design's ranges, which already assume every scored match its own publish.
+Scores at once adds one row write per scored match (about 20,000 a season, $0.02).
 
 ## Production writes made for this page
 
