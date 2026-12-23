@@ -207,8 +207,8 @@ and a stored tie order, instead of storing them in every row.
 - **What is known**: the derivation was exact on all 15,305 team-year and team-event values
   of 2025 once ties were ordered as the pipeline orders them.
 - **What it does not fix**: week 1, when every score changes every rating and so every row.
-- Its counterpart for the prepared files is
-  [the season figures design](specs/2026-12-23-season-file-design.md).
+- Its counterpart for the prepared files, season-wide figures in files of their own, is
+  [the season-file design](specs/2026-12-23-season-file-design.md).
 
 ### Multi-event live cast
 

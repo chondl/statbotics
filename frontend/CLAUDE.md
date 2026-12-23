@@ -389,8 +389,10 @@ The reader's place is kept in session storage (`statbotics.place.v1`, `src/home/
 for the visit and never sent anywhere.
 
 **Early reads.** `src/pages/_document.tsx` puts a connection hint to the data address and
-a head script (`earlyScript` in `src/api/earlyReads.ts`, at most 1,200 bytes) in every
-page's HTML. From the address and the hints, the script requests the page's first data
+a head script (`earlyScript` in `src/api/earlyReads.ts`, at most 1,200 bytes,
+`EARLY_SCRIPT_MAX_BYTES`) in every page's HTML. With the production data address it is
+1,200 of the 1,200 bytes: one more early read does not fit, and a larger bound is the
+owner's choice (it is inline in every page). From the address and the hints, the script requests the page's first data
 files while the page's scripts load (the table is in that module's comments) and keeps
 each promise in `window.__statboticsEarly`; the reader's request for the same URL with
 `cache: "no-cache"` takes it, once (`takeEarly`). Only the page's first reads may take
@@ -465,6 +467,53 @@ top-100 file
 browser's cache without parsing them. A prefetch of a season before the trailing one never
 asks for the index itself: unless the reader holds a current index, it resolves with the
 browser's own copy, so a reload inside the minute sends nothing.
+
+**The season figures file and the team figures parts**
+([the season-file design](../docs/superpowers/specs/2026-12-23-season-file-design.md);
+the backend's side in [backend/CLAUDE.md](../backend/CLAUDE.md), "Publishing to R2").
+Season-wide figures (the season object `year`, normalised EPAs, ranks and percentiles) are
+read from two families of files beside the files they complete, and no component changes:
+
+- **Event and match pages** (`readEventFile` in `core/pageReads.ts`, which intent reads call
+  too) read the event's season figures file `season_figures/{year}` with its event file and
+  join them (`joinSeasonFigures` in the import-free `src/api/core/seasonFigures.ts`): the
+  file's `year` goes into the event's data, and each team event's `epa.norm` is computed
+  from the file's normalised-EPA table by `normEpa`, a copy of the pipeline's
+  `norm_epa_from_table` and its rounding `r()` (the same IEEE-754 operations in the same
+  order, then `Math.trunc(v + 0.5)`). `tests/seasonFigures.test.mjs` holds `normEpa` to the
+  pipeline over every value of the shared vectors `backend/tests/data/norm_epa_vectors.json`
+  (written by `backend/scripts/make_norm_epa_vectors.py`); a change to the computation on
+  either side writes the vectors again. The join is `ok` only when both reads are; a
+  `missing` of either is the status line naming that file's path. The page draws once,
+  with both files in hand. The join replaces the event file's own `year` and `epa.norm`,
+  so no page reads those fields (`tests/guards.test.mjs`), which leave live seasons' event
+  files at ship 3 (DEPLOY.md §1, "The season-file ships").
+- **Its address and freshness follow the event file's.** The season figures file is the
+  event file's companion (`eventFreshness.companion`; `seasonFiguresFreshness`, kind `of`):
+  read at its live copy when the event file is (unsettled, or `knownFresh`), through the
+  index beside the event's versioned or epoch file when the event file is read through the
+  index, and in the probe both ways at once, the first 200 taken. It is judged by its event's
+  window (the held event file, else the page's data, else fresh), never by the season's
+  windows. **Co-reading**: every network read and every background check of an event file,
+  by any page (intent reads and the current-season team page's event reads included), reads
+  its season's season figures file in the same stage, one shared request, so a stored season
+  figures file is never older than a stored event file of its season. Its hint is rewritten
+  under the event it was read for (`rehint`). The head script's live-year branch of the event
+  and match routes asks for its live copy wherever it asks for the event's.
+- **The current-season team page** reads its team's team figures part
+  `team_figures/{year}.part={start}` (`teamFiguresPartPath` in `core/teamYear.ts`) once its
+  content is drawn (`whenContentDrawn`), under its season part's windows, so its content
+  waits for none of it; the event files it reads bring their season figures file with them,
+  not awaited. **The Summary view and the Compare chart** take the current season's row from
+  the part, read `SETTLED` as `team/{n}` is there, so the click from the team page to the
+  Summary view finds both in memory and asks nothing. A team with a current-season row in
+  `team/{n}` and none in the part (one copy older than the other) has the part read once
+  more from the network (`readNow`); still absent, the status line.
+- The page suite checks each entry path's requests by stage against the earlier build's
+  (`tests/pages/seasonFigures.test.mjs`, `tests/pages/teamFigures.test.mjs`), over fixture
+  seasons under both values of the backend's `SEASON_WIDE_FIELDS` (`A` and `A.left_out`,
+  `stateName` in `tests/pages/makeFixtures.mjs`); the contained page-load measurement
+  (`make page-load-contained`, DEPLOY.md §1) times them against the earlier build.
 
 The reader keeps the index in memory for 60 seconds. All files are JSON compressed with
 zlib (pako-compatible), stored as `application/octet-stream` with no `Content-Encoding`;

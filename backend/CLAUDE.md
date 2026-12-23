@@ -70,7 +70,10 @@ Never add a `/v3/site` route for a page to read.
   (`src/site/freshness.py`: start date 00:00 UTC − 14 h to end date
   00:00 UTC + 84 h), the current season's 11 season parts
   (`team_years/{CURR_YEAR}.part={start}`, rows with `event_keys`) and its
-  top-100 file. The copy record `live/_record.bin` holds the version of each
+  top-100 file, and each live season's season figures file
+  (`season_figures/{year}`, at all times while its season is live, since
+  every unsettled event's page reads it beside its event's live copy;
+  `desired_live_copies`). The copy record `live/_record.bin` holds the version of each
   copy; `sync_live_copies` copies only differences (S3 `CopyObject`),
   deletes copies that left the set, then writes the record with a
   conditional put on the ETag it read (a reprocess job and the service sync
@@ -90,6 +93,74 @@ Never add a `/v3/site` route for a page to read.
   `live-copy-behind` in the run (see "Failures and Sentry" below). The live
   set reads the calendar clock (`site_store._now_ms`), the 15-minute bound
   the wall clock (`site_store._wall_ms`); tests set `clock._wall_s`.
+- **The season figures file and the team figures parts**
+  ([the season-file design](../docs/superpowers/specs/2026-12-23-season-file-design.md)):
+  two families of versioned files, named by the index (by the year epoch for a past
+  season), with no `unsettled` windows, built by one builder,
+  `src/site/season_figures.py`, for the tick and the watcher alike.
+  - **The season figures file** `season_figures/{year}`, one per season with matches:
+    `{"year": Year.to_dict(), "norm_epa": {"epa": [101], "norm": [101]} | null}`, the
+    season object exactly as event files embed it and **the normalised-EPA table**, the
+    101 quantiles of the season teams' EPAs and the normalised EPA at each (`null` for a
+    season with no season team). The table is `agg.norm_epa_table_of` (the season
+    population's EPAs, `unitless.norm_epa_table`), the one every stored `norm_epa` is
+    computed from (`get_epa_to_norm_epa_func` interpolates from it). Written by `write_objs`
+    (the current season), `render_site_blobs` (the trailing season and every past season's
+    recompute, so window close and every reprocess write it under the epoch) and the
+    watcher's `files.render_current`; a live copy while its season is live (above). Window
+    close renders it with the trailing season and moves it under the epoch in the index
+    write that retires the season, so no page reads an event file without its season's
+    file. A page computes each team event's normalised EPA from the table with a copy of
+    `norm_epa_from_table` and `r()` (`frontend/src/api/core/seasonFigures.ts`, `normEpa`);
+    both are held to the shared vectors `tests/data/norm_epa_vectors.json`, written by
+    `scripts/make_norm_epa_vectors.py` over the whole recording (run by hand), so a change
+    to the computation writes the vectors again.
+  - **A team figures part** `team_figures/{year}.part={start}`, one per live season and
+    each of the 11 starts of the season parts (`team_parts.team_part_start`):
+    `{"year", "start", "teams": {"<team>": row}}`, each row exactly the team's
+    current-season row of `team/{n}` (one builder, `team_year_row`, serves both); all 11
+    written, `"teams": {}` for a range with none. Built in `storage.season_lists` beside the
+    season parts, through the index, no live copy. No longer named once window close retires
+    its season. Distinct from the season part `team_years/{year}.part={start}` and from the
+    index's team part file.
+  - Both families are in the declared list (`season_figures/{year}` for every season,
+    pages `event` and `match`; `team_figures/{year}.part={start}` for live seasons, pages
+    `team` and `compare`) and the path grammar (`year_path.py`); shapes in
+    `tests/data/season_file_shapes.json`. A missing one is a defect: the page's status line
+    names it, and `check_prepared.py` (in `make ship`) reads every season's season figures
+    file and each live season's 11 parts whole, and checks sampled past event files'
+    `year` and `epa.norm` against their season's file.
+  - **The fill** (`python -m src.site.season_figures_fill [--year YEAR] [--check-only]`,
+    source `job-season-figures-fill`, `make fill-season-figures`) writes past seasons' files
+    once: each past season with matches (2002 to 2025 without 2021, and 2026 once its trailing
+    window has closed), from its stored tables, without recomputing it. Per season it first
+    checks that the table rebuilt from the season teams' stored EPAs reproduces every stored
+    team-year and team-event `norm_epa`, then writes `hist/{epoch}/season_figures/{year}`
+    under the season's current year epoch only where absent (R2 first, then Google's
+    storage): a name no page has read, so no epoch moves and the index is not written. A
+    season that fails the check, or whose file under the epoch holds other bytes, is named
+    and not written; every season is done before the job fails. Its remedy is `make
+    reprocess-year YEAR=<season>`, which advances the season's epoch and writes the file with
+    its other files. `--check-only` writes nothing. The ships are in DEPLOY.md §1, "The
+    season-file ships".
+- **The setting `SEASON_WIDE_FIELDS`** (`src/settings.py`, from ship 1 of the season-file
+  design to ship 3): `embedded` (the default, production) or `left_out`, read by every
+  writer at call time as the module attribute `settings.SEASON_WIDE_FIELDS` (tests set it
+  with `monkeypatch.setattr`; `season_wide_left_out()`). Under `left_out` exactly **the old
+  fields** leave a live season's files, the keys absent, never `null`: from `event/{key}`
+  the key `year` and each team event's `epa.norm`; from `team/{n}` `team.norm_epa`, and of
+  the current season's row all but `year`, `team` and `ca_half` (one definition,
+  `season_figures.event_file_left_out` and `team_file_left_out`, which `_read_event` and
+  `_read_team` apply). The trailing season's row stays whole, and past seasons' files keep
+  every field. The render gate then compares only what the files carry
+  (`_team_render_set`, the watcher's `render_current`), so a score re-renders its own event
+  and team files, not every one. **Its guard**: `rehearsal_problems` refuses `left_out` in a
+  process given none of `CLOCK_PLAN`, `CURRENT_SEASON` and `TBA_URL`, so `--check server|job|watcher`
+  and the import of `src.constants` refuse it in production; another value is `BadSetting`.
+  The rehearsal sets it (`backend/matchday/matchday.env`, `MATCHDAY_SEASON_WIDE_FIELDS=left_out`),
+  for its pipeline, its fill job and its watcher alike; `--list watcher` names it, so the
+  starter passes it on. Ship 3 removes the setting, its guard and that line, and the writers
+  then write as under `left_out`.
 - **Every team in `teams/all` has its `team/{n}`**, inactive teams included
   (`_team_render_set` in `src/google/storage.py`): any cycle renders a listed team
   with no published `team/{n}`, and a full current-year cycle renders every listed
@@ -1231,8 +1302,16 @@ watcher source, and every roll and job sets `ROW_STORE_RECORDS=google`.
 - `src/google/storage.py` reads `GCS_BUCKET` when it opens the bucket, not at import: the
   watcher imports its renderers and holds no Google setting.
 - **The same prepared set as the tick's full cycle**: the index's files, `events/all`, the
-  home files, the record files, the Events order files, the live copies; and the teams as
-  `post_process` and the prune make them, every cycle (`season.published_teams`). Past
+  home files, the record files, the Events order files, the season figures file and the
+  team figures parts, the live copies; and the teams as
+  `post_process` and the prune make them, every cycle (`season.published_teams`). Both read
+  the same `SEASON_WIDE_FIELDS`, so they agree under either value
+  (`test_watcher_equivalence.py`, both values); the rehearsal runs `left_out`, where a score
+  writes its forced set (its event's, its teams' and their events' files, the season lists
+  and parts, the season figures file, home, Upcoming, records) and nothing else
+  (`test_watcher_volume.py::test_score_writes_forced_set`): 45 files and 64 writes for one
+  qualification score of the recorded season, against 2,200 and 2,264 with the old fields
+  embedded. The nightly pass compares both families as it compares every other file. Past
   seasons' inputs come from the reprocess job's copy (`seed_copy.copy_past_inputs`). The
   slice tests compare all of it, and every table, with the tick's own `_update_curr_year_held`.
 - **The past seasons' team years are held compactly** (`past.PastTeamYear`): only the
