@@ -2000,6 +2000,64 @@ Every rehearsal target that reaches Google (each but `matchday-local`), and each
 client to find a project in the machine's environment (`test_matchday_rig.py`,
 `GoogleProjectTest`, enumerates them).
 
+### The rehearsal's watcher
+
+`make matchday DAY=2026-03-21 PIPELINE=watcher` and `PIPELINE=watcher-cloudflare` run the
+same steps with the match-day watcher in place of the tick
+([the watcher's design](../../specs/2026-12-23-match-day-watcher-design.md),
+[its plan](../../plans/2026-12-23-match-day-watcher-plan.md)). The release live in production
+must hold the watcher (`matchday_command.WATCHER_HOLDS`), so a watcher run follows the ship of
+that code. What a watcher run adds:
+
+- **Its names** (`backend/matchday/matchday.env`): the plain process's Cloud Run job
+  `statbotics-matchday-watcher`; the starter `statbotics-watcher-matchday`, also the name of its
+  container application and of its image's repository in Cloudflare's registry; the data
+  address `data-matchday-statbotics.popcornpenguins.com` on the site bucket
+  `statbotics-matchday-site`; the starter's rehearsal token `matchday-starter-token`, made once
+  by `./deploy.sh matchday-secrets` and readable by the account `statbotics-matchday` only; the
+  instance sizes `MATCHDAY_WATCHER_SIZE` and `MATCHDAY_NIGHTLY_SIZE` (`VCPUxMEMORY_MIBxDISK_MB`),
+  the one place each size is written (the plain process's job takes the same processors and
+  memory). Each watcher step of `deploy.sh` (`watcher-image`, `watcher-deploy`, `watcher-ready`,
+  `matchday-data-address`, `matchday-holder`) refuses any other name before it calls anything,
+  and the Python that acts (`watcher_image.py`, `matchday_watcher.py`) refuses again.
+- **The row store's holder** (`ROW_STORE_HOLDER` of the rehearsal Worker): `make ship` deploys
+  it `none`. A run's starting data sets it `none` before the fill (which sends no holder) and
+  then to its pipeline's value: `none` for the tick and for the plain process (which holds the
+  write right alone and sends no number, so `required` would refuse its every publish),
+  `required` for the containers (which send the grant's number). The change goes through Cloudflare's script settings, every other binding
+  inherited and the result read back; no code is uploaded.
+- **The row store's records**: the watcher keeps them in the private bucket
+  (`ROW_STORE_RECORDS=r2`); the tick, its jobs and the rehearsal pipeline in Google's storage
+  (`google`, which every roll and job sets).
+- **`PIPELINE=watcher`**: the job runs from the live image (`python -m src.watcher --instance
+  statbotics-matchday-watcher`, `WATCHER_GRANT=none`) from the step `start`; the conductor cancels and runs it through the
+  stretch without play and once for the restart. With no starter nothing is purged, and the
+  prepared files are read at the bucket.
+- **`PIPELINE=watcher-cloudflare`**: at `deploy`, the watcher's image is built from
+  `backend/Dockerfile.watcher` at the release live in production, with no Docker daemon
+  (`watcher_image.py`: the commit's `backend/` from git, the packages for linux/amd64 by `uv`,
+  layers appended by `crane`, pushed with registry credentials wrangler makes for each push),
+  and the data address is attached to the site bucket. At `start` the starter is deployed with
+  the run's plan (`matchday_watcher.py deploy`: watcher-starter/wrangler.toml with the image's
+  digest in its `[[containers]]` entry, every setting as a variable, the sizes as
+  `WATCHER_INSTANCE_TYPE` and `NIGHTLY_INSTANCE_TYPE`, `WATCHER_SETTING_NAMES` naming every
+  container setting but the three the grant sets at each start (`WATCHER_GRANT`,
+  `WATCHER_INSTANCE`, `WATCHER_DATA_URL`), its workers.dev address on for the conductor) and
+  its secrets set from what the rehearsal holds: the stand-in's key
+  (`TBA_AUTH_KEY`), the deploy token (`PURGE_TOKEN`), the rehearsal token, the R2 key and the
+  row store's token, each piped from Google's secret store or the environment. The running
+  instance, if any, is then stopped through `POST /rehearsal/restart`, so the grant starts one
+  with the run's settings (a deploy does not replace a running instance).
+- After the comparison, `watcher lines` copies the watcher's `seen.jsonl` and `written.jsonl`
+  into the run (`python -m matchday.watcher_lines`, as the fill job).
+
+`make matchday-watcher DAY=2026-03-21 COMMIT=<full commit>` deploys the containers' watcher
+alone, with no run: the plan held at the window's start, the image at `COMMIT`, the data
+address, the starter; it ends when the grant's `watcher/calendar.json` names a ready watcher
+(the grant has had `GET /ready` answer 200), or after 15 minutes with the calendar's last
+state. It needs `crane`, `uv`, `npx` and gcloud on the path, and `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` and
+`POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID`.
+
 `make matchday-calibrate DAY=2026-03-21` (needs `TBA_AUTH_KEY`) fetches 50 recorded paths
 from The Blue Alliance again and compares each, byte for byte, with what the stand-in
 serves after the day. It is done when the stand-in is extended or evidence disagrees

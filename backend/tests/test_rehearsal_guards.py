@@ -158,7 +158,7 @@ def _cli(*args, env):
 
 def _full(**extra):
     env = {n: f"value-of-{n}" for n in settings.REQUIRED_SERVICE}
-    env.update(PROD="True", ROW_STORE_SEND_BUDGET_S="15", **extra)
+    env.update(PROD="True", ROW_STORE_SEND_BUDGET_S="15", ROW_STORE_RECORDS="google", **extra)
     return env
 
 

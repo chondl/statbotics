@@ -34,7 +34,8 @@ Standard library only: the image's start command runs
   and production behaves as before.
 - The match-day watcher's settings: ``ROW_STORE_RECORDS`` (``records_store``:
   where the row store's last-sent records and ledger are kept, ``google`` or
-  ``r2``; unset in production, where it is Google's storage as before), the
+  ``r2``; required with no default in production: every roll and job sets
+  ``google``, the watcher's settings ``r2``), the
   ``WATCHER_TUNABLES`` (``watcher_setting``), and ``REQUIRED_WATCHER``, which
   ``--check watcher`` checks (with ``ROW_STORE_RECORDS=r2``) and ``--list
   watcher`` prints with the tunables: what the grant passes at each start.
@@ -76,6 +77,10 @@ REQUIRED_SERVICE: Tuple[str, ...] = (
     # The most one send to the row store may take (send_budget_s), set by every roll from
     # the routing switch (DEPLOY.md §3, "The row store"): no default in production.
     "ROW_STORE_SEND_BUDGET_S",
+    # Where the row store's last-sent records and ledger are kept (records_store): `google`
+    # for the tick and its jobs, set by every roll and every job's settings; no default in
+    # production.
+    "ROW_STORE_RECORDS",
 )
 REQUIRED_JOB: Tuple[str, ...] = tuple(
     n for n in REQUIRED_SERVICE if n not in ("BACKEND_URL", "RELEASE_COMMIT")
@@ -89,6 +94,7 @@ SET_BY_ROLL: Tuple[str, ...] = (
     # through an API address, whichever Worker answers the API addresses.
     "BACKEND_URL",
     "ROW_STORE_SEND_BUDGET_S",
+    "ROW_STORE_RECORDS",
 )
 # Attached by the roll's --update-secrets from Google's secret store.
 SET_BY_ROLL_SECRETS: Tuple[str, ...] = ("ROW_STORE_TOKEN",)
@@ -205,6 +211,7 @@ LOCAL_DEFAULTS: Dict[str, str] = {
     "ROW_STORE_URL": "http://localhost:8787",
     "ROW_STORE_TOKEN": "",
     "ROW_STORE_SEND_BUDGET_S": "15",
+    "ROW_STORE_RECORDS": "google",
 }
 # Settings that must be a number of seconds above 0 wherever they are set.
 SECONDS: Tuple[str, ...] = ("ROW_STORE_SEND_BUDGET_S",)
@@ -430,11 +437,14 @@ RECORDS_STORES: Tuple[str, ...] = ("google", "r2")
 def _records_problem(kind: str) -> Optional[str]:
     """What is wrong with ``ROW_STORE_RECORDS`` for a process of ``kind``: a value that is
     neither store; for the watcher, anything but ``r2`` (it holds no Google credential); for
-    the server and its jobs, ``r2`` (the tick keeps Google's storage)."""
+    the server and its jobs, ``r2`` (the tick keeps Google's storage). Unset or empty is
+    ``--check``'s ``missing setting`` line in production, not this one."""
     value = os.environ.get("ROW_STORE_RECORDS")
-    if value is not None and value not in RECORDS_STORES:
+    if not value:
+        return None
+    if value not in RECORDS_STORES:
         return f"ROW_STORE_RECORDS: {value!r} is not one of {', '.join(RECORDS_STORES)}"
-    if kind == "watcher" and value is not None and value != "r2":
+    if kind == "watcher" and value != "r2":
         return f"ROW_STORE_RECORDS: {value!r}, but the watcher keeps the row store's records in R2 (r2)"
     if kind != "watcher" and value == "r2":
         return f"ROW_STORE_RECORDS: 'r2', but the {kind} keeps the row store's records in Google's storage"
@@ -442,13 +452,13 @@ def _records_problem(kind: str) -> Optional[str]:
 
 
 def records_store() -> Literal["google", "r2"]:
-    """Where this process keeps the row store's last-sent records and ledger: the setting
-    ``ROW_STORE_RECORDS``, ``google`` or ``r2``. The watcher requires ``r2`` (``--check
-    watcher``); unset, the server and its jobs keep them in Google's storage as before, like
-    the rehearsal's settings, which are unset in production. Any other value raises
-    ``BadSetting`` naming the setting."""
-    value = os.environ.get("ROW_STORE_RECORDS")
-    if value is None or value == "google":
+    """Where this process keeps the row store's last-sent records and ledger: the required
+    setting ``ROW_STORE_RECORDS``, ``google`` (the tick and its jobs, set by every roll and
+    job) or ``r2`` (the watcher, ``--check watcher``). Unset in production raises
+    ``MissingSetting``; in local mode (tests, local runs) it is ``google``. Any other value
+    raises ``BadSetting`` naming the setting."""
+    value = required("ROW_STORE_RECORDS")
+    if value == "google":
         return "google"
     if value == "r2":
         return "r2"
