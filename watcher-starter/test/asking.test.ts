@@ -105,7 +105,7 @@ describe("changes", () => {
       WATCHER_INSTANCE: "watcher-aaaaaaaaaaaa-1",
       WATCHER_DATA_URL: "https://data-matchday-statbotics.popcornpenguins.com",
     });
-    expect(m.spec!.instance).toEqual({ vcpu: 1, memoryMib: 2048, diskMb: 8192 });
+    expect(m.spec!.instance).toEqual({ vcpu: 2, memoryMib: 6144, diskMb: 8000 });
 
     // Not ready yet: nothing handed. Ready: the change is handed once.
     expect(m.calledPaths()).toEqual(["/ready"]);

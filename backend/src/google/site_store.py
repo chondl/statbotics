@@ -69,6 +69,11 @@ DELETE_BATCH = 1000
 # to SAME_KEY_TRIES writes in all, then raised.
 SAME_KEY_WAIT_S = 1.5
 SAME_KEY_TRIES = 3
+# The connections an R2 client keeps open: one per put the process makes at a time, so
+# no put opens (and pays the handshake of) a connection the pool then discards. The
+# pipeline puts COPY_WORKERS at a time; the watcher's upload process sets it to its own
+# WATCHER_UPLOAD_WORKERS before its client is made (src/watcher/uploads.py).
+POOL_CONNECTIONS = 32
 
 # Entries in the last manifest.bin written by this process (its ``blobs``),
 # for the manifest_too_large health check; None before the first write.
@@ -225,7 +230,7 @@ class R2Mirror:
             region_name="auto",
             config=Config(
                 retries={"max_attempts": 5, "mode": "standard"},
-                max_pool_connections=32,
+                max_pool_connections=POOL_CONNECTIONS,
                 # A silent R2 must fail a gate tick's live-copy sync in seconds,
                 # not botocore's default minute per try.
                 connect_timeout=5,

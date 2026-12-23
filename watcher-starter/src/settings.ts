@@ -108,6 +108,8 @@ function positive(env: Env, name: keyof Env): number {
   return n;
 }
 
+const CUSTOM_MOST: Record<string, number> = { vcpu: 4, memoryMib: 12288, diskMb: 20000 };
+
 function instance(env: Env, name: keyof Env): Instance {
   const raw = text(env, name);
   if (NAMED.includes(raw)) return raw as Instance;
@@ -124,6 +126,11 @@ function instance(env: Env, name: keyof Env): Instance {
     Object.keys(o).sort().join(",") === "diskMb,memoryMib,vcpu" &&
     Object.values(o).every((x) => typeof x === "number" && x > 0);
   if (!ok) throw new BadSetting(`the setting ${name} must be {"vcpu", "memoryMib", "diskMb"}`);
+  // Cloudflare's custom instance types go up to 4 vCPU, 12 GiB and 20 GB of disk
+  // (docs/superpowers/research/2026-12-16-server-on-cloudflare/platform-facts.md).
+  for (const [key, most] of Object.entries(CUSTOM_MOST)) {
+    if ((o[key] as number) > most) throw new BadSetting(`the setting ${name} asks ${key} ${o[key]}, more than ${most}`);
+  }
   return o as Instance;
 }
 

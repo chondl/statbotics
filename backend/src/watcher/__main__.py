@@ -3,7 +3,8 @@
   python -m src.watcher            the cycle loop (a container, or the plain process)
   python -m src.watcher --nightly  the nightly pass
 
-The loop: the calls' server on port 8080, then, inside the day's run of the source
+The loop: the calls' server on port 8080, the right's renewal and the upload process
+(`uploads.py`), then, inside the day's run of the source
 ``watcher`` (a run a day: start, progress, finish), the rebuild and the cycles, a cycle
 starting ``WATCHER_CYCLE_S`` after the one before began, or when it ends if later. It
 ends on ``POST /stop``, when the write right is lost, or (a watcher started on a day
@@ -28,6 +29,7 @@ from src.watcher.grant import Alone, Grant, report_nightly
 from src.watcher.past import Past
 from src.watcher.rows import HolderClient, Rows
 from src.watcher.server import Calls, serve
+from src.watcher.uploads import Uploads
 from src.watcher.watcher import Watcher
 
 
@@ -43,8 +45,8 @@ def build(s: Settings, store: Any, instance: str) -> Watcher:
         s,
         answers=Answers(),
         grant=grant,
-        rows=Rows(client),
-        files=Files(store, grant, data_url),
+        rows=Rows(client, s.row_batch_rows, s.row_pause_s),
+        files=Files(store, grant, data_url, Uploads(s.upload_workers, separate=True)),
         store=store,
         past=lambda: Past.read(store),
         compute=season.compute_season,
@@ -61,7 +63,7 @@ def watch_day(w: Watcher) -> bool:
 def loop(w: Watcher, calls: Calls, s: Settings, wait: Any, monotonic: Any = time.monotonic) -> None:
     """The rebuild, then cycles until the watcher stops; each UTC day its own run."""
     first = True
-    w.keeper.start()
+    w.start()
     while not w.stopping:
         day = clock.wall_now().date()
         with failures.run("watcher", long=True) as run:

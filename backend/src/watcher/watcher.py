@@ -41,10 +41,7 @@ from src.watcher.asking import Ask
 from src.watcher.config import Settings
 from src.watcher.grant import Keeper
 from src.watcher.lines import CycleLines
-from src.watcher.writers import Batch, Outcome, Writer
-
-OWN = "own"
-SEASON = "season"
+from src.watcher.writers import OWN, SEASON, Batch, Outcome, Writer
 
 
 def frozen_key(year: int) -> str:
@@ -166,6 +163,14 @@ class Watcher:
         self._lock = threading.Lock()
         self.rows_writer: Writer = Writer("rows", rows.write, self._the_run)
         self.files_writer: Writer = Writer("files", files.write, self._the_run)
+        # A season-wide publish gives way to a score's own rows waiting behind it.
+        rows.own_waiting = self.rows_writer.own_waiting
+        # The upload process is told until when it may start a put at every change of the
+        # right, before every batch, and at once when a write meets another writer's.
+        files.write_until = self.write_until
+        files.on_lost = self.right_changed
+        rows.on_lost = self.right_changed
+        grant.listeners.append(self.right_changed)
         self.last_cycle: Dict[str, Any] = {}
 
     # --- the seasons --------------------------------------------------------------
@@ -253,6 +258,21 @@ class Watcher:
         (`Grant.writable`, on the wall clock) and no other writer's version met."""
         return self.grant.writable() and not self.lost()
 
+    def write_until(self) -> float:
+        """Until when a write may start (wall ms), as `may_write` judges it: 0 once another
+        writer's version was met or with no right."""
+        return 0.0 if self.lost() else self.grant.writable_until_ms()
+
+    def right_changed(self) -> None:
+        """Tell the upload process until when it may start a put."""
+        self.files.allow_until(self.write_until())
+
+    def start(self) -> None:
+        """The threads and the process the watcher runs beside its cycles: the right's
+        renewal and the upload process."""
+        self.files.start()
+        self.keeper.start()
+
     def resync(self) -> None:
         self.resync_next = True
 
@@ -335,6 +355,8 @@ class Watcher:
             "files_written": self.files.files_written - files_before,
             "class_a": self.files.class_a - class_a_before,
             "behind_s": behind_s,
+            "slowest_put_s": self.files.take_slowest_put(),
+            "upload_queue": len(self.files_writer.pending_keys()),
         }
         self.lines.send(self.cycle_n, figures, clock.wall_now())
         self._the_run().checkpoint()
@@ -350,6 +372,7 @@ class Watcher:
         if not self.stopping and not self.lost() and not self.grant.held():
             given = self.grant.take()
         holds = self.may_write()
+        self.right_changed()
         if not holds:
             self.rows_writer.drop_pending()
             self.files_writer.drop_pending()
@@ -576,6 +599,7 @@ class Watcher:
             print(f"WATCHER: {key} was written by another writer")
             failures.current().fail("watcher-lease-lost", subject)
             self._lost_own = True
+            self.right_changed()
             return None
 
     # --- whether a watcher started for a change has done its work ------------------------
@@ -594,6 +618,7 @@ class Watcher:
     def close(self) -> None:
         self.rows_writer.close()
         self.files_writer.close()
+        self.files.close()
 
 
 def _file_year(path: str) -> Optional[int]:

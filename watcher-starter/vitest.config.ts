@@ -31,8 +31,8 @@ export default defineConfig({
           WATCHER_FAR_S: "1800",
           WATCHER_ENDED_S: "300",
           WATCHER_LEASE_S: "30",
-          WATCHER_INSTANCE_TYPE: '{"vcpu": 1, "memoryMib": 2048, "diskMb": 8192}',
-          NIGHTLY_INSTANCE_TYPE: '{"vcpu": 1, "memoryMib": 4096, "diskMb": 8192}',
+          WATCHER_INSTANCE_TYPE: '{"vcpu":2,"memoryMib":6144,"diskMb":8000}',
+          NIGHTLY_INSTANCE_TYPE: '{"vcpu":1,"memoryMib":6144,"diskMb":8000}',
           WATCHER_SETTING_NAMES: "CURRENT_SEASON,TBA_URL,TBA_AUTH_KEY",
           // The suite's starter is a rehearsal's (its TBA address is not TBA's own), so it
           // holds the rehearsal's two settings.

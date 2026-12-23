@@ -54,6 +54,7 @@ from src.watcher.files import Files
 from src.watcher.grant import Alone
 from src.watcher.past import Past
 from src.watcher.rows import HolderClient, Rows
+from src.watcher.uploads import Uploads
 from src.watcher.watcher import Watcher
 from tests.fake_gcs import FakeBucket
 
@@ -244,8 +245,10 @@ class Slice:
             s,
             answers=Answers(),
             grant=grant,
-            rows=Rows(client),
-            files=Files(store, grant, data_url),
+            rows=Rows(client, s.row_batch_rows, s.row_pause_s),
+            # The puts made in this thread by the upload process's own `run_batch`, into the
+            # fake bucket in memory (the process itself: test_watcher_uploads.py).
+            files=Files(store, grant, data_url, Uploads(s.upload_workers, separate=False)),
             store=store,
             past=lambda: Past.read(store),
             compute=season.compute_season,

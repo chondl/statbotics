@@ -62,6 +62,9 @@ WATCHER_TUNABLES = {
     "WATCHER_RENEW_S": "10",
     "WATCHER_BLIND_S": "145",
     "WATCHER_CYCLE_LINES_PER_DAY": "2880",
+    "WATCHER_UPLOAD_WORKERS": "128",
+    "WATCHER_ROW_BATCH_ROWS": "500",
+    "WATCHER_ROW_PAUSE_S": "0.05",
 }
 # What a watcher must hold: no Google setting, and the row store's records in R2.
 WATCHER = (
@@ -575,7 +578,18 @@ def test_watcher_settings_are_read_and_checked(monkeypatch):
         assert settings.watcher_setting(name) == float(default)
     monkeypatch.setenv("WATCHER_CYCLE_S", "0.05")
     assert settings.watcher_setting("WATCHER_CYCLE_S") == 0.05
-    for name, bad in (("WATCHER_CYCLE_S", "0"), ("WATCHER_LEASE_S", "thirty"), ("WATCHER_NEAR_DAYS", "1.5")):
+    monkeypatch.setenv("WATCHER_UPLOAD_WORKERS", "64")
+    assert settings.watcher_setting("WATCHER_UPLOAD_WORKERS") == 64
+    monkeypatch.setenv("WATCHER_ROW_BATCH_ROWS", "1000")  # the row store's most a batch
+    assert settings.watcher_setting("WATCHER_ROW_BATCH_ROWS") == 1000
+    for name, bad in (
+        ("WATCHER_CYCLE_S", "0"),
+        ("WATCHER_LEASE_S", "thirty"),
+        ("WATCHER_NEAR_DAYS", "1.5"),
+        ("WATCHER_UPLOAD_WORKERS", "0"),
+        ("WATCHER_ROW_BATCH_ROWS", "1001"),
+        ("WATCHER_ROW_PAUSE_S", "0"),
+    ):
         monkeypatch.setenv(name, bad)
         with pytest.raises(settings.BadSetting, match=f"^{name}: "):
             settings.watcher_setting(name)

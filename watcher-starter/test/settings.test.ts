@@ -50,6 +50,20 @@ describe("settings", () => {
     expect(settingsOf({ ...env, WATCHER_INSTANCE_TYPE: "standard-1" }).watcherInstanceType).toBe("standard-1");
   });
 
+  it("accepts the rehearsal's instance types and refuses one beyond Cloudflare's custom limits", () => {
+    // The rig's values (backend/matchday/matchday.env, as matchday_watcher.starter_instance
+    // writes them): the watcher on 2 vCPU for its upload process, both with 6 GiB.
+    const s = settingsOf(env);
+    expect(s.watcherInstanceType).toEqual({ vcpu: 2, memoryMib: 6144, diskMb: 8000 });
+    expect(s.nightlyInstanceType).toEqual({ vcpu: 1, memoryMib: 6144, diskMb: 8000 });
+    expect(settingsOf({ ...env, WATCHER_INSTANCE_TYPE: '{"vcpu":4,"memoryMib":12288,"diskMb":20000}' }).watcherInstanceType)
+      .toEqual({ vcpu: 4, memoryMib: 12288, diskMb: 20000 });
+    for (const [key, value] of [["vcpu", 5], ["memoryMib", 12289], ["diskMb", 20001]] as const) {
+      const type = JSON.stringify({ vcpu: 2, memoryMib: 6144, diskMb: 8000, [key]: value });
+      expect(() => settingsOf({ ...env, WATCHER_INSTANCE_TYPE: type }), key).toThrow(`WATCHER_INSTANCE_TYPE asks ${key}`);
+    }
+  });
+
   it("refuses a named setting that the grant sets itself at each start", () => {
     for (const name of ["WATCHER_GRANT", "WATCHER_INSTANCE", "WATCHER_DATA_URL"]) {
       expect(() => settingsOf({ ...env, [name]: "x", WATCHER_SETTING_NAMES: `CURRENT_SEASON,${name}` }), name).toThrow(name);

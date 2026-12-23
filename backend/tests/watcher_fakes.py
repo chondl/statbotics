@@ -185,6 +185,21 @@ class FakeFiles(_Sink):
     def __init__(self, purges: Optional[bool] = None) -> None:
         super().__init__()
         self.purged = purges
+        # Until when the upload process may start a put, as the watcher last told it.
+        self.allowed_until: Optional[float] = None
+        self.started = self.closed = False
+
+    def allow_until(self, ms: float) -> None:
+        self.allowed_until = ms
+
+    def take_slowest_put(self) -> float:
+        return 0.0
+
+    def start(self) -> None:
+        self.started = True
+
+    def close(self) -> None:
+        self.closed = True
 
     def render(self, year: int, prev: Any, inputs: Any) -> Dict[str, Any]:
         objs = inputs.live[year]

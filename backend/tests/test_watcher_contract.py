@@ -281,12 +281,12 @@ def test_an_older_holder_refused_is_lease_lost(failures_seen):
     """The row store's refusal of an older holder stops the watcher's writes as
     ``watcher-lease-lost``, not as a row store failure retried next cycle."""
     o = next(o for o in HOLDER["openings"] if o["client"] == "lease-lost")
-    rows = Rows(_client(o["holder"], o["status"], o["answer"]))
+    rows = Rows(_client(o["holder"], o["status"], o["answer"]), 500, 0.05)
     rows.written[(2026, "year")] = record.Held({}, {})
     rows.planned[(2026, "year")] = record.Held({}, {})
     row = Row(k="2026", ord="0", cols={}, h="h1", body="{}")
     with failures.run("watcher", long=True):
-        rows._publish(2026, {"year": {"2026": (row, "d:v:g")}})
+        rows._publish(2026, {"year": {"2026": (row, "d:v:g")}}, None)
     assert rows.lost
     assert ("watcher", "fail", "watcher-lease-lost", "row_store/holder") in failures_seen
     assert not [f for f in failures_seen if f[2] == "row-store-failed"]
