@@ -31,5 +31,11 @@
   {"path": "team_to_events/2026", "year": 2026},
   {"path": "team_to_events/2002", "year": 2002},
   {"path": "event_places/2012", "year": 2012},
-  {"path": "event_places/2025", "year": 2025}
+  {"path": "event_places/2025", "year": 2025},
+  {"path": "season_figures/2026", "year": 2026},
+  {"path": "season_figures/2002", "year": 2002},
+  {"path": "team_figures/2027.part=4000", "year": 2027},
+  {"path": "team_figures/2026.part=0", "year": 2026},
+  {"path": "season_figures/20260", "year": null},
+  {"path": "team_figures/all", "year": null}
 ]
