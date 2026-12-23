@@ -87,7 +87,18 @@ def test_own_records_conflict_is_lease_lost(monkeypatch, failures_seen):
         key = next(k for k in w.store.objects if k.endswith("frozen.json.zst"))
         w.store.objects[key] = (b"another watcher's freeze", "elsewhere")
         assert w.freeze() is None and w.lost()
-        assert answer(w, Calls(), "POST", "/freeze", b"")[0] == 409
+        # The call is answered 409: the grant asks the watcher that holds the right.
+        from concurrent.futures import Future
+
+        class AtOnce(Calls):
+            """The cycle's thread taking the call at once."""
+
+            def put(self, work):
+                done: Future = Future()
+                done.set_result(work())
+                return done
+
+        assert answer(w, AtOnce(), "POST", "/freeze", b"")[0] == 409
     assert ("watcher", "fail", "watcher-lease-lost", "watcher/frozen") in failures_seen
 
     w2, tba2 = wf.world(monkeypatch, wf.two_events())
@@ -101,7 +112,8 @@ def test_own_records_conflict_is_lease_lost(monkeypatch, failures_seen):
     w2.store.write = taken
     with wf.running(w2):
         w2.rebuild()
-        w2.cycle()
+        tba2.answers["event/2026bbb/matches"][0] = wf.match("2026bbb", 1, wf.B_TEAMS, 30)
+        w2.cycle()  # a change seen: its part is written, and found taken
         w2.drain()
         assert w2.lost()
         batches = len(w2.rows.batches)

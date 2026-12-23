@@ -1226,6 +1226,16 @@ the tick imports it (`tests/test_watcher_isolation.py`).
   and `starter`. A writer thread records into the day's run through `failures.joined`.
 - `src/google/storage.py` reads `GCS_BUCKET` when it opens the bucket, not at import: the
   watcher imports its renderers and holds no Google setting.
+- **The same prepared set as the tick's full cycle**: the index's files, `events/all`, the
+  home files, the record files, the Events order files, the live copies; and the teams as
+  `post_process` and the prune make them, every cycle (`season.published_teams`). Past
+  seasons' inputs come from the reprocess job's copy (`seed_copy.copy_past_inputs`). The
+  slice tests compare all of it, and every table, with the tick's own `_update_curr_year_held`.
+- **The rebuild asks every path the ingest reads** (each event's four paths, the districts),
+  so a cycle's ingest asks TBA nothing; the nightly pass re-asks them with TBA's team list
+  and hands changes over.
+- `seen` and `written` are written a part per cycle (`src/watcher/journal.py`);
+  `matchday/watcher_lines.py` joins the parts.
 
 ## The calendar clock and the rehearsal's settings (`src/clock.py`)
 

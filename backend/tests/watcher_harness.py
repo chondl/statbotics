@@ -41,7 +41,6 @@ from matchday.recording import Recording
 from matchday.stand_in import timeline
 from src import clock, failures
 from src.data import main as data_main
-from src.data.utils import create_objs
 from src.db.models import Team, TeamYear, Year
 from src.google import parquet, site_store, storage
 from src.google.publish import Manifest, content_hash

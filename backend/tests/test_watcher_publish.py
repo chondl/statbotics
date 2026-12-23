@@ -225,8 +225,9 @@ def test_renders_only_changed_files(monkeypatch, tmp_path, row_store):
         w.drain()
         timed = {"events/all", "home/listing", "home/live"}
         assert built[-1] == {p for p in everything if p.startswith("upcoming_matches") or p in timed}
-        # and only the home's live file is written, its checked_at moved (as the tick does)
-        assert w.files.files_written == written + 1
+        # and nothing is written at the same moment (the home's live file carries the
+        # clock, checked_at, so a later cycle writes it, as the tick does)
+        assert w.files.files_written == written
         sl.move(900)
         w.cycle()
         w.drain()

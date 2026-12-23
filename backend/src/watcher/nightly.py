@@ -24,7 +24,7 @@ from src import failures
 from src.data.utils import objs_type
 from src.db.models import Team
 from src.google import parquet, storage
-from src.google.publish import Manifest, content_hash
+from src.google.publish import content_hash
 from src.google.store_calls import subject_of
 from src.row_store import record, send
 from src.watcher import asking, files as files_mod, season

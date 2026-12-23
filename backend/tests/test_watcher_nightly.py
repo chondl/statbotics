@@ -47,6 +47,42 @@ def test_same_inputs_difference_recorded_and_repaired(monkeypatch, tmp_path, row
     assert differences(mine_rows, theirs_rows) == [] and differences(mine_files, theirs_files) == []
 
 
+def test_team_list_change_found_at_night_reaches_the_cycle(monkeypatch, tmp_path, row_store, failures_seen):
+    """The team fields the tick's full cycle publishes: each cycle runs ``post_process``
+    and the prune over every season's team years (career figures, normalised EPA), and
+    TBA's team list, which no cycle asks, is asked by the nightly pass; a change there is
+    handed to the watcher, whose next cycle publishes it, equal to the tick's."""
+    import json
+
+    sl = Slice(monkeypatch, tmp_path, row_store)
+    start, _ = sl.day_window()
+    sl.at(start + timedelta(hours=3))
+    w = sl.watcher()
+    with sl.running(w):
+        w.rebuild()
+        w.cycle()
+        w.drain()
+        w.freeze()
+    assert any(t.norm_epa is not None for t in w.teams)  # post_process, from 2025's team years
+    page = json.loads(w.answers.held["teams/0"].raw)
+    page[0] = {**page[0], "nickname": "Renamed at TBA"}
+    sl.stand_in.posted["teams/0"] = json.dumps(page).encode()
+    with failures.run("watcher-nightly", long=True):
+        frozen = nightly.held_answers([nightly.read_frozen(w.store, SEASON)])
+        changed = nightly.new_answers(frozen, [SEASON], int(sl.now.timestamp() * 1000))
+    assert "teams/0" in changed
+    with sl.running(w):
+        w.changed_paths(changed)
+        w.cycle()
+        w.drain()
+    renamed = [t for t in w.teams if t.name == "Renamed at TBA"]
+    assert renamed
+    mine_rows, mine_files = sl.published()
+    theirs_rows, theirs_files = sl.tick_publish(w.answers, w.past)
+    assert differences(mine_rows, theirs_rows) == [] and differences(mine_files, theirs_files) == []
+    assert not [f for f in failures_seen if f[1] == "fail" and f[2] != "watcher-behind"]
+
+
 def test_new_answers_handed_over_without_failure(monkeypatch, tmp_path, row_store, failures_seen):
     sl = Slice(monkeypatch, tmp_path, row_store)
     start, _ = sl.day_window()
