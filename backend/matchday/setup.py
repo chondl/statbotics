@@ -25,7 +25,7 @@ are given the same attributes).
 import argparse
 import sys
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from matchday.names import env_values
 from src import constants
@@ -45,6 +45,11 @@ NAMES: Dict[str, str] = {
 # The pipeline's first season (`reset_all_years` starts there): a cycle of the current
 # season reads every season from it for the All time records.
 FIRST_SEASON = 2002
+# The watcher's copy of past seasons in the private bucket (the watcher's design details,
+# "Interfaces between the units", the store's keys).
+PAST_COPY = "watcher/parquet/past/"
+WATCHER_TABLES = "watcher/parquet/"
+PIPELINES = ("google", "watcher", "watcher-cloudflare")
 
 
 class Refused(Exception):
@@ -132,21 +137,37 @@ def copy_list(production: Any, first_season: int, current_season: int) -> List[s
     return sorted(list(tables.values()) + summaries + marker)
 
 
-def empty(buckets: Buckets, keep: List[str]) -> None:
-    """Deletes every object of the rehearsal bucket not in `keep` (the copy's list) and every
-    object of the two rehearsal R2 buckets. Refuses, before deleting anything, any bucket
-    whose name is not the one `matchday.env` gives for its place."""
+def watcher_kept(season: int) -> List[str]:
+    """What a watcher run keeps in the private bucket: the copy of the past seasons the
+    watcher reads (the watcher's design details, "The store" keys: every past season's team
+    years in `watcher/parquet/past/`, the seasons' tables in `watcher/parquet/{year}/`), made
+    once from production's tables, as prefixes; every other `watcher/…` key and the row
+    store's records (`state/row_store/…`) go, so each run starts from the watcher's empty
+    state."""
+    return [PAST_COPY] + [f"{WATCHER_TABLES}{year}/" for year in range(FIRST_SEASON, season)]
+
+
+def empty(buckets: Buckets, keep: List[str], keep_private: Sequence[str] = ()) -> None:
+    """Deletes every object of the rehearsal bucket not in `keep` (the copy's list), every
+    object of the site bucket, and every object of the private bucket but those under a
+    prefix of `keep_private` (a watcher run's `watcher_kept`; none for the tick's). Refuses,
+    before deleting anything, any bucket whose name is not the one `matchday.env` gives for
+    its place."""
     _check_all(buckets)
     kept = set(keep)
     gone = [b for b in buckets.rehearsal.list_blobs() if b.name not in kept]
     if gone:
         buckets.rehearsal.delete_blobs(gone)
-    for mirror in (buckets.site, buckets.private):
-        keys = [key for key, _ in mirror.list("")]
+    held = 0
+    for mirror, prefixes in ((buckets.site, ()), (buckets.private, tuple(keep_private))):
+        listed = [key for key, _ in mirror.list("")]
+        keys = [key for key in listed if not key.startswith(prefixes)] if prefixes else listed
+        held += len(listed) - len(keys)
         if keys:
             mirror.delete(keys)
     print(f"matchday-setup emptied {buckets.rehearsal.name}={len(gone)} "
-          f"{buckets.site.bucket},{buckets.private.bucket}=all kept={len(kept)}")
+          f"{buckets.site.bucket},{buckets.private.bucket}=all kept={len(kept)}"
+          + (f" private kept={held} (the watcher's copy of past seasons)" if keep_private else ""))
 
 
 def copy(production: Any, rehearsal: Any) -> List[str]:
@@ -210,6 +231,8 @@ def main(argv: List[str]) -> None:
     parser.add_argument("--rehearsal", required=True, help="matchday.env's MATCHDAY_GCS_BUCKET")
     parser.add_argument("--site", required=True, help="matchday.env's MATCHDAY_R2_BUCKET")
     parser.add_argument("--private", required=True, help="matchday.env's MATCHDAY_R2_PRIVATE_BUCKET")
+    parser.add_argument("--pipeline", choices=PIPELINES, default="google",
+                        help="a watcher run keeps the watcher's copy of past seasons in the private bucket")
     args = parser.parse_args(argv)
     # Every name checked before any client is made.
     _check("rehearsal", args.rehearsal)
@@ -218,7 +241,7 @@ def main(argv: List[str]) -> None:
     _check_production(args.production)
     production, buckets = _open(args.production, args.rehearsal, args.site, args.private)
     keep = copy_list(production, FIRST_SEASON, constants.CURR_YEAR)
-    empty(buckets, keep)
+    empty(buckets, keep, watcher_kept(constants.CURR_YEAR) if args.pipeline != "google" else ())
     copy(production, buckets.rehearsal)
 
 
