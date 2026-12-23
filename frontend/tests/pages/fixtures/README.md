@@ -19,6 +19,16 @@ Each file in `recorded/` is zlib JSON, the encoding of the bucket.
 | `teams-all.bin`                     | `teams/all`                 | the teams of the two season lists and the 2024 event                        |
 | `events-all.bin`                    | `events/all`                | the two recorded events                                                     |
 | `icons-2027-0.bin`                  | `icons/2027/0`              | teams 254 and 100                                                           |
+| `season-figures-2026.bin`           | `season_figures/2026`       | whole, written by the builder from the recorded 2026 season (below)         |
+| `team-figures-2026-part-0.bin`      | `team_figures/2026.part=0`  | whole, written by the builder from the recorded 2026 season (below)         |
+
+The last two were written on Wed 2026-12-23 (Pacific) by
+`backend/scripts/make_norm_epa_vectors.py` from the match-day recording of the 2026 season
+at the end of Sat 2026-03-21, computed with the pipeline's own steps; the suite checks their
+shapes (`tests/seasonShapes.test.mjs`). The fixture seasons' season figures files are made
+by `makeFixtures.mjs` from the shared vectors' `fixture` cases
+(`backend/tests/data/norm_epa_vectors.json`), so each event's `epa.norm` is what its table
+gives.
 
 ## The fixture seasons
 
@@ -36,3 +46,7 @@ Every file has two versions, A and B, which differ in one marker value: the text
 `Marker A` or `Marker B` in a name the page shows, and on the home page the count of
 rookie teams. A third state, `closed`, is version A after the trailing close instant, with
 2026 a past season.
+
+Every state also exists under `SEASON_WIDE_FIELDS=left_out`, named `A.left_out` and so on:
+the live seasons' event files and `team/{n}` without the old fields. Each season has its
+season figures file and each live season its 11 team figures parts under both values.

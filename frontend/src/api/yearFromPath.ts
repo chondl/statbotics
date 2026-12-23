@@ -5,8 +5,8 @@
 const YEAR_PATTERNS: RegExp[] = [
   // event/{key}: the key's leading four digits.
   /^event\/(\d{4})/,
-  // events/Y…, team_years/Y…, noteworthy_matches/Y…
-  /^(?:events|team_years|noteworthy_matches)\/(\d{4})(?!\d)/,
+  // events/Y…, team_years/Y…, noteworthy_matches/Y…, season_figures/Y, team_figures/Y.part=…
+  /^(?:events|team_years|noteworthy_matches|season_figures|team_figures)\/(\d{4})(?!\d)/,
   // parquet/Y/…
   /^parquet\/(\d{4})\//,
   // team/{num}/Y — exactly three segments, Y four digits.

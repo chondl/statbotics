@@ -13,8 +13,9 @@ from typing import Any, Mapping, Optional
 _YEAR_PATTERNS = [
     # event/{key}: the key's leading four digits.
     re.compile(r"^event/(\d{4})"),
-    # events/Y…, team_years/Y…, noteworthy_matches/Y… (e.g. team_years/2026.limit=…)
-    re.compile(r"^(?:events|team_years|noteworthy_matches)/(\d{4})(?!\d)"),
+    # events/Y…, team_years/Y…, noteworthy_matches/Y…, season_figures/Y and
+    # team_figures/Y.part=… (e.g. team_years/2026.limit=…)
+    re.compile(r"^(?:events|team_years|noteworthy_matches|season_figures|team_figures)/(\d{4})(?!\d)"),
     # parquet/Y/…
     re.compile(r"^parquet/(\d{4})/"),
     # team/{num}/Y — exactly three segments, Y four digits.

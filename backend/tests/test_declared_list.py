@@ -56,6 +56,19 @@ def test_the_team_and_event_files_exist_for_every_listed_entity():
     assert by_path["event/{event}"] == "listed_event"
 
 
+def test_the_season_file_families_are_declared():
+    """The season-file build's two families (the plan's shared contract): the season figures
+    file for every season, with a live copy while live; the team figures parts for live
+    seasons only, through the index."""
+    by_path = {e["path"]: e for e in DECLARED["files"]}
+    figures = by_path["season_figures/{year}"]
+    assert figures["resolve"] == {"current": "live", "trailing": "live", "past": "hist"}
+    assert figures["pages"] == ["event", "match"]
+    parts = by_path["team_figures/{year}.part={start}"]
+    assert parts["resolve"] == {"current": "manifest", "trailing": "manifest"}
+    assert parts["pages"] == ["team", "compare"]
+
+
 def for_each_misses(mirror: Any, seasons: List[int]) -> List[str]:
     """Every file a `for_each` entry names, for every team in the published
     ``teams/all`` and every event of ``seasons`` in the published

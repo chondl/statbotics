@@ -31,7 +31,12 @@ const CACHE = {
 
 const etagOf = (body) => `"${createHash("md5").update(body).digest("hex")}"`;
 
-export function startFakeData(states) {
+// `options.waitMs`: R2 key (as logged, e.g. "live/season_figures/2027.bin") -> ms that every
+// answer for that key waits before it is sent, from the start; `waitMs(key, ms)` sets one
+// later. A wait models an edge miss (the R2 read behind it) for the page-load measurement and
+// the open case; unlike `hold`, it ends by itself. `reset()` clears the waits set by
+// `waitMs`, not those given at the start.
+export function startFakeData(states, options = {}) {
   let state = null;
   // The index object a client's own old copy answers with (clientCopyOfIndex), or null.
   let clientIndex = null;
@@ -43,6 +48,8 @@ export function startFakeData(states) {
   // request started before which answer. Keys held by a test are answered when released.
   let seq = 0;
   const holds = new Map();
+  const startWaits = new Map(Object.entries(options.waitMs ?? {}));
+  const waits = new Map(startWaits);
   const failing = new Set();
   const waiters = [];
 
@@ -83,6 +90,7 @@ export function startFakeData(states) {
       w.resolve(entry);
     }
     if (holds.has(path)) await holds.get(path).promise;
+    if (waits.has(path)) await new Promise((r) => setTimeout(r, waits.get(path)));
     if (failing.delete(path)) {
       // believed: an edge or bucket error, answered once and not kept by the browser.
       entry.status = 503;
@@ -148,6 +156,11 @@ export function startFakeData(states) {
             release();
           };
         },
+        // Every later answer for an R2 key waits `ms` before it is sent (0 or less: no wait).
+        waitMs(key, ms) {
+          if (ms > 0) waits.set(key, ms);
+          else waits.delete(key);
+        },
         // Answers the next request for an R2 key with 503.
         fail(key) {
           failing.add(key);
@@ -164,6 +177,8 @@ export function startFakeData(states) {
         reset() {
           clientIndex = null;
           failing.clear();
+          waits.clear();
+          for (const [k, ms] of startWaits) waits.set(k, ms);
           for (const { release } of holds.values()) release();
           holds.clear();
         },
@@ -187,7 +202,12 @@ export function startFakeData(states) {
             waiters.push(w);
           });
         },
-        close: () => new Promise((r) => server.close(r)),
+        // Idle keep-alive connections (Node's own fetch keeps them) would hold close open.
+        close: () =>
+          new Promise((r) => {
+            server.close(r);
+            server.closeIdleConnections();
+          }),
       })
     );
   });

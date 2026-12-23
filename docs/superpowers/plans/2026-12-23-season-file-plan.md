@@ -33,21 +33,102 @@ on its own branch, also edits its own lines of `backend/CLAUDE.md` and the deplo
 export and the page-load runs cannot run twice at once in one checkout, and the runs need an
 otherwise idle processor, or the cells' spread grows.
 
-**The shared contract**, settled and merged by Unit 1 first, changed only through it: the two
-file shapes as JSON Schema (`backend/tests/data/season_file_shapes.json`), read by the
-backend's builder test and the frontend's type test; the grammar
-`^(?:events|team_years|noteworthy_matches|season_figures|team_figures)/(\d{4})(?!\d)` and
-the year-from-path vectors `season_figures/2026`, `season_figures/2002`,
-`team_figures/2027.part=4000`; the normalised-EPA vectors (`backend/tests/data/norm_epa_vectors.json`:
-each table and every team event's EPA and value after the week-1 score and at the recorded
-Saturday's end, with the details' edges); the declared list's two entries as the details'
-ship 1 gives them; the setting `SEASON_WIDE_FIELDS`, `embedded` (default) or `left_out`, and
-the fields that leave under `left_out`, exactly the old fields; the page suite's fixtures for
-both families under both values, and the fake data address's per-key wait (`waitMs`).
+**The shared contract**, settled and merged by Unit 1 first, changed only through it, is
+[its own section](#the-shared-contract) below.
 
 **What runs when**: Unit 1 first; then Units 2 to 6 in parallel; Unit 7 once Unit 2 has
 merged; Unit 8 beside all of them from the start; Unit 9 last, after the joining step and
 Unit 8's merge.
+
+## The shared contract
+
+Settled and merged by Unit 1 first; changed only through it. Every other unit builds against
+what is named here.
+
+- **The two files' shapes**, as JSON Schema, in `backend/tests/data/season_file_shapes.json`
+  (`$defs` `season_figures_file`, `norm_epa_table`, `year`, `team_figures_part`,
+  `team_figures_row`), checked by `backend/tests/test_season_figures.py` against the
+  builders and by `frontend/tests/seasonShapes.test.mjs` against the types and the page
+  suite's fixtures, each with the same small subset of JSON Schema (the file's
+  `description` names it).
+  - `season_figures/{year}`: `{"year": Year.to_dict(), "norm_epa": {"epa": [101], "norm":
+    [101]} | null}`. `epa` holds the 101 quantiles of the season teams' EPAs, ascending, equal
+    points possible; `norm` the normalised EPA at each. `null` for a season with no season
+    team. A team event's normalised EPA is the interpolation at its `epa.total_points`, then
+    `Math.trunc(v + 0.5)` (the pipeline's `r()`). No `unsettled` windows.
+  - `team_figures/{year}.part={start}`: `{"year", "start", "teams": {"<team>": row}}`, every
+    team year of the season whose team's part start (`team_parts.team_part_start`) is
+    `start`, keyed by the team number as text, in ascending team order; a row is exactly
+    the team's entry in `team/{n}`'s `team_years` (15 keys, all present, `null` where
+    absent). All 11 parts exist for every live season, `"teams": {}` when the range holds no
+    team. No `unsettled` windows.
+- **The builders** (backend): `src/models/epa/unitless.py` `norm_epa_table(year_epas)`,
+  `norm_epa_from_table(table, epa)` and the type `NormEpaTable`;
+  `get_epa_to_norm_epa_func` interpolates from the table. `src/data/epa/agg.py`
+  `norm_epa_table_of(objs)` (the season population's `ty.epa`, the table every stored
+  `norm_epa` is computed from) and `season_population(objs)`. `src/site/season_figures.py`
+  `season_figures(objs)`, `team_figures_parts(year, team_years)` (all 11 parts, by logical
+  path), `team_figures_part(year, start, rows)`, `team_year_row(ty)` (which `_read_team`
+  takes its rows from), `season_figures_path(year)`, `team_figures_path(year, start)`.
+- **The grammar**: `^(?:events|team_years|noteworthy_matches|season_figures|team_figures)/(\d{4})(?!\d)`
+  in `backend/src/google/year_path.py` and `frontend/src/api/yearFromPath.ts`; the vectors
+  in `backend/tests/data/year_from_path_vectors.json` gain `season_figures/2026`,
+  `season_figures/2002`, `team_figures/2027.part=4000`, `team_figures/2026.part=0`, and
+  `season_figures/20260` and `team_figures/all` (no year).
+- **The normalised-EPA vectors**, `backend/tests/data/norm_epa_vectors.json`, written by
+  `backend/scripts/make_norm_epa_vectors.py` (run by hand over the whole recording): `{"cases":
+  [{"name", "kind", "table", "values"}]}`. `kind` `season`: the table and every team event's
+  `[epa, norm]` as stored, after 2026miche_qm25 and at the end of Sat 2026-03-21 (11,946 and
+  11,945 values). `edges`: a table with equal points and `[epa, value, note]`, notes `below`,
+  `above`, `on_point`, `equal_points`, `near_half`. `fixture` (with `event`): the tables the
+  page suite's fixture seasons use and `[epa, value, "event:team"]` for each fixture team
+  event. For every case and value, `value` is the table applied, then rounded; Unit 4's
+  `seasonFigures.test.mjs` checks `normEpa` over every value of every case.
+- **The declared list** (`backend/tests/data/prepared_files.json`): `season_figures/{year}`
+  resolved `live` for current and trailing (named by the index, with a live copy at all
+  times) and `hist` for past, pages `event` and `match`; `team_figures/{year}.part={start}`
+  resolved `manifest` for current and trailing, pages `team` and `compare`.
+- **The setting** `SEASON_WIDE_FIELDS`, `embedded` (default) or `left_out`, read by every
+  writer at call time as the module attribute `src.settings.SEASON_WIDE_FIELDS` (a test sets
+  it with `monkeypatch.setattr`); Unit 2 adds it and its guard. Under `left_out` exactly the
+  old fields leave a live season's files, the keys absent, never `null`: from `event/{key}`
+  the key `year` and each team event's `epa.norm`; from `team/{n}` the key `team.norm_epa`,
+  and of the current season's row (`CURR_YEAR`) all but `year`, `team` and `ca_half`; the
+  trailing season's row stays whole, and past seasons' files keep every field. One
+  definition: `season_figures.event_file_left_out(data)` and
+  `team_file_left_out(data, current_year)`, which `_read_event` and `_read_team` apply under
+  `left_out`, and the shapes file's `left_out` section, which the page suite's fixtures apply;
+  a test holds the two equal.
+- **The session fixture of the recorded slice**, `backend/tests/season_file_fixture.py`
+  (built by Unit 1; a unit that needs more of the run asks through Unit 1): fixtures
+  `slice_embedded`, `slice_left_out` and `slice_run(value)`, each a `SliceRun` (`value`,
+  `cycles`, `failures`) made once a session on first use. The run is the slice equality's:
+  corrections on, from 3 h after the day window's start, a rebuild, then 4 cycles 600 s
+  apart, the tick's whole-season publish of the same answers after each. A `Cycle` holds
+  `at`, `scores_seen`, `watcher_rows`, `watcher_files`, `tick_rows`, `tick_files` (digests
+  as `matchday.reference.prepared` gives them), `watcher_bodies` (every file the watcher's
+  index names, inflated), `rows_upserted`, `files_written`, `class_a` and `season()` (a fresh
+  copy of the watcher's season objects and teams). Under `left_out` the run fails, naming
+  the attribute, until `src.settings.SEASON_WIDE_FIELDS` exists. Measured under heavy load:
+  28 s a run.
+- **The page suite's fixtures** (`frontend/tests/pages/makeFixtures.mjs`): every state under
+  both values, `A` (and each other state) for `embedded` and `A.left_out` for `left_out`
+  (`stateName(name, value)`, `SEASON_WIDE_VALUES`). Every season has `season_figures/{year}`
+  (2027 and 2026 versioned with a live copy, 2024 under `hist/`; in `closed`, 2026 under
+  `hist/` too) holding its event files' `year` and its table from the vectors' `fixture`
+  cases; each live season has its 11 team figures parts (in `closed`, 2027's only), holding
+  team 254's row. Every fixture team event's `epa.norm` is its vector's value under both
+  values, so what a page joins equals the old fields. Under `left_out` the live seasons'
+  event files and `team/{n}` lose the old fields as above. The builders' own output is
+  recorded beside the other recordings: `season-figures-2026.bin`,
+  `team-figures-2026-part-0.bin`.
+- **The fake data address's per-key wait**: `startFakeData(states, { waitMs: {key: ms} })`
+  and `data.waitMs(key, ms)` (0 removes it), the key as the log names it
+  (`live/season_figures/2027.bin`); every later answer for the key waits that long;
+  `reset()` clears the waits set by `waitMs`, not those given at the start.
+- **The types** (`frontend/src/types/seasonFigures.ts`): `NormEpaTable`,
+  `SeasonFiguresFile`, `TeamFiguresRow`, `TeamFiguresPart`, `SeasonWideFields`,
+  `CurrentRowLeftOut`.
 
 ## The units, riskiest first
 
