@@ -21,8 +21,7 @@ prepared on its branch and merged only at the owner's cutover.
 Two units are separate when each can be finished without the other's result. The shapes
 between them are settled first, in
 [the details' interfaces](../specs/2026-12-23-match-day-watcher-design-details.md#interfaces-between-the-units):
-the engine's `SavedPoint`, `Computed`, `take`, `breaks`, `compute`; the store's `read` and
-`write` and its keys; the container's and the grant's calls; the row store's holder; the
+the season's computation `compute_season`; the store's `read` and `write` and its keys; the container's and the grant's calls; the row store's holder; the
 watcher's lines, `seen.jsonl`, `written.jsonl` and settings. A unit that needs a different
 shape changes that section first and tells the units that use it.
 
@@ -59,26 +58,15 @@ whose peak leaves a quarter free); the design's figures are corrected in the sam
 request. If the cycle is over 66 s, the report says so with the figures, and the second
 process for files (the details, "Where it runs") becomes part of unit 4.
 
-### Unit 2: the engine and the saved point
+### Unit 2: left the build
 
-**What makes it risky**: correctness that must be exact, in code production runs. The seam
-goes into `epa.calc.process_year` and the rating model, which the tick runs; a result that
-differs in any digit is a wrong rating published, and production's path must stay
-byte-identical.
-
-**What it does**: `SavedPoint`, `Computed`, `take`, `breaks`, `compute`; named factories for
-the model's default dictionaries; `process_year` takes an optional saved point and, given
-none, runs exactly as built; `breaks` detects the five changes of the details' table.
-
-**Owns**: `backend/src/watcher/engine.py`, the seam in `backend/src/data/epa/calc.py`,
-`backend/src/models/epa/main.py`, `backend/src/models/template.py`; tests
-`backend/tests/test_watcher_engine.py`.
-
-**Done when**: on the slice, across a night and with the stand-in's corrections on, and on
-the week-1 scenario, `compute` from a saved point equals the whole-season computation at
-every score; each break returns its reason; changing each field the rating reads of a
-match before the point moves `inputs_digest`; the snapshot fingerprint and every existing
-test are unchanged.
+The saved point is a later improvement (the details, "Computing"). The work begun on it
+stays on its branch as that improvement's start; nothing of it merges in this build, and no
+rating code changes. What it had of this build moves to unit 4: the whole-season
+computation it would have wrapped (`compute(year, objs, point=None)` becomes unit 4's
+`compute_season`), the week-1 scenario, and the equality of rows and files with the tick's
+whole-season publish across a night and with corrections. Its tests of `breaks`, of
+`inputs_digest` and of resuming from a point stay on its branch.
 
 ### Unit 3: the watcher's store on R2 and its settings
 
@@ -111,12 +99,15 @@ new opener.
 **What makes it risky**: the most code and the most integration: the asking tiers, change
 detection, the cycle that never waits for writes, the ordered and coalescing writers, the
 purge list, the write right, the rebuild and the handover, the freeze, the nightly pass,
-failures and lines. It is built against units 2, 3 and 6's interfaces and finished with
-`compute(..., point=None)`.
+failures and lines. It is built against units 3 and 6's interfaces.
 
-**What it does**: `python -m src.watcher` (the cycle loop) and `python -m src.watcher
---nightly` (the nightly pass); the calls `/ready`, `/stop`, `/freeze`, `/whole`,
-`/changed`; the write right's client; rows through `send.plan_publish`/`send.send_plan` in
+**What it does**: `compute_season` in `backend/src/watcher/season.py`, which runs the
+tick's own steps unchanged on the answers the watcher holds (in place of the former
+`compute(year, objs, point)`: the ingest `src.data.tba.process_year` with the answers
+served through `src.tba.main.session`, then `apply_locations`, `avg`, `wins` and
+`src.data.epa.main.process_year`); `python -m src.watcher` (the cycle loop) and
+`python -m src.watcher --nightly` (the nightly pass); the calls `/ready`, `/stop`,
+`/freeze`, `/resync`, `/changed`; the write right's client; rows through `send.plan_publish`/`send.send_plan` in
 two publishes per cycle; files rendered by input digest through the renderers,
 `site_store.mirror_put`, `publish_index` and `sync_live_copies`, the manifest object kept
 through the store; the purge list to the grant; the failure kinds `watcher-behind` (from
@@ -124,14 +115,16 @@ through the store; the purge list to the grant; the failure kinds `watcher-behin
 titles; the sources `watcher`, `watcher-nightly` and `starter` and the `late` rule read
 from `watcher/calendar.json`; the cycle lines with their own ceiling.
 
-**Owns**: `backend/src/watcher/` except `engine.py`, `store.py` and `seed_copy.py`;
+**Owns**: `backend/src/watcher/` except `store.py` and `seed_copy.py`;
 `backend/src/failures/sources.json` and the kinds' entries in `backend/src/failures/`;
-tests `backend/tests/test_watcher_poll.py`, `test_watcher_publish.py`,
-`test_watcher_restart.py`, `test_watcher_lease.py`, `test_watcher_upcoming.py`,
-`test_watcher_nightly.py`, `test_watcher_isolation.py`, `test_watcher_volume.py`,
-`test_watcher_failures.py`.
+tests `backend/tests/test_watcher_equivalence.py`, `test_watcher_poll.py`,
+`test_watcher_publish.py`, `test_watcher_restart.py`, `test_watcher_lease.py`,
+`test_watcher_upcoming.py`, `test_watcher_nightly.py`, `test_watcher_isolation.py`,
+`test_watcher_volume.py`, `test_watcher_failures.py`.
 
-**Done when**: its tests pass on the slice with fakes; no module of the tick imports it.
+**Done when**: its tests pass on the slice with fakes, the equality with the tick's
+whole-season publish at every cycle among them; no module of the tick imports it; no file
+of the rating code changes.
 
 ### Unit 5: the rehearsal as the acceptance test
 
@@ -145,8 +138,8 @@ stand-in's posting scenario with a stretch in which the watcher is stopped; the 
 reads through the edge at the rehearsal's data address (live copies and team files through
 the index) and of postings through the API; `written.jsonl` against the stand-in's
 appearances; the report's rules 1 to 7 for the watcher, the tick's rules unchanged for
-`PIPELINE=google`; the deliberate restart; the contained whole-day run compared at 12
-points and the day's end; each run's empty start of the `watcher/…` keys and the row
+`PIPELINE=google`; the deliberate restart; the contained whole-day run compared with the tick's
+publish every hour and at the day's end; each run's empty start of the `watcher/…` keys and the row
 store's records.
 
 **Owns**: `backend/matchday/` (conductor, report, contained, stand-in, load, `setup.py`,
@@ -218,10 +211,6 @@ left open for the cutover.
 
 Owned by the coordinator, after the units merge:
 
-- `backend/tests/test_watcher_equivalence.py`: the slice through units 2 and 4 together,
-  every cycle compared with the whole-season computation, across a night.
-- Unit 4's cycle switched from `point=None` to the saved point, behind the equivalence
-  test.
 - The make target `test-watcher` (the watcher's backend tests and the starter's suite,
   each one's time printed) in `docs/superpowers/rig/deploy/Makefile`, and
   `test-watcher-starter` in `make test`.
@@ -252,13 +241,10 @@ container they run in, and no test's length is set by a production interval: eve
 
 | Guarantee | Test | Command |
 |---|---|---|
-| Rows and prepared files equal the whole-season computation after every cycle, across a night, with corrections | `test_watcher_equivalence.py::test_slice_every_cycle_equals_whole_season`, `::test_across_a_night` | `make test-watcher` |
-| The same over the whole recorded Saturday | the contained run's line `equivalence: 13 points equal` | `make matchday-local DAY=2026-03-21 PIPELINE=watcher` |
-| From the saved point the result is identical | `test_watcher_engine.py::test_resume_equals_whole_season_qualification`, `_playoff`, `_busy_stretch` | `make test-watcher` |
-| Each listed change forces the whole season | `test_watcher_engine.py::test_breaks_on_week1_score`, `_correction_before_point`, `_reordered_match`, `_roster_change`, `_new_team_year`, `_event_dates`; `test_watcher_restart.py::test_release_computes_whole`, `test_watcher_poll.py::test_past_seasons_change_computes_whole` | `make test-watcher` |
-| Every input the rating reads moves the saved point's digest | `test_watcher_engine.py::test_each_rating_field_moves_digest` | `make test-watcher` |
-| Week 1 exact | `test_watcher_engine.py::test_week1_scenario_every_score_whole_season` | `make test-watcher` |
-| Production's rating path unchanged | the existing suite; `test_watcher_engine.py::test_process_year_without_point_is_as_built` | `make test-backend` |
+| Rows and prepared files equal the tick's whole-season publish of the same answers after every cycle, across a night, with corrections | `test_watcher_equivalence.py::test_slice_every_cycle_equals_tick_publish`, `::test_across_a_night` (unit 4) | `make test-watcher` |
+| The same over the whole recorded Saturday | the contained run's line `equivalence: 16 points equal` (every hour and the day's end) | `make matchday-local DAY=2026-03-21 PIPELINE=watcher` |
+| Week 1 exact, files before rows | `test_watcher_equivalence.py::test_week1_scenario_every_cycle`, `test_watcher_publish.py::test_week1_files_first` (unit 4) | `make test-watcher` |
+| The rating code is unchanged | the existing suite; `test_watcher_isolation.py::test_rating_code_untouched` (no watcher module patches or subclasses it) | `make test-backend` |
 | The asking tiers, every day, team lists without condition, alliances while chosen | `test_watcher_poll.py::test_tiers`, `_team_lists_unconditional`, `_alliances_while_chosen`, `_ended_until_settled`; `watcher-starter/test/asking.test.ts` | `make test-watcher` |
 | A cycle never waits for writes; own changes first; week 1 files first; coalescing | `test_watcher_publish.py::test_cycle_does_not_wait_for_uploads`, `_own_changes_first`, `_week1_files_first`, `_newer_value_replaces_pending` | `make test-watcher` |
 | Only changed rows and files are written | `test_watcher_publish.py::test_writes_only_changed_rows`, `_renders_only_changed_files` | `make test-watcher` |
