@@ -1,7 +1,7 @@
 // The measuring Worker of the watcher plan's unit 1: one Durable Object class whose container
 // runs the measurement image (backend/watcher_measure), started at the size each request names
 // (the `durable_object` scheduling policy picks image and size at each start). Deployed and
-// removed by the rig (docs/superpowers/rig/deploy/watcher_measure.py) under the rehearsal's
+// removed by the rig (docs/superpowers/rig/deploy/measure_watcher.py) under the rehearsal's
 // names only; every request carries the run's key, which only the rig holds.
 //
 //   POST /start?name=N&vcpu=V&memory_mib=M&rows=send|fake&r2=r2|none&ask=stand-in|none&label=L

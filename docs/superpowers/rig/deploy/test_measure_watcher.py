@@ -1,4 +1,4 @@
-"""The watcher measurement's rig step (watcher_measure.py, `deploy.sh matchday-measure`), against
+"""The watcher measurement's rig step (measure_watcher.py, `deploy.sh matchday-measure`), against
 fakes: every name it deploys or removes is the rehearsal's, its image is digest-pinned, and its
 removal deletes only objects under measure/. Nothing here reaches Cloudflare or Google."""
 import os
@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import watcher_measure as wm
+import measure_watcher as wm
 
 HERE = Path(__file__).resolve().parent
 IMAGE = "registry.cloudflare.com/acct/statbotics-matchday-measure@sha256:" + "a" * 64
