@@ -201,9 +201,17 @@ def test_tba_url_names_every_read(monkeypatch):
     readers = [
         str(p.relative_to(src))
         for p in src.rglob("*.py")
-        if re.search(r"\bsession\.get\(|\bread_prefix\b", p.read_text(encoding="utf-8"))
+        if re.search(r"\bsession\.get\(", p.read_text(encoding="utf-8"))
     ]
     assert readers == ["tba/main.py"]
+    # The prefix is named by the reader and by the match-day watcher's season
+    # (`watcher/season.py`), which mounts its held answers on the reader's session at that
+    # prefix and asks TBA nothing itself: a path it does not hold goes on to the session's
+    # own transport, from the request `ask` built.
+    prefixed = sorted(
+        str(p.relative_to(src)) for p in src.rglob("*.py") if re.search(r"\bread_prefix\b", p.read_text(encoding="utf-8"))
+    )
+    assert prefixed == ["tba/main.py", "watcher/season.py"]
 
 
 """

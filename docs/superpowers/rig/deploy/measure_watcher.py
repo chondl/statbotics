@@ -2,10 +2,13 @@
 """The watcher's size and speed in a Cloudflare container (the watcher plan's unit 1), run by
 `make watcher-measure` through `deploy.sh matchday-measure`.
 
-    python3 watcher_measure.py measure --out DIR --data DIR [--sizes 1x2048,1x4096,2x4096]
+    python3 measure_watcher.py measure --out DIR --data DIR [--sizes 1x2048,1x4096,2x4096]
                                        [--restart-only 1x8192]
-    python3 watcher_measure.py remove   # the Worker, the container application, the image and
+    python3 measure_watcher.py remove   # the Worker, the container application, the image and
                                         # every object under measure/, whatever is left
+
+Not named watcher_measure: that is the backend's measurement package, and a backend test puts
+this folder on the import path.
 
 `measure` builds the measurement image (backend/watcher_measure/image.py), deploys the
 measuring Worker with its container application, sets its secrets from the rehearsal's own,

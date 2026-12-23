@@ -1214,7 +1214,7 @@ for e in json.loads(sys.argv[1] or "[]"):
 }
 
 # The watcher's size and speed in a Cloudflare container (the watcher plan's unit 1;
-# watcher_measure.py does the work). Its Worker, container application and image repository are
+# measure_watcher.py does the work). Its Worker, container application and image repository are
 # statbotics-matchday-measure, its objects are under measure/ of the rehearsal's site bucket, and
 # its secrets are the rehearsal's own (matchday.env); each name is checked here and again in the
 # script, which refuses any name that is not the rehearsal's.
@@ -1233,7 +1233,7 @@ step_matchday_measure() {
   [ -z "${MEASURE_SIZES:-}" ] || sizes=(--sizes "$MEASURE_SIZES")
   [ -z "${MEASURE_RESTART_ONLY:-}" ] || sizes+=(--restart-only "$MEASURE_RESTART_ONLY")
   [ -z "${MEASURE_ROWS:-}" ] || sizes+=(--rows "$MEASURE_ROWS")
-  PROJECT_ID="$PROJECT_ID" python3 "$REPO_DIR/docs/superpowers/rig/deploy/watcher_measure.py" measure \
+  PROJECT_ID="$PROJECT_ID" python3 "$REPO_DIR/docs/superpowers/rig/deploy/measure_watcher.py" measure \
     --out "$MEASURE_OUT" --data "$MEASURE_DATA" "${sizes[@]}"
 }
 
@@ -1243,7 +1243,7 @@ step_matchday_measure_remove() {
   matchday_name "$MATCHDAY_R2_BUCKET" >/dev/null
   require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN >/dev/null
   require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID >/dev/null
-  python3 "$REPO_DIR/docs/superpowers/rig/deploy/watcher_measure.py" remove
+  python3 "$REPO_DIR/docs/superpowers/rig/deploy/measure_watcher.py" remove
 }
 
 case "${1:-all}" in

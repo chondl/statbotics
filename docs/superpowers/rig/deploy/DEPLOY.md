@@ -374,12 +374,15 @@ the live site at once and the ship check runs after the ship, against the
 site's address.
 
 - [ ] **On the deploy branch.** Working from `cph-staging`, change merged in and pushed.
-- [ ] **All suites green.** `make test` runs the four suites of this checkout and
+- [ ] **All suites green.** `make test` runs the six suites of this checkout and
       prints each one's time and the total: `make test-backend` (pytest, through
       `uv run` with Python 3.11 and `httpx==0.24.1`, since starlette 0.27 needs
       httpx <0.28; set `UV_CACHE_DIR` to a fresh directory if the shared uv cache is
       corrupt), `make test-frontend` (`node --test tests/*.mjs`, `yarn tsc --noEmit`,
-      `yarn lint`), `make test-deploy` (the tests of the tools in this folder) and
+      `yarn lint`), `make test-deploy` (the tests of the tools in this folder),
+      `make test-api-worker` (the API Worker's suite in Cloudflare's local runtime),
+      `make test-watcher-starter` (the match-day watcher's starter, the same way; `make
+      test-watcher` runs it with the watcher's backend tests alone) and
       `make test-pages` (the contained browser suite: it builds a test export and
       binds ports 6247 and 6248). It exits non-zero if any suite failed.
 - [ ] **Frontend exports.** `cd frontend && yarn export` ends with
@@ -2007,7 +2010,11 @@ same steps with the match-day watcher in place of the tick
 ([the watcher's design](../../specs/2026-12-23-match-day-watcher-design.md),
 [its plan](../../plans/2026-12-23-match-day-watcher-plan.md)). The release live in production
 must hold the watcher (`matchday_command.WATCHER_HOLDS`), so a watcher run follows the ship of
-that code. What a watcher run adds:
+that code. The watcher runs only in the rehearsal until the cutover; production's tick, jobs and
+API Worker run as before: production sets no `WATCHER_RUNS`, so its server judges and shows no
+watcher source (`none`); every roll and job sets `ROW_STORE_RECORDS=google`; and `make ship`
+deploys production's API Worker with `ROW_STORE_HOLDER` `none`, so the tick's publishes, which
+send no holder number, are taken as before. What a watcher run adds:
 
 - **Its names** (`backend/matchday/matchday.env`): the plain process's Cloud Run job
   `statbotics-matchday-watcher`; the starter `statbotics-watcher-matchday`, also the name of its
@@ -2031,6 +2038,17 @@ that code. What a watcher run adds:
 - **The row store's records**: the watcher keeps them in the private bucket
   (`ROW_STORE_RECORDS=r2`); the tick, its jobs and the rehearsal pipeline in Google's storage
   (`google`, which every roll and job sets).
+- **The watcher's settings** (`backend/src/settings.py`): what a watcher process must hold,
+  `REQUIRED_WATCHER` (no Google setting; `ROW_STORE_RECORDS=r2`), checked by `python3 -m
+  src.settings --check watcher`, and its tunables `WATCHER_TUNABLES`, each with its default
+  and reason beside it: the cycle and the asking tiers (`WATCHER_CYCLE_S`, `WATCHER_NEAR_DAYS`,
+  `WATCHER_MID_DAYS`, `WATCHER_MID_S`, `WATCHER_FAR_S`, `WATCHER_ENDED_S`), the write right
+  (`WATCHER_LEASE_S`, `WATCHER_RENEW_S`), an event's blindness (`WATCHER_BLIND_S`), the cycle
+  lines' ceiling (`WATCHER_CYCLE_LINES_PER_DAY`), the uploads' parallelism
+  (`WATCHER_UPLOAD_WORKERS`) and the row batches (`WATCHER_ROW_BATCH_ROWS`,
+  `WATCHER_ROW_PAUSE_S`). `--list watcher` prints both lists: what the grant passes at each
+  start. The rehearsal server's `WATCHER_RUNS` is set by its pipeline (`none`, `plain`,
+  `starter`; `matchday_command.WATCHER_RUNS`); production sets none.
 - **`PIPELINE=watcher`**: the job runs from the live image (`python -m src.watcher --instance
   statbotics-matchday-watcher`, `WATCHER_GRANT=none`) from the step `start`; the conductor cancels and runs it through the
   stretch without play and once for the restart. With no starter nothing is purged, and the
@@ -2091,7 +2109,7 @@ with it; nothing runs it on a schedule.
 
 ### The watcher's measurement in Cloudflare containers
 
-`make watcher-measure` (the watcher plan's unit 1; needs `crane` on the path, `gcloud`,
+`make watcher-measure` (needs `crane` on the path, `gcloud`,
 `POPCORNPENGUINS_CLOUDFLARE_*` and `make matchday-fetch DAY=2026-03-21`'s folder) runs
 `deploy.sh matchday-measure`: it builds the measurement image (`backend/watcher_measure/`)
 with no Docker daemon, deploys the Worker and container application

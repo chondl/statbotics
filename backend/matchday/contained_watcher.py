@@ -498,7 +498,7 @@ def empty_start(site: Any, private: Any, rehearsal: Any, season: int, keep: List
 
     site.bucket, private.bucket = setup.NAMES["site"], setup.NAMES["private"]
     rehearsal.name = setup.NAMES["rehearsal"]
-    for name in (f"watcher/{season}/saved_point.pkl.zst", journal.part_key(season, journal.WRITTEN, 1, 1),
+    for name in (journal.part_key(season, journal.WRITTEN, 1, 1),
                  journal.part_key(season, journal.SEEN, 1, 1), f"watcher/{season}/manifest.json",
                  f"state/row_store/main/{season}/matches.json", "state/row_store/main/owed.json",
                  "watcher/parquet/past/team_years.parquet", f"watcher/parquet/{season - 1}/team_years.parquet",

@@ -1203,7 +1203,9 @@ it, while the server keeps the pipeline and this step.
 The process that replaces the tick in the rehearsal now and in production at the cutover
 ([the design](../docs/superpowers/specs/2026-12-23-match-day-watcher-design.md)):
 `python -m src.watcher` (the cycle loop) and `python -m src.watcher --nightly`. No module of
-the tick imports it (`tests/test_watcher_isolation.py`).
+the tick imports it (`tests/test_watcher_isolation.py`). Until the cutover it runs only in the
+rehearsal: production sets no `WATCHER_RUNS` (`none`), so the server judges and shows no
+watcher source, and every roll and job sets `ROW_STORE_RECORDS=google`.
 
 - **It computes the whole season every cycle with the tick's own steps**
   (`season.compute_season`): the tick's reader runs over the watcher's held answers, served

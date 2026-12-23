@@ -19,8 +19,6 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-import requests
-
 import src.tba.main as tba_main
 from src.watcher.asking import Ask, event_of
 
@@ -45,14 +43,9 @@ def body_sha(raw: bytes) -> str:
 
 
 def get(path: str, etag: Optional[str]) -> Got:
-    """One ask. A fault raises its ``TBAFault``, as ``tba_main._get_tba`` does."""
-    headers = {} if etag is None else {"If-None-Match": etag}
-    started = tba_main._monotonic()
-    try:
-        response = tba_main.session.get(tba_main.read_prefix + path, headers=headers, timeout=tba_main.TIMEOUT_S)
-    except requests.RequestException as e:
-        elapsed_s = round(tba_main._monotonic() - started, 3)
-        raise tba_main.TBAUnavailable(path, None, cause=tba_main.unanswered_cause(e), elapsed_s=elapsed_s) from e
+    """One ask, through the reader's own (``tba_main.ask``), its body kept. A fault raises
+    its ``TBAFault``, as ``tba_main._get_tba`` does."""
+    response = tba_main.ask(path, etag)
     data, new_etag = tba_main.read_answer(path, response, etag)
     raw = response.content if response.status_code == 200 else None
     return data, new_etag, raw

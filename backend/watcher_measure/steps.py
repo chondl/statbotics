@@ -374,7 +374,7 @@ class Pipeline:
         state = copy.deepcopy((model.epas, model.counts, model._sandboxes,
                                [(m.key, m.pre_epas, m.epas) for m in order[:k]]))
         parts["state_copy"] = time.perf_counter() - t
-        # Not pickled: the model's default dictionaries are lambdas until unit 2 names them.
+        # Copied, not pickled: the model's default dictionaries hold lambdas, which do not pickle.
         del state
         t = time.perf_counter()
         for m in order[k:]:

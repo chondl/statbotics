@@ -178,18 +178,24 @@ def read_answer(
 def _get_tba(
     url: str, etag: Optional[str] = None
 ) -> Tuple[Union[Any, bool], Optional[str]]:
+    return read_answer(url, ask(url, etag), etag)
+
+
+def ask(url: str, etag: Optional[str] = None) -> requests.Response:
+    """The one place that asks TBA: TBA's answer to ``url`` (under ``read_prefix``), unread,
+    or ``TBAUnavailable`` when there is none. ``_get_tba`` reads it; the match-day watcher
+    reads it and keeps its body (``src/watcher/answers.py``)."""
     # Conditional headers are per-request: requests merges them with the
     # session headers for this call only, so the shared session is never
     # left carrying a stale If-None-Match.
     headers = {} if etag is None else {"If-None-Match": etag}
     started = _monotonic()
     try:
-        response = session.get(read_prefix + url, headers=headers, timeout=TIMEOUT_S)
+        return session.get(read_prefix + url, headers=headers, timeout=TIMEOUT_S)
     except requests.RequestException as e:
         failures.count("tba_fault")
         elapsed_s = round(_monotonic() - started, 3)
         raise TBAUnavailable(url, None, cause=unanswered_cause(e), elapsed_s=elapsed_s) from e
-    return read_answer(url, response, etag)
 
 
 # The clock a read is timed by (tests set it).

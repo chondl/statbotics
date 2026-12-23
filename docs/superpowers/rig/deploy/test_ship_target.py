@@ -1084,7 +1084,7 @@ class RowStoreTargets(MakeCase):
         # target is tested without the API Worker's packages installed in this checkout.
         fakes.fake_bin(self.bin, "node")
         rc, out, err = self.make("test", "TEST_BACKEND=true", "TEST_FRONTEND=true", "TEST_DEPLOY=true",
-                                 "TEST_PAGES=true")
+                                 "TEST_PAGES=true", "TEST_WATCHER_STARTER=true")
         self.assertEqual(rc, 0, out + err)
         self.assertRegex(out, r"(?m)^test-api-worker: \d+ s$")
         self.assertEqual([c["args"][:2] for c in self.calls("yarn")], [["-s", "install"], ["-s", "vitest"]])
@@ -1094,6 +1094,34 @@ class RowStoreTargets(MakeCase):
         rc, out, _ = self.make("test-api-worker")
         self.assertNotEqual(rc, 0)
         self.assertRegex(out, r"test-api-worker: \d+ s \(FAILED\)")
+
+    def test_test_runs_the_watcher_starter_s_suite_and_fails_when_it_fails(self):
+        quiet = ("TEST_BACKEND=true", "TEST_FRONTEND=true", "TEST_DEPLOY=true", "TEST_PAGES=true",
+                 "TEST_API_WORKER=true")
+        rc, out, err = self.make("test", *quiet, "TEST_WATCHER_STARTER=true")
+        self.assertEqual(rc, 0, out + err)
+        self.assertRegex(out, r"(?m)^test-watcher-starter: \d+ s$")
+        rc, out, _ = self.make("test", *quiet, "TEST_WATCHER_STARTER=false")
+        self.assertNotEqual(rc, 0)
+        self.assertRegex(out, r"(?m)^test-watcher-starter: \d+ s \(FAILED\)$")
+        self.assertRegex(out, r"(?m)^test: \d+ s in all, FAILED$")
+
+    def test_test_watcher_runs_the_watcher_s_backend_tests_then_the_starter_s_suite(self):
+        fakes.fake_bin(self.bin, "uv")
+        rc, out, err = self.make("test-watcher", "TEST_WATCHER_STARTER=true")
+        self.assertEqual(rc, 0, out + err)
+        self.assertRegex(out, r"(?m)^test-watcher-backend: \d+ s\ntest-watcher-starter: \d+ s$")
+        [call] = self.calls("uv")
+        self.assertIn("pytest", call["args"])
+        # Every watcher test file of this checkout's backend, and no other.
+        want = sorted("tests/" + n for n in os.listdir(os.path.join(REPO, "backend", "tests"))
+                      if n.startswith("test_watcher_") and n.endswith(".py"))
+        self.assertTrue(want)
+        self.assertEqual([a for a in call["args"] if a.startswith("tests/")], want)
+        rc, out, _ = self.make("test-watcher", "TEST_WATCHER_BACKEND=false", "TEST_WATCHER_STARTER=true")
+        self.assertNotEqual(rc, 0)
+        self.assertRegex(out, r"test-watcher-backend: \d+ s \(FAILED\)")
+        self.assertRegex(out, r"(?m)^test-watcher-starter: \d+ s$")
 
 
 class Phase3Targets(MakeCase):
