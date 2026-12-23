@@ -59,9 +59,15 @@ def tick(m: float, **kw: Any) -> obs.Tick:
 
 
 def line(source: str, start: datetime, duration_s: float, **kw: Any) -> RunLine:
-    base = dict(source=source, at=start + timedelta(seconds=duration_s), duration_s=duration_s, outcome="ok",
-                season=2026 if source != "tick" else None, note_kinds="", failure_kinds="", scheduled=1.0 if source == "tick" else None,
-                row_store_owed=0.0 if source != "tick" else None, row_store_send_s=None)
+    """A finish line as the pipeline sends it: a tick's gate run (the conductor's trigger, one
+    probe, a cycle started) or a cycle, which carries no season (only the reprocess job's
+    lines do)."""
+    gate = source == "tick"
+    base = dict(run=f"{source[:4]}{int(start.timestamp())}", source=source,
+                trigger=rp.GATE_TRIGGER if gate else "tick", at=start + timedelta(seconds=duration_s),
+                duration_s=duration_s, outcome="ok", season=None, note_kinds="", failure_kinds="",
+                scheduled=1.0 if gate else None, probes=1.0 if gate else None, idle=0.0 if gate else None,
+                row_store_owed=None if gate else 0.0, row_store_send_s=None)
     base.update(kw)
     return RunLine(**base)
 
@@ -135,10 +141,16 @@ def test_rule_1():
 
     # One tick answered pipeline-busy fails the rule.
     data = good()
-    data["ticks"][10] = replace(data["ticks"][10], status="skipped", reason="pipeline-busy")
-    busy = run(ticks=data["ticks"])
+    # As in the first real run: a busy tick enters no run, so it has no finish line and starts
+    # no cycle; the busy answer alone is its failure, never "too little evidence".
+    data["ticks"][10] = replace(data["ticks"][10], status="skipped", reason="pipeline-busy", seconds=0.0677264420010033)
+    busy_at = rp.utc(data["ticks"][10].wall)
+    lines = [x for x in data["run_lines"] if not (busy_at <= x.start < busy_at + timedelta(minutes=5))]
+    busy = run(ticks=data["ticks"], run_lines=lines)
     assert busy.verdicts[1].state == "fail"
     assert "busy=1" in out_line(busy, "rule 1 ")
+    assert busy.verdicts[1].failed == ["the tick at Tue 01-05 09:40 PT answered pipeline-busy"]
+    assert busy.verdicts[1].short == []
 
     # A cycle that ends exactly at the next tick has not ended before it; one second sooner has.
     for duration, state in ((297.0, "fail"), (296.0, "pass")):
@@ -152,6 +164,135 @@ def test_rule_1():
     lines = data["run_lines"] + [line("cycle-current", W(-20) + timedelta(seconds=3), 900.0)]
     early = [tick(-20, rehearsal=iso(R(0) - timedelta(minutes=60)))]
     assert run(ticks=early + data["ticks"], run_lines=lines).verdicts[1].state == "pass"
+
+
+# The first real run's lines (2026-03-21-20261222T2133Z, Tue 12-22 17:30 to 17:35 PT), cut
+# down to the rows the report reads: two ticks the conductor sent, each starting a cycle; the
+# cycle of the first; and the payment run that followed that cycle (a tick run of its own,
+# `_pay_live_debts_after_cycles`, which inherited the tick's trigger and, throttled after the
+# tick's answer, sent its finish line 3.4 s after its start with duration_s 0.0, so it seems
+# to start inside the second tick's sending).
+REAL_TICKS = [
+    obs.Tick(wall="2026-12-23T01:30:00.005Z", rehearsal="2026-03-21T20:00:27.005Z", route=rp.TICK_ROUTE, http=200,
+             status="backgrounded", reason=None, seconds=7.468984739000007),
+    obs.Tick(wall="2026-12-23T01:35:00.000Z", rehearsal="2026-03-21T20:05:27.000Z", route=rp.TICK_ROUTE, http=200,
+             status="backgrounded", reason=None, seconds=5.372523513000488),
+]
+
+
+def real_row(timestamp: str, run_id: str, source: str, trigger: str, duration_s: float, **figures: Any) -> Dict[str, Any]:
+    out = {"timestamp": timestamp, "run": run_id, "source": source, "trigger": trigger, "outcome": "ok",
+           "note_kinds": "", "failure_kinds": "", "tags[duration_s,number]": duration_s, "tags[season,number]": None}
+    for name in ("scheduled", "probes", "idle", "row_store_owed", "row_store_send_s"):
+        out[f"tags[{name},number]"] = figures.get(name)
+    return out
+
+
+def real_rows(payment_trigger: str) -> List[Dict[str, Any]]:
+    return [
+        real_row("2026-12-23T01:30:07.445353+00:00", "bf05817b", "tick", "scheduler", 5.6,
+                 scheduled=1.0, probes=1.0, idle=0.0),
+        real_row("2026-12-23T01:34:56.104650+00:00", "8122d644", "cycle-current", "tick", 287.0,
+                 row_store_owed=0.0, row_store_send_s=16.277264971000022),
+        real_row("2026-12-23T01:34:59.499461+00:00", "3170a8a3", "tick", payment_trigger, 0.0,
+                 scheduled=0.0, probes=0.0, idle=0.0, row_store_owed=0.0),
+        real_row("2026-12-23T01:35:05.344273+00:00", "72cf068d", "tick", "scheduler", 3.5,
+                 scheduled=1.0, probes=1.0, idle=0.0),
+    ]
+
+
+def test_a_tick_s_own_line_is_told_from_a_payment_line():
+    # Before the payment had a request of its own its run carried the conductor's trigger and
+    # no gate figure; after, the server's own trigger `tick`. Either way the tick at 01:35 is
+    # matched to its own run, never to the payment that seemed to start within its sending.
+    for payment_trigger in ("scheduler", "tick"):
+        lines = [rl.line_from_row(r) for r in real_rows(payment_trigger)]
+        own = rp._tick_lines(REAL_TICKS, lines)
+        assert {i: x.run for i, x in own.items()} == {0: "bf05817b", 1: "72cf068d"}, payment_trigger
+        assert rp.is_payment(lines[2]) and not rp.is_payment(lines[0]) and not rp.is_payment(lines[3])
+    # A gate run that failed before its decision counted no gate figure: an unreadable snapshot,
+    # which only the gate records, keeps it the tick's own; a kind either run could record does
+    # not tell them apart, and the report stops naming it.
+    undecided = replace(rl.line_from_row(real_rows("scheduler")[3]), outcome="failed", scheduled=0.0, probes=0.0)
+    assert not rp.is_payment(replace(undecided, failure_kinds="snapshot-unreadable:1"))
+    with pytest.raises(ValueError, match=r"run 72cf068d ended stopped \(read-failed:1\) with no gate figure"):
+        rp.is_payment(replace(undecided, outcome="stopped", failure_kinds="read-failed:1"))
+
+
+def test_ambiguous_or_unidentifiable_tick_lines_are_refused_naming_them():
+    lines = [rl.line_from_row(r) for r in real_rows("scheduler")]
+    # Two gate runs starting within one tick's sending: truly ambiguous.
+    twin = replace(lines[3], run="0badf00d", at=lines[3].at + timedelta(seconds=1))
+    with pytest.raises(ValueError, match=r"2 tick finish lines \(runs 72cf068d, 0badf00d\) for the tick sent at "
+                                         r"2026-12-23T01:35:00.000Z"):
+        rp._tick_lines(REAL_TICKS, lines + [twin])
+    # A tick line without its gate figures cannot be told from a payment.
+    blind = replace(lines[2], probes=None)
+    with pytest.raises(ValueError, match="run 3170a8a3 carries no probes"):
+        rp._tick_lines(REAL_TICKS, [lines[0], lines[1], blind, lines[3]])
+    with pytest.raises(ValueError, match="run 3170a8a3 carries no trigger"):
+        rp._tick_lines(REAL_TICKS, [lines[0], lines[1], replace(lines[2], trigger=None), lines[3]])
+
+
+def test_cycles_are_the_current_season_s_by_their_source():
+    # Real cycle lines carry no season (the helper builds them so): rule 1 counts them by
+    # their source.
+    lines = [rl.line_from_row(r) for r in real_rows("tick")]
+    assert lines[1].season is None
+    assert "cycles=48" in out_line(run(), "rule 1 ")
+
+
+def _at10() -> datetime:
+    return rp.utc(good()["ticks"][10].wall)
+
+
+def _in10(x: RunLine) -> bool:
+    return _at10() <= x.start < _at10() + timedelta(minutes=5)
+
+
+def test_a_tick_whose_own_run_failed_fails_rule_1():
+    # The review's probe: the tick answered 500 (an unreadable snapshot), its run failed and
+    # started nothing.
+    data = good()
+    data["ticks"][10] = replace(data["ticks"][10], http=500, status="error", reason="snapshot-unreadable")
+    lines = [x for x in data["run_lines"] if not (_in10(x) and x.source == "cycle-current")]
+    lines = [replace(x, outcome="failed", scheduled=0.0, probes=0.0, failure_kinds="snapshot-unreadable:1")
+             if _in10(x) and x.source == "tick" else x for x in lines]
+    got = run(ticks=data["ticks"], run_lines=lines).verdicts[1]
+    assert got.state == "fail"
+    assert got.failed == ["the tick at Tue 01-05 09:40 PT ended failed (snapshot-unreadable:1)"]
+
+
+def test_a_cycle_inside_a_busy_tick_s_interval_is_counted():
+    data = good()
+    data["ticks"][10] = replace(data["ticks"][10], status="skipped", reason="pipeline-busy")
+    lines = [x for x in data["run_lines"] if not _in10(x)]
+    lines.append(line("cycle-current", _at10() + timedelta(seconds=12), 200.0, outcome="failed"))
+    got = run(ticks=data["ticks"], run_lines=lines).verdicts[1]
+    assert got.figures == "ticks=48 busy=1 cycles=48 longest=200 s not ok=1"
+    assert got.failed == ["the tick at Tue 01-05 09:40 PT answered pipeline-busy",
+                          "the cycle started at Tue 01-05 09:40 PT ended failed"]
+    assert got.short == []
+
+
+def test_failed_payments_are_never_a_tick_s_own_line():
+    data = good()
+    # After the payment's own request: trigger `tick`, ignored whatever its outcome.
+    after = data["run_lines"] + [line("tick", _at10() + timedelta(seconds=2), 0.0, trigger="tick", outcome="failed",
+                                      scheduled=0.0, probes=0.0, idle=0.0)]
+    assert run(run_lines=after).verdicts[1].state == "pass"
+    # Before it, as in the first real run: a payment that failed on the row store's bound, with
+    # the tick's trigger and no gate figure, is a payment.
+    owed = line("tick", _at10() + timedelta(seconds=2), 1923.0, outcome="failed", scheduled=0.0, probes=0.0,
+                idle=0.0, failure_kinds="row-store-owed:1")
+    assert rp.is_payment(owed)
+    assert run(run_lines=data["run_lines"] + [owed]).verdicts[1].state == "pass"
+    # One that failed with no kind the payment or the gate alone records, where the tick's own
+    # line and its cycle's are missing, cannot stand in for them: the report stops naming it.
+    lines = [x for x in data["run_lines"] if not _in10(x)]
+    unknown = line("tick", _at10() + timedelta(seconds=1), 0.0, outcome="failed", scheduled=0.0, probes=0.0, idle=0.0)
+    with pytest.raises(ValueError, match=f"run {unknown.run} ended failed \\(no failure kind\\) with no gate figure"):
+        run(run_lines=lines + [unknown])
 
 
 # -- rule 2 -------------------------------------------------------------------------------
@@ -378,12 +519,14 @@ def test_owed_rows_figure():
     scores = list(data["scores"])
     scores[9] = score(9, 45, visible_after_s=450.0)
     # A cycle that noted row-store-behind with nothing owed (a complete send with no time for
-    # its check), and a tick payment with rows owed, are not counted; nor is a past season's.
+    # its check), and a tick payment with rows owed, are not counted; nor is a past season's
+    # (the trailing season's cycle, the reprocess job's publish).
     j = next(k for k, x in enumerate(lines) if x.source == "cycle-current" and x.start == W(100) + timedelta(seconds=3))
     lines[j] = replace(lines[j], note_kinds="row-store-behind:1")
     t = next(k for k, x in enumerate(lines) if x.source == "tick" and x.start == W(150) + timedelta(seconds=0.2))
     lines[t] = replace(lines[t], row_store_owed=500.0)
-    lines.append(line("cycle-current", W(-100), 100.0, row_store_owed=99.0, season=2025))
+    lines.append(line("cycle-trailing", W(-100), 100.0, row_store_owed=99.0))
+    lines.append(line("job-reprocess", W(-90), 100.0, row_store_owed=98.0, season=2025))
     # Before the real-pace hours, a cycle with rows owed counts for the whole day only.
     lines.append(line("cycle-current", W(-30), 100.0, row_store_owed=10.0))
     got = run(run_lines=lines, scores=scores)
@@ -484,8 +627,9 @@ class Answer:
 
 
 def row(i: int) -> Dict[str, Any]:
-    return {"timestamp": iso(W(i)), "source": "tick", "outcome": "ok", "note_kinds": None, "failure_kinds": None,
-            "tags[duration_s,number]": 0.3, "tags[season,number]": None, "tags[scheduled,number]": 1.0,
+    return {"timestamp": iso(W(i)), "run": "bf05817b", "source": "tick", "trigger": "scheduler", "outcome": "ok",
+            "note_kinds": None, "failure_kinds": None, "tags[duration_s,number]": 0.3, "tags[season,number]": None,
+            "tags[scheduled,number]": 1.0, "tags[probes,number]": 1.0, "tags[idle,number]": 0.0,
             "tags[row_store_owed,number]": None, "tags[row_store_send_s,number]": None}
 
 
@@ -503,8 +647,9 @@ def test_run_lines_read_every_page():
     period = (W(-60), W(300))
     got = rl.read("statbotics-matchday", period, "t0k", "https://sentry.example", "org", get)
     assert isinstance(got, list) and len(got) == 130
-    assert got[0] == RunLine(source="tick", at=W(0), duration_s=0.3, outcome="ok", season=None, note_kinds="",
-                             failure_kinds="", scheduled=1.0, row_store_owed=None, row_store_send_s=None)
+    assert got[0] == RunLine(run="bf05817b", source="tick", trigger="scheduler", at=W(0), duration_s=0.3,
+                             outcome="ok", season=None, note_kinds="", failure_kinds="", scheduled=1.0, probes=1.0,
+                             idle=0.0, row_store_owed=None, row_store_send_s=None)
     assert [p["cursor"] for p in asked] == ["0:0:0", "0:100:0"]
     assert asked[0]["project"] == ["7"] and asked[0]["query"] == "event:finish"
     assert asked[0]["start"] == "2027-01-05T15:50:00Z" and asked[0]["end"] == "2027-01-05T21:50:00Z"

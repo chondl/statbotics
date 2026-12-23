@@ -20,10 +20,12 @@ when none is granted; Cloudflare's custom domain list and script settings shapes
 """
 import copy
 import hashlib
+import inspect
 import io
 import json
 import os
 import re
+import select
 import subprocess
 import sys
 import tarfile
@@ -657,9 +659,9 @@ class CommandTest(unittest.TestCase):
         cmd.cfg["recording"] = "gs://statbotics-matchday-inputs/recordings/2026/"
         mc.step_plan(cmd)
         self.assertNotIn("run", cmd.cfg)
-        self.assertEqual(seen[0][-8:], ["-m", "matchday.plan", "--recording",
-                                        "gs://statbotics-matchday-inputs/recordings/2026/", "--day", "2026-03-21",
-                                        "--start", "2027-01-06T15:40:00Z"])
+        self.assertEqual(seen[0][-10:], ["-m", "matchday.plan", "--recording",
+                                         "gs://statbotics-matchday-inputs/recordings/2026/", "--day", "2026-03-21",
+                                         "--start", "2027-01-06T15:40:00Z", "--project", PROJECT])
         # The start replaces only start_wall.
         self.assertEqual(json.loads(mc.with_start('{"start_wall":"x","segments":[{"rate":1}]}',
                                                   datetime(2027, 1, 5, 16, 0, tzinfo=timezone.utc))),
@@ -669,12 +671,117 @@ class CommandTest(unittest.TestCase):
         with self.assertRaisesRegex(mc.Stop, "has passed before the day began"):
             mc.step_day(cmd)
 
+    def test_each_line_appears_as_it_is_printed(self):
+        # Into a pipe, as make's output is: the line arrives while the process still runs (it
+        # then waits on its input, which the test closes).
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import matchday_command as mc; "
+             "mc.unbuffered_output(); print('matchday: checks'); sys.stdin.read()", str(HERE)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            ready, _, _ = select.select([child.stdout], [], [], 10)
+            self.assertTrue(ready, "no line arrived while the command ran")
+            self.assertEqual(child.stdout.readline(), "matchday: checks\n")
+        finally:
+            child.stdin.close()
+            child.wait(timeout=10)
+            child.stdout.close()
+        # The command sets it before anything else.
+        source = inspect.getsource(mc.main)
+        self.assertLess(source.index("unbuffered_output()"), source.index("argparse"))
+
     def test_targets_exist(self):
         out = subprocess.run(["make", "-s", "-C", str(HERE), "help"], capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
         listed = {line.split()[0] for line in re.sub(r"\x1b\[[0-9;]*m", "", out.stdout).splitlines() if line.strip()}
         for target in ("matchday", "matchday-isolation", "matchday-calibrate", "test-matchday"):
             self.assertIn(target, listed)
+
+
+# --------------------------------------------------------------------------- Google's project
+# The targets that run the rehearsal's code but reach nothing of Google, and why.
+LOCAL_ONLY = {"matchday-local": "reads matchday-fetch's local folder"}
+# Each target's required variables, set so that its first check passes.
+TARGET_VARS = ["DAY=2026-03-21", "RUN=r", "SEASON=2026", "FIRST=2026-03-21", "LAST=2026-03-21"]
+
+
+def matchday_targets():
+    """matchday.mk's targets and their recipes."""
+    targets, name = {}, None
+    for text in (HERE / "matchday.mk").read_text().splitlines():
+        m = re.match(r"^([a-z][a-z0-9-]*):", text)
+        if m:
+            name = m.group(1)
+            targets[name] = []
+        elif text.startswith("\t") and name:
+            targets[name].append(text.strip())
+        elif not text.strip():
+            name = None
+    return targets
+
+
+def runs_rehearsal_code(recipe):
+    return any("$(MATCHDAY_PY)" in x or "$(RIG_DIR)/matchday_" in x for x in recipe)
+
+
+class GoogleProjectTest(unittest.TestCase):
+    """Every rehearsal step that reaches Google is given the project the rig names (PROJECT_ID)
+    and stops naming it when it is empty; none leaves Google's client to guess it. The steps
+    are enumerated, so a new one cannot leave it out."""
+
+    def test_every_target_that_reaches_google_names_the_project_first(self):
+        targets = {n: r for n, r in matchday_targets().items() if runs_rehearsal_code(r)}
+        # The enumeration found the targets known today (a broken parse would check nothing).
+        self.assertLessEqual({"matchday-traffic", "matchday-record", "matchday-fetch", "matchday-report", "matchday",
+                              "matchday-isolation", "matchday-calibrate", "matchday-local"}, set(targets))
+        for name, recipe in targets.items():
+            text = "\n".join(recipe)
+            if name in LOCAL_ONLY:
+                self.assertNotIn("gs://", text, name)
+                self.assertNotIn("$(MATCHDAY_INPUTS)", text, name)
+                continue
+            self.assertIn("--project $(PROJECT_ID)", text, name)
+            guard = recipe.index("@$(NEED_PROJECT)") if "@$(NEED_PROJECT)" in recipe else None
+            self.assertIsNotNone(guard, f"{name} does not check PROJECT_ID first")
+            first_run = next(i for i, x in enumerate(recipe) if "$(MATCHDAY_PY)" in x or "python3 " in x)
+            self.assertLess(guard, first_run, name)
+
+    def test_without_the_project_each_target_stops_naming_it(self):
+        # Anything past the check would fail, never reach Google: the backend's modules are
+        # replaced by `false`, and the rig's scripts refuse an empty --project in their arguments.
+        nowhere = ["MATCHDAY_PY=false", "PROJECT_ID="]
+        for name, recipe in matchday_targets().items():
+            if not runs_rehearsal_code(recipe) or name in LOCAL_ONLY:
+                continue
+            out = subprocess.run(["make", "-s", "-C", str(HERE), name, *TARGET_VARS, *nowhere],
+                                 capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(out.returncode, 0, name)
+            self.assertIn("PROJECT_ID is not set", out.stderr, name)
+
+    def test_every_backend_module_the_command_runs_is_given_the_project(self):
+        source = (HERE / "matchday_command.py").read_text()
+        # The command runs backend modules on this machine only through Command.backend; any
+        # other module it names runs in a Cloud Run job, inside the project.
+        self.assertEqual(source.count('"uv"'), 1)
+        local = set(re.findall(r'cmd\.backend\("-m", "(matchday\.\w+)"', source))
+        self.assertEqual(set(re.findall(r'"-m", "(matchday\.\w+)"', source)), local | {"matchday.compare"})
+        self.assertEqual(local, {"matchday.plan", "matchday.report"})
+        seen = []
+        args = SimpleNamespace(day="2026-03-21", pipeline="google", project=PROJECT, region="us-central1",
+                               production_service="statbotics-api", production_bucket="statbotics-staging-site")
+        out = json.dumps({"plan": {"start_wall": "x", "segments": []}, "disturbances": {}, "window": ["a", "b"],
+                          "real_pace_hours": ["c", "d"]})
+        cmd = mc.Command(args, settings(), lambda argv, env: seen.append(argv) or (0, out, ""), lambda: NOW,
+                         say=lambda _: None)
+        cmd.cfg.update(recording="gs://statbotics-matchday-inputs/recordings/2026/", run="r")
+        mc.step_plan(cmd)
+        mc.step_report(cmd)
+        self.assertEqual([a[a.index("-m") + 1] for a in seen], ["matchday.plan", "matchday.report"])
+        for argv in seen:
+            self.assertEqual(argv[-2:], ["--project", PROJECT])
+        cmd.args.project = ""
+        with self.assertRaisesRegex(mc.Stop, "PROJECT_ID is not set"):
+            mc.step_report(cmd)
 
 
 # --------------------------------------------------------------------------- deploy.sh's steps

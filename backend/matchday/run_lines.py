@@ -30,8 +30,9 @@ MAX_PAGES = 200
 USER_AGENT = "statbotics-matchday/1 kind=report"
 
 FIELDS = [
-    "timestamp", "source", "outcome", "note_kinds", "failure_kinds",
+    "timestamp", "run", "source", "trigger", "outcome", "note_kinds", "failure_kinds",
     "tags[duration_s,number]", "tags[season,number]", "tags[scheduled,number]",
+    "tags[probes,number]", "tags[idle,number]",
     "tags[row_store_owed,number]", "tags[row_store_send_s,number]",
 ]
 
@@ -39,9 +40,15 @@ FIELDS = [
 @dataclass(frozen=True)
 class RunLine:
     """One finish line. `at` is when it was sent (the run's end), `duration_s` how long the
-    run took; a figure the line does not carry is None."""
+    run took; a figure the line does not carry is None. `run` is the run's id, `trigger` what
+    started it (`src/failures`, `TRIGGERS`: the conductor's ticks are `scheduler`, the
+    server's own calls `tick`). `probes`, `idle` and `scheduled` are the tick's gate figures:
+    a tick run that counted none of them made no gate decision (a payment run). Only the
+    reprocess job's lines carry a `season`; a cycle's is its source's."""
 
+    run: str
     source: str
+    trigger: str
     at: datetime
     duration_s: float
     outcome: str
@@ -49,6 +56,8 @@ class RunLine:
     note_kinds: str
     failure_kinds: str
     scheduled: Optional[float]
+    probes: Optional[float]
+    idle: Optional[float]
     row_store_owed: Optional[float]
     row_store_send_s: Optional[float]
 
@@ -72,11 +81,13 @@ def _utc(text: str) -> datetime:
 
 
 def line_from_row(row: Dict[str, Any]) -> RunLine:
-    """A finish line from one of Sentry's rows. A row without its source, timestamp or
-    duration raises: a finish line always carries them."""
+    """A finish line from one of Sentry's rows. A row without its run, source, trigger,
+    timestamp or duration raises: a finish line always carries them."""
     season = row["tags[season,number]"]
     return RunLine(
+        run=row["run"],
         source=row["source"],
+        trigger=row["trigger"],
         at=_utc(row["timestamp"]),
         duration_s=float(row["tags[duration_s,number]"]),
         outcome=row["outcome"],
@@ -84,6 +95,8 @@ def line_from_row(row: Dict[str, Any]) -> RunLine:
         note_kinds=row["note_kinds"] or "",
         failure_kinds=row["failure_kinds"] or "",
         scheduled=row["tags[scheduled,number]"],
+        probes=row["tags[probes,number]"],
+        idle=row["tags[idle,number]"],
         row_store_owed=row["tags[row_store_owed,number]"],
         row_store_send_s=row["tags[row_store_send_s,number]"],
     )

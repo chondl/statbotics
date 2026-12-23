@@ -2,7 +2,7 @@
 path a full and a partial cycle of a season ask, each answer byte for byte with its status,
 and the time each took; and trims a recording to the slice the suite reads.
 
-  python -m matchday.record --season 2026 --into gs://statbotics-matchday-inputs/recordings/2026/
+  python -m matchday.record --season 2026 --into gs://statbotics-matchday-inputs/recordings/2026/ --project P
   python -m matchday.record --trim --from <recording> --into backend/tests/data/matchday/2026-03-21/ \\
       --events 2026txhou,2026txwac,2026arli
 
@@ -163,11 +163,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--trim", action="store_true")
     p.add_argument("--from", dest="source", help="with --trim: the recording to trim")
     p.add_argument("--events", help="with --trim: the events kept, comma-separated")
+    p.add_argument("--project", help="the Google project a gs:// location is reached in (the rig's PROJECT_ID);"
+                                     " needed when --into or --from is gs://")
     a = p.parse_args(argv)
+    if not a.project and any(x and x.startswith("gs://") for x in (a.into, a.source)):
+        p.error("--project is needed for a gs:// location")
     if a.trim:
         if not a.source or not a.events:
             p.error("--trim needs --from and --events")
-        manifest, bodies = trim(Recording.open(a.source), a.events.split(","))
+        manifest, bodies = trim(Recording.open(a.source, project=a.project), a.events.split(","))
     else:
         if a.season is None:
             p.error("--season is needed")
@@ -176,7 +180,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         fetched_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         manifest, bodies = record(tba_fetch(os.environ["TBA_AUTH_KEY"]), a.season, fetched_at, _release(),
                                   progress=lambda line: print(f"record: {line}", flush=True))
-    rec_mod.write(a.into, manifest, bodies)
+    rec_mod.write(a.into, manifest, bodies, project=a.project)
     size = sum(len(b) for b in bodies.values())
     print(f"record: {len(bodies)} paths, {size} bytes, fetched {manifest.fetched_at}, into {a.into}")
     return 0
