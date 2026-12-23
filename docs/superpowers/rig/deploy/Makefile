@@ -1190,6 +1190,27 @@ test-watcher: ## The match-day watcher's backend tests and its starter's suite, 
 	$(call timed,test-watcher-starter,$(TEST_WATCHER_STARTER)) || fail=1; \
 	exit $$fail
 
+# The season-file build's own tests (its plan's Verification), each part's time: its backend
+# test files, its frontend unit tests, and its two page suite files over a test export.
+TEST_SEASON_FILE_BACKEND = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt \
+  --with pytest --with httpx==0.24.1 python -m pytest -q tests/test_season_figures.py tests/test_season_file_writers.py \
+  tests/test_season_figures_fill.py tests/test_watcher_volume.py tests/test_rollover_rehearsal.py
+TEST_SEASON_FILE_FRONTEND = cd $(MAIN_DIR)/frontend && node --test --test-reporter=dot tests/seasonFigures.test.mjs \
+  tests/seasonShapes.test.mjs tests/yearFromPath.test.mjs
+TEST_SEASON_FILE_PAGES = cd $(MAIN_DIR)/frontend && node tests/pages/run.mjs tests/pages/seasonFigures.test.mjs \
+  tests/pages/teamFigures.test.mjs
+.PHONY: test-season-file page-load-contained
+test-season-file: ## The season-file build's backend, frontend unit and page suite tests, each one's time
+	@fail=0; \
+	$(call timed,test-season-file-backend,$(TEST_SEASON_FILE_BACKEND)) || fail=1; \
+	$(call timed,test-season-file-frontend,$(TEST_SEASON_FILE_FRONTEND)) || fail=1; \
+	$(call timed,test-season-file-pages,$(TEST_SEASON_FILE_PAGES)) || fail=1; \
+	exit $$fail
+
+PAGE_LOAD_CONTAINED = node $(MAIN_DIR)/docs/superpowers/research/2026-12-11-page-load-performance/harness/contained.mjs
+page-load-contained: ## The season-file build's contained page-load measurement and compatibility pass. Usage: make page-load-contained [NEW=<commit> | NEW_OUT=<dir>] [EARLIER=<commit>]
+	$(PAGE_LOAD_CONTAINED) $(if $(EARLIER),--earlier $(EARLIER)) $(if $(NEW),--new $(NEW)) $(if $(NEW_OUT),--new-out $(NEW_OUT))
+
 test: ## All six suites; prints each one's time and the total
 	@t0=$$(date +%s); fail=0; \
 	$(call timed,test-backend,$(TEST_BACKEND)) || fail=1; \
