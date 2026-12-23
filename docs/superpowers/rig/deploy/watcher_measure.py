@@ -226,10 +226,10 @@ class Box:
     def body(data):
         """The answer's JSON; an answer that is not JSON (Cloudflare's own error page) is
         kept as its first 2,000 characters under `not_json`, for the run's record."""
-        try:
-            return json.loads(data)
-        except ValueError:
-            return {"not_json": data.decode("utf-8", "replace")[:2000]}
+        text = data.decode("utf-8", "replace")
+        if not text.lstrip().startswith(("{", "[")):
+            return {"not_json": text[:2000]}
+        return json.loads(text)
 
 
 def wait_for(box, name, states, out, bound_s=PHASE_BOUND_S, limit_mb=None):
@@ -268,7 +268,7 @@ def wait_worker(box, bound_s=180):
     container is started by it); SystemExit with its last answer past the bound."""
     t0 = time.monotonic()
     last = None
-    while time.monotonic() - t0 < bound_s:
+    for _ in range(max(bound_s // 5, 1)):
         try:
             last = box.call("GET", "/status?name=probe", timeout=30)
         except urllib.error.URLError as e:
