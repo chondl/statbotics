@@ -8,7 +8,7 @@ import { deflateSync, inflateSync } from "node:zlib";
 import { makeReader } from "../src/api/core/reader.ts";
 import { resolvePath } from "../src/api/core/resolve.ts";
 import { eventWindow, isFresh } from "../src/api/core/freshness.ts";
-import { readTeamPage } from "../src/api/core/pageReads.ts";
+import { readEventFile, readTeamPage } from "../src/api/core/pageReads.ts";
 import {
   LIVE_LIST,
   OWN_WINDOWS,
@@ -39,6 +39,9 @@ const T0 = Date.UTC(2027, 2, 6, 12);
 const AAA = "event/2027aaa";
 const BBB = "event/2027bbb";
 const PART0 = "team_years/2027.part=0";
+// The current season's season figures file, read with each of its event files.
+const SF = "season_figures/2027";
+const figuresFile = (n = 1) => ({ year: { year: 2027, n }, norm_epa: null });
 const HINT = "statbotics.current.v1:";
 
 const eventFile = (key, start, end, n = 1) => ({
@@ -89,6 +92,7 @@ function world({
   at = T0,
   // The index the reader holds: its trailing_year names the live trailing season.
   manifest = { schema: 2, trailing_year: null },
+  storeMs = 0,
 } = {}) {
   const logs = [];
   const clock = { t: at };
@@ -149,6 +153,8 @@ function world({
   const store = {
     get: async (k) => {
       gets.push(k);
+      // Every read takes storeMs of the timers' time (a store slow on every read).
+      if (storeMs) await new Promise((r) => timers.push({ fn: r, ms: storeMs, due: timerNow + storeMs, cancelled: false }));
       if (faults.includes("get")) throw new DOMException("The store cannot be read", "UnknownError");
       if (faults.includes("getNever")) return new Promise(() => {});
       if (storeGate) await storeGate;
@@ -609,8 +615,10 @@ test("an event without valid dates is read fresh", async () => {
     assert.equal(isFresh(windowsOf(eventFreshness, file), T0 + 1_000 * H), true);
     const w = world({ idb: new Map([[`v7_${AAA}`, rec(file, T0 - 61_000)]]) });
     w.live.set(AAA, eventFile("2027aaa", start, end, 2));
+    w.live.set(SF, figuresFile(1));
     assert.equal((await w.store.readFreshOrSettled(AAA, eventFreshness)).data.n, 2);
-    assert.deepEqual(w.calls, [`live ${AAA}`]);
+    // Its season figures file with it, at the same address.
+    assert.deepEqual(w.calls, [`live ${AAA}`, `live ${SF}`]);
   }
 });
 
@@ -942,9 +950,9 @@ test("head starts never add up: with a silent store the current-season team page
   for (const c of ["read team/254", `live ${PART0}`, `live ${AAA}`]) assert.ok(w.calls.includes(c), w.calls.join());
   assert.deepEqual(w.silent, []);
   // Each page read past the silent store is reported (the collector sends one a day); the
-  // peek is not a page read.
+  // peek is not a page read; the season figures file read with the event files is.
   await w.advance(STORE_SILENT_MS);
-  assert.deepEqual(w.silent.map((s) => s.path).sort(), [AAA, BBB, "team/254", PART0].sort());
+  assert.deepEqual(w.silent.map((s) => s.path).sort(), [AAA, BBB, "team/254", PART0, SF].sort());
 });
 
 test("peekStored with a slow store answers nothing after the head start, and reports nothing", async () => {
@@ -1534,4 +1542,258 @@ test("a rejected early read through the real reader serves the stored copy", asy
   const r = await w.store.readFreshOrSettled(AAA, eventFresh);
   assert.deepEqual(r, { status: "ok", data: aaa(0), storedAt: T0 - 10 * 60_000 });
   assert.deepEqual(Object.keys(early), []);
+});
+
+// --- companions: an event file and its season's season figures file (season-file design,
+// "Pages"; details, "Freshness" and "Co-reading") ---
+
+const readEvent = (store, key, intent) =>
+  readEventFile(key, (p, f) => store.readFreshOrSettled(p, f, intent ? { intent: true } : undefined));
+// The two requests of one stage are made in one tick, one after the other.
+const adjacent = (calls, a, b) => calls.indexOf(b) === calls.indexOf(a) + 1;
+const SF26 = "season_figures/2026";
+const SF24 = "season_figures/2024";
+const past = (n = 1) => eventFile("2024casj", "2024-03-22", "2024-03-24", n);
+
+test("an event the page knows nothing of: its season figures file is probed with it, in the same tick", async () => {
+  const w = world();
+  w.live.set(AAA, aaa(1));
+  w.live.set(SF, figuresFile(1));
+  const r = await readEvent(w.store, "2027aaa");
+  assert.equal(r.status, "ok");
+  assert.deepEqual(r.data.year, figuresFile(1).year);
+  assert.deepEqual(w.calls, [`probe ${AAA}`, `probe ${SF}`]);
+  // A settled event of a live season too: the first 200 of each is taken.
+  const v = world();
+  v.index.set(BBB, bbb(1));
+  v.live.set(SF, figuresFile(1));
+  assert.equal((await readEvent(v.store, "2027bbb")).status, "ok");
+  assert.deepEqual(v.calls, [`probe ${BBB}`, `probe ${SF}`]);
+});
+
+test("the season figures file is read where its event is: live copy, index, or a past season's epoch file", async () => {
+  // A held fresh event past its minute: both live copies.
+  const w = world({ idb: new Map([[`v7_${AAA}`, rec(aaa(1), T0 - 61_000)]]) });
+  w.live.set(AAA, aaa(2));
+  w.live.set(SF, figuresFile(2));
+  assert.equal((await readEvent(w.store, "2027aaa")).data.n, 2);
+  assert.deepEqual(w.calls, [`live ${AAA}`, `live ${SF}`]);
+  // An event the season part dates as settled: both through the index.
+  const v = world();
+  v.live.set(PART0, { ...part0(["2027bbb"]), unsettled: SHUT });
+  v.index.set(BBB, bbb(1));
+  v.index.set(SF, figuresFile(1));
+  await v.store.readFreshOrSettled(PART0, own());
+  assert.equal((await readEvent(v.store, "2027bbb")).status, "ok");
+  assert.deepEqual(v.calls, [`live ${PART0}`, `read ${BBB}`, `read ${SF}`]);
+  // A past season: both through the index (its epoch files).
+  const p = world();
+  p.index.set("event/2024casj", past(1));
+  p.index.set(SF24, figuresFile(1));
+  assert.equal((await readEvent(p.store, "2024casj")).status, "ok");
+  assert.deepEqual(p.calls, ["read event/2024casj", `read ${SF24}`]);
+  // The trailing season (before its close instant) reads its own season's file.
+  const t = world({ at: Date.UTC(2026, 11, 12, 20), manifest: { schema: 2, trailing_year: 2026 } });
+  t.live.set("event/2026ccc", eventFile("2026ccc", "2026-12-11", "2026-12-13"));
+  t.live.set(SF26, figuresFile(1));
+  assert.equal((await readEvent(t.store, "2026ccc")).status, "ok");
+  assert.deepEqual(t.calls, ["probe event/2026ccc", `probe ${SF26}`]);
+});
+
+test("an event drawn with no request: its season figures file is drawn too when current by the event's window", async () => {
+  // Read together, they are current until the same moment.
+  const w = world();
+  w.live.set(AAA, aaa(1));
+  w.live.set(SF, figuresFile(1));
+  await readEvent(w.store, "2027aaa");
+  await tick();
+  w.clock.t += 30_000;
+  const again = w.make();
+  assert.equal((await readEvent(again, "2027aaa")).status, "ok");
+  assert.equal(w.calls.length, 2);
+  // A settled event checked after it settled, and its season figures file checked then too.
+  const v = world({
+    idb: new Map([
+      [`v7_${BBB}`, rec(bbb(1), T0 - 5 * H)],
+      [`v7_${SF}`, rec(figuresFile(1), T0 - 5 * H)],
+    ]),
+  });
+  assert.equal((await readEvent(v.store, "2027bbb")).status, "ok");
+  assert.deepEqual(v.calls, []);
+});
+
+test("an event drawn with no request whose season figures copy is not current: that file alone, where the event would be read", async () => {
+  // A fresh event inside its minute; the season figures copy is older than a minute.
+  const w = world({
+    idb: new Map([
+      [`v7_${AAA}`, rec(aaa(1), T0 - 10_000)],
+      [`v7_${SF}`, rec(figuresFile(1), T0 - 61_000)],
+    ]),
+  });
+  w.live.set(SF, figuresFile(2));
+  const r = await readEvent(w.store, "2027aaa");
+  assert.deepEqual(r.data.year, figuresFile(2).year);
+  assert.deepEqual(w.calls, [`live ${SF}`]);
+  // A settled event, no season figures copy at all: through the index, never probed.
+  const v = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - 5 * H)]]) });
+  v.index.set(SF, figuresFile(1));
+  assert.equal((await readEvent(v.store, "2027bbb")).status, "ok");
+  assert.deepEqual(v.calls, [`read ${SF}`]);
+});
+
+test("a season figures copy is never judged by its season's windows: with no window of the event known it is fresh", async () => {
+  // A copy stored hours ago under another (settled) event: this event's first view, nothing
+  // known of it, reads the file again with the event.
+  const w = world({ idb: new Map([[`v7_${SF}`, rec(figuresFile(1), T0 - 5 * H)]]) });
+  w.live.set(PART0, { ...part0(["2027bbb"]), unsettled: SHUT });
+  w.index.set(BBB, bbb(1));
+  w.index.set(SF, figuresFile(2));
+  await w.store.readFreshOrSettled(PART0, own());
+  const r = await readEvent(w.store, "2027bbb");
+  assert.deepEqual(r.data.year, figuresFile(2).year);
+  assert.deepEqual(w.calls, [`live ${PART0}`, `read ${BBB}`, `read ${SF}`]);
+});
+
+test("every network read of an event reads its season figures file, one shared request for the events of a stage", async () => {
+  // The current-season team page reads its event files together: one season figures read.
+  const w = world();
+  w.live.set(PART0, part0(["2027aaa", "2027bbb"]));
+  w.live.set(AAA, aaa(1));
+  w.index.set(BBB, bbb(1));
+  w.index.set("team/254", teamFile());
+  w.live.set(SF, figuresFile(1));
+  assert.equal((await readCurrentTeamYear(254, CURR, teamDeps(w.store))).status, "ok");
+  await tick();
+  assert.equal(w.calls.filter((c) => c.endsWith(SF)).length, 1, w.calls.join());
+  assert.ok(adjacent(w.calls, `live ${AAA}`, `live ${SF}`), w.calls.join());
+  // Kept, so a later event page of the season inside the minute draws it with no request.
+  w.clock.t += 10_000;
+  const n = w.calls.length;
+  assert.equal((await readEvent(w.make(), "2027aaa")).status, "ok");
+  assert.equal(w.calls.length, n);
+});
+
+test("an event read again after its minute reads its season figures file again, though another event's read kept a newer copy", async () => {
+  const w = world();
+  w.live.set(AAA, aaa(1));
+  w.live.set(SF, figuresFile(1));
+  await readEvent(w.store, "2027aaa");
+  w.clock.t += 61_000;
+  w.live.set(SF, figuresFile(2));
+  const r = await readEvent(w.store, "2027aaa");
+  assert.deepEqual(r.data.year, figuresFile(2).year);
+  assert.deepEqual(w.calls.slice(2), [`live ${AAA}`, `live ${SF}`]);
+});
+
+test("a missing season figures file is the status line naming it; a failed read serves the stored copy with its time", async () => {
+  const w = world();
+  w.live.set(AAA, aaa(1));
+  const r = await readEvent(w.store, "2027aaa");
+  assert.equal(r.status, "missing");
+  assert.equal(r.path, SF);
+  // A failed read leaves nothing in memory: the next read asks again.
+  w.live.set(SF, figuresFile(1));
+  assert.equal((await readEvent(w.store, "2027aaa")).status, "ok");
+  // Offline: both stored copies, the older copy's time.
+  const v = world({
+    idb: new Map([
+      [`v7_${AAA}`, rec(aaa(1), T0 - 3 * 60_000)],
+      [`v7_${SF}`, rec(figuresFile(1), T0 - 9 * 60_000)],
+    ]),
+  });
+  const o = await readEvent(v.store, "2027aaa");
+  assert.equal(o.status, "ok");
+  assert.equal(o.storedAt, T0 - 9 * 60_000);
+  assert.deepEqual(v.calls, [`live ${AAA}`, `live ${SF}`, `read ${AAA}`, `read ${SF}`]);
+});
+
+test("a settled event's background check checks its season figures file with it", async () => {
+  const w = world({
+    idb: new Map([
+      [`v7_${BBB}`, rec(bbb(1), T0 - 5 * H, `${BBB}@${JSON.stringify(bbb(1))}`)],
+      [`v7_${SF}`, rec(figuresFile(1), T0 - 5 * H)],
+    ]),
+  });
+  w.index.set(BBB, bbb(1));
+  w.index.set(SF, figuresFile(2));
+  assert.equal((await readEvent(w.store, "2027bbb")).status, "ok");
+  assert.deepEqual(w.calls, []);
+  await w.flushIdle();
+  // The event's address is unchanged (nothing read); the season figures copy, read from its
+  // live copy, has no address to compare: read through the index and kept.
+  assert.deepEqual(w.calls, [`read ${SF}`]);
+  assert.deepEqual(w.idb.get(`v7_${SF}`), rec(figuresFile(2), T0, w.addressOf(SF)));
+});
+
+test("the season figures file's hint follows the event it was read for", async () => {
+  const w = world();
+  w.index.set(BBB, bbb(1));
+  w.live.set(SF, figuresFile(1));
+  await readEvent(w.store, "2027bbb");
+  await tick();
+  await tick();
+  // Read for a settled event checked after it settled: current until a window opens.
+  assert.equal(w.local.get(`${HINT}${SF}`), w.local.get(`${HINT}${BBB}`));
+  assert.equal(w.local.get(`${HINT}${SF}`), String(Number.MAX_SAFE_INTEGER));
+  const v = world();
+  v.live.set(AAA, aaa(1));
+  v.live.set(SF, figuresFile(1));
+  await readEvent(v.store, "2027aaa");
+  await tick();
+  await tick();
+  assert.equal(v.local.get(`${HINT}${SF}`), String(T0 + 60_000));
+});
+
+test("an intent read's event and season figures reads are the page's: each request once", async () => {
+  const w = world();
+  w.live.set(AAA, aaa(1));
+  w.live.set(SF, figuresFile(1));
+  const intent = readEvent(w.store, "2027aaa", true);
+  const page = readEvent(w.store, "2027aaa");
+  const [a, b] = await Promise.all([intent, page]);
+  assert.deepEqual([a.status, b.status], ["ok", "ok"]);
+  assert.deepEqual(w.calls, [`probe ${AAA}`, `probe ${SF}`]);
+  // A page read sharing an intent read whose season figures read failed reads it again.
+  const v = world();
+  v.live.set(AAA, aaa(1));
+  const release = v.hold(`probe ${SF}`);
+  const releaseAgain = v.hold(`live ${SF}`);
+  const i2 = readEvent(v.store, "2027aaa", true);
+  await tick();
+  const p2 = readEvent(v.store, "2027aaa");
+  await tick();
+  release();
+  assert.equal((await i2).status, "missing");
+  // The page's own read: the event is held fresh now, so its live copy.
+  v.live.set(SF, figuresFile(1));
+  releaseAgain();
+  assert.equal((await p2).status, "ok");
+  assert.deepEqual(v.calls, [`probe ${AAA}`, `probe ${SF}`, `live ${SF}`]);
+});
+
+test("the season figures file's look at the store starts with its event's and has the event's head start", async () => {
+  // Every read of the store takes longer than a small file's head start and less than an
+  // event file's: the store answers both, read at once.
+  const w = world({
+    storeMs: STORE_HEAD_START_MS + 30,
+    idb: new Map([
+      [`v7_${AAA}`, rec(aaa(1), T0 - 10_000)],
+      [`v7_${SF}`, rec(figuresFile(1), T0 - 10_000)],
+    ]),
+  });
+  const p = readEvent(w.store, "2027aaa");
+  await w.advance(STORE_HEAD_START_LARGE_MS);
+  assert.equal((await p).status, "ok");
+  assert.deepEqual(w.calls, []);
+  assert.equal(w.gets.filter((k) => k === `v7_${SF}`).length, 1);
+});
+
+test("the join gives each team event its normalised EPA from the table", async () => {
+  const table = { epa: Array.from({ length: 101 }, (_, i) => i), norm: Array.from({ length: 101 }, (_, i) => 1000 + 10 * i) };
+  const ev = { ...aaa(1), team_events: [{ team: 254, event: "2027aaa", epa: { total_points: 12.25, unitless: 1 } }] };
+  const w = world();
+  w.live.set(AAA, ev);
+  w.live.set(SF, { year: { year: 2027 }, norm_epa: table });
+  const r = await readEvent(w.store, "2027aaa");
+  assert.equal(r.data.team_events[0].epa.norm, 1123);
 });

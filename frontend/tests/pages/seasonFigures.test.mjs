@@ -1,0 +1,259 @@
+// The event and match pages with the season figures file (the season-file design, "Pages";
+// the details' table "Every entry path"). For each entry path: the requests the data address
+// receives before content drawn and after it, which are the earlier build's plus the
+// season figures file in the stage the design names; and over both values of
+// SEASON_WIDE_FIELDS, files with the old fields (`embedded`, as every file is when ship 2
+// ships) and without them (`left_out`), the page draws the same values. Only the real export,
+// head script, store and browser cache together show the stages, the head script's early
+// read being taken, and what the page draws.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { SEASON_WIDE_VALUES, T0, T_CLOSED, stateName } from "./makeFixtures.mjs";
+import { DATA_ORIGIN, SITE_ORIGIN, listed, suite } from "./suite.mjs";
+
+const S = await suite();
+// A failure bound only: a passing test never waits it out.
+const LIMIT_MS = 20000;
+const SF = "live/season_figures/2027";
+
+async function lastText(pg) {
+  return (await pg.probe()).texts.at(-1).text;
+}
+
+// Each path: its address, state and clock; the requests before content drawn on a cold
+// load, a reload inside the minute and a reload after it, and after content drawn on that
+// last load. `was`: the earlier build's cold list, written from the details' table, to
+// which the design adds only the season figures file.
+function paths(value) {
+  const st = (name) => stateName(name, value);
+  const k = (path, name = "A") => S.fx.keyOf(st(name), path);
+  return [
+    {
+      id: "unsettled event, live copy (hint absent, expired, current)",
+      path: "/event/2027aaa",
+      was: ["live/event/2027aaa", "manifest"],
+      cold: ["live/event/2027aaa", SF, "manifest"],
+      inside: [],
+      warm: ["live/event/2027aaa", SF],
+    },
+    {
+      id: "unsettled event's match",
+      path: "/match/2027aaa_qm1",
+      was: ["live/event/2027aaa", "manifest"],
+      cold: ["live/event/2027aaa", SF, "manifest"],
+      inside: [],
+      warm: ["live/event/2027aaa", SF],
+    },
+    {
+      // The probe: the season figures file's live copy at once (the first 200 taken); the
+      // warm load draws both stored copies and checks both after content drawn.
+      id: "settled event of a live season",
+      path: "/event/2027bbb",
+      was: ["live/event/2027bbb 404", "manifest", k("event/2027bbb")],
+      cold: ["live/event/2027bbb 404", SF, "manifest", k("event/2027bbb")],
+      inside: [],
+      warm: [],
+      warmAfter: ["manifest", k("season_figures/2027")],
+    },
+    {
+      id: "trailing season's unsettled event",
+      path: "/event/2026ccc",
+      was: ["live/event/2026ccc", "manifest"],
+      cold: ["live/event/2026ccc", "live/season_figures/2026", "manifest"],
+      inside: [],
+      warm: ["live/event/2026ccc", "live/season_figures/2026"],
+    },
+    {
+      id: "past season's event: both epoch files after the one index read",
+      path: "/event/2024casj",
+      was: ["manifest", k("event/2024casj")],
+      cold: ["manifest", k("event/2024casj"), k("season_figures/2024")],
+      inside: [],
+      warm: [],
+      warmAfter: ["manifest"],
+    },
+    {
+      id: "past season's match",
+      path: "/match/2024casj_qm1",
+      was: ["manifest", k("event/2024casj")],
+      cold: ["manifest", k("event/2024casj"), k("season_figures/2024")],
+      inside: [],
+      warm: [],
+      warmAfter: ["manifest"],
+    },
+    {
+      id: "trailing season after its close: past",
+      path: "/event/2026ccc",
+      state: "closed",
+      clock: T_CLOSED,
+      was: ["manifest", k("event/2026ccc", "closed")],
+      cold: ["manifest", k("event/2026ccc", "closed"), k("season_figures/2026", "closed")],
+      inside: [],
+      warm: [],
+      warmAfter: ["manifest"],
+    },
+  ];
+}
+
+const textsByPath = new Map();
+
+for (const value of SEASON_WIDE_VALUES) {
+  for (const sc of paths(value)) {
+    test(`requests (${value}): ${sc.id}`, async () => {
+      // The design adds the season figures file and nothing else.
+      const added = sc.cold.filter((p) => !sc.was.includes(p));
+      assert.ok(added.length === 1 && added[0].includes("season_figures/"), sc.id);
+      S.data.use(stateName(sc.state ?? "A", value));
+      const pg = await S.open();
+      try {
+        const t = sc.clock ?? T0;
+        const cold = await pg.load(sc.path, { clock: t });
+        assert.deepEqual(listed(cold.before), [...sc.cold].sort(), `${sc.id}: cold`);
+        assert.deepEqual(listed(cold.after), [], `${sc.id}: cold, after content drawn`);
+        assert.deepEqual(cold.dropped, [], `${sc.id}: cold, early reads not taken`);
+        const text = await lastText(pg);
+        const inside = await pg.load(sc.path, { clock: t + 30_000, how: "reload" });
+        assert.deepEqual(listed(inside.before), [...sc.inside].sort(), `${sc.id}: inside the minute`);
+        assert.deepEqual(listed(inside.after), [], `${sc.id}: inside the minute, after content drawn`);
+        const warm = await pg.load(sc.path, { clock: await pg.later(61_000), how: "reload" });
+        assert.deepEqual(listed(warm.before), [...sc.warm].sort(), `${sc.id}: after the minute`);
+        assert.deepEqual(listed(warm.after), [...(sc.warmAfter ?? [])].sort(), `${sc.id}: after the minute, after content drawn`);
+        assert.deepEqual(warm.dropped, [], `${sc.id}: after the minute, early reads not taken`);
+        // Files with and without the old fields draw the same page.
+        const key = `${sc.path} ${sc.state ?? "A"}`;
+        if (textsByPath.has(key)) assert.equal(text, textsByPath.get(key), `${sc.id}: ${value} draws other values`);
+        else textsByPath.set(key, text);
+      } finally {
+        await pg.close();
+      }
+    });
+  }
+}
+
+// Clicks inside a visit: the event read decides, and the season figures file follows it,
+// from memory or in the same stage.
+for (const value of SEASON_WIDE_VALUES) {
+  test(`clicks (${value}): event to event, event to match, match to event, team page to event`, async () => {
+    const k = (path) => S.fx.keyOf(stateName("A", value), path);
+    S.data.use(stateName("A", value));
+    const pg = await S.open();
+    try {
+      await pg.load("/event/2027aaa", { clock: T0 });
+      const toMatch = await pg.inSite("/match/2027aaa_qm1");
+      assert.deepEqual(listed(toMatch.before), [], "event to match: from memory");
+      const back = await pg.inSite("/event/2027aaa");
+      assert.deepEqual(listed(back.before), [], "match to event: from memory");
+      // Another event, nothing known of it: probed, its season figures file in the same stage.
+      // The index is held from the first load, so each probe's versioned file is asked at
+      // once, beside its live copy.
+      const other = await pg.inSite("/event/2027bbb");
+      assert.deepEqual(
+        listed(other.before),
+        ["live/event/2027bbb 404", SF, k("event/2027bbb"), k("season_figures/2027")].sort(),
+        "event to event"
+      );
+      // The team page, then its event after the minute: the event at its live copy (the
+      // season part dates it), the season figures file beside it.
+      await pg.inSite("/team/254");
+      await pg.setClock(await pg.later(61_000));
+      const toEvent = await pg.inSite("/event/2027aaa");
+      assert.deepEqual(listed(toEvent.before), ["live/event/2027aaa", SF].sort(), "team page to event");
+    } finally {
+      await pg.close();
+    }
+  });
+}
+
+// The season figures file is asked for while the event file's answer is still on its way:
+// the same stage, never after it.
+test("the season figures file is requested in the event file's stage, not after its answer", async () => {
+  for (const [path, held, figures, state] of [
+    ["/event/2027aaa", "live/event/2027aaa.bin", `${SF}.bin`, "A"],
+    ["/event/2024casj", null, null, "A"],
+  ]) {
+    S.data.use(state);
+    const pg = await S.open();
+    const eventKey = held ?? `${S.fx.keyOf(state, "event/2024casj")}.bin`;
+    const figuresKey = figures ?? `${S.fx.keyOf(state, "season_figures/2024")}.bin`;
+    const release = S.data.hold(eventKey);
+    try {
+      const asked = S.data.received((p) => p === figuresKey, LIMIT_MS);
+      const loaded = pg.load(path, { clock: T0 });
+      try {
+        await asked;
+      } finally {
+        release();
+      }
+      await loaded;
+      const ev = S.data.log.findLast((e) => e.path === eventKey);
+      const fig = S.data.log.findLast((e) => e.path === figuresKey);
+      assert.ok(fig.seq < ev.answeredSeq, `${path}: the season figures file was asked after the event's answer`);
+    } finally {
+      release();
+      await pg.close();
+    }
+  }
+});
+
+// Choice 1 (a): the page draws once, when both files are in hand. The open case: the event
+// file answers and the season figures file's live copy is slow (an edge miss).
+test("the open case: the page draws nothing until the season figures file arrives, then draws once", async () => {
+  S.data.use("A");
+  const pg = await S.open();
+  const release = S.data.hold(`${SF}.bin`);
+  try {
+    const asked = S.data.received((p) => p === `${SF}.bin`, LIMIT_MS);
+    const loaded = pg.load("/event/2027aaa", { clock: T0 });
+    await asked;
+    // Whatever else has arrived, nothing is drawn while the season figures file is held.
+    assert.equal((await pg.probe()).drawn, null, "drawn before the season figures file arrived");
+    release();
+    await loaded;
+    const texts = (await pg.probe()).texts.map((t) => t.text);
+    const withTable = texts.filter((t) => /Team Insights|Insights/.test(t) && /Marker A/.test(t));
+    assert.equal(new Set(withTable).size, 1, "the page drew its content more than once");
+  } finally {
+    release();
+    await pg.close();
+  }
+  // Held 150 ms, as an edge miss: the same, one draw.
+  const slow = await S.open();
+  try {
+    S.data.waitMs(`${SF}.bin`, 150);
+    const cold = await slow.load("/event/2027aaa", { clock: T0 });
+    assert.ok(listed(cold.before).includes(SF));
+    const texts = (await slow.probe()).texts.map((t) => t.text).filter((t) => /Marker A/.test(t));
+    assert.equal(new Set(texts).size, 1, "the page drew its content more than once");
+  } finally {
+    await slow.close();
+  }
+});
+
+// No fallback to the old fields: a season figures file that cannot be read is the status
+// line naming it, also when the event file carries the old fields.
+test("a missing season figures file is the status line naming it, reported with its path", async () => {
+  for (const value of SEASON_WIDE_VALUES) {
+    S.data.use(stateName("A", value));
+    const pg = await S.open();
+    try {
+      await pg.context.route(`${DATA_ORIGIN}/**/season_figures/**`, (route) =>
+        route.fulfill({ status: 404, contentType: "text/html", body: "Not Found" })
+      );
+      const report = S.sentry.received((e) => e.tags?.subject === "season_figures/2027", LIMIT_MS, S.sentry.mark());
+      await pg.setClock(T0);
+      await pg.page.goto(`${SITE_ORIGIN}/event/2027aaa`, { waitUntil: "commit" });
+      const { event } = await report;
+      assert.equal(event.tags.kind, "status-line", value);
+      assert.equal(event.tags.status, "404", value);
+      const text = await pg.page
+        .waitForFunction(() => (/Could not load this page's data/.test(document.body.innerText) ? document.body.innerText : null), null, {
+          timeout: LIMIT_MS,
+        })
+        .then((h) => h.jsonValue());
+      assert.ok(!/Marker A/.test(text), `${value}: the event was drawn without its season figures file`);
+    } finally {
+      await pg.close();
+    }
+  }
+});

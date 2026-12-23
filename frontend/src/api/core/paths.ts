@@ -43,7 +43,9 @@ export function addressFor(
   if (isFixedPath(path)) return "fixed";
   if (path === `team_years/${currYear}.limit=100.metric=epa`) return "fixed";
   if (path.startsWith(`team_years/${currYear}.part=`)) return "fixed";
-  const event = /^event\/(\d{4})/.exec(path);
+  // An event file, and its season's season figures file, which is read where the event is
+  // (heldFresh then says what the page holds of that event).
+  const event = /^(?:event|season_figures)\/(\d{4})/.exec(path);
   if (event && isLiveYearAt(Number(event[1]), currYear, now)) {
     if (heldFresh === true) return "fixed";
     if (heldFresh === null) return "probe";
@@ -54,11 +56,14 @@ export function addressFor(
 // The most requests one read of path can send, by its address when the page holds nothing:
 // a live copy or fixed address 1; a probe 3 (the live copy, the index, the file); through
 // the index 2 (the index and the file), and 3 for team files (also their team part file).
+// A season figures file is read only beside its event file, whose read asks for the index:
+// one request fewer.
 export function maxRequests(path: string, currYear: number, now: number): number {
   const address = addressFor(path, currYear, now, null);
   if (address === "fixed") return 1;
-  if (address === "probe") return 3;
-  return path.startsWith("team/") ? 3 : 2;
+  const besideEvent = path.startsWith("season_figures/") ? 1 : 0;
+  if (address === "probe") return 3 - besideEvent;
+  return (path.startsWith("team/") ? 3 : 2) - besideEvent;
 }
 
 // The event a match key belongs to ("2026casj_qm3" -> "2026casj").

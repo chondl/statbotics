@@ -10,6 +10,9 @@ import type { Reader } from "./reader";
 import { FRESH_MS, currentUntil, eventWindow, isFresh, seasonWindows } from "./freshness.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { addressFor } from "./paths.ts";
+import type { Address } from "./paths";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { seasonFiguresPathOf } from "./seasonFigures.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { isFixedPath } from "./resolve.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
@@ -26,11 +29,15 @@ export const LACKS_WINDOWS = "lacks-windows";
 export type Windows = UnsettledWindow[] | null | typeof LACKS_WINDOWS;
 
 // Where a file's unsettled windows come from (contract 2.3): the file holds them, or the
-// caller supplies them (null: fresh; [] : settled), or the file is a season file.
+// caller supplies them (null: fresh; [] : settled), or the file is a season file, or the
+// file is the companion of another (`of`: the season figures file of the event file at
+// `path`, judged by that event's window; see "Companions" in makeStore). An `own` file with
+// a `companion` is read together with the companion file the function names.
 export type Freshness<T> =
-  | { kind: "own"; windows: (data: T) => Windows }
+  | { kind: "own"; windows: (data: T) => Windows; companion?: (path: string) => string }
   | { kind: "given"; windows: UnsettledWindow[] | null }
-  | { kind: "season" };
+  | { kind: "season" }
+  | { kind: "of"; path: string };
 
 // A settled file: no windows (contract 2.3, "every other file").
 export const SETTLED: { kind: "given"; windows: UnsettledWindow[] } = { kind: "given", windows: [] };
@@ -54,14 +61,22 @@ export const OWN_WINDOWS = { kind: "own" as const, windows: ownWindows };
 // never kept and is read again.
 export const SEASON_FILE: { kind: "season" } = { kind: "season" };
 
-// An event file's own window; a missing or malformed date is fresh.
+// An event file's own window; a missing or malformed date is fresh. Every read of an event
+// file reads its season's season figures file with it (its companion).
 export const eventFreshness: Freshness<{ event: { start_date?: string; end_date?: string } }> = {
   kind: "own",
   windows: (data) => {
     const w = eventWindow(data?.event?.start_date, data?.event?.end_date);
     return w ? [w] : null;
   },
+  companion: seasonFiguresPathOf,
 };
+
+// The season figures file read for the event file at eventPath: judged by that event's
+// window, read as and when the event file is.
+export function seasonFiguresFreshness(eventPath: string): Freshness<unknown> {
+  return { kind: "of", path: eventPath };
+}
 
 // A season's event list: the season windows of the events it holds (contract 2.2). It shows
 // live state (event status, current week) while one of its events is unsettled; a past
@@ -201,8 +216,35 @@ type Answer = { result: Fetched<unknown>; fetchedAt: number };
 // intent: started by an intent read.
 type MemoEntry = { promise: Promise<Answer>; done: Answer | null; intent: boolean };
 
+// The companion of one read of a file that has one (an event file's season figures file):
+// started once, by whichever way the file's read goes (network: at the same address, in the
+// same stage; a copy drawn with no request: read on its own, judged by the file's windows).
+// `windows`: the file's windows once its read has ended (null: fresh, or no data).
+type Co = {
+  path: string;
+  // Its look at the store, started with its file's (the same head start), so a healthy
+  // store answers both before either reads the network.
+  look: Look<unknown>;
+  intent: boolean;
+  started: boolean;
+  answer: Promise<Answer>;
+  resolve: (a: Promise<Answer>) => void;
+};
+
+// How one read goes. `co`: its companion. `forced`: the address decided for it (a
+// companion read at its file's address; it then reads the network at once and takes a
+// stored copy only when that read fails). `held`: whether its file's copy is fresh, for a
+// read holding no copy of its own (a companion judged by its event's window). `t`: the
+// moment the read counts as made (a companion's is its file's, so both are current until
+// the same moment).
+// `look`: a look at the store started earlier (a companion's, started with its file's).
+type How = { co?: Co | null; forced?: Address; held?: boolean | null; t?: number; look?: Look<unknown> };
+
 export function windowsOf<T>(freshness: Freshness<T>, data: T): Windows {
   if (freshness.kind === "given") return freshness.windows;
+  // A companion's windows are its event's, which the store turns into given windows
+  // before anything is judged (readCompanion).
+  if (freshness.kind === "of") throw new Error(`a companion of ${freshness.path} was judged on its own`);
   return freshness.kind === "season" ? ownWindows(data) : freshness.windows(data);
 }
 
@@ -225,6 +267,19 @@ export function makeStore(deps: StoreDeps) {
   const seasonWins = new Map<number, UnsettledWindow[]>();
   // An event's own window; null: the event has no valid dates, so it is fresh (the rule).
   const eventWins = new Map<string, UnsettledWindow | null>();
+
+  // Companions (the season-file design, "Pages"). An event file is read with its season's
+  // season figures file: every network read of an event file (a page's, an intent read's,
+  // the current-season team page's) reads the season figures file at the same address
+  // (live copy, index, or both in a probe), in the same stage, so a stored season figures
+  // copy is never older than a stored event copy of its season. An event drawn with no
+  // request has its season figures file read on its own, judged by that event's window.
+  // The season figures file never takes its season's windows: a settled event's first view
+  // cannot take a copy stored days earlier under another event.
+  // The companion of each event read in flight, by the event's path.
+  const coOf = new Map<string, Co>();
+  // The windows of the copy of each event file the page holds, by its path (null: fresh).
+  const heldEventWins = new Map<string, UnsettledWindow[] | null>();
 
   function learn(path: string, data: unknown) {
     const season = /^team_years\/(\d{4})(\.|$)/.exec(path);
@@ -303,7 +358,8 @@ export function makeStore(deps: StoreDeps) {
   // One look at the store, with its head start (storeHeadStartMs) and silent bound; both
   // timers are cancelled when the store answers. While another look is past its head start
   // unanswered, this one's head start is already over (the head starts never add up).
-  function lookStore<T>(path: string): Look<T> {
+  // `headStartMs`: a companion's look takes its file's head start.
+  function lookStore<T>(path: string, headStartMs: number = storeHeadStartMs(path)): Look<T> {
     let answered = false;
     let slow = false;
     let cancelLate: (() => void) | undefined;
@@ -316,7 +372,7 @@ export function makeStore(deps: StoreDeps) {
         resolve(LATE);
       };
       if (slowLooks > 0) over();
-      else cancelLate = deps.timer(over, storeHeadStartMs(path));
+      else cancelLate = deps.timer(over, headStartMs);
     });
     const silent = new Promise<typeof SILENT>((resolve) => {
       cancelSilent = deps.timer(() => {
@@ -378,23 +434,33 @@ export function makeStore(deps: StoreDeps) {
   // An event the page holds no copy of is read as if held when the data the page holds
   // says what it is: settled through the index, unsettled at its live copy (knownFresh).
   // Only an event the page knows nothing of is probed.
+  // `how.co`: the read's companion, started at the same address in the same tick as the
+  // file's own request. `how.forced`: the address decided by the read this one is the
+  // companion of.
   async function network<T>(
     path: string,
-    heldFresh: boolean | null
+    heldFresh: boolean | null,
+    how: How = {}
   ): Promise<{ result: Fetched<T>; address: string | null }> {
     try {
       const now = deps.now();
-      const held = heldFresh ?? knownFresh(path, now);
-      const address = addressFor(path, deps.currYear, now, held);
-      if (address === "index") return await deps.reader.readWithAddress<T>(path);
-      // The live copy and the index's file together: a probe adds a request, not a stage.
-      if (address === "probe") return await deps.reader.readProbe<T>(path);
-      const live = await deps.reader.readLive<T>(path);
-      if (live.status === "ok" || isFixedPath(path)) return { result: live, address: null };
-      return await deps.reader.readWithAddress<T>(path);
+      const address = how.forced ?? addressFor(path, deps.currYear, now, heldFresh ?? knownFresh(path, now));
+      const own = readAt<T>(path, address);
+      if (how.co) coNetwork(how.co, address, now);
+      return await own;
     } catch (e) {
       return { result: { status: "missing", path }, address: null };
     }
+  }
+
+  // The reader's read at a decided address (network turns a throw into its missing result).
+  async function readAt<T>(path: string, address: Address): Promise<{ result: Fetched<T>; address: string | null }> {
+    if (address === "index") return deps.reader.readWithAddress<T>(path);
+    // The live copy and the index's file together: a probe adds a request, not a stage.
+    if (address === "probe") return deps.reader.readProbe<T>(path);
+    const live = await deps.reader.readLive<T>(path);
+    if (live.status === "ok" || isFixedPath(path)) return { result: live, address: null };
+    return deps.reader.readWithAddress<T>(path);
   }
 
   // A season file that answered without windows (SEASON_FILE): when the index names its
@@ -452,21 +518,34 @@ export function makeStore(deps: StoreDeps) {
   }
 
   // A current stored copy, drawn at once. `check`: a settled copy is then checked in the
-  // background (not when a network read of the file is already on its way).
-  function drawStored<T>(path: string, freshness: Freshness<T>, rec: StoreRecord<T>, check: boolean): Answer {
+  // background (not when a network read of the file is already on its way). `co`: with no
+  // request for the file, its companion is read on its own, judged by the copy's windows.
+  function drawStored<T>(
+    path: string,
+    freshness: Freshness<T>,
+    rec: StoreRecord<T>,
+    check: boolean,
+    co?: Co | null
+  ): Answer {
     const t = deps.now();
     if (check && !isFresh(heldWindows(freshness, rec.data), t) && t - rec.checkedAt >= FRESH_MS) {
       checkLater(path, freshness, rec);
     }
     learn(path, rec.data);
+    if (co) coAlone(co, heldWindows(freshness, rec.data));
     return { result: { status: "ok", data: rec.data }, fetchedAt: rec.checkedAt };
   }
 
   // The network read of a page read. A usable answer is learned from and kept (the store
   // record and the hint, not awaited), also when a stored copy has won the race meanwhile.
-  async function fromNetwork<T>(path: string, freshness: Freshness<T>, heldFresh: boolean | null): Promise<NetAnswer<T>> {
-    const t = deps.now();
-    const read = await network<T>(path, heldFresh);
+  async function fromNetwork<T>(
+    path: string,
+    freshness: Freshness<T>,
+    heldFresh: boolean | null,
+    how: How = {}
+  ): Promise<NetAnswer<T>> {
+    const t = how.t ?? deps.now();
+    const read = await network<T>(path, heldFresh, how);
     const answer: Fetched<T> =
       read.result.status === "ok"
         ? { status: "ok", data: await recordPast(path, freshness, read.result.data) }
@@ -499,18 +578,27 @@ export function makeStore(deps: StoreDeps) {
   // A page read (F15.3): the store first; past its head start the network too, and the first
   // usable answer wins. The race changes when the network read starts, never which copy is
   // current: a stored copy is drawn only when the rule takes it as current.
-  async function load<T>(path: string, freshness: Freshness<T>, look: Look<T>): Promise<Answer> {
+  async function load<T>(path: string, freshness: Freshness<T>, look: Look<T>, how: How = {}): Promise<Answer> {
     cleanOldOnce();
+    const held = how.held ?? null;
+    if (how.forced) {
+      // A companion read at its file's address: the network now; a stored copy only when
+      // that read fails, as for any read (D1), until the store is silent.
+      const net = await fromNetwork<T>(path, freshness, held, how);
+      if (net.result.status === "ok") return settle(path, net, null);
+      const stored = await Promise.race([look.record, look.silent]);
+      return settle(path, net, stored === SILENT ? null : usable(freshness, stored));
+    }
     const early = await Promise.race([look.record, look.late]);
     if (early !== LATE) {
       // The store answered inside its head start.
       const rec = usable(freshness, early);
-      if (rec && isCurrent(freshness, rec, deps.now())) return drawStored(path, freshness, rec, true);
-      const heldFresh = rec ? isFresh(heldWindows(freshness, rec.data), deps.now()) : null;
-      return settle(path, await fromNetwork(path, freshness, heldFresh), rec);
+      if (rec && isCurrent(freshness, rec, deps.now())) return drawStored(path, freshness, rec, true, how.co);
+      const heldFresh = rec ? isFresh(heldWindows(freshness, rec.data), deps.now()) : held;
+      return settle(path, await fromNetwork(path, freshness, heldFresh, how), rec);
     }
     // The store is late: the network read starts, judged by what the page has learned.
-    const net = fromNetwork<T>(path, freshness, null);
+    const net = fromNetwork<T>(path, freshness, held, how);
     const first = await Promise.race([
       look.record.then((stored) => ({ stored })),
       net.then((answer) => ({ answer })),
@@ -560,27 +648,41 @@ export function makeStore(deps: StoreDeps) {
     freshness: Freshness<T>,
     opts?: { intent?: boolean }
   ): Promise<Fetched<T>> {
+    if (freshness.kind === "of") return readCompanion<T>(path, freshness.path, !!opts?.intent, true);
+    return readWith(path, freshness, !!opts?.intent, {});
+  }
+
+  // A read by the memo, or a new one; `how.held` for a read with no copy of its own.
+  function readWith<T>(path: string, freshness: Freshness<T>, intent: boolean, how: How): Promise<Fetched<T>> {
     const hit = memo.get(path);
     if (hit && memoValid(hit, freshness)) {
-      if (hit.intent && !hit.done && !opts?.intent) {
+      if (hit.intent && !hit.done && !intent) {
         return hit.promise.then((a) =>
-          a.result.status === "ok"
-            ? (a.result as Fetched<T>)
-            : readFreshOrSettled<T>(path, freshness)
+          a.result.status === "ok" ? (a.result as Fetched<T>) : readWith<T>(path, freshness, false, how)
         );
       }
       return hit.promise.then((a) => a.result as Fetched<T>);
     }
+    const companion = freshness.kind === "own" && freshness.companion ? freshness.companion(path) : null;
+    const co = companion ? makeCo(companion, intent, storeHeadStartMs(path)) : null;
+    if (co) coOf.set(path, co);
+    const entry = begin(path, freshness, intent, { ...how, co });
+    if (co) void entry.promise.then((a) => endCo(path, co, freshness, a));
+    return entry.promise.then((a) => a.result as Fetched<T>);
+  }
+
+  // A new read, kept in the memo while it is current.
+  function begin<T>(path: string, freshness: Freshness<T>, intent: boolean, how: How): MemoEntry {
     // A read that throws ends as a failed read does: missing, so the page shows its status
     // line (which reports it), and the error itself is reported (readThrew, the collector's
     // caught error). Left to reject, it left the page on "Loading" with neither.
-    const look = lookStore<T>(path);
-    const read = load(path, freshness, look).catch((e): Answer => {
+    const look = (how.look as Look<T> | undefined) ?? lookStore<T>(path);
+    const read = load(path, freshness, look, how).catch((e): Answer => {
       deps.readThrew(e);
       return { result: { status: "missing", path }, fetchedAt: deps.now() };
     });
-    reportIfSilent(path, look, read, !!opts?.intent);
-    const entry: MemoEntry = { promise: read, done: null, intent: !!opts?.intent };
+    reportIfSilent(path, look, read, intent);
+    const entry: MemoEntry = { promise: read, done: null, intent };
     memo.set(path, entry);
     entry.promise.then(
       (a) => {
@@ -591,7 +693,75 @@ export function makeStore(deps: StoreDeps) {
         if (memo.get(path) === entry) memo.delete(path);
       }
     );
-    return entry.promise.then((a) => a.result as Fetched<T>);
+    return entry;
+  }
+
+  function makeCo(path: string, intent: boolean, headStartMs: number): Co {
+    let resolve: (a: Promise<Answer>) => void = () => undefined;
+    const answer = new Promise<Answer>((r) => (resolve = r));
+    return { path, look: lookStore(path, headStartMs), intent, started: false, answer, resolve };
+  }
+
+  // The companion read at its file's address, in the same tick as the file's request. A
+  // read of the companion in flight (another event of the season, read in the same stage)
+  // is shared: one request.
+  function coNetwork(co: Co, address: Address, t: number) {
+    if (co.started) return;
+    co.started = true;
+    const hit = memo.get(co.path);
+    if (hit && !hit.done) return co.resolve(hit.promise);
+    co.resolve(begin(co.path, { kind: "given", windows: null }, co.intent, { forced: address, t, look: co.look }).promise);
+  }
+
+  // The companion of a file drawn with no request: read on its own, judged by the file's
+  // windows; a held fresh file's companion at its live copy, a settled one's through the
+  // index, whatever the companion's own copy.
+  function coAlone(co: Co, windows: UnsettledWindow[] | null) {
+    if (co.started) return;
+    co.started = true;
+    const freshness: Freshness<unknown> = { kind: "given", windows };
+    const hit = memo.get(co.path);
+    const entry =
+      hit && memoValid(hit, freshness)
+        ? hit
+        : begin(co.path, freshness, co.intent, { held: isFresh(windows, deps.now()), look: co.look });
+    co.resolve(entry.promise);
+  }
+
+  // The file's read has ended: the page now holds its windows (for later reads of its
+  // companion), and the companion's hint follows them. A failed read whose companion never
+  // started (a read that threw) leaves the companion missing with no request: the file's
+  // own status line is the page's.
+  function endCo<T>(path: string, co: Co, freshness: Freshness<T>, a: Answer) {
+    if (a.result.status === "ok") {
+      const windows = heldWindows(freshness, a.result.data as T);
+      heldEventWins.set(path, windows);
+      coAlone(co, windows);
+      void co.answer.then(() => rehint(co.path, { kind: "given", windows }));
+    } else if (!co.started) {
+      co.started = true;
+      co.resolve(Promise.resolve({ result: { status: "missing", path: co.path }, fetchedAt: deps.now() }));
+    }
+    void co.answer.then(() => {
+      if (coOf.get(path) === co) coOf.delete(path);
+    });
+  }
+
+  // A read of the companion of the file at `of`: the companion of that file's read in
+  // flight, else read on its own, judged by the windows of the copy of `of` the page holds
+  // (fresh when it holds none). `viaRead`: a page read that shares an intent read's companion
+  // reads again on its own when that failed, as readWith does.
+  function readCompanion<T>(path: string, of: string, intent: boolean, viaRead: boolean): Promise<Fetched<T>> {
+    const co = viaRead ? coOf.get(of) : undefined;
+    if (co) {
+      return co.answer.then((a) =>
+        a.result.status !== "ok" && co.intent && !intent
+          ? readCompanion<T>(path, of, intent, false)
+          : (a.result as Fetched<T>)
+      );
+    }
+    const windows = heldEventWins.has(of) ? (heldEventWins.get(of) as UnsettledWindow[] | null) : null;
+    return readWith<T>(path, { kind: "given", windows }, intent, { held: isFresh(windows, deps.now()) });
   }
 
   // The store's copy of a file, of any age, when the store answers inside its head start; else
