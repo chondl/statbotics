@@ -213,6 +213,86 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Wed 2026-12-23 midday: the synthetic test's window refused, and the reads on `341cbe3a`
+
+Read Wed 2026-12-23 11:07 to 11:15 PT on release `341cbe3a` (the sixteenth ship, Wed 12-23
+07:15 to 07:30 PT, ship log `20261223T151538Z-341cbe3a5f3d.log`: `legacy-forward-check: ok`,
+`api-routes: … names statbotics-proxy (unchanged)`, `ship: live in 514 s`, last line
+`ship: ok`). `ship.env`: `API_ADDRESSES_SERVED_BY=statbotics-proxy`, `COPY_REQUESTS=1`,
+`LIMITS_ACT=1`.
+
+**The synthetic test did not run: `make quiet-hours` refused its window.** 11:07 PT, exit 1:
+`quiet-hours: the window 11:00 to 17:00 PT does not hold: it has 979 requests a day more
+than 18:00 to 00:00 PT, over the noise of the mean, 908`. The window holds 1,384 public
+requests an hour on average over 7 days; the quietest six hours are 18:00 to 00:00 PT. So
+`make synthetic-test`, which runs the same check first, was not started, and
+`SYNTHETIC_WINDOW` was not moved (a person's step, DEPLOY.md §3, "The cutover"). No
+classification table, burst figures, publish part or verdict was recorded.
+
+**The reads**, each over the 24 h to about Wed 12-23 11:10 PT:
+
+- `make copy-differences`: legacy 13,226 copies, all equal; primary 8,281, 8,273 equal and 8
+  equal under ties; 0 differ, changed, failed, unordered or not compared;
+  `no copy-difference lines in the last 24 h`.
+- `make limits-table HOURS=24`: Tue 12-22 30 waited (the longest 0.89 s), Wed 12-23 3 waited
+  (the longest 0.02 s); 0 refused (429) and 0 tickets dropped on both days. Queued: AllianceScope
+  (24 waited, the longest 0.69 s, the closest to a limit at 12 in flight), blue-banner (6, the
+  longest 0.89 s), python-httpx (2) and frc-qual-scheduling-study (1). Other clients during 10
+  burst intervals: 739 answered, median 0.06 s, 99% 0.49 s, max 1.1 s; outside them 99% 0.48
+  s, max 7.8 s. The bursting client's own 99th percentile at most 4.7 s (blue-banner's bulk
+  pages, Tue 12-22 22:20 PT). The summary lines counted 21,554 requests of the 29,349 the
+  `client-limits` lines counted (27% lost).
+- `make slow-requests`: 35 slow lines of real clients; `queued by the limits` 25 (3 over their
+  line), `other` 10 (2 over); no publish-number wait, whole-table sort, deep offset or first
+  answer. The worst: Wed 12-23 05:06 PT, three 1,000-match event pages (`2026mttd`,
+  `2026catt`, `2026cacg`) at 7.7 to 7.8 s, counted `queued by the limits`. On Wed 12-23 the
+  queue objects' own figures show no wait longer than 0.02 s, so most of those 7.8 s was not a
+  wait for a turn. `queue_ms` is measured from the start of `admit` to the queue object's
+  answer to `enter` (`api-worker/src/limits/index.ts`), so it also counts the time to reach
+  the queue object. The report's cause `queued by the limits` therefore includes that time.
+  The cause of the 05:06 PT delay is not found.
+- `make cutover-report AT=2026-12-23T19:11:00Z BEFORE_HOURS=24` (the target refuses to run
+  without `AT`): every copies block with at least 100 requests `within` (team_year ordinary
+  99% 0.20 s; event ordinary 0.43 s; team_event ordinary 0.42 s and bulk 0.31 s; match ordinary
+  0.81 s and bulk 0.46 s, max 7.8 s); 5xx 0.0% everywhere; no 4xx share above the server's.
+- `make api-latency`: public API at the server 28,903 requests, median 0.11 s, 99% 0.46 s, max
+  31.0 s, 5xx 0.0%; at the API Worker 21,528, median 0.05 s, 99% 0.47 s, max 7.8 s, 5xx 0.0%.
+  The server's slowest answers (20 to 31 s) are behind loop stalls in TLS reads at Tue 12-22
+  21:39 and 22:52 PT and Wed 12-23 07:21 and 07:25 PT (the last two inside the sixteenth
+  ship's roll).
+- `make failure-check`: `failure-check: ok`. `make sentry-open`: `nothing open`.
+- `make runs`: 286 ticks, 286 `ok` (3 skipped as busy); `cycle-current`, `job-tba-sweep`,
+  `job-team-refresh`, `job-icon-update` and `job-blob-collection` one run each, all `ok`; the
+  sweep's publish `send_s` 15.5 with one `row-store-behind`; `row-store-owed 15 min 0, 26 h 0`;
+  no watcher run.
+
+### Before the cutover ship: the conditions on Wed 2026-12-23
+
+12 met, 3 not met (4, 5 and 16), 2 replaced by the owner's decision of Mon 2026-12-21 (1 and
+15, by the match-day rehearsal; the rehearsal of the watcher is built and ready and has not
+run on the real service). Where the evidence column names an earlier date, nothing changed
+since "[Before the cutover ship: the conditions on Mon 2026-12-21 night](#before-the-cutover-ship-the-conditions-on-mon-2026-12-21-night)".
+
+| Line | State | Evidence, or what would settle it |
+|---|---|---|
+| 1 Phase 1 verified | replaced | by the match-day rehearsal (owner, Mon 12-21); the rehearsal of the watcher not yet run on the real service |
+| 2 The bake | met | Thu 12-17 08:49 PT to Sun 12-20 08:49 PT |
+| 3 Every difference classified, `compare-live` `D` = 0 | met | 24 h: 21,507 copies, 0 differ, no `copy-difference` line |
+| 4 The synthetic test passed | not met | `quiet-hours` refused 11:00 to 17:00 PT Wed 12-23 11:07 PT (979 requests a day over 18:00 to 00:00 PT, noise 908); no run. Settled by a whole run in a window that holds, after a person moves `SYNTHETIC_WINDOW` |
+| 5 The timing verdict | not met | every copies block with enough requests over 24 h `within`; left is the synthetic test's latency part under the new burst rules, as line 4 |
+| 6 The 5xx share | met | 0.0% at the API Worker in every family (`make api-latency`, `make cutover-report`); `sentry-open: nothing open` |
+| 7 No outside caller of the pipeline's paths | met | Sat 12-19 |
+| 8 The preparatory ship's checks held | met | Sat 12-19 |
+| 9 The forward verified at the legacy API address | met | `legacy-forward-check: ok` at the sixteenth ship |
+| 10 A route flipped under requests | met | Mon 12-21 00:59 PT |
+| 11 `content-length` through the legacy forward | met | Sun 12-20's synthetic test |
+| 12 A read in flight while a ship uploads the API Worker | met | the ship of `e001f18d` |
+| 13 The analytics script in the HTML documentation pages | met | Sun 12-20's synthetic test |
+| 14 Burst isolation measured at the test address | met | (b) 24 h: `during 10 burst intervals: 739 answered … 99% 0.49 s` |
+| 15 The publish step's production cost | replaced | by the match-day rehearsal (owner, Mon 12-21); `row-store-owed 15 min 0, 26 h 0` |
+| 16 The synthetic test passed after these fixes shipped | not met | as line 4: no whole run on `341cbe3a` |
+| 17 The answers Cloudflare shapes, at the test address | met | Sun 12-20's synthetic test |
+
 ## The ship of PRs 149 and 150
 
 **The fifteenth ship of the build**, Tue 2026-12-22 night. Two changes from the rehearsal's
