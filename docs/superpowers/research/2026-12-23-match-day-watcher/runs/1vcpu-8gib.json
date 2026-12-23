@@ -1,0 +1,849 @@
+{
+ "label": "1vcpu-8gib",
+ "vcpu": 1,
+ "memory_mib": 8192,
+ "name": "1vcpu-8gib-1798022292",
+ "start": {
+  "startCallMs": 0,
+  "firstAnswerMs": 10370,
+  "status": {
+   "instance": "1vcpu-8gib",
+   "cpus_seen": 1,
+   "cgroup_cpu_max": "max 100000",
+   "cgroup_memory_max_mb": 8192,
+   "phases": [],
+   "figures": {},
+   "state": "rebuilding",
+   "phase": "import",
+   "since_start_s": 0.451,
+   "rss_mb": 43.7,
+   "rss_hwm_mb": 43.7,
+   "cgroup_memory_peak_mb": 70.4
+  }
+ },
+ "start_http": 200,
+ "rows": "fake",
+ "r2": "r2",
+ "ready_seen_s": 65.4,
+ "at_ready": {
+  "running": true,
+  "life": {
+   "startedAt": 1798022293321,
+   "startCallMs": 0,
+   "firstAnswerMs": 10370,
+   "exit": null
+  },
+  "process": {
+   "instance": "1vcpu-8gib",
+   "cpus_seen": 1,
+   "cgroup_cpu_max": "max 100000",
+   "cgroup_memory_max_mb": 8192,
+   "phases": [
+    {
+     "name": "import",
+     "s": 4.467,
+     "rss_end_mb": 224.6,
+     "rss_peak_mb": 224.6,
+     "cgroup_peak_mb": 451.2
+    },
+    {
+     "name": "open_recording",
+     "s": 0.476,
+     "rss_end_mb": 283.8,
+     "rss_peak_mb": 283.8,
+     "cgroup_peak_mb": 579
+    },
+    {
+     "name": "load_past_seasons",
+     "s": 1.082,
+     "rss_end_mb": 626.7,
+     "rss_peak_mb": 626.7,
+     "cgroup_peak_mb": 1265
+    },
+    {
+     "name": "read_seed_and_teams",
+     "s": 5.66,
+     "rss_end_mb": 1667.1,
+     "rss_peak_mb": 1667.1,
+     "cgroup_peak_mb": 2649
+    },
+    {
+     "name": "drop_store_copy",
+     "s": 0.147,
+     "rss_end_mb": 1356.2,
+     "rss_peak_mb": 1667.1,
+     "cgroup_peak_mb": 2649
+    },
+    {
+     "name": "compute_a",
+     "s": 9.139,
+     "rss_end_mb": 1659.7,
+     "rss_peak_mb": 1665.9,
+     "cgroup_peak_mb": 2660.5
+    },
+    {
+     "name": "render_all_a",
+     "s": 18.509,
+     "rss_end_mb": 2962.8,
+     "rss_peak_mb": 4097,
+     "cgroup_peak_mb": 5095.7
+    },
+    {
+     "name": "rows_build_whole_a",
+     "s": 13.176,
+     "rss_end_mb": 2351.6,
+     "rss_peak_mb": 2351.6,
+     "cgroup_peak_mb": 3346.9
+    }
+   ],
+   "figures": {
+    "past_objects": 163,
+    "past_bytes": 357075319,
+    "store_objects_dropped": 138,
+    "compute_a": {
+     "tba_ingest": 3.3232,
+     "avg": 0.0277,
+     "wins": 0.1274,
+     "start_season": 0.1267,
+     "order": 0.0285,
+     "loop_head": 2.3475,
+     "state_copy": 1.3084,
+     "loop_tail": 0.438,
+     "n_head": 6009,
+     "n_tail": 1745,
+     "fallback": 0.1378,
+     "playoffs": 0.0979,
+     "agg": 0.8634,
+     "metrics": 0.0718,
+     "tba_reads": 811,
+     "matches": 7754,
+     "team_years": 3758,
+     "team_events": 11951,
+     "whole_season_s": 4.2667,
+     "from_start_of_day_s": 1.764
+    },
+    "render_all_a": {
+     "write_objs": 17.042,
+     "home": 0.036,
+     "records": 1.403,
+     "events_order": 0.024,
+     "files": 9903,
+     "bytes": 17507459
+    },
+    "rows_whole_a": 33334,
+    "ready_s": 53.712
+   },
+   "state": "ready",
+   "phase": "rows_build_whole_a",
+   "since_start_s": 53.883,
+   "rss_mb": 1967.7,
+   "rss_hwm_mb": 4097,
+   "cgroup_memory_peak_mb": 5095.7
+  }
+ },
+ "final": {
+  "running": true,
+  "life": null,
+  "process": {
+   "instance": "1vcpu-8gib",
+   "cpus_seen": 1,
+   "cgroup_cpu_max": "max 100000",
+   "cgroup_memory_max_mb": 8192,
+   "phases": [
+    {
+     "name": "import",
+     "s": 4.467,
+     "rss_end_mb": 224.6,
+     "rss_peak_mb": 224.6,
+     "cgroup_peak_mb": 451.2
+    },
+    {
+     "name": "open_recording",
+     "s": 0.476,
+     "rss_end_mb": 283.8,
+     "rss_peak_mb": 283.8,
+     "cgroup_peak_mb": 579
+    },
+    {
+     "name": "load_past_seasons",
+     "s": 1.082,
+     "rss_end_mb": 626.7,
+     "rss_peak_mb": 626.7,
+     "cgroup_peak_mb": 1265
+    },
+    {
+     "name": "read_seed_and_teams",
+     "s": 5.66,
+     "rss_end_mb": 1667.1,
+     "rss_peak_mb": 1667.1,
+     "cgroup_peak_mb": 2649
+    },
+    {
+     "name": "drop_store_copy",
+     "s": 0.147,
+     "rss_end_mb": 1356.2,
+     "rss_peak_mb": 1667.1,
+     "cgroup_peak_mb": 2649
+    },
+    {
+     "name": "compute_a",
+     "s": 9.139,
+     "rss_end_mb": 1659.7,
+     "rss_peak_mb": 1665.9,
+     "cgroup_peak_mb": 2660.5
+    },
+    {
+     "name": "render_all_a",
+     "s": 18.509,
+     "rss_end_mb": 2962.8,
+     "rss_peak_mb": 4097,
+     "cgroup_peak_mb": 5095.7
+    },
+    {
+     "name": "rows_build_whole_a",
+     "s": 13.176,
+     "rss_end_mb": 2351.6,
+     "rss_peak_mb": 2351.6,
+     "cgroup_peak_mb": 3346.9
+    },
+    {
+     "name": "rows_publish_a_whole_season",
+     "s": 23.242,
+     "rss_end_mb": 2428.6,
+     "rss_peak_mb": 2428.6,
+     "cgroup_peak_mb": 3422.2
+    },
+    {
+     "name": "r2_clear_before",
+     "s": 0.182,
+     "rss_end_mb": 2370.3,
+     "rss_peak_mb": 2370.3,
+     "cgroup_peak_mb": 3373.4
+    },
+    {
+     "name": "compute_busy",
+     "s": 7.007,
+     "rss_end_mb": 2453.7,
+     "rss_peak_mb": 2453.7,
+     "cgroup_peak_mb": 3456.7
+    },
+    {
+     "name": "render_all_busy",
+     "s": 20.62,
+     "rss_end_mb": 4025,
+     "rss_peak_mb": 5106.8,
+     "cgroup_peak_mb": 6115
+    },
+    {
+     "name": "compute_busy_next",
+     "s": 12.544,
+     "rss_end_mb": 3989,
+     "rss_peak_mb": 3991,
+     "cgroup_peak_mb": 4998.3
+    },
+    {
+     "name": "r2_write_qual",
+     "s": 10.446,
+     "rss_end_mb": 3985.5,
+     "rss_peak_mb": 3986.3,
+     "cgroup_peak_mb": 4993.6
+    },
+    {
+     "name": "r2_write_past_team_years",
+     "s": 1.179,
+     "rss_end_mb": 3998.7,
+     "rss_peak_mb": 3999.1,
+     "cgroup_peak_mb": 5007.2
+    },
+    {
+     "name": "r2_read_past_team_years",
+     "s": 1.06,
+     "rss_end_mb": 4078.8,
+     "rss_peak_mb": 4136.1,
+     "cgroup_peak_mb": 5143.8
+    },
+    {
+     "name": "compute_week1_a",
+     "s": 2.485,
+     "rss_end_mb": 4007.8,
+     "rss_peak_mb": 4007.8,
+     "cgroup_peak_mb": 5007.9
+    },
+    {
+     "name": "render_all_week1_a",
+     "s": 11.309,
+     "rss_end_mb": 4169.7,
+     "rss_peak_mb": 5154,
+     "cgroup_peak_mb": 6156.1
+    },
+    {
+     "name": "rows_publish_week1_a_whole_season",
+     "s": 10.306,
+     "rss_end_mb": 4070.3,
+     "rss_peak_mb": 4087.9,
+     "cgroup_peak_mb": 5088.4
+    },
+    {
+     "name": "compute_week1",
+     "s": 2.453,
+     "rss_end_mb": 4065.3,
+     "rss_peak_mb": 4066.3,
+     "cgroup_peak_mb": 5066.8
+    },
+    {
+     "name": "render_all_week1",
+     "s": 18.74,
+     "rss_end_mb": 4516.7,
+     "rss_peak_mb": 5040.9,
+     "cgroup_peak_mb": 6042.8
+    },
+    {
+     "name": "compute_week1_next",
+     "s": 6.061,
+     "rss_end_mb": 4495.3,
+     "rss_peak_mb": 4517.4,
+     "cgroup_peak_mb": 5520
+    },
+    {
+     "name": "compute_season_end",
+     "s": 12.566,
+     "rss_end_mb": 4488.6,
+     "rss_peak_mb": 4488.6,
+     "cgroup_peak_mb": 5500.9
+    },
+    {
+     "name": "compute_week1_held_a",
+     "s": 12.346,
+     "rss_end_mb": 4488.6,
+     "rss_peak_mb": 4488.6,
+     "cgroup_peak_mb": 5500.9
+    },
+    {
+     "name": "render_all_week1_held_a",
+     "s": 13.889,
+     "rss_end_mb": 4640.5,
+     "rss_peak_mb": 5771.2,
+     "cgroup_peak_mb": 6785.1
+    },
+    {
+     "name": "rows_publish_week1_held_a_whole_season",
+     "s": 25.264,
+     "rss_end_mb": 4558.4,
+     "rss_peak_mb": 4806.2,
+     "cgroup_peak_mb": 5819.1
+    },
+    {
+     "name": "compute_week1_held",
+     "s": 13.287,
+     "rss_end_mb": 4557.4,
+     "rss_peak_mb": 4557.4,
+     "cgroup_peak_mb": 5570.1
+    },
+    {
+     "name": "render_all_week1_held",
+     "s": 24.832,
+     "rss_end_mb": 5553,
+     "rss_peak_mb": 6168.3,
+     "cgroup_peak_mb": 7183.1
+    },
+    {
+     "name": "compute_week1_held_next",
+     "s": 27.2,
+     "rss_end_mb": 5637.8,
+     "rss_peak_mb": 5637.8,
+     "cgroup_peak_mb": 6653.3
+    },
+    {
+     "name": "r2_remove",
+     "s": 233.296,
+     "rss_end_mb": 5548,
+     "rss_peak_mb": 5551,
+     "cgroup_peak_mb": 6565.6
+    }
+   ],
+   "figures": {
+    "past_objects": 163,
+    "past_bytes": 357075319,
+    "store_objects_dropped": 138,
+    "compute_a": {
+     "tba_ingest": 3.3232,
+     "avg": 0.0277,
+     "wins": 0.1274,
+     "start_season": 0.1267,
+     "order": 0.0285,
+     "loop_head": 2.3475,
+     "state_copy": 1.3084,
+     "loop_tail": 0.438,
+     "n_head": 6009,
+     "n_tail": 1745,
+     "fallback": 0.1378,
+     "playoffs": 0.0979,
+     "agg": 0.8634,
+     "metrics": 0.0718,
+     "tba_reads": 811,
+     "matches": 7754,
+     "team_years": 3758,
+     "team_events": 11951,
+     "whole_season_s": 4.2667,
+     "from_start_of_day_s": 1.764
+    },
+    "render_all_a": {
+     "write_objs": 17.042,
+     "home": 0.036,
+     "records": 1.403,
+     "events_order": 0.024,
+     "files": 9903,
+     "bytes": 17507459
+    },
+    "rows_whole_a": 33334,
+    "ready_s": 53.712,
+    "rows_publish_a_whole_season": {
+     "row_store_digested": 33334,
+     "row_store_plan_s": 2.622,
+     "row_store_owed": 0,
+     "row_store_owed_age_s": 0,
+     "row_store_upserts": 33334,
+     "row_store_deletes": 0,
+     "row_store_rows_written": 33334,
+     "row_store_batches": 70,
+     "row_store_built": 33334,
+     "row_store_checked": 6,
+     "row_store_send_s": 23.24,
+     "wall_s": 23.242
+    },
+    "r2_left_from_earlier": 0,
+    "busy_moments": {
+     "playing": 38,
+     "changed": 23,
+     "scores": 23
+    },
+    "ask_busy_wake": {
+     "requests": 84,
+     "wall_s": 10.602,
+     "statuses": {
+      "401": 84
+     },
+     "bytes": 8904,
+     "answer_p50_s": 0.06,
+     "answer_max_s": 10.117
+    },
+    "ask_busy": {
+     "requests": 84,
+     "wall_s": 0.572,
+     "statuses": {
+      "401": 84
+     },
+     "bytes": 8904,
+     "answer_p50_s": 0.06,
+     "answer_max_s": 0.084
+    },
+    "compute_busy": {
+     "tba_ingest": 0.9637,
+     "avg": 0.0408,
+     "wins": 0.1695,
+     "start_season": 0.1888,
+     "order": 0.0377,
+     "loop_head": 2.2035,
+     "state_copy": 1.4139,
+     "loop_tail": 0.4104,
+     "n_head": 6009,
+     "n_tail": 1754,
+     "fallback": 0.1469,
+     "playoffs": 0.1039,
+     "agg": 0.9641,
+     "metrics": 0.0952,
+     "tba_reads": 398,
+     "matches": 7763,
+     "team_years": 3758,
+     "team_events": 11951,
+     "whole_season_s": 4.3608,
+     "from_start_of_day_s": 1.9308
+    },
+    "rows_publish_busy": {
+     "row_store_digested": 5772,
+     "row_store_plan_s": 3.74,
+     "row_store_owed": 0,
+     "row_store_owed_age_s": 0,
+     "row_store_upserts": 5772,
+     "row_store_deletes": 0,
+     "row_store_rows_written": 5772,
+     "row_store_batches": 15,
+     "row_store_built": 5772,
+     "row_store_checked": 6,
+     "row_store_sampled": 50,
+     "row_store_send_s": 10.801,
+     "wall_s": 10.803
+    },
+    "render_all_busy": {
+     "write_objs": 19.759,
+     "home": 0.038,
+     "records": 0.787,
+     "events_order": 0.025,
+     "files": 9903,
+     "bytes": 17527841
+    },
+    "changed_files_busy": {
+     "files": 3674,
+     "bytes": 14670621,
+     "render_s_summed": 7.109,
+     "render_s_from_write_objs": 6.284,
+     "render_s_fixed_name_renderers": 0.825
+    },
+    "compute_busy_next": {
+     "tba_ingest": 2.3255,
+     "avg": 0.0592,
+     "wins": 0.2283,
+     "start_season": 0.2661,
+     "order": 0.0539,
+     "loop_head": 3.8993,
+     "state_copy": 1.4803,
+     "loop_tail": 0.6841,
+     "n_head": 6009,
+     "n_tail": 1754,
+     "fallback": 0.2591,
+     "playoffs": 0.1531,
+     "agg": 2.1049,
+     "metrics": 0.1346,
+     "tba_reads": 398,
+     "matches": 7763,
+     "team_years": 3758,
+     "team_events": 11951,
+     "whole_season_s": 7.8425,
+     "from_start_of_day_s": 3.6233
+    },
+    "cycle_busy": {
+     "ask_s": 0.573,
+     "ask_over_network": true,
+     "rows_in": "a thread",
+     "compute_ends_s": 7.582,
+     "render_ends_s": 28.227,
+     "processor_steps_s": 27.653,
+     "next_compute_ends_s": 41.084,
+     "rows_sent_by_s": 41.115,
+     "rows_wall_s": 10.803,
+     "uploads_end_s": 47.428,
+     "upload": {
+      "objects": 3674,
+      "bytes": 14670621,
+      "wall_s": 19.193,
+      "put_p50_s": 0.1434,
+      "put_p99_s": 0.6704,
+      "put_max_s": 0.917
+     },
+     "whole_s": 47.428
+    },
+    "r2_write_qual": {
+     "objects": 2200,
+     "bytes": 13259060,
+     "wall_s": 10.445,
+     "put_p50_s": 0.1398,
+     "put_p99_s": 0.2753,
+     "put_max_s": 0.5618
+    },
+    "r2_write_past_team_years": {
+     "objects": 23,
+     "bytes": 128379725,
+     "wall_s": 1.179,
+     "put_p50_s": 0.4566,
+     "put_p99_s": 1.0699,
+     "put_max_s": 1.0699
+    },
+    "r2_read_past_team_years": {
+     "objects": 23,
+     "bytes": 128379725,
+     "wall_s": 1.055
+    },
+    "compute_week1_a": {
+     "tba_ingest": 0.7906,
+     "avg": 0.0153,
+     "wins": 0.0538,
+     "start_season": 0.1573,
+     "order": 0.0067,
+     "loop_head": 0.1913,
+     "state_copy": 0.095,
+     "loop_tail": 0.2786,
+     "n_head": 593,
+     "n_tail": 1448,
+     "fallback": 0.1612,
+     "playoffs": 0.0396,
+     "agg": 0.4836,
+     "metrics": 0.0229,
+     "tba_reads": 737,
+     "matches": 2041,
+     "team_years": 3758,
+     "team_events": 11946,
+     "whole_season_s": 1.4104,
+     "from_start_of_day_s": 1.0551
+    },
+    "render_all_week1_a": {
+     "write_objs": 10.863,
+     "home": 0.036,
+     "records": 0.385,
+     "events_order": 0.023,
+     "files": 9903,
+     "bytes": 10926935
+    },
+    "rows_publish_week1_a_whole_season": {
+     "row_store_digested": 18089,
+     "row_store_plan_s": 1.325,
+     "row_store_owed": 0,
+     "row_store_owed_age_s": 0,
+     "row_store_upserts": 18089,
+     "row_store_deletes": 5728,
+     "row_store_rows_written": 23817,
+     "row_store_batches": 50,
+     "row_store_built": 18089,
+     "row_store_checked": 6,
+     "row_store_sampled": 50,
+     "row_store_send_s": 10.305,
+     "wall_s": 10.308
+    },
+    "ask_week1_wake": {
+     "requests": 29,
+     "wall_s": 0.296,
+     "statuses": {
+      "401": 29
+     },
+     "bytes": 3074,
+     "answer_p50_s": 0.062,
+     "answer_max_s": 0.094
+    },
+    "ask_week1": {
+     "requests": 29,
+     "wall_s": 0.278,
+     "statuses": {
+      "401": 29
+     },
+     "bytes": 3074,
+     "answer_p50_s": 0.062,
+     "answer_max_s": 0.104
+    },
+    "compute_week1": {
+     "tba_ingest": 0.6366,
+     "avg": 0.0159,
+     "wins": 0.0568,
+     "start_season": 0.1777,
+     "order": 0.0061,
+     "loop_head": 0.2136,
+     "state_copy": 0.1149,
+     "loop_tail": 0.3062,
+     "n_head": 593,
+     "n_tail": 1448,
+     "fallback": 0.1655,
+     "playoffs": 0.0472,
+     "agg": 0.5033,
+     "metrics": 0.0185,
+     "tba_reads": 365,
+     "matches": 2041,
+     "team_years": 3758,
+     "team_events": 11946,
+     "whole_season_s": 1.5107,
+     "from_start_of_day_s": 1.1134
+    },
+    "render_all_week1": {
+     "write_objs": 17.771,
+     "home": 0.068,
+     "records": 0.848,
+     "events_order": 0.036,
+     "files": 9903,
+     "bytes": 10929975
+    },
+    "changed_files_week1": {
+     "files": 1908,
+     "bytes": 6881351,
+     "render_s_summed": 4.006,
+     "render_s_from_write_objs": 3.09,
+     "render_s_fixed_name_renderers": 0.916
+    },
+    "rows_publish_week1": {
+     "row_store_digested": 17624,
+     "row_store_plan_s": 2.274,
+     "row_store_owed": 0,
+     "row_store_owed_age_s": 0,
+     "row_store_upserts": 17624,
+     "row_store_deletes": 0,
+     "row_store_rows_written": 17624,
+     "row_store_batches": 38,
+     "row_store_built": 17624,
+     "row_store_checked": 6,
+     "row_store_sampled": 50,
+     "row_store_send_s": 21.212,
+     "wall_s": 21.214
+    },
+    "compute_week1_next": {
+     "tba_ingest": 2.462,
+     "avg": 0.0385,
+     "wins": 0.0934,
+     "start_season": 0.3071,
+     "order": 0.579,
+     "loop_head": 0.3195,
+     "state_copy": 0.1816,
+     "loop_tail": 0.4398,
+     "n_head": 593,
+     "n_tail": 1448,
+     "fallback": 0.2536,
+     "playoffs": 0.0679,
+     "agg": 0.7496,
+     "metrics": 0.0326,
+     "tba_reads": 365,
+     "matches": 2041,
+     "team_years": 3758,
+     "team_events": 11946,
+     "whole_season_s": 2.8809,
+     "from_start_of_day_s": 1.6754
+    },
+    "cycle_week1": {
+     "ask_s": 0.28,
+     "ask_over_network": true,
+     "rows_in": "a thread",
+     "compute_ends_s": 2.734,
+     "render_ends_s": 21.515,
+     "processor_steps_s": 21.235,
+     "next_compute_ends_s": 27.639,
+     "rows_sent_by_s": 27.665,
+     "rows_wall_s": 21.214,
+     "uploads_end_s": 31.133,
+     "upload": {
+      "objects": 1908,
+      "bytes": 6881351,
+      "wall_s": 9.61,
+      "put_p50_s": 0.1391,
+      "put_p99_s": 0.6541,
+      "put_max_s": 0.776
+     },
+     "whole_s": 31.133
+    },
+    "compute_season_end": {
+     "tba_ingest": 2.0121,
+     "avg": 0.0346,
+     "wins": 0.2648,
+     "start_season": 0.2238,
+     "order": 0.0726,
+     "loop_head": 2.1088,
+     "state_copy": 1.3451,
+     "loop_tail": 4.2312,
+     "n_head": 6009,
+     "n_tail": 12352,
+     "fallback": 0.0643,
+     "playoffs": 0.0726,
+     "agg": 1.5794,
+     "metrics": 0.2413,
+     "tba_reads": 932,
+     "matches": 18361,
+     "team_years": 3758,
+     "team_events": 11860,
+     "whole_season_s": 8.8934,
+     "from_start_of_day_s": 6.4883
+    },
+    "week1_held_matches": {
+     "masked_before": 17105,
+     "masked_after": 17104,
+     "matches": 18361
+    },
+    "render_all_week1_held_a": {
+     "write_objs": 13.385,
+     "home": 0.022,
+     "records": 0.453,
+     "events_order": 0.028,
+     "files": 9902,
+     "bytes": 16885605
+    },
+    "rows_publish_week1_held_a_whole_season": {
+     "row_store_digested": 34321,
+     "row_store_plan_s": 4.207,
+     "row_store_owed": 0,
+     "row_store_owed_age_s": 0,
+     "row_store_upserts": 34321,
+     "row_store_deletes": 93,
+     "row_store_rows_written": 34414,
+     "row_store_batches": 71,
+     "row_store_built": 34321,
+     "row_store_checked": 6,
+     "row_store_sampled": 50,
+     "row_store_send_s": 25.263,
+     "wall_s": 25.265
+    },
+    "ask_week1_held_wake": {
+     "requests": 29,
+     "wall_s": 0.41,
+     "statuses": {
+      "401": 29
+     },
+     "bytes": 3074,
+     "answer_p50_s": 0.061,
+     "answer_max_s": 0.245
+    },
+    "ask_week1_held": {
+     "requests": 29,
+     "wall_s": 0.269,
+     "statuses": {
+      "401": 29
+     },
+     "bytes": 3074,
+     "answer_p50_s": 0.061,
+     "answer_max_s": 0.086
+    },
+    "render_all_week1_held": {
+     "write_objs": 24.041,
+     "home": 0.023,
+     "records": 0.709,
+     "events_order": 0.046,
+     "files": 9902,
+     "bytes": 16884226
+    },
+    "changed_files_week1_held": {
+     "files": 2154,
+     "bytes": 12947957,
+     "render_s_summed": 8.877,
+     "render_s_from_write_objs": 8.145,
+     "render_s_fixed_name_renderers": 0.732
+    },
+    "rows_publish_week1_held": {
+     "row_store_digested": 33850,
+     "row_store_plan_s": 8.067,
+     "row_store_owed": 0,
+     "row_store_owed_age_s": 0,
+     "row_store_upserts": 33850,
+     "row_store_deletes": 0,
+     "row_store_rows_written": 33850,
+     "row_store_batches": 70,
+     "row_store_built": 33850,
+     "row_store_checked": 6,
+     "row_store_sampled": 50,
+     "row_store_send_s": 57.475,
+     "wall_s": 57.479
+    },
+    "cycle_week1_held": {
+     "ask_s": 0.271,
+     "ask_over_network": true,
+     "rows_in": "a thread",
+     "compute_ends_s": 13.559,
+     "render_ends_s": 38.413,
+     "processor_steps_s": 38.142,
+     "next_compute_ends_s": 65.899,
+     "rows_sent_by_s": 71.322,
+     "rows_wall_s": 57.479,
+     "uploads_end_s": 71.9,
+     "upload": {
+      "objects": 2154,
+      "bytes": 12947957,
+      "wall_s": 33.483,
+      "put_p50_s": 0.4758,
+      "put_p99_s": 0.8016,
+      "put_max_s": 1.0853
+     },
+     "whole_s": 71.9
+    },
+    "r2_removed": 9959,
+    "done_s": 577.811
+   },
+   "state": "done",
+   "phase": "r2_remove",
+   "since_start_s": 579.316,
+   "rss_mb": 5322.7,
+   "rss_hwm_mb": 6168.2,
+   "cgroup_memory_peak_mb": 7183.1
+  }
+ },
+ "outcome": "done"
+}

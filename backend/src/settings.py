@@ -159,6 +159,16 @@ TUNABLE_DEFAULTS: Dict[str, str] = {
     # The cycle lines one watcher process sends in a UTC day at most (a day of 30 s
     # cycles), apart from RUN_LINES_PER_DAY.
     "WATCHER_CYCLE_LINES_PER_DAY": "2880",
+    # The files writer's uploads run in a process of their own, this many puts at a time
+    # (src/watcher/uploads.py): an upload is bound by R2's put time, not by the processor,
+    # so many at once; 128 to start, set from the measurement of 32, 64 and 128.
+    "WATCHER_UPLOAD_WORKERS": "128",
+    # The watcher's own row batches and the pause after each (the tick keeps
+    # ROW_STORE_BATCH_ROWS and ROW_STORE_PAUSE_S): at most the row store's 1,000 rows a
+    # batch (api-worker/src/row_store.ts, MAX_BATCH_ROWS); the tick's values until the timed
+    # sends of 500 and 1,000 rows a batch to the rehearsal's row store set them.
+    "WATCHER_ROW_BATCH_ROWS": "500",
+    "WATCHER_ROW_PAUSE_S": "0.05",
 }
 # The watcher's tunables, each passed by the grant at every start (`--list watcher`).
 WATCHER_TUNABLES: Tuple[str, ...] = (
@@ -172,9 +182,21 @@ WATCHER_TUNABLES: Tuple[str, ...] = (
     "WATCHER_RENEW_S",
     "WATCHER_BLIND_S",
     "WATCHER_CYCLE_LINES_PER_DAY",
+    "WATCHER_UPLOAD_WORKERS",
+    "WATCHER_ROW_BATCH_ROWS",
+    "WATCHER_ROW_PAUSE_S",
 )
-# Those that count whole days or lines; the rest are seconds above 0.
-WATCHER_WHOLE: Tuple[str, ...] = ("WATCHER_NEAR_DAYS", "WATCHER_MID_DAYS", "WATCHER_CYCLE_LINES_PER_DAY")
+# Those that count whole days, lines, puts or rows; the rest are seconds above 0.
+WATCHER_WHOLE: Tuple[str, ...] = (
+    "WATCHER_NEAR_DAYS",
+    "WATCHER_MID_DAYS",
+    "WATCHER_CYCLE_LINES_PER_DAY",
+    "WATCHER_UPLOAD_WORKERS",
+    "WATCHER_ROW_BATCH_ROWS",
+)
+# The most a whole-number watcher setting may be: the row store refuses a batch of more
+# than 1,000 rows.
+WATCHER_MOST: Dict[str, int] = {"WATCHER_ROW_BATCH_ROWS": 1000}
 
 # What a watcher process must hold (`python3 -m src.settings --check watcher`): no Google
 # setting (the watcher keeps its state in the private R2 bucket and holds no Google
@@ -476,9 +498,12 @@ def records_store() -> Literal["google", "r2"]:
 def _watcher_problem(name: str) -> Optional[str]:
     value = tunable(name)
     if name in WATCHER_WHOLE:
-        if re.fullmatch(r"[1-9][0-9]*", value):
-            return None
-        return f"{name}: {value!r} is not a whole number above 0"
+        if not re.fullmatch(r"[1-9][0-9]*", value):
+            return f"{name}: {value!r} is not a whole number above 0"
+        most = WATCHER_MOST.get(name)
+        if most is not None and int(value) > most:
+            return f"{name}: {value} is more than {most}"
+        return None
     if _seconds(value) is not None:
         return None
     return f"{name}: {value!r} is not a number of seconds above 0 in decimals"

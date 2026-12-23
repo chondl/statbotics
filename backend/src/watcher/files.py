@@ -14,14 +14,17 @@ whole-season publish). A file whose builder raises keeps its last copy and is
 
 **Writing.** A rendered file whose content differs from the one last handed over goes to
 the files writer. A batch's versioned files are uploaded through `site_store.mirror_put`
-(32 at a time), then the index is written (`site_store.publish_index`: the team parts,
+by the upload process (`uploads.py`, ``WATCHER_UPLOAD_WORKERS`` at a time; the writer waits
+for its answer), then the index is written (`site_store.publish_index`: the team parts,
 ``manifest.bin`` over the version this watcher last wrote or read, then the live copies),
 then the manifest object is kept in the private bucket (``watcher/{year}/manifest.json``),
 conditional on the ETag last written, then the fixed-name files. A conflict at the index
 or the manifest object is ``watcher-lease-lost``, never re-read and re-applied. The write
 right is asked before the batch, before the index and before the fixed-name files, so a
 watcher without it writes no address a page reads (versioned files are named by no index
-until one names them). Then the fixed addresses written are purged through the grant. A
+until one names them); the upload process itself starts no put after the moment the right
+allows (``write_until``, told to it before each batch and at every change of the right; a
+put it did not start is kept, with no failure). Then the fixed addresses written are purged through the grant. A
 file whose upload failed is ``write-failed`` naming it (the mirror's own tries as built);
 the index is not written for it, and the file, as handed over, is kept and handed over
 again at every next cycle until it is written, which clears its ``write-failed``.
@@ -30,10 +33,9 @@ again at every next cycle until it is written, which clears its ``write-failed``
 import re
 import threading
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import src.constants as constants
 from src import clock, failures
@@ -52,6 +54,7 @@ from src.site.home import _places
 from src.site.noteworthy import render_noteworthy, render_upcoming, upcoming_events
 from src.site.team import _read_all_teams, _read_team
 from src.types.enums import EventType
+from src.watcher.uploads import NO_END, Uploads
 from src.watcher.writers import Batch, Outcome
 
 # The live copies and the index are fixed addresses with an edge lifetime: what a cycle
@@ -98,7 +101,7 @@ def render_current(
     year: int,
     objs: objs_type,
     teams: List[Team],
-    past_by_team: Dict[int, List[TeamYear]],
+    past_by_team: Dict[int, List[Any]],
     prev_objs: Optional[objs_type],
     prev_teams: Optional[List[Team]],
     published: Dict[str, str],
@@ -258,12 +261,13 @@ def fixed_cache(path: str) -> str:
 class Inputs:
     """What a cycle renders from beside the season's own objects: the published teams (after
     post_process and the prune), the teams last rendered, the past seasons, the past team
-    years by team, every live season's objects and each live season's EPA seed."""
+    years by team (``past.PastTeamYear``, the columns a team file reads), every live
+    season's objects and each live season's EPA seed."""
 
     teams: List[Team]
     prev_teams: Optional[List[Team]]
     past: Any
-    past_by_team: Dict[int, List[TeamYear]]
+    past_by_team: Dict[int, List[Any]]
     live: Dict[int, objs_type]
     seeds: Dict[int, Dict[int, Dict[int, TeamYear]]]
 
@@ -329,11 +333,11 @@ def previous_season(year: int, inputs: Inputs) -> Dict[str, Any]:
     return out
 
 
-def team_years_by_team(inputs: Inputs) -> Dict[int, List[TeamYear]]:
+def team_years_by_team(inputs: Inputs) -> Dict[int, List[Any]]:
     """Each team's team years of every season but the current one, oldest first, as the
     team files embed them: past seasons from the copy, a live earlier season (the trailing
     one) from the watcher's own computation."""
-    out: Dict[int, List[TeamYear]] = {n: list(tys) for n, tys in inputs.past_by_team.items()}
+    out: Dict[int, List[Any]] = {n: list(tys) for n, tys in inputs.past_by_team.items()}
     for y in sorted(inputs.live):
         if y == constants.CURR_YEAR:
             continue
@@ -413,10 +417,11 @@ def orjson_loads(data: bytes) -> Any:
 
 
 class Files:
-    def __init__(self, store: Any, grant: Any, data_url: Optional[str]) -> None:
+    def __init__(self, store: Any, grant: Any, data_url: Optional[str], uploads: Uploads) -> None:
         self.store = store
         self.grant = grant
         self.data_url = data_url.rstrip("/") if data_url else None
+        self.uploads = uploads
         self._lock = threading.Lock()
         self.manifest = Manifest()
         self.manifest_etag: Optional[str] = None
@@ -443,6 +448,14 @@ class Files:
         # Whether a write may start (the watcher's right, `Watcher.may_write`): asked before
         # each batch, before the index and before the fixed-name files.
         self.may_write: Any = lambda: True
+        # Until when the upload process may start a put (wall ms, `Watcher.write_until`):
+        # told to it before each batch of puts.
+        self.write_until: Callable[[], float] = lambda: NO_END
+        # Called when a conditional write meets another writer's version (`lose`), so the
+        # watcher tells the upload process at once (`Watcher.right_changed`).
+        self.on_lost: Callable[[], None] = lambda: None
+        # The slowest put since the cycle line last took it (`take_slowest_put`).
+        self.slowest_put_s = 0.0
         # The index header the tick stamps (`stamp`), set by the watcher at each hand-over:
         # the pipeline's hist_epoch and hist_epochs, the trailing season and its windows.
         self.header: Dict[str, Any] = {"hist_epoch": 1, "hist_epochs": {}, "trailing_year": None, "trailing_windows": {}}
@@ -528,26 +541,49 @@ class Files:
         with self._lock:
             return dict(self.planned)
 
-    def _upload(self, jobs: Dict[str, Tuple[str, bytes, str]], logical_of: Dict[str, str]) -> Set[str]:
-        """Upload ``jobs`` (key -> mirror_put's arguments), 32 at a time; the logical paths
-        whose upload failed, each recorded ``write-failed``."""
+    def start(self) -> None:
+        """Start the upload process (with the watcher)."""
+        self.uploads.start()
+
+    def close(self) -> None:
+        """Stop the upload process (with the watcher, its writes drained)."""
+        self.uploads.close()
+
+    def allow_until(self, ms: float) -> None:
+        """Until when the upload process may start a put (wall ms; 0: no right)."""
+        self.uploads.allow_until(0.0 if self.lost else ms)
+
+    def lose(self) -> None:
+        """A conditional write met another writer's version: the right is gone, and the
+        upload process starts no put from now on."""
+        self.lost = True
+        self.uploads.allow_until(0.0)
+        self.on_lost()
+
+    def take_slowest_put(self) -> float:
+        """The slowest put since the last call (the cycle line's ``slowest_put_s``)."""
+        with self._lock:
+            slowest, self.slowest_put_s = self.slowest_put_s, 0.0
+        return slowest
+
+    def _upload(self, jobs: Dict[str, Tuple[str, bytes, str]], logical_of: Dict[str, str]) -> Tuple[Set[str], Set[str]]:
+        """Upload ``jobs`` (key -> mirror_put's arguments) through the upload process: the
+        logical paths whose upload failed, each recorded ``write-failed``, and those the
+        process did not start for want of the right (recorded nothing)."""
+        self.allow_until(self.write_until())
+        answer = self.uploads.put(list(jobs.values()))
         failed: Set[str] = set()
-        with ThreadPoolExecutor(max_workers=site_store.COPY_WORKERS) as pool:
-            futures = {key: pool.submit(site_store.mirror_put, *job) for key, job in jobs.items()}
-        for key, future in futures.items():
-            error = future.exception()
-            if error is None:
-                continue
-            if not isinstance(error, site_store.MirrorWriteError):
-                raise error
+        for key in sorted(answer["failed"]):
             # The mirror's own tries are spent: the file is recorded and left out of the
             # index (a fixed-name file keeps its last copy); pages keep its last version,
             # and every next cycle hands it over again until it is written.
             record("write-failed", logical_of[key])
             failed.add(logical_of[key])
+        refused = {logical_of[key] for key in answer["refused"]}
         with self._lock:
             self.write_failed |= failed
-        return failed
+            self.slowest_put_s = max(self.slowest_put_s, float(answer["slowest_s"]))
+        return failed, refused
 
     def write(self, batch: Batch) -> Outcome:
         """Upload the batch's versioned files, then the index (over the version this
@@ -563,7 +599,9 @@ class Files:
         plan = plan_uploads(files, prev, clock.now().isoformat())
         logical_of = {key: logical for logical, key in plan.blob_updates.items()}
         jobs = {key: (key, data, site_store.IMMUTABLE_CACHE) for key, data in plan.uploads.items()}
-        failed = self._upload(jobs, logical_of)
+        bad, refused = self._upload(jobs, logical_of)
+        # Not written: failed (recorded) or not started for want of the right.
+        failed = bad | refused
         for logical in failed:
             plan.blob_updates.pop(logical, None)
         written_keys = [k for k in jobs if logical_of[k] not in failed]
@@ -595,7 +633,8 @@ class Files:
         if fixed_jobs and (self.lost or not self.may_write()):
             failed |= set(fixed)
         elif fixed_jobs:
-            failed |= self._upload(fixed_jobs, {path: path for path in fixed})
+            bad, refused = self._upload(fixed_jobs, {path: path for path in fixed})
+            failed |= bad | refused
         fixed_written = sorted(p for p in fixed if p not in failed)
         with self._lock:
             for p in fixed_written:
@@ -625,7 +664,7 @@ class Files:
             # Nothing more is written (the details, "The write right"; kept,
             # allowed_fallbacks.json).
             failures.current().fail("watcher-lease-lost", "watcher/index")
-            self.lost = True
+            self.lose()
             return False
         except site_store.MirrorWriteError as e:
             # Recorded by publish_index (write-failed with its key, or live-copy-behind);
@@ -651,7 +690,7 @@ class Files:
             # right is gone. Never re-read and re-applied (the details, "The write
             # right"); the watcher stops writing (kept, allowed_fallbacks.json).
             failures.current().fail("watcher-lease-lost", "watcher/manifest")
-            self.lost = True
+            self.lose()
             return False
         with self._lock:
             self.manifest, self.manifest_etag = manifest, etag

@@ -45,7 +45,7 @@ describe("on a watch day", () => {
     expect(st.nightly).toEqual({ date: "2026-03-21", name: "nightly-2026-03-21", frozen: true });
     const n = machines.of("nightly-2026-03-21");
     expect(n.spec!.entrypoint).toEqual(["python", "-m", "src.watcher", "--nightly"]);
-    expect(n.spec!.instance).toEqual({ vcpu: 1, memoryMib: 4096, diskMb: 8192 });
+    expect(n.spec!.instance).toEqual({ vcpu: 1, memoryMib: 6144, diskMb: 8000 });
 
     // Without the write right.
     const refused = await machines.toStarter("nightly-2026-03-21", "/lease", { instance: "nightly-2026-03-21" });

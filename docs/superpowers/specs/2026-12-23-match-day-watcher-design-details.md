@@ -55,11 +55,14 @@ and the season computed 1 s before and 1 s after each score, every file and row 
 - **The three week-1 row figures, once**: **17,624** is measured here, for a week-1 score on
   the season as the stand-in served it on Sat 2026-03-07 (an event's matches are empty
   before its start, believed to be how TBA serves unposted schedules): the figure the
-  chain and the cost use. **39,916** is measured by the replay of 2026-03-07 (DEPLOY.md
-  §3, "The replay"), which held every later match of the season unplayed: the upper bound,
-  if TBA held schedules a week or more ahead. **16,169** is 39,916 less the replay's
-  23,747 unposted matches, derived and no longer used. Files: 1,908 measured for one
-  week-1 score; up to about 4,000 for a publish of several (believed).
+  chain and the cost use; the container measurement reproduced it exactly. **33,850** is
+  measured in a container for the season holding every later match unplayed, to 05-28
+  (the stand-in refuses 2026bc's matches from 05-29), the held case of Choice 5.
+  **39,916** is measured by the replay of 2026-03-07 (DEPLOY.md §3, "The replay"), which
+  held every later match of the whole season: the upper bound of the row cost.
+  **16,169** is 39,916 less the replay's 23,747 unposted matches, derived and no longer
+  used. Files: 1,908 measured for one week-1 score (2,154 on the held season); up to about
+  4,000 for a publish of several (believed).
 
 ### Asking TBA
 
@@ -124,14 +127,15 @@ answers anyway.
 **Timings** (measured, median of 3 runs, the season at 13:29 PT Sat 03-21: 7,859 matches,
 7,026 scored): averages and wins 0.08 s; `start_season` and the season's order 0.13 s; the
 match loop 1.61 s; fallback ratings and playoffs 0.12 s; `agg` (ranks, percentiles,
-normalised EPA, aggregates) 1.00 s; metrics 0.05 s: about 3.0 s. The production service
-ran the same Python 3 to 5 times slower (2 vCPUs shared with API requests, the
-repository's own measurement); the chain takes 5 times, 15 s (unit 1).
+normalised EPA, aggregates) 1.00 s; metrics 0.05 s: about 3.0 s locally. In Cloudflare
+containers (measured, the plan's first unit): the whole season 4.2 to 4.6 s on fast hosts
+and 8.0 to 9.0 s on slow ones, 1 to 2.3 times the local figure; with the ingest 5.1 to
+11.1 s; 9.0 to 33.8 s while the previous cycle's uploads ran in the same process.
 
 **The saved point, a later improvement**: resuming from the rating state at the day's
-start takes 1.5 s against 3.0 s (measured; the state at the day's start was identical by
-value before and after a qualification, a playoff and a busy-stretch score). It saves about
-7.5 s of the chain at the believed factor and about $2 a year of processor time, and would
+start takes 1.5 s against 3.0 s locally (measured; the state at the day's start was
+identical by value before and after a qualification, a playoff and a busy-stretch score).
+It would save 2 to 5 s of a cycle in a container and about $2 a year of processor time, and would
 need a seam in the rating code production runs, named default factories in the model
 (`src/models/epa/main.py:102`) and a set of conditions that force the whole season (any
 week-1 score, a correction or a moved match before the point, a team list change, new
@@ -157,13 +161,24 @@ cycle waits for another's writes.
 rows built only where the input digest changed, sent only where the answer's hash changed,
 batches of 500 with 0.05 s pauses (`ROW_STORE_BATCH_ROWS`, `ROW_STORE_PAUSE_S`). The watcher
 opens one publish for the score's own rows and commits it, then one for the season-wide
-rows, so the API's publish number advances for the first before the second is built.
+rows, so the API's publish number advances for the first before the second is built. At
+each batch boundary of a season-wide send, a newer cycle's own rows go ahead of the
+batches still waiting, so the score itself is never queued behind a long week-1 send.
+Measured in containers: 5,772 rows built and sent in 16.5 to 25.3 s; a whole send of
+33,334 rows 47.7 to 75.3 s (430 to 226 rows a second, the build most of it: 33,850 rows
+built in 57.5 s without sending). The watcher's batch size and pause become its own
+settings, tuned before the real rehearsal.
 
-**Prepared files**: rendered by the renderers `storage.write_objs` calls, with the past
-seasons' team years held in memory (the DuckDB read of every season, 11.2 s locally, once
-at start). Only files whose inputs changed are rendered, by the same digest rule the rows
-use: a file is rendered when an object it is built from changed (measured locally: the
-2,200 changed files 2.4 s, of which the score's own about 1.1 s; every file 4.5 s).
+**Prepared files**: rendered by the renderers `storage.write_objs` calls. Only files whose
+inputs changed are rendered, by the same digest rule the rows use: a file is rendered when
+an object it is built from changed (the changed files' share measured 6.5 to 12.1 s in
+containers, the full render 19.7 to 36.2 s). As built, any render of a team file reads
+every past season's team years as objects (`storage.py:665`): about 2.7 GB and a large part
+of the render's time, every cycle. The build holds them once, in the columns the team pages
+use, and hands them to the renderer, which keeps reading them itself when given none (the
+tick's path, unchanged); the rendered bytes must be identical either way. Uploads run in a
+process of their own, `WATCHER_UPLOAD_WORKERS` at a time (128 to start; 32 as built), so
+they take no processor from the cycle.
 Uploaded through `site_store.mirror_put`, then the team parts and `manifest.bin` through
 `site_store.publish_index`, then the live copies through `site_store.sync_live_copies`.
 The watcher holds the manifest object `publish_index` takes in memory and keeps it in the
@@ -207,20 +222,21 @@ data address confirms it.
 
 ### Where it runs
 
-- **The container**: 1 vCPU, 2 to 4 GiB, 8 GB disk, a custom instance under the
+- **The container**: 2 vCPU, 4 to 6 GiB, 8 GB disk, a custom instance under the
   `durable_object` scheduling policy (public beta), whose Durable Object picks image and
-  size at each start. Memory, believed: the live season's objects 313 MB (measured), the
-  row store's records and digests about 225 MB (measured as built), the past seasons' team
-  years, a second copy of the season during a whole-season computation. The work is one
-  process, so a second vCPU helps only the background sends and uploads; if unit 1 finds
-  the cycle over its budget ("How late a change can be"), the step that uses a second vCPU is a second process
-  for the files, fed with the changed objects.
+  size at each start. Measured as built (the plan's first unit): 2 GiB is killed in the
+  rebuild's full render, 4 GiB in the first cycle's render (on 1 and on 2 vCPU), 6 GiB runs
+  with 11% free, 8 GiB with 28% (peak 5,877 MB; 6,168 MB on the held season). The memory
+  above the computed season (about 1.6 GB) is the render's read of every past season's
+  team years as objects; held once compactly, the peak is believed near 3 GB, so 4 GiB, or
+  6 GiB if the rehearsal measures more. The second vCPU is for the uploads' own process: a
+  second vCPU in one process changed little (measured).
 - **The image**: `python:3.11-slim` for linux/amd64 with the backend's packages, built and
   pushed to `registry.cloudflare.com` with crane and wrangler's registry credentials, no
   Docker daemon: done once on Wed 2026-12-16 with the deploy token
   ([the container measurements](../research/2026-12-16-server-on-cloudflare/containers.md)).
-- **Cold start** (measured Wed 2026-12-16): first answer 3.3 to 3.6 s at the median on a
-  restart, 5.6 s under a new name, 12 s at most.
+- **Cold start** (measured Wed 2026-12-23): first answer 1.0 to 2.9 s when the host holds
+  the image, 9 to 17.5 s when it pulls it (1.0 GB uncompressed).
 - **The starter**: a TypeScript Worker. One Durable Object, the grant, holds the calendar
   (made from the season's event list), the 30 s alarm (at-least-once, re-armed from
   `alarm()`), the asking of the tiers when no watcher runs, the write right and the purge.
@@ -236,8 +252,9 @@ data address confirms it.
 
 ### The nightly pass
 
-- At 03:00 PT every night of a live season, in a container of its own (4 GiB, about 10
-  minutes) that the grant starts, without the write right: it slows no watcher, whatever
+- At 03:00 PT every night of a live season, in a container of its own (about 10 minutes;
+  its steps peaked at 4,027 MB of 4 GiB as built, measured, so 6 GiB until the past seasons
+  are held compactly) that the grant starts, without the write right: it slows no watcher, whatever
   events play abroad (03:00 PT is 13:00 in Israel).
 - **The check, on the same inputs**: the grant asks the running watcher to freeze
   (`POST /freeze`); the watcher writes the answers it holds and the digests of every row
@@ -260,12 +277,13 @@ data address confirms it.
 
 ### Starting, deploys and restarts
 
-**The rebuild** (each step measured locally, believed up to 2 minutes in the container,
-unit 1): read the records (the row store's last-sent records, the record of what was
-published, the private manifest) from the private bucket; read the past seasons' team
-years (11.2 s); ask TBA afresh for every event the tiers name (about 5 s for the nearest,
-the rest within the first minutes); compute each live season whole (3.0 s); render and
-compare every file (4.5 s); digest every row (1.7 s). About 25 s locally. Nothing is
+**The rebuild**: read the records (the row store's last-sent records, the record of what
+was published, the private manifest) from the private bucket; read the past seasons' team
+years (128 MB from R2 in 1.1 to 1.3 s, measured); ask TBA afresh for every event the tiers
+name; compute each live season whole; render and compare every file; build every row.
+Measured in containers from the process's start to ready: 54 to 63 s on fast hosts, 97 to
+107 s on slow ones; after a kill mid-cycle, 101.6 s (108.5 s from the start call) on a slow
+host. Reading the records and asking TBA over the network were not part of it. Nothing is
 written before it ends.
 
 **The write right**, which the code calls the lease, its number the holder number: the
@@ -299,7 +317,8 @@ watcher's last writes to the changes of that moment. Under the `durable_object` 
 deploy does not replace running instances (measured Wed 2026-12-16).
 
 **A host restart**: the grant sees the instance gone at its next alarm (within 30 s) and
-starts a new one: 30 + 12 + 120 s, about 160 s, believed. No restart was seen in 85 minutes
+starts a new one: 30 + 108.5 s, about 140 s on a slow host (measured restart), about 90 s on
+a fast one. No restart was seen in 85 minutes
 of measurement; Cloudflare documents restarts at an irregular cadence and no rate.
 
 ### Failures
@@ -473,72 +492,100 @@ source `watcher` under `plain` and `starter`, and `watcher-nightly` and `starter
 
 ## How late a change can be
 
-**Each link, worst case, weeks 2 to 8:**
+The watcher's links are measured in Cloudflare containers by the plan's first unit
+([the measurements](../research/2026-12-23-match-day-watcher/measurements.md), Wed
+2026-12-23), on the busy stretch of the recorded Saturday (23 scores in 5 minutes, 5,772
+rows and 3,674 files changed). Hosts of one shape ran about twofold apart in speed, and R2's
+put time ranged 0.14 to 0.54 s at the median from run to run; the worst case takes the slow
+host and the slow puts together, which no single run showed.
+
+**What the measurements show about the writers.** Uploading 3,674 objects 32 at a time took
+19.2 s at a 0.14 s put median, 27.3 s at 0.21 s and 63 to 65 s at 0.53 to 0.54 s: 115
+rounds of 32 times the median gives 16, 24 and 62 s, so the upload is bound by its
+parallelism against R2's latency, not by bandwidth. It also costs processor time: on a slow
+host of 1 vCPU the uploads slowed the next computation from 14.5 s to 33.8 s, so about 19 s
+of processor went to the 32 upload threads (request signing and TLS in Python, under the
+interpreter's lock, which is also why a second vCPU in the same process changed little:
+29.9 s against 28.2 to 32.6 s). Two levers follow, each believed until the rehearsal
+measures it: uploads in a process of their own on a second vCPU, so they take no processor
+from the cycle; and 128 at a time, so 3,674 objects take 29 rounds, about 15.5 s at 0.54 s.
+The render as built reads every past season's team years as objects whenever it renders a
+team file (`storage.py:665`), about 2.7 GB and a large share of the full render's 19.7 to
+36.2 s; the changed files' own share of the render measured 6.5 to 12.1 s. Holding the past
+seasons' team years once, in the columns the team pages use, is believed to bring the
+render to that share and the peak near 3 GB (the measurement's estimate).
+
+**Each link, worst case, weeks 2 to 8, with both levers** (slow host, slow puts):
 
 - **TBA's own cache, 61 s** (seen): `Cache-Control: public, max-age=61, s-maxage=61` and
   `cf-cache-status: HIT` on TBA's answers, Mon 2026-12-21.
-- **The cycle under way, 41 s** (believed, unit 1): a change that just missed a cycle's
-  ask waits for that cycle's processor steps: 5 + 15 + 7 + 7 + 7 = 41 s. Cycles do not wait
-  for uploads.
-- **Asking, 5 s** (believed): above.
-- **Computing, 15 s** (believed, unit 1): the whole season, 3.0 s locally, times 5.
-- **The score's own rows and files, 7 s** (believed, unit 1): its files rendered 1.1 s
-  locally, times 5; its 75 rows built in about 0.05 s.
-- **Season-wide rows built, 7 s** (believed, unit 1): 2,440 rows at 0.57 ms locally, times
-  5.
-- **Season-wide rows sent, 3 s** (believed): the replay of 2026-03-21 sent 162,046 rows in
-  61 publishes averaging 9.3 s each, building included, on Google's machines; sending
-  2,440 rows in five batches is believed under 3 s.
-- **Season-wide files rendered, 7 s** (believed, unit 1): 2.4 s locally less the score's
-  own 1.1 s, times 5.
-- **Files uploaded, index, live copies, 12 s** (believed, unit 1): the last uploads after
-  the render (2,170 objects of about 6 KB, 32 at a time, `site_store.COPY_WORKERS`, mostly
-  overlapping the render), then 11 parts, `manifest.bin` and up to 55 live copies.
-- **Purge, 5 s** (believed): one request per cycle; Cloudflare's 2024 account of instant
-  purge gives under 150 ms; the rehearsal measures it through the edge.
-- **The API Worker's cache, 30 s** (code): a publish number up to 30 s old
-  (`api-worker/src/cache.ts`, `IN_FORCE_MAX_AGE_MS`). The timed Upcoming routes are cached
-  by the minute, 60 s (`TIMED_KEEP_MS`): those answers change with the clock, not with a
-  score.
+- **The cycle under way, 30 s**: asking 3.2 + computing 14.5 + rendering 12.1 = 29.8 s,
+  under the 30 s interval, so the interval sets the wait.
+- **Asking, 3.2 s** (measured against the rehearsal's stand-in; TBA's own times are the
+  recorder's, median 219 ms).
+- **Computing, 14.5 s** (measured, slow host; 9.0 s the whole season, 2.1 s the ingest, the
+  rest a copy the measurement took and the watcher does not); 7.0 s on a fast host.
+- **Rows built and sent, 25.3 s** (measured, slow host, in a thread during the render;
+  16.5 s on a fast host). The score's own 75 rows go first, in their own publish, within
+  about 1 to 2 s.
+- **Rendering the changed files, 12.1 s** (measured share; believed as the render's time
+  once the past seasons are held); 6.5 to 7.2 s on fast hosts.
+- **Uploads, 15.5 s** (believed: 128 at a time in their own process at a 0.54 s put
+  median); 5 s at 0.14 s.
+- **The index, live copies and purge, 7 s** (believed; not run in the measurement: about 67
+  objects, then one purge request; Cloudflare's 2024 account of instant purge gives under
+  150 ms).
+- **The API Worker's cache, 30 s** (code: `IN_FORCE_MAX_AGE_MS`). The timed Upcoming routes
+  are cached by the minute, 60 s, and change with the clock, not with a score.
 - **The page's own index and copy, 60 s** (the design: `INDEX_TTL_MS` and `FRESH_MS` at
-  30 s each): for a file read through the index. A file at its live copy adds 30 s.
+  30 s each): for a file read through the index; a live copy adds 30 s.
 
-**Sums**, weeks 2 to 8, season-wide figures: API 61 + 41 + 5 + 15 + 7 + 7 + 3 + 30 = 169 s;
-page loaded 61 + 41 + 5 + 15 + 7 + 7 + 7 + 12 + 5 = 160 s; within a visit 160 + 60 = 220 s.
-A score's own changes: API 61 + 41 + 5 + 15 + 1 + 2 + 30 = 155 s; its files loaded 61 + 41 +
-5 + 15 + 7 + 3 + 2 + 5 = 139 s; within a visit 199 s. With the pages' 60 s each as built
-the within-a-visit figure would be 280 s. In the design's table the watcher's own links
-are 41 + 5 + 15 + 7 + 7 + 3 = 78 s for the API and 41 + 5 + 15 + 7 + 7 + 7 + 12 + 5 = 99 s
-for the pages.
+**Sums, weeks 2 to 8**: API 61 + 30 + 3.2 + 14.5 + 25.3 + 30 = 164 s; page loaded 61 + 30 +
+3.2 + 14.5 + 12.1 + 15.5 + 7 = 143 s; within a visit 143 + 60 = 203 s. In the design's table
+the watcher's links are 73 s (API) and 82 s (pages). A score's own files reach the pages
+about 25 s sooner (its share of the render and of the uploads). **Fast host, fast puts**:
+API 61 + 30 + 0.6 + 7.0 + 16.5 + 30 = 145 s; loaded 61 + 30 + 0.6 + 7.0 + 7.1 + 5 + 7 = 118 s;
+within a visit 178 s.
 
-**The cycle's budget**: with X the processor steps after asking, the page within a visit
-is 148 + 2X seconds (the wait for a cycle under way plus the cycle's own steps); for a
-margin of 30 s, X at most 61 s, a cycle at most 66 s, in weeks 2 to 8. In week 1 the wait
-and the files' path give 186 + C for a cycle C: at most 84 s.
+**As measured, without the levers** (slow host, slow puts): the next computation slowed to
+33.8 s and the full render 36.2 s make a cycle of 3.2 + 33.8 + 36.2 = 73 s; API 61 + 73 +
+3.2 + 33.8 + 25.3 + 30 = 226 s; page loaded 61 + 73 + 3.2 + 33.8 + 36.2 + 65 + 7 = 279 s;
+within a visit 339 s. With the uploads' process alone (render as built): cycle 54 s, within
+a visit 251 s; with the held past seasons alone (uploads as built): within a visit 291 s.
 
-**Week 1**, every row (17,624, measured) and every file (1,908 to 4,000) rewritten, files
-first, the score's own rows before both: renders 4.5 s locally times 5, 22.5 s; rows built
-and sent 41 s (the replay of 2026-03-07's 65 to 92 s for 37,000 to 40,000 rows on Google's
-machines, scaled to 17,624); the cycle 5 + 15 + 22.5 + 41 = 84 s (rounded). API 61 + 84 +
-5 + 15 + 22.5 + 41 + 30 = 259 s; page loaded 61 + 84 + 5 + 15 + 22.5 + 15 (uploads) + 2 + 5
-= 210 s; within a visit 270 s; the score itself in the API 61 + 84 + 5 + 15 + 1 + 2 + 30 =
-198 s. At 39,916 rows the rows take 92 s and the cycle 135 s: ratings in the API 61 + 135 +
-5 + 15 + 22.5 + 92 + 30 = 361 s; page loaded 261 s; within a visit 321 s; the score itself
-249 s (Choice 5). With a second process building half the rows on a second vCPU, rows 46 s,
-cycle 89 s: API 268 s, within a visit 274 s (believed).
+**The cycle's budget**: with X the processor steps after asking, a page within a visit is
+about 61 + (3.2 + X) + 3.2 + X + 22.5 + 60 = 150 + 2X; for a margin of 30 s, X at most
+60 s. With the levers X = 26.6 s.
 
-**Batching season-wide figures cannot meet the page within a visit**: without the
-season-wide steps a cycle is 5 + 15 + 7 = 27 s, so the wait is the 30 s interval; written
-every S seconds the figures reach the API in 61 + 30 + 5 + 15 + 7 + S + 7 + 3 + 30 = 158 + S
-and a page within a visit in 61 + 30 + 5 + 15 + 7 + S + 7 + 7 + 12 + 5 + 60 = 209 + S: S at
-most 91 s with no margin; at 120 s, 278 s and 329 s (Choice 1, b).
+**Week 1 as TBA served it** (17,624 rows, 1,908 files, measured on a fast host: computing
+2.5 s, full render 18.7 s, processor steps 21.5 s, files written by 31.1 s). Rows sent at
+the measured rates of 430 and 226 rows a second take 41 to 78 s (scaled), longer than a
+cycle, so a cycle's season-wide rows can wait for the previous cycle's send: the worst
+rows latency is two sends. Slow host (computing and render twice the fast host's), files
+first, uploads with the levers: cycle 0.3 + 5 + 37 = 42 s. API 61 + 42 + 0.3 + 5 + 78 + 78 +
+30 = 294 s; the score itself, its rows sent ahead at the next batch, 61 + 42 + 0.3 + 5 + 2 +
+30 = 140 s; page loaded 61 + 42 + 0.3 + 5 + 37 + 8 + 7 = 160 s; within a visit 220 s. Fast
+host: API 61 + 22 + 0.3 + 2.5 + 41 + 41 + 30 = 198 s; loaded 61 + 22 + 0.3 + 2.5 + 18.7 + 4 +
+7 = 116 s; within a visit 176 s.
+
+**Week 1 with every later match held** (33,850 rows, 2,154 files, measured on a fast host:
+computing 13.3 s, render 24.8 s, processor steps 38.4 s; rows built only 57.5 s; sending
+scaled to 79 to 150 s). Fast host: API 61 + 38 + 0.3 + 13.3 + 79 + 79 + 30 = 301 s. Slow
+host (twice the processor figures): API 61 + 77 + 0.3 + 27 + 150 + 150 + 30 = 495 s; page
+loaded 61 + 77 + 0.3 + 27 + 50 + 10 + 7 = 232 s; within a visit 292 s. A second process
+building the rows (2 vCPU, 23,177 rows, measured): 38.4 s against 45.6 s, 7 s saved, 1.8 GB
+more.
+
+**Batching season-wide figures cannot meet the page within a visit**: written every S
+seconds they reach the API in 61 + 30 + 3.2 + 14.5 + 2 + S + 25.3 + 30 = 166 + S and a page
+within a visit in 61 + 30 + 3.2 + 14.5 + 2 + S + 12.1 + 15.5 + 7 + 60 = 205 + S; at 120 s,
+286 s and 325 s (Choice 1, b).
 
 **A posted team list or schedule** on a day without play (Choice 2, b): TBA 61 + the
-starter's ask 30 + the container's start 12 + the rebuild 120 (which asks and computes) +
-the score-like own rows 7 + 3 + the API 30 = 263 s; a page within a visit 61 + 30 + 12 +
-120 + 7 + 7 + 7 + 12 + 5 + 30 to 60 = 291 to 321 s. On a watch day the same chain as a
-score. Events 8 to 60 days out add up to 270 s (asked every 5 minutes, not 30 s); further
-out, up to 1,770 s.
+starter's ask 30 + start to ready 108.5 (measured after a kill, slow host; it asks and
+computes) + the posting's own rows 2 + the API 30 = 232 s; its files: + the own render and
+upload about 14.5 + 7 = 221 s loaded, 281 s within a visit. Events 8 to 60 days out add up
+to 270 s (asked every 5 minutes); further out, up to 1,770 s.
 
 **What the rehearsal measures**: from each appearance's wall time at the stand-in (its
 `post_result_time` on the moved clock, the edge age drawn inside it; for a posting, its
@@ -564,13 +611,16 @@ changing its own event's rows and files only: under the free allowances.
 
 **Publishes** (measured by counting windows of the cycle's length holding at least one
 score): 12,296 with 41 s cycles in weeks 2 to 8 and 84 s cycles in week 1 (1,341 in week
-1); 12,008 at 39,916 rows with 135 s cycles in week 1.
+1); 12,008 with 135 s cycles in week 1. The measured cycles (30 s with the levers, up to
+73 s without) give between these: the write costs below are not sensitive to it within a
+few dollars.
 
 **Per publish** (believed between measured points): files and rows of a publish of k
 scores, interpolated linearly between the one-score figures (2,200 files, 2,513 rows) and
 the 23-score figures (3,674, 5,772), held beyond 23; a week-1 publish 1,908 files and 17,624
-rows (39,916 for the upper bound); 67 Class A writes for the index and live copies.
-Rows written per row sent: 680,755 for 162,046 in the replay of 2026-03-21: 4.20.
+rows (39,916, the replay's figure, for the upper bound of the row cost; 33,850 measured for
+the held season); 67 Class A writes for the index and live copies. Rows written per row
+sent: 680,755 for 162,046 in the replay of 2026-03-21: 4.20.
 
 **Prices** (Cloudflare's pages, read Tue 2026-12-22): R2 Class A $4.50 a million after 1
 million a month, Class B $0.36 a million after 10 million; Durable Object rows written
@@ -584,19 +634,22 @@ computed by the API Worker, the score's own 75 rows a score and every row in wee
 $52 to $129. At the recorded Saturday's volume on 40 event days (63,000 matches, 3.5 times
 2026's), 30 s publishes would cost $352 in files and $281 in rows.
 
-**The container**: 4,066 hours. Hourly: memory $0.009 a GiB, disk $0.002, CPU while asking
-believed 2% of a vCPU $0.0015: $0.0215 at 2 GiB, $0.0395 at 4 GiB: $87 to $161. CPU for
-computing: 12,296 cycles at up to 50 CPU-seconds, the whole season computed in each
-(twice what a saved point would take for that step), about $17. Total $104 to $178. A
-second vCPU adds no idle cost: only active processor time is billed, and memory is the
-same.
+**The container**: 4,066 hours. Hourly: memory $0.009 a GiB, disk $0.002 (8 GB), CPU while
+asking believed 2% of a vCPU $0.0015. With the held past seasons, 4 to 6 GiB (a peak near
+3 GB believed, so 4 GiB is at the rule of a quarter free, 6 GiB above it): $0.0395 to
+$0.0575 an hour, $161 to $234. As built, 8 GiB (measured peak 5,877 MB, 6,168 MB on the
+held season): $0.0755 an hour, $307. Processor: a busy cycle's measured steps take 28 to
+54 s, and the uploads about 19 s more on the second vCPU: about 70 CPU-seconds, 12,296
+cycles, about 240 CPU-hours, $17. Totals: $178 to $251 with the held past seasons, $324 as
+built. A second vCPU adds no idle cost: only active processor time is billed.
 
 **Other days**: the starter's asking and purges are Worker subrequests and Durable Object
 alarms (about 1 million a year, inside the plan's million a month); its duration about 0.2
 million GB-seconds a year, inside the 0.4 million a month included. The watcher's starts
 on other days: a few a day of about 12 minutes, believed $2 to $8.
 
-**The nightly pass**: 365 nights, about 10 minutes at 4 GiB and 1 vCPU busy: $0.025, $9.
+**The nightly pass**: 365 nights, about 10 minutes; its steps peaked at 4,027 MB of 4 GiB
+(measured), so 6 GiB as built, less with the held past seasons: $8 to $10.
 
 **R2 reads after purges**: each purge makes each Cloudflare location that serves the file
 read it once from R2. Bound: 56 addresses, 100 locations, 12,296 cycles: 69 million Class
@@ -608,13 +661,16 @@ Cloudflare's unit of code with its own storage, billed by the time it is busy), 
 $2.22 a month for superseded files, the replaced versions of prepared files kept until the
 twice-yearly removal: $0 to $123. With the reads after purges, the design's "$0 to $141".
 
-**The year**: $60 + $104 to $178 + $2 to $8 + $9 + $110 + $111 to $188 + $0 to $18 + $0 to
-$123 = $396 to $694; the middle $545, $45 a month.
+**The year**: $60 + $178 to $251 + $2 to $8 + $8 to $10 + $110 + $111 to $188 + $0 to $18 +
+$0 to $123 = $469 to $818; the middle $644, $54 a month. As built (8 GiB): $60 + $324 + $2
+to $8 + $10 + $110 + $111 to $188 + $0 to $141 = $617 to $841, $51 to $70 a month. With the
+later improvement (files about $8, rows $52 to $129): $308 to $657, $26 to $55 a month.
 
 ## Risks and what is done about each
 
-- **Speed**: the factor of 5 is the production service's, shared with API requests; a
-  dedicated vCPU is believed nearer the local figures. Unit 1 measures a whole cycle.
+- **Speed**: the factor over the local machine measured 1 to 2.3, and hosts of one shape
+  differ about twofold; R2's put latency set the uploads and varied fourfold from run to
+  run. The chain takes the slow figures.
 - **API latency with frequent writes**: the replay of 2026-03-21 timed reads during its 61
   publishes: lookups' 99th percentile 739 ms, bulk pages' 935 ms. The watcher writes about
   14 times as often on such a day; the rehearsal's rule 2 judges it.
@@ -717,21 +773,21 @@ Not needed: a Google credential in the container, a purge-only token, a GitHub s
 
 ## Choices for the owner
 
-- **Choice 1**: years (a) $396 to $694; (b) $60 + $104 to $178 + $2 to $8 + $9 + $68 + $64
-  to $175 + $0 to $141 = $307 to $639.
-- **Choice 2**: (a) 4,694 more hours at $0.0215 to $0.0395, $101 to $185, the chain as on a
+- **Choice 1**: years (a) $469 to $818; (b) the same less the writes' difference ($89 at
+  the low end, $55 at the high): $380 to $763, $32 to $64 a month.
+- **Choice 2**: (a) 4,694 more hours at $0.0395 to $0.0575, $185 to $270, the chain as on a
   watch day; (b) as above, "A posted team list or schedule".
-- **Choice 3**: the gap is the alarm's 30 s, the start's 12 s (measured at most) and the
-  rebuild's 120 s (believed). A standby holds the same memory and computes the same; it
-  costs what the watcher's container costs. As built a restart of the server reruns the
-  tick from its last snapshot.
+- **Choice 3**: the gap is the alarm's 30 s and the measured 108.5 s from the start call to
+  ready after a kill (slow host; 54 to 63 s ready on fast hosts). A standby holds the same
+  memory and computes the same; it costs what the watcher's container costs. As built a
+  restart of the server reruns the tick from its last snapshot.
 - **Choice 4**: (b) asks about 362 events' matches and team lists every 30 s in January and
   February, about 25 requests a second, from the starter's Durable Object. Under (a) a
   change 8 to 60 days out waits up to 270 s more than the chain, about 9 minutes on a day
   without play; further out up to 1,770 s more.
 - **Choice 5**: the figures are in "How late a change can be", week 1. The second process
-  of (b) builds rows from the changed objects the watcher hands it; memory for it in week 1
-  (about 2 GiB for about 200 hours) is about $3.
+  of (b), measured on 23,177 rows, saved 7 s of 54 and needed about 1.8 GB more; memory for
+  it in week 1 (about 200 hours) is about $3.
 
 ## The later improvement
 

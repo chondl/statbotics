@@ -1179,9 +1179,9 @@ class WatcherSettingsTest(unittest.TestCase):
         names = [j["name"] for j in spec["jobs"]]
         self.assertEqual(names[-1], "statbotics-matchday-watcher")
         job = spec["jobs"][-1]
-        self.assertEqual(mw.parse_size(s["MATCHDAY_WATCHER_SIZE"]), (1, 4096, 8000))
-        self.assertIn("--cpu=1", job["flags"])
-        self.assertIn("--memory=4096Mi", job["flags"])
+        self.assertEqual(mw.parse_size(s["MATCHDAY_WATCHER_SIZE"]), (2, 6144, 8000))
+        self.assertIn("--cpu=2", job["flags"])
+        self.assertIn("--memory=6144Mi", job["flags"])
         self.assertIn("--command=python,-m,src.watcher", job["flags"])
         self.assertIn("--max-retries=0", job["flags"])
         self.assertIn(f"--service-account=statbotics-matchday@{PROJECT}.iam.gserviceaccount.com", job["flags"])
@@ -1213,7 +1213,11 @@ class WatcherSettingsTest(unittest.TestCase):
         # WATCHER_RENEW_S, a tunable passed to the container, is a Worker setting too.
         self.assertIn("WATCHER_RENEW_S", named)
         self.assertEqual(v["WATCHER_RENEW_S"], "10")
-        self.assertEqual(json.loads(v["WATCHER_INSTANCE_TYPE"]), {"vcpu": 1, "memoryMib": 4096, "diskMb": 8000})
+        self.assertEqual(json.loads(v["WATCHER_INSTANCE_TYPE"]), {"vcpu": 2, "memoryMib": 6144, "diskMb": 8000})
+        self.assertEqual(json.loads(v["NIGHTLY_INSTANCE_TYPE"]), {"vcpu": 1, "memoryMib": 6144, "diskMb": 8000})
+        # The upload process's parallelism is passed to the container with the tunables.
+        self.assertEqual(v["WATCHER_UPLOAD_WORKERS"], "128")
+        self.assertIn("WATCHER_UPLOAD_WORKERS", named)
         self.assertNotIn("WATCHER_INSTANCE", v)
         self.assertEqual(json.loads(v["WITHOUT_PLAY"]), [["2026-03-21T17:00:00Z", "2026-03-21T18:00:00Z"]])
         self.assertEqual((v["DATA_ADDRESS"], v["ZONE_ID"]), ("data-matchday-statbotics.popcornpenguins.com", "zone1"))

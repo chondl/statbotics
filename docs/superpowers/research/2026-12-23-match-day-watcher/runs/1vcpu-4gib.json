@@ -1,0 +1,159 @@
+{
+ "label": "1vcpu-4gib",
+ "vcpu": 1,
+ "memory_mib": 4096,
+ "name": "1vcpu-4gib-1798016974",
+ "start": {
+  "startCallMs": 0,
+  "firstAnswerMs": 9098,
+  "status": {
+   "instance": "1vcpu-4gib",
+   "cpus_seen": 1,
+   "cgroup_cpu_max": "max 100000",
+   "cgroup_memory_max_mb": 4096,
+   "phases": [],
+   "figures": {},
+   "state": "rebuilding",
+   "phase": "import",
+   "since_start_s": 0.593,
+   "rss_mb": 45.7,
+   "rss_hwm_mb": 45.7,
+   "cgroup_memory_peak_mb": 75.7
+  }
+ },
+ "start_http": 200,
+ "rows": "send",
+ "r2": "r2",
+ "ready_seen_s": 74.8,
+ "at_ready": {
+  "running": true,
+  "life": {
+   "startedAt": 1798016974502,
+   "startCallMs": 0,
+   "firstAnswerMs": 9098,
+   "exit": null
+  },
+  "process": {
+   "instance": "1vcpu-4gib",
+   "cpus_seen": 1,
+   "cgroup_cpu_max": "max 100000",
+   "cgroup_memory_max_mb": 4096,
+   "phases": [
+    {
+     "name": "import",
+     "s": 5.035,
+     "rss_end_mb": 224.4,
+     "rss_peak_mb": 224.4,
+     "cgroup_peak_mb": 451.4
+    },
+    {
+     "name": "open_recording",
+     "s": 0.513,
+     "rss_end_mb": 283.9,
+     "rss_peak_mb": 283.9,
+     "cgroup_peak_mb": 579.2
+    },
+    {
+     "name": "load_past_seasons",
+     "s": 2.905,
+     "rss_end_mb": 626.9,
+     "rss_peak_mb": 626.9,
+     "cgroup_peak_mb": 1265.4
+    },
+    {
+     "name": "read_seed_and_teams",
+     "s": 6.227,
+     "rss_end_mb": 1663,
+     "rss_peak_mb": 1663,
+     "cgroup_peak_mb": 2645.1
+    },
+    {
+     "name": "drop_store_copy",
+     "s": 0.382,
+     "rss_end_mb": 1352.1,
+     "rss_peak_mb": 1663,
+     "cgroup_peak_mb": 2645.1
+    },
+    {
+     "name": "compute_a",
+     "s": 10.553,
+     "rss_end_mb": 1655.6,
+     "rss_peak_mb": 1661.2,
+     "cgroup_peak_mb": 2655.9
+    },
+    {
+     "name": "render_all_a",
+     "s": 21.173,
+     "rss_end_mb": 2893.9,
+     "rss_peak_mb": 4026.7,
+     "cgroup_peak_mb": 4096
+    },
+    {
+     "name": "rows_build_whole_a",
+     "s": 14.93,
+     "rss_end_mb": 2919.3,
+     "rss_peak_mb": 2919.3,
+     "cgroup_peak_mb": 2988.7
+    }
+   ],
+   "figures": {
+    "past_objects": 163,
+    "past_bytes": 357075319,
+    "store_objects_dropped": 138,
+    "compute_a": {
+     "tba_ingest": 4.1981,
+     "avg": 0.0397,
+     "wins": 0.1548,
+     "start_season": 0.1214,
+     "order": 0.0252,
+     "loop_head": 2.6015,
+     "state_copy": 1.4081,
+     "loop_tail": 0.4396,
+     "n_head": 6009,
+     "n_tail": 1745,
+     "fallback": 0.1582,
+     "playoffs": 0.1184,
+     "agg": 0.9124,
+     "metrics": 0.1106,
+     "tba_reads": 811,
+     "matches": 7754,
+     "team_years": 3758,
+     "team_events": 11951,
+     "whole_season_s": 4.682,
+     "from_start_of_day_s": 1.9338
+    },
+    "render_all_a": {
+     "write_objs": 19.387,
+     "home": 0.045,
+     "records": 1.71,
+     "events_order": 0.026,
+     "files": 9903,
+     "bytes": 17507459
+    },
+    "rows_whole_a": 33334,
+    "ready_s": 62.9
+   },
+   "state": "ready",
+   "phase": "rows_build_whole_a",
+   "since_start_s": 65.898,
+   "rss_mb": 1934.5,
+   "rss_hwm_mb": 4026.7,
+   "cgroup_memory_peak_mb": 4096
+  }
+ },
+ "final": {
+  "running": false,
+  "life": {
+   "startedAt": 1798016974502,
+   "startCallMs": 0,
+   "firstAnswerMs": 9098,
+   "exit": {
+    "afterMs": 160026,
+    "ok": false,
+    "error": "Error: Process ran out of memory, configure higher memory limits or check the process telemetry for issues"
+   }
+  },
+  "process": null
+ },
+ "outcome": "exited"
+}

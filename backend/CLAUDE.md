@@ -1233,9 +1233,32 @@ the tick imports it (`tests/test_watcher_isolation.py`).
   `post_process` and the prune make them, every cycle (`season.published_teams`). Past
   seasons' inputs come from the reprocess job's copy (`seed_copy.copy_past_inputs`). The
   slice tests compare all of it, and every table, with the tick's own `_update_curr_year_held`.
+- **The past seasons' team years are held compactly** (`past.PastTeamYear`): only the
+  columns the team files, the EPA seed and `post_process` read, read straight from the
+  copy at the rebuild and the nightly pass. Every past season as `TeamYear` objects held
+  2,346 MB (52,351 team years, production's 2002 to 2025); as `PastTeamYear`, 55 MB. Do
+  not hand the watcher's state any reader that makes every season into objects
+  (`read_tables("team", …)`, `get_team_years`); `test_watcher_volume.py` "render does not
+  read past seasons" fails on one, and `test_watcher_publish.py` "held past seasons render
+  identical bytes" holds the two forms' files equal.
 - **The rebuild asks every path the ingest reads** (each event's four paths, the districts),
   so a cycle's ingest asks TBA nothing; the nightly pass re-asks them with TBA's team list
   and hands changes over.
+- **Uploads run in a process of their own** (`src/watcher/uploads.py`, `python -m
+  src.watcher.uploads`, started and stopped with the watcher): the files writer hands it each
+  batch's puts and waits for the answer, so the write order and coalescing stay the writer's;
+  it makes `WATCHER_UPLOAD_WORKERS` puts at a time (its R2 client keeps as many connections,
+  `site_store.POOL_CONNECTIONS`) and starts none after the moment the right allows, which the
+  watcher tells it at every change of the right. Its end is `UploadsDied` at the next
+  collect: the run fails and the watcher exits. Tests of the cycle use `Uploads(...,
+  separate=False)` (the same `run_batch` in the writer's thread, the fake bucket in memory);
+  `test_watcher_publish.py::test_uploads_in_own_process` runs the real process over a
+  folder bucket (`--folder`).
+- **A score's own batches go first**: a writer puts an own batch ahead of waiting
+  season-wide ones, and a season-wide row publish gives way at its next batch boundary
+  (`send.send_plan(give_way=…)`, committed; the rest waits again behind the own rows). The
+  watcher's row batches are `WATCHER_ROW_BATCH_ROWS` (at most the row store's 1,000) and
+  `WATCHER_ROW_PAUSE_S`.
 - `seen` and `written` are written a part per cycle (`src/watcher/journal.py`);
   `matchday/watcher_lines.py` joins the parts.
 

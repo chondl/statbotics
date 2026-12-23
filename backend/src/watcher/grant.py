@@ -92,6 +92,13 @@ class Grant:
         self.right: Optional[Right] = None
         # When the grant last left a call unanswered, with none answered since (wall ms).
         self.unanswered_since_ms: Optional[int] = None
+        # Called after every change of the right (given, renewed, refused, given up): the
+        # watcher tells the upload process until when it may start a put.
+        self.listeners: List[Callable[[], None]] = []
+
+    def _changed(self) -> None:
+        for listener in list(self.listeners):
+            listener()
 
     def _call(self, path: str, body: Dict[str, Any]) -> Any:
         """The grant's answer ``(status, json)``; ``Unanswered`` when it gave none."""
@@ -136,6 +143,7 @@ class Grant:
             raise GrantRefused(f"POST /lease answered {status}")
         with self._lock:
             self.right = Right(holder=body["holder"], until_ms=self._until(sent, body["until_ms"]))
+        self._changed()
         return True
 
     def renew(self) -> bool:
@@ -155,15 +163,17 @@ class Grant:
                 return False  # given up or taken again meanwhile
             if status == 409:
                 self.right = None
-                return False
-            if status != 200 or not isinstance(body.get("until_ms"), int):
+            elif status != 200 or not isinstance(body.get("until_ms"), int):
                 raise GrantRefused(f"POST /lease/renew answered {status}")
-            right.until_ms = self._until(sent, body["until_ms"])
-        return True
+            else:
+                right.until_ms = self._until(sent, body["until_ms"])
+        self._changed()
+        return status != 409
 
     def release(self) -> None:
         with self._lock:
             self.right = None
+        self._changed()
 
     def _left_ms(self) -> Optional[float]:
         """How long the right held has left (wall ms); None without end; -1 with none."""
@@ -181,6 +191,17 @@ class Grant:
         """Whether a write may start: the right is held with more than half the lease left."""
         left = self._left_ms()
         return left is None or left > self._lease_ms * WRITE_GUARD_SHARE
+
+    def writable_until_ms(self) -> float:
+        """Until when a write may start (wall ms), as ``writable`` judges it: the right's end
+        less half the lease; without end for the plain process; 0 with no right."""
+        with self._lock:
+            r = self.right
+        if r is None:
+            return 0.0
+        if r.until_ms is None:
+            return float("inf")
+        return r.until_ms - self._lease_ms * WRITE_GUARD_SHARE
 
     def holder(self) -> Optional[int]:
         with self._lock:
@@ -245,6 +266,7 @@ class Alone(Grant):
 
     def take(self) -> bool:
         self.right = Right(holder=0, until_ms=None)
+        self._changed()
         return True
 
     def renew(self) -> bool:

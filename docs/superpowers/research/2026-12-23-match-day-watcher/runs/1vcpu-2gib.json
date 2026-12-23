@@ -1,0 +1,43 @@
+{
+ "label": "1vcpu-2gib",
+ "vcpu": 1,
+ "memory_mib": 2048,
+ "name": "1vcpu-2gib-1798016914",
+ "start": {
+  "startCallMs": 0,
+  "firstAnswerMs": 13758,
+  "status": {
+   "instance": "1vcpu-2gib",
+   "cpus_seen": 1,
+   "cgroup_cpu_max": "max 100000",
+   "cgroup_memory_max_mb": 2048,
+   "phases": [],
+   "figures": {},
+   "state": "rebuilding",
+   "phase": "import",
+   "since_start_s": 0.945,
+   "rss_mb": 45.2,
+   "rss_hwm_mb": 45.2,
+   "cgroup_memory_peak_mb": 75
+  }
+ },
+ "start_http": 200,
+ "rows": "send",
+ "r2": "r2",
+ "ready_seen_s": 59.9,
+ "at_ready": {
+  "running": false,
+  "life": {
+   "startedAt": 1798016914363,
+   "startCallMs": 0,
+   "firstAnswerMs": 13758,
+   "exit": {
+    "afterMs": 56893,
+    "ok": false,
+    "error": "Error: Process ran out of memory, configure higher memory limits or check the process telemetry for issues"
+   }
+  },
+  "process": null
+ },
+ "outcome": "did not reach ready"
+}

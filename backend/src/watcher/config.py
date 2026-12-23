@@ -33,7 +33,9 @@ class Settings:
     right's hold and its renewal. ``blind_s``: an event whose asks all failed this long is
     ``watcher-blind``. ``cycle_lines_per_day``: the cycle lines' own ceiling. The two
     deadlines of ``watcher-behind`` are the design's (300 s less the API Worker's 30 s;
-    300 s less the page's 60 s and the purge's 5 s)."""
+    300 s less the page's 60 s and the purge's 5 s). ``upload_workers``: the puts the
+    upload process makes at a time (`uploads.py`). ``row_batch_rows``, ``row_pause_s``: the
+    rows writer's batches and the pause after each (`rows.py`)."""
 
     cycle_s: float = 30
     near_days: float = 7
@@ -48,6 +50,9 @@ class Settings:
     grant: str = GRANT_STARTER
     rows_behind_s: float = 270
     files_behind_s: float = 235
+    upload_workers: int = 128
+    row_batch_rows: int = 500
+    row_pause_s: float = 0.05
 
     def __post_init__(self) -> None:
         # The right is renewed from its own thread every renew_s and a write starts only
@@ -76,4 +81,7 @@ class Settings:
             blind_s=w("WATCHER_BLIND_S"),
             cycle_lines_per_day=int(w("WATCHER_CYCLE_LINES_PER_DAY")),
             grant=mode,
+            upload_workers=int(w("WATCHER_UPLOAD_WORKERS")),
+            row_batch_rows=int(w("WATCHER_ROW_BATCH_ROWS")),
+            row_pause_s=w("WATCHER_ROW_PAUSE_S"),
         )

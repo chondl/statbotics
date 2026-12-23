@@ -18,6 +18,7 @@ from src.google.publish import Manifest, content_hash
 from src.watcher import files as files_mod
 from src.watcher.config import GRANT_STARTER, Settings
 from src.watcher.grant import Grant, Keeper
+from src.watcher.uploads import Uploads
 from src.watcher.writers import Batch
 from tests import watcher_fakes as wf
 
@@ -195,7 +196,7 @@ def _files(monkeypatch):
 
     monkeypatch.setattr(constants, "CURR_YEAR", 2026)
     store = wf.FakeStore()
-    f = files_mod.Files(store, Grant("i1", post=lambda p, b: (200, {})), None)
+    f = files_mod.Files(store, Grant("i1", post=lambda p, b: (200, {})), None, Uploads(4, separate=False))
     f.load([2026])
     return f, store
 
@@ -275,3 +276,74 @@ def test_failed_second_version_is_written_at_the_next_cycle(monkeypatch, failure
     assert f.manifest.hash_for(path) == content_hash(v2) and f.unwritten == {}
     assert ("watcher", "fail", "write-failed", path) in failures_seen
     assert ("watcher", "clear", "write-failed", path) in failures_seen
+
+
+# --- the upload process asks the right before every put ------------------------------
+
+
+def test_upload_process_starts_no_put_after_the_right_is_lost(monkeypatch, failures_seen):
+    """The upload process asks before each put until when the right allows one. A right the
+    grant refuses while a batch is under way (its renewal answered 409) stops every put not
+    yet started; the put in flight finishes, and nothing after the puts (the index, the
+    fixed-name files) is written. The files are kept to be handed over again, with no
+    failure recorded."""
+    import src.constants as constants
+
+    monkeypatch.setattr(constants, "CURR_YEAR", 2026)
+    clock = wf.Clock(monkeypatch, T0.timestamp())
+    model = LeaseModel(clock.ms)
+    grant = Grant("i1", post=model.post)
+    assert grant.take()
+    store = wf.FakeStore()
+    # One put at a time, so "not yet started" is exact.
+    f = files_mod.Files(store, grant, None, Uploads(1, separate=False))
+    f.load([2026])
+    f.may_write = grant.writable
+    f.write_until = grant.writable_until_ms
+    grant.listeners.append(lambda: f.allow_until(grant.writable_until_ms()))
+    items = _hand_over(f, {**{f"event/2026a{c}": _zjson({"a": c}) for c in "abc"}, "home/live": _zjson({"b": 1})})
+    started = []
+
+    def lose_the_right_at_the_first_put(key):
+        if not started:
+            started.append(key)
+            model.right = (99, clock.ms() + 60_000, "i2")  # the grant gave the right to another
+            grant.renew()  # refused: the right is gone, and the upload process is told
+
+    site_store.FAKE.before_put.append(lose_the_right_at_the_first_put)
+    with failures.run("watcher", long=True):
+        out = f.write(Batch("own", 1, items))
+    assert site_store.FAKE.puts == started  # the put in flight, and no other
+    assert out.written == set() and set(f.unwritten) == set(items)
+    assert store.objects == {} and site_store.FAKE.get(site_store.r2_key("home/live")) is None
+    assert not [s for s in failures_seen if s[2] == "write-failed"]
+
+
+def test_watcher_tells_the_upload_process_every_change_of_the_right(monkeypatch):
+    """Until when the upload process may start a put follows the right: the right's end less
+    half the lease once given and at each renewal, 0 when a renewal is refused, and 0 at once
+    when a write meets another writer's version, whatever the grant says."""
+    clock = wf.Clock(monkeypatch, T0.replace(month=3, day=21).timestamp())
+    model = LeaseModel(clock.ms)
+    s = Settings(grant=GRANT_STARTER)
+    grant = Grant("i1", post=model.post, lease_s=s.lease_s)
+    w, _ = wf.world(monkeypatch, wf.two_events(), s=s, grant=grant)
+    half_ms = s.lease_s * 1000 / 2
+    with wf.running(w):
+        w.rebuild()
+        w.cycle()
+        assert w.files.allowed_until == clock.ms() + s.lease_s * 1000 - half_ms
+        clock.move(10)
+        w.keeper.step()
+        assert w.files.allowed_until == clock.ms() + s.lease_s * 1000 - half_ms
+        model.right = (99, clock.ms() + 60_000, "i2")
+        w.keeper.step()  # refused
+        assert w.files.allowed_until == 0
+        model.right = None
+        clock.move(60)
+        w.cycle()  # given again
+        assert w.files.allowed_until > 0
+        w.rows.lost = True  # a row store write met a newer holder's
+        w.rows.on_lost()
+        assert w.files.allowed_until == 0
+        w.drain()

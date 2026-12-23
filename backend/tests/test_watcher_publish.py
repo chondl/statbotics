@@ -50,8 +50,9 @@ def test_cycle_does_not_wait_for_uploads(monkeypatch):
         assert w.files.batches == [] and w.files_writer.pending_keys()
         scored(tba.answers, "2026aaa", 1, wf.A_TEAMS, 40)
         clock.move(30)
-        w.cycle()  # and the next cycle does not wait either
+        figures = w.cycle()  # and the next cycle does not wait either
         assert w.files.batches == []
+        assert figures["upload_queue"] == len(w.files_writer.pending_keys()) > 0  # on its line
         w.files.gate.set()
         w.drain()
     assert len(w.files.batches) >= 2 and not w.files_writer.pending_keys()
@@ -147,7 +148,8 @@ class _Listing:
 
 def test_newer_value_replaces_pending():
     """A newer batch takes the same key out of every batch still waiting; the one in flight
-    finishes first. So a writer never writes an older value after a newer one."""
+    finishes first. So a writer never writes an older value after a newer one. A newer own
+    batch goes ahead of the season-wide batch waiting."""
     gate, started = threading.Event(), threading.Event()
     written = []
 
@@ -166,8 +168,136 @@ def test_newer_value_replaces_pending():
         gate.set()
         done = writer.drain()
         writer.close()
-    assert written == [{"a": 1}, {"b": 1}, {"a": 3}]
-    assert [o.batch.cycle for o in done] == [1, 1, 2]
+    assert written == [{"a": 1}, {"a": 3}, {"b": 1}]
+    assert [o.batch.cycle for o in done] == [1, 2, 1]
+
+
+def test_own_rows_ahead_of_waiting_batches(monkeypatch, row_store):
+    """A score's own rows handed over while a season-wide publish is under way go ahead of
+    its batches still waiting: the season-wide publish commits what it sent at the next batch
+    boundary, the own rows' publish is sent and committed, then the rest of the season-wide
+    rows in a publish of their own. Every row is in the row store and the record at the end."""
+    from src import settings
+    from src.row_store import client as rc
+    from src.row_store import record
+    from src.row_store.rows import Row
+    from src.watcher.rows import HolderClient, Rows
+    from tests.conftest import ROW_STORE_TEST_TOKEN
+
+    monkeypatch.setenv("ROW_STORE_RECORDS", "r2")  # the watcher's records, in the private bucket
+    tables = row_store.schema["tables"]["matches"]["stored"] + row_store.schema["extra"].get("matches", [])
+
+    def row(k):
+        return Row(k=k, ord=k, cols={**{c: None for c, _ in tables}, "year": 2026}, h=f"h-{k}", body="{}")
+
+    client = HolderClient(settings.LOCAL_DEFAULTS["ROW_STORE_URL"], ROW_STORE_TEST_TOKEN, lambda: None)
+    rows = Rows(client, batch_rows=2, pause_s=0.05)
+    rows.written[(2026, "matches")] = record.Held({}, {})
+    rows.planned[(2026, "matches")] = record.Held({}, {})
+    season = {(2026, "matches", f"s{i}"): (row(f"s{i}"), None) for i in range(6)}
+    own = {(2026, "matches", "o1"): (row("o1"), None)}
+    with failures.run("watcher", long=True) as run:
+        writer = Writer("rows", rows.write, lambda: run)
+        rows.own_waiting = writer.own_waiting
+
+        handed = []
+
+        def pause(seconds):  # the pause after the season-wide publish's first batch
+            if not handed:
+                handed.append(seconds)
+                writer.submit(Batch("own", 2, dict(own)))
+
+        monkeypatch.setattr(rc, "_sleep", pause)
+        writer.submit(Batch("season", 1, dict(season)))
+        done = writer.drain()
+        writer.close()
+    assert [(o.batch.step, sorted(k for _, _, k in o.written)) for o in done] == [
+        ("season", ["s0", "s1"]), ("own", ["o1"]), ("season", ["s2", "s3", "s4", "s5"])
+    ]
+    assert done[0].rest and not done[0].failed
+    held = row_store.stores["main"]
+    assert held.in_force == 3 and set(held.rows["matches"]) == {f"s{i}" for i in range(6)} | {"o1"}
+    assert set(rows.written[(2026, "matches")].rows) == set(held.rows["matches"])
+
+
+def test_watcher_runs_its_uploads_in_a_process_of_their_own(monkeypatch, row_store):
+    """The watcher's entry builds its files writer on the upload process, its puts at a time
+    and its row batches from the settings; the process is started and stopped with the
+    watcher; and the slowest put since the last cycle line is on the next one."""
+    from src.watcher import uploads
+    from src.watcher.__main__ import build
+    from src.watcher.config import GRANT_NONE
+
+    s = Settings(grant=GRANT_NONE, upload_workers=64, row_batch_rows=1000, row_pause_s=0.01)
+    w = build(s, wf.FakeStore(), "i1")
+    assert (w.files.uploads.separate, w.files.uploads.workers) == (True, 64)
+    assert (w.rows.batch_rows, w.rows.pause_s) == (1000, 0.01)
+
+    fake, _ = wf.world(monkeypatch, wf.two_events())
+    fake.start()
+    fake.keeper.stop()
+    fake.close()
+    assert fake.files.started and fake.files.closed
+
+    ticks = iter([0.0, 0.25, 1.0, 1.1])
+    monkeypatch.setattr(uploads, "_monotonic", lambda: next(ticks))
+    up = uploads.Uploads(1, separate=False)
+    up.allow_until(uploads.NO_END)
+    answer = up.put([("a", b"1", "c"), ("b", b"2", "c")])
+    assert answer["written"] == ["a", "b"] and answer["slowest_s"] == 0.25
+
+
+def test_uploads_in_own_process(monkeypatch, tmp_path, failures_seen):
+    """The upload process, a real second process, since only one shows that a fresh
+    interpreter opens its own bucket through `site_store`, takes its batches and the right
+    over its pipe and answers them, and that its end is seen. The batch reaches the bucket
+    from the process; a put that fails there is ``write-failed`` naming the path; the index
+    is written only after the batch's answer; a put the right no longer allows is not made
+    (and kept, with no failure); and a process that ended is ``UploadsDied``, never a silent
+    stop of uploads."""
+    import zlib
+    from urllib.parse import quote
+
+    import pytest
+
+    import src.constants as constants
+    from src.watcher.files import Files
+    from src.watcher.uploads import FolderMirror, Uploads, UploadsDied
+
+    monkeypatch.setattr(constants, "CURR_YEAR", 2026)
+    folder = tmp_path / "bucket"
+    folder.mkdir()
+    (folder / quote("home/live.bin", safe="")).mkdir()  # a put of home/live fails there
+    bucket = FolderMirror(str(folder))
+    f = Files(wf.FakeStore(), Grant("i1", post=lambda p, b: (200, {})), None, Uploads(4, separate=True, folder=str(folder)))
+    f.load([2026])
+    at_index = []
+    site_store.FAKE.before_put.append(lambda key: at_index.append(bucket.keys()) if key == site_store.INDEX_KEY else None)
+
+    def hand_over(items):
+        out = f.rendered()
+        out.files.update({p: zlib.compress(repr(v).encode()) for p, v in items.items()})
+        return f.changed(out)
+
+    f.start()
+    try:
+        with failures.run("watcher", long=True):
+            out = f.write(Batch("own", 1, hand_over({"event/2026aaa": 1, "home/live": 1})))
+            key = site_store.r2_key(f.manifest.blobs["event/2026aaa"])
+            assert out.written == {"event/2026aaa"} and out.failed == {"home/live"}
+            assert bucket.keys() == [key] and at_index == [[key]]
+            f.write_until = lambda: 0.0  # the right ends: the process starts no put
+            out = f.write(Batch("own", 2, hand_over({"event/2026aaa": 2})))
+            assert out.written == set() and bucket.keys() == [key] and "event/2026aaa" in f.unwritten
+            f.uploads._proc.kill()
+            f.uploads._proc.wait()
+            f.write_until = lambda: float("inf")
+            with pytest.raises(UploadsDied, match="exit code -9"):
+                f.write(Batch("own", 3, hand_over({"event/2026aaa": 3})))
+    finally:
+        f.close()
+    assert ("watcher", "fail", "write-failed", "home/live") in failures_seen
+    assert [s[3] for s in failures_seen if s[2] == "write-failed"] == ["home/live"]
 
 
 # --- the real sinks, on the slice ----------------------------------------------------
@@ -331,3 +461,117 @@ def test_purge_list(monkeypatch, tmp_path, row_store):
     later = purges[len(first):]
     assert any(f"{data}/live/event/2026arli.bin" in urls for urls in later)
     assert all(f"{data}/live/event/2026txmca.bin" not in urls for urls in later)
+
+
+# --- the past seasons as held -----------------------------------------------------------
+
+PAST_YEARS = (2019, 2022, 2023, 2024, 2025)
+
+
+def rich_past_seasons(sl) -> None:
+    """Five past seasons for the slice's teams with every column the watcher reads filled
+    and varied (absent values, both California halves, districts, records, ranks and
+    percentiles at full precision; a team missing from some seasons), written to the tick's
+    tables and copied to the private bucket again, as a past-season reprocess does."""
+    from src.db.models import TeamYear, Year
+    from src.google import parquet
+    from src.watcher import seed_copy
+    from tests.watcher_harness import slice_teams
+
+    teams = slice_teams(sl.rec)
+    for year in PAST_YEARS:
+        team_years = {}
+        for n, t in sorted(teams.items()):
+            h = (n * 7919 + year * 104729) % 1000
+            if h % 13 == 0:
+                continue  # not in this season
+            team_years[f"{n}_{year}"] = TeamYear(
+                team=n, year=year, name=t.name, country=t.country, state=t.state, rookie_year=t.rookie_year,
+                norm_epa=None if h % 11 == 0 else 1200 + h * 0.6180339887498949,
+                unitless_epa=1500 + h / 7,
+                total_epa_rank=None if h % 7 == 0 else h + 1, total_epa_percentile=None if h % 7 == 0 else h / 999,
+                country_epa_rank=h % 400 + 1, country_epa_percentile=(h % 400) / 401,
+                district_epa_rank=None if h % 3 else h % 90 + 1, district_epa_percentile=None if h % 3 else (h % 90) / 91,
+                state_epa_rank=h % 60 + 1, state_epa_percentile=(h % 60) / 61,
+                district=None if h % 3 else ("ca" if h % 2 else "fim"),
+                ca_half=("norcal", "socal", None)[h % 3] if year == 2025 else None,
+                ca_half_epa_rank=h % 50 + 1 if year == 2025 and h % 3 < 2 else None,
+                ca_half_epa_percentile=(h % 50) / 51 if year == 2025 and h % 3 < 2 else None,
+                wins=h % 40, losses=h % 30, ties=h % 3, count=h % 40 + h % 30 + h % 3,
+            )
+        parquet.write_parquet(year, (Year(year=year), team_years, {}, {}, {}, {}), list(teams.values()))
+    with failures.run("job-reprocess", long=True):
+        seed_copy.copy_past_seasons()
+        seed_copy.copy_past_inputs()
+
+
+def past_as_objects(held):
+    """The same past seasons as the pipeline's ``TeamYear`` objects, every column, read
+    from the copy by the pipeline's own reader (``db_duckdb``), the form the tick's render
+    reads them in; every other past input as held."""
+    import os
+    import tempfile
+    from collections import defaultdict
+
+    from src.db_duckdb import main as duck
+    from src.db_duckdb.schema import SPECS
+    from src.watcher import past as past_mod, store
+
+    model_cls, orm = SPECS["team_years"]
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "team_years.parquet")
+        with open(path, "wb") as f:
+            f.write(store.read(past_mod.KEY).body)
+        objects = duck._query(model_cls, orm, f"read_parquet('{path}')", [], [])
+    by_year = defaultdict(dict)
+    for ty in objects:
+        by_year[ty.year][ty.team] = ty
+    return past_mod.Past(
+        dict(by_year), events=held.events, team_event_teams=held.team_event_teams, summaries=held.summaries,
+        all_time_started=held.all_time_started, prev_season=held.prev_season, index_header=held.index_header,
+    )
+
+
+def every_file(w):
+    """Every prepared file of every live season, rendered whole from the watcher's state."""
+    from src import constants
+    from src.watcher import files as files_mod
+
+    out, summaries = {}, {}
+    for year in sorted(w.years()):
+        inputs = files_mod.Inputs(
+            teams=w.teams if year == constants.CURR_YEAR else w.season_teams[year], prev_teams=None,
+            past=w.past, past_by_team=w._past_by_team(), live=dict(w.objs), seeds=w.seeds,
+        )
+        out.update(files_mod.render_whole(year, inputs, summaries).files)
+    return out
+
+
+def test_held_past_seasons_render_identical_bytes(monkeypatch, tmp_path, row_store):
+    """Every prepared file rendered from the past seasons as held (``PastTeamYear``) is
+    byte for byte the file rendered from them as the pipeline's ``TeamYear`` objects, the
+    form the tick's render reads every season in. What this shows that no faster test can:
+    through the real computation and renderers, the held columns give the same EPA seed,
+    the same teams' career figures (``teams/all``, the team files) and the same team
+    files' earlier years."""
+    from src.watcher.past import Past, PastTeamYear
+    from src.watcher import store
+
+    sl = Slice(monkeypatch, tmp_path, row_store)
+    rich_past_seasons(sl)
+    start, _ = sl.day_window()
+    sl.at(start + timedelta(hours=3))
+    held = Past.read(store)
+    assert sorted(held.by_year) == list(PAST_YEARS)
+    assert all(type(ty) is PastTeamYear for tys in held.by_year.values() for ty in tys.values())
+    objects = past_as_objects(held)
+    rendered = {}
+    for name, past in (("held", held), ("objects", objects)):
+        w = sl.watcher(past=lambda past=past: past)
+        with sl.running(w):
+            w.rebuild()
+            rendered[name] = every_file(w)
+    team_files = [p for p in rendered["objects"] if p.startswith("team/") and p.count("/") == 1]
+    assert len(team_files) > 100 and "teams/all" in rendered["objects"]
+    assert set(rendered["held"]) == set(rendered["objects"])
+    assert [p for p in rendered["objects"] if rendered["held"][p] != rendered["objects"][p]] == []

@@ -79,26 +79,35 @@ flowchart TB
   the watcher when an answer changed. Team lists are asked without TBA's version tag, which
   has been seen unchanged while a list filled.
 - **Computing.** Every cycle computes each live season whole with the rating code the
-  tick uses, unchanged, so its results are the tick's by construction: 3.0 s locally for
-  the recorded Saturday's season.
+  tick uses, unchanged, so its results are the tick's by construction: 4.2 to 9.0 s in a
+  container for the recorded Saturday's season (measured).
 - **Writing.** A cycle never waits for the previous cycle's writes. It writes a score's own
-  rows and files first, then the season-wide rows, then the season-wide files; in week 1
-  of a season, when every row and file changes, files go first. Only what changed is sent.
-  The fixed addresses it changed (the index of files and the live copies) are purged at
-  Cloudflare through the starter. [Details](2026-12-23-match-day-watcher-design-details.md#writing).
+  rows and files first, then the season-wide rows, then the season-wide files; the score's
+  own rows go ahead of any season-wide rows still waiting. In week 1 of a season, when
+  every row and file changes, files go first. Only what changed is sent. The fixed
+  addresses it changed (the index of files, the live copies, the fixed-name files) are
+  purged at Cloudflare through the starter. A visitor therefore sees a score, its event and
+  its teams first, and other teams' ranks and percentiles some seconds later.
+  [Details](2026-12-23-match-day-watcher-design-details.md#writing).
 - **Pages** keep the index and each file they read as current for 30 s and 30 s, where
   pages as built keep them 60 s each; this ships with the cutover.
-- **Where it runs.** The watcher runs in a Cloudflare container of 1 vCPU and 2 to 4 GiB;
-  the plan's first unit measures its speed and size. It also runs as a plain process, so
-  its first real run can be on the rehearsal's existing machines; its goal is met only in a
-  Cloudflare container.
+- **Where it runs.** The watcher runs in a Cloudflare container of 2 vCPU and 4 to 6 GiB.
+  Two things are built for that size, both shown necessary by the measurements: the past
+  seasons' team years, which every render of team pages reads as objects (about 2.7 GB and
+  a large part of the render's time), are held once in a compact form; and uploads run in a
+  process of their own, many at once, on the second vCPU. As built and measured, the
+  watcher needs 1 vCPU with 8 GiB. It also runs as a plain process, so its first real run
+  can be on the rehearsal's existing machines; its goal is met only in a Cloudflare
+  container.
 - **The nightly pass.** Each night a separate container takes the answers the watcher held,
   computes each live season whole and compares with what was published; a difference is
   the failure `watcher-differs`, and the watcher writes the repair. It then asks TBA afresh
   for every event and hands any change to the watcher.
 - **Starting, deploys, restarts.** A new watcher computes everything before its first write.
   A deploy hands the write right over in order, with no gap. A host restart, which
-  Cloudflare does at irregular times, stops the watcher about 160 s (believed; Choice 3).
+  Cloudflare does at irregular times, stops the watcher about 140 s (108.5 s measured from
+  the start call to ready on a slow host, plus up to 30 s for the starter to notice;
+  Choice 3).
   [Details](2026-12-23-match-day-watcher-design-details.md#starting-deploys-and-restarts).
 - **Failures stay visible.** A write that fails, a change later than its deadline counted
   from when it appeared at TBA, and a watcher that stopped cycling are each a recorded
@@ -106,26 +115,31 @@ flowchart TB
 
 ## How late a change can be
 
-Worst case, from the moment TBA's server has a score to the moment it can be seen. The
-watcher's own links are believed until the plan's first unit measures them in a container;
-the [details](2026-12-23-match-day-watcher-design-details.md#how-late-a-change-can-be)
-give each of the twelve links.
+Worst case, from the moment TBA's server has a score to the moment it can be seen, on the
+slower of the two speeds of host measured (they differ about twofold) and with R2's
+slowest measured writes (0.54 s at the median). Each link's figure and mark is in the
+[details](2026-12-23-match-day-watcher-design-details.md#how-late-a-change-can-be). The
+compute, rows and render figures are measured in containers; the upload and render with
+the two items above are believed from measured parts and must be measured by the
+rehearsal.
 
 | | API | Page loaded | Page reached within an open visit |
 |---|---|---|---|
 | TBA's own cache (seen) | 61 s | 61 s | 61 s |
-| The watcher: the cycle under way, asking, computing, writing (believed) | 78 s | 99 s | 99 s |
+| The watcher: the cycle under way, asking, computing, writing | 73 s | 82 s | 82 s |
 | Caches: the API Worker's 30 s (code); the page's 30 s and 30 s (the design) | 30 s | 0 s | 60 s |
-| **Weeks 2 to 8: total, margin** | **169 s, 131 s** | **160 s, 140 s** | **220 s, 80 s** |
-| **Week 1, every row rewritten (17,624, measured): total, margin** | **259 s, 41 s** | **210 s, 90 s** | **270 s, 30 s** |
-| **Week 1 if every later schedule were held (39,916 rows)** | **361 s, 61 s over** | **261 s** | **321 s, 21 s over** |
+| **Weeks 2 to 8: total, margin** | **164 s, 136 s** | **143 s, 157 s** | **203 s, 97 s** |
+| **Week 1 as TBA served it (17,624 rows, 1,908 files)** | **294 s, 6 s; the score itself 140 s** | **160 s, 140 s** | **220 s, 80 s** |
+| **Week 1 if every later schedule were held (33,850 rows)** | **about 495 s, over** | **about 232 s** | **about 292 s** |
+| *As measured today, without the two items, weeks 2 to 8* | *226 s* | *279 s* | *339 s, 39 s over* |
 
-- **A score's own changes** reach each view 14 to 21 s sooner; in week 1's worst case the
-  score itself reaches the API in 249 s, its ratings later ([Choice 5](#choice-5-week-1-if-tba-holds-later-schedules)).
-- **The cycle** must stay under 66 s in weeks 2 to 8 and 84 s in week 1 for these margins
-  to stay 30 s or more; believed 41 s and 84 s.
-- **Postings, corrections and restarts** have their own figures in Choices 2 to 4. The
-  rehearsal measures every view from each change's appearance at the stand-in.
+- **On a fast host with fast writes**: weeks 2 to 8 give 145, 118 and 178 s; week 1 198,
+  116 and 176 s. A score's own files reach the pages about 25 s before the season-wide
+  files of its cycle.
+- **Week 1's rows are the thin link**: 17,624 rows take 41 to 78 s to build and send,
+  longer than a cycle, so a cycle's rows can wait for the previous cycle's; the plan tunes
+  their batching before the real rehearsal. The held case is [Choice 5](#choice-5-week-1-if-tba-holds-later-schedules);
+  postings, corrections and restarts are in Choices 2 to 4.
 
 ## Cost through the year
 
@@ -135,25 +149,26 @@ container row. [Derivations](2026-12-23-match-day-watcher-design-details.md#cost
 | Part | A year |
 |---|---|
 | Workers Paid plan (already paid) | $60 |
-| The watcher's container on watch days | $104 to $178 |
+| The watcher's container on watch days, 2 vCPU, 4 to 6 GiB | $178 to $251 |
 | The watcher's starts on other days | $2 to $8 |
-| The nightly pass, every night | $9 |
+| The nightly pass, every night | $8 to $10 |
 | The starter, its asking and purges | $0, inside the plan |
 | Prepared file writes | $110 |
 | Row writes | $111 to $188 |
 | Reads after purges, Durable Object time, files awaiting removal | $0 to $141 |
-| **The year** | **$396 to $694: $33 to $58 a month, $45 at the middle** |
+| **The year** | **$469 to $818: $39 to $68 a month, $54 at the middle** |
 
-Season-wide figures multiply a score's file writes by about 70 and its row writes by about
-30; each row sent is metered as 4.2 rows written (the row store's indexes, measured). The
-row range is week 1's: 17,624 rows a publish, up to 39,916 if later schedules are held. A
-second vCPU barely moves the container's cost: only active processor time is billed.
+The middle is over $50. Memory is billed while running: as built, at 8 GiB, the year would
+be $51 to $70 a month, which is why holding the past seasons compactly is in this build.
+Season-wide figures multiply a score's writes by about 30 (rows) to 70 (files); the
+[later improvement](#the-later-improvement) removes most of that.
 
 ## Risks and what is done about each
 
 | Risk | What is done |
 |---|---|
-| The container's speed is not measured; the watcher's links rest on a factor of 5 over the local machine | The plan's first unit measures whole cycles in containers of 1 and 2 vCPU before anything rests on them |
+| Hosts of one shape differ about twofold in speed, and R2's write time varied 0.14 to 0.54 s at the median from run to run, causes unknown | The chain takes the slow figures; the rehearsal measures the two build items on whatever hosts it gets |
+| The two build items do not give what is believed (render without the past seasons' read, uploads many at once in their own process) | Each is built with its test before the real rehearsal; without them a page within a visit is 339 s on a slow host |
 | Writes every cycle slow the API | The rehearsal's rule on API latency while writing; reads during the earlier replay of 2026-03-21 kept a 99th percentile of 739 ms, at a fourteenth of the watcher's writes |
 | Two watchers writing at once | Only the holder of the write right writes; the row store and the index refuse an older holder |
 | The recording holds no posted team list or schedule | The stand-in posts them in a scenario built from recorded data, with the watcher running and stopped |
@@ -175,8 +190,8 @@ second vCPU barely moves the container's cost: only active processor time is bil
 |---|---|
 | 1. API latency | Met as built: the API Worker answers from the row store with its cache, queues a client past 4 requests in flight, answers 429 past 600 a minute, and its answers are compared with the server's for compatibility. New is only the writing every cycle, judged by the rehearsal |
 | 2. Static pages | Met: pages still read only prepared files; the purge and the 30 s copies run no Worker on a page's request |
-| 3. 5 minutes | Met in weeks 2 to 8 and in week 1 as measured; not met in week 1 if TBA holds later schedules (Choice 5), on days without play for a page within a visit (Choice 2), for events far ahead and settled corrections (Choice 4), and across a host restart (Choice 3) |
-| 4. Cost | $33 to $58 a month, $45 at the middle |
+| 3. 5 minutes | Met in weeks 2 to 8 once the two build items are in (margins 136, 157 and 97 s on a slow host, believed from measured parts); without them, as measured, a page within an open visit is 339 s, not met. Week 1 as TBA served it: met, with only 6 s of margin for the ratings in the API on a slow host until the rows' batching is tuned. Not met in week 1 if TBA holds later schedules (Choice 5), for events far ahead and settled corrections (Choice 4), and across a host restart (Choice 3); thin on days without play (Choice 2) |
+| 4. Cost | $39 to $68 a month, $54 at the middle: over $50 at the middle; with the later improvement $26 to $55 |
 | 5. Cloudflare | The watcher, the starter, the nightly pass, the row store and the pages run on Cloudflare and use nothing at Google. Still at Google after the cutover: the daily recheck of past seasons, team details and icons, until the [server design](2026-12-16-server-on-cloudflare-design.md) moves them |
 | 6. Prompt team lists | Met: asked every day, every 30 s within 7 days of an event |
 
@@ -195,11 +210,11 @@ measured a median of 5 min 45 s and a worst of 27 min 45 s to the API.
 
 | | (a) Every cycle | (b) Every 120 s |
 |---|---|---|
-| Ranks, percentiles, normalised EPA, accuracy | as in the table above | up to 278 s in the API, 329 s in a page within a visit |
-| Writes a year; the year | $221 to $298; $33 to $58 a month | $132 to $243; $26 to $53 a month |
+| Ranks, percentiles, normalised EPA, accuracy | as in the table above | up to 286 s in the API, 325 s in a page within a visit |
+| Writes a year; the year | $221 to $298; $39 to $68 a month, $54 middle | $132 to $243; $32 to $64 a month, $48 middle |
 
-**Recommendation (a)**: it meets constraint 3 and stays under $50 at the middle. **The build
-proceeds on (a).**
+**Recommendation (a)**: it meets constraint 3, which (b) does not for pages, and the later
+improvement brings its cost under $50. **The build proceeds on (a).**
 
 ### Choice 2: days without play
 
@@ -209,23 +224,24 @@ events its filters dropped.
 
 | | (a) Watcher running every day | (b) Starter asks and starts the watcher |
 |---|---|---|
-| A posted team list or schedule, events within 7 days | as in the table above | 263 s to the API, 291 to 321 s to a page within a visit, believed |
-| Added a year | $101 to $185 | $2 to $8 |
+| A posted team list or schedule, events within 7 days | as in the table above | about 232 s to the API, 221 s to a loaded page, 281 s to a page within a visit |
+| Added a year | $185 to $270 | $2 to $8 |
 
-**Recommendation (b)**: it misses 5 minutes only for a page within a visit, by the watcher's
-start, which unit 1 measures. **The build proceeds on (b).**
+**Recommendation (b)**: it meets 5 minutes, thinly for a page within a visit (the watcher's
+start to ready, 108.5 s measured on a slow host, is most of it). **The build proceeds on
+(b).**
 
 ### Choice 3: a second watcher on standby
 
-A host restart stops the watcher about 160 s, believed: up to 30 s for the starter to
-notice, 12 s to start, 2 minutes to compute everything. A standby holding the same memory
-without the write right would take over in seconds. **As built** the tick runs again from
-its last snapshot.
+A host restart stops the watcher about 140 s: up to 30 s for the starter to notice, and
+108.5 s measured from the start call to ready after a kill mid-cycle on a slow host
+(54 to 63 s on fast hosts). A standby holding the same memory without the write right would
+take over in seconds. **As built** the tick runs again from its last snapshot.
 
 | | (a) No standby | (b) A standby on watch days |
 |---|---|---|
-| Changes in a restart's gap | up to about 160 s later | seconds later |
-| Added a year | $0 | $104 to $178 |
+| Changes in a restart's gap | up to about 140 s later | seconds later |
+| Added a year | $0 | $178 to $251 |
 
 **Recommendation (a)** until the rehearsal and the first weeks of 2027 show how often hosts
 restart; none was seen in 85 minutes of measurement. **The build proceeds on (a).**
@@ -239,37 +255,38 @@ waits for some later run.
 |---|---|---|
 | Team list or schedule 8 to 60 days out; further out | about 9 minutes; about 34 minutes | as in the table above |
 | Correction at an event ended, not settled; settled | about 9 minutes; the next night | as in the table above; the next night |
-| Requests to TBA at peak | about 5 a second | about 25 a second, in January and February |
+| Requests to TBA at peak | about 8 a second on a busy match day | about 25 a second in January and February, when nothing plays |
 
 **Recommendation (a)**: constraint 6 is met many times a day, and (b) asks a volunteer service
-five times as much for changes that come days ahead. **The build proceeds on (a).**
+about 25 times a second for changes that come days ahead. **The build proceeds on (a).**
 
 ### Choice 5: week 1 if TBA holds later schedules
 
 A week-1 score moves every starting rating, so every row is rewritten: 17,624 rows for the
-season as TBA served it on Sat 2026-03-07 (measured), 39,916 if every later match is held
-(the earlier replay of that day, whose publishes of that size took up to 92 s). In that
-case the score reaches the API in 249 s, its ratings in 361 s. **As built** the tick
-writes week 1 every 5 minutes at best.
+season as TBA served it on Sat 2026-03-07, 33,850 if every later match were held (both
+measured in a container). Building 33,850 rows took 57.5 s on a fast host and sending them
+is scaled to 79 to 150 s, longer than a cycle, so the ratings reach the API in about 300 s
+on a fast host and 495 s on a slow one; the score itself, its rows sent first, in about
+140 s; a page within a visit in about 292 s. **As built** the tick writes week 1 every 5
+minutes at best.
 
-| | (a) As designed | (b) A second process building rows on a second vCPU in week 1 |
+| | (a) As designed | (b) Rows built in a second process on a second vCPU |
 |---|---|---|
-| Ratings in week 1 at 39,916 rows | 361 s in the API, 321 s in a page within a visit | about 268 s and 274 s, believed |
-| Added | nothing | about $3 a year, and a second kind of process to build and prove |
+| Ratings in week 1 at 33,850 rows | about 300 to 495 s in the API | 7 s sooner (measured: 38.4 s against 45.6 s on 23,177 rows) |
+| Added | nothing | about 1.8 GB of memory in week 1, about $3 a year, and a second kind of process to build and prove |
 
-**Recommendation (a)**: the case needs schedules posted a week ahead, which is believed not to
-happen, and the rehearsal cannot show week 1. **Not known**: how far ahead TBA posts
-schedules, and the container's speed. **The build proceeds on (a)**; unit 1 times both week-1
-figures.
+**Recommendation (a)**: (b) barely helps, and the case needs schedules posted a week or more
+ahead, which is believed not to happen. **Not known**: how far ahead TBA posts schedules.
+**The build proceeds on (a).**
 
 ## The later improvement
 
 Each its own feature after this one is proven, none changing what a page or client sees:
 **season-wide figures in prepared files of their own** (file writes $110 to about $8 a
 year); **ranks and normalised EPA computed by the API Worker when it reads a row** (row
-writes about $52 to $129); together about $235 to $533 a year, $20 to $44 a month. A
-**saved point**, computing each cycle from the rating state at the day's start (1.5 s
-locally instead of 3.0 s), would shorten the cycle about 7 s.
+writes about $52 to $129); together about $308 to $657 a year, $26 to $55 a month. A
+**saved point**, computing each cycle from the rating state at the day's start (half the
+whole season's 4.2 to 9.0 s), would shorten the cycle 2 to 5 s.
 
 ## Differences from the code as built
 

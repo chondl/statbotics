@@ -168,6 +168,9 @@ class SendResult:
     publish: Optional[int] = None
     # the table whose rows the budget stopped, when it stopped them
     stopped_at: Optional[str] = None
+    # stopped at a batch boundary, and committed, because ``give_way`` asked (the watcher's
+    # season-wide publish letting a score's own rows go first)
+    gave_way: bool = False
 
 
 def season_of(table: str, year: int) -> Optional[int]:
@@ -247,6 +250,9 @@ def send_plan(
     client: RowStoreClient,
     source: str,
     budget_s: Optional[float],
+    batch_rows: Optional[int] = None,
+    pause_s: Optional[float] = None,
+    give_way: Optional[Callable[[], bool]] = None,
 ) -> SendResult:
     """One publish of the rows whose hash differs from ``previous(table, year)`` (or is
     absent there), and deletes of the keys ``previous`` holds that are not in the
@@ -262,18 +268,28 @@ def send_plan(
     and sends no more, commits what was sent and returns ``complete=False``. The check's
     calls are not kept back: a complete send whose check no longer fits skips it
     (``_publish``). A refusal raises ``RowStoreRefused`` with ``result`` (the
-    acknowledged rows) and ``table`` attached."""
-    batch_rows = int(settings.tunable("ROW_STORE_BATCH_ROWS"))
-    pause_s = float(settings.tunable("ROW_STORE_PAUSE_S"))
+    acknowledged rows) and ``table`` attached.
+
+    The watcher passes its own ``batch_rows`` and ``pause_s`` (the tick's are
+    ``ROW_STORE_BATCH_ROWS`` and ``ROW_STORE_PAUSE_S``) and, for a season-wide publish,
+    ``give_way``: asked before each batch after the first, and when it answers True the
+    send stops there as the budget stops it (commits what was sent, ``complete=False``),
+    with ``gave_way`` set."""
+    batch_rows = int(settings.tunable("ROW_STORE_BATCH_ROWS")) if batch_rows is None else batch_rows
+    pause_s = float(settings.tunable("ROW_STORE_PAUSE_S")) if pause_s is None else pause_s
     order = _ordered(plan)
     result = SendResult()
     client.start_budget(budget_s)
     slowest_build_s: List[Optional[float]] = [None]
     befores: Dict[str, Dict[str, str]] = {}
     where: List[Optional[str]] = [order[0] if order else None]
+    sent_one = [False]
 
     def send(n: int, table: str, chunk: List[Tuple[str, Optional[Row]]]) -> bool:
-        """One batch; False when the budget stopped it."""
+        """One batch; False when the budget stopped it or it gave way."""
+        if give_way is not None and sent_one[0] and give_way():
+            result.gave_way = True
+            return False
         if client.nearly_spent(CLOSING_CALLS):
             return False
         batch_up = [r for _, r in chunk if r is not None]
@@ -291,6 +307,7 @@ def send_plan(
         stats["deletes"] += len(batch_del)
         stats["rows_written"] += answer["rows_written"]
         stats["batches"] += 1
+        sent_one[0] = True
         client.pause(pause_s)
         return True
 
