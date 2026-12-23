@@ -51,12 +51,16 @@ matchday-fetch: ## Copy the recording and production's past seasons' tables into
 	  --recordings $(MATCHDAY_INPUTS)/$(MATCHDAY_RECORDINGS_PREFIX)/ \
 	  --production gs://$(BUCKET_NAME) --into $(MATCHDAY_LOCAL)/$(DAY)
 
-matchday-local: ## The whole day contained, from matchday-fetch's folder: the tick's volume figures against their bounds, or with PIPELINE=watcher|watcher-cloudflare a watcher run judged by the watcher's rules (unit H; the watcher plan's unit 5). Usage: make matchday-local DAY=<day> [PIPELINE=google]
+matchday-local: ## The whole day contained, from matchday-fetch's folder: the tick's volume figures against their bounds, or with PIPELINE=watcher the real watcher (the shortened plan) judged by the watcher's rules and compared with the tick's publish every hour and at the day's end, with PIPELINE=watcher-cloudflare the stub behind the stand-in starter (unit H; the watcher plan's unit 5). Usage: make matchday-local DAY=<day> [PIPELINE=google]
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
 	@case "$(or $(PIPELINE),google)" in \
 	  google) $(MATCHDAY_PY) matchday.contained --day $(DAY) --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ \
 	    --production $(MATCHDAY_LOCAL)/$(DAY)/production/ --release $$(git -C $(MAIN_DIR) rev-parse HEAD) --no-second-run ;; \
-	  watcher|watcher-cloudflare) $(MATCHDAY_PY) matchday.contained_watcher --day $(DAY) \
+	  watcher) $(MATCHDAY_PY) matchday.contained_watcher --day $(DAY) --fast \
+	    --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ --production $(MATCHDAY_LOCAL)/$(DAY)/production/ \
+	    --pipeline watcher --out $(MATCHDAY_LOCAL)/$(DAY)/watcher-run \
+	  && $(MATCHDAY_PY) matchday.contained_watcher --day $(DAY) --compare $(MATCHDAY_LOCAL)/$(DAY)/watcher-run ;; \
+	  watcher-cloudflare) $(MATCHDAY_PY) matchday.contained_watcher --day $(DAY) \
 	    --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ --pipeline $(PIPELINE) ;; \
 	  *) echo "ERROR: PIPELINE=$(PIPELINE) is not google, watcher or watcher-cloudflare" >&2; exit 1 ;; \
 	esac
