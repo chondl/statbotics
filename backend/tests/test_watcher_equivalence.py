@@ -103,13 +103,31 @@ def test_week1_scenario_every_cycle(monkeypatch, tmp_path, row_store):
     assert seen >= 2
 
 
-def test_constants_follow_the_year_as_it_stands():
-    """`get_constants` gives the season's averages as the year holds them now: a process
-    that computes the season again (the watcher, every cycle) must not get the first
-    computation's averages back. A cache keyed by the ``Year`` (equal to and hashed as any
-    other of its season, and changed in place by the averaging step) gave them back."""
-    year = Year(year=2026, score_mean=100.0, no_foul_mean=90.0, score_sd=30.0)
-    assert get_constants(year) == (3, 90.0, 30.0)
-    year.no_foul_mean, year.score_sd = 95.0, 31.0
-    assert get_constants(year) == (3, 95.0, 31.0)
-    assert get_constants(Year(year=2026, score_mean=110.0, no_foul_mean=None, score_sd=20.0)) == (3, 110.0, 20.0)
+def test_each_computation_rates_from_its_own_averages(monkeypatch):
+    """The rating code caches `get_constants` by the season's ``Year``, as production's tick
+    does on cph-staging. A ``Year`` compares by every field, so a new ``Year`` of the same
+    season with other averages gets its own (each computation builds a new one); only the
+    same object changed after it was cached gets the older ones back. The watcher's
+    computation empties the cache before it rates, so its averages are its own and the
+    cache holds one ``Year``, not one per cycle."""
+    from src.watcher import season
+
+    get_constants.cache_clear()
+    first = Year(year=2026, score_mean=100.0, no_foul_mean=90.0, score_sd=30.0)
+    assert get_constants(first) == (3, 90.0, 30.0)
+    assert get_constants(Year(year=2026, score_mean=110.0, no_foul_mean=95.0, score_sd=31.0)) == (3, 95.0, 31.0)
+    first.no_foul_mean = 99.0
+    assert get_constants(first) == (3, 90.0, 30.0)  # the one case the cache answers from before
+    now = first
+    seen = []
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(season, "serving", lambda answers: nullcontext())
+    monkeypatch.setattr(season, "process_year_tba", lambda year, teams, objs, *a: ([], (now, {}, {}, {}, {}, {})))
+    monkeypatch.setattr(season, "apply_locations", lambda objs, year: None)
+    monkeypatch.setattr(season, "process_year_avg", lambda year, matches: year)
+    monkeypatch.setattr(season, "process_year_wins", lambda objs: objs)
+    monkeypatch.setattr(season, "process_year_epa", lambda objs, seed: seen.append(get_constants(objs[0])) or objs)
+    season.compute_season(2026, season.Answers(), [], {})
+    assert seen == [(3, 99.0, 30.0)] and get_constants.cache_info().currsize == 1
+    get_constants.cache_clear()
