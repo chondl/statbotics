@@ -206,7 +206,10 @@ class ServicesTest(unittest.TestCase):
             "ROW_STORE_URL": "https://api-matchday-statbotics.popcornpenguins.com",
             "BACKEND_URL": "https://statbotics-matchday-x-uc.a.run.app", "SENTRY_DSN": MATCHDAY_DSN,
             "CURRENT_SEASON": "2026", "CLOCK_PLAN": config()["plan_text"], "ROW_STORE_SEND_BUDGET_S": "30",
-            "ROW_STORE_RECORDS": "google"})
+            "ROW_STORE_RECORDS": "google", "WATCHER_RUNS": "none"})
+        # A watcher pipeline's server judges the watcher's sources where that watcher runs.
+        for pipeline_name, runs in (("watcher", "plain"), ("watcher-cloudflare", "starter")):
+            self.assertEqual(mc.pipeline_settings(revision(), s, {**config(), "pipeline": pipeline_name})[0]["WATCHER_RUNS"], runs)
         self.assertEqual(secrets, {
             "TBA_AUTH_KEY": "matchday-tba-key:latest", "R2_ACCESS_KEY_ID": "matchday-r2-access-key-id:latest",
             "R2_SECRET_ACCESS_KEY": "matchday-r2-secret-access-key:latest",

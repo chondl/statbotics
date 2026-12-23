@@ -350,6 +350,9 @@ class Source:
     deadline_s: Optional[int]
     late: dict
     visible: dict
+    # For a source of the match-day watcher: the values of the setting WATCHER_RUNS under
+    # which it runs; None for every other source (judged everywhere).
+    where: Optional[Tuple[str, ...]] = None
 
 
 def _load_sources() -> Dict[str, Source]:
@@ -363,12 +366,24 @@ def _load_sources() -> Dict[str, Source]:
             deadline_s=s.get("deadline_s"),
             late=s["late"],
             visible=s["visible"],
+            where=None if "where" not in s else tuple(s["where"]),
         )
         for s in table["sources"]
     }
 
 
 SOURCES: Dict[str, Source] = _load_sources()
+
+
+def judged_sources() -> Dict[str, Source]:
+    """The sources this process judges and shows (the failure check, ``/info``, and the
+    records a cleared failure is removed from): every source but those of a watcher not
+    configured to run here (``Source.where`` against the setting ``WATCHER_RUNS``). Before
+    the cutover production runs no watcher, so it reads and judges no watcher source."""
+    from src import settings
+
+    runs = settings.watcher_runs()
+    return {n: s for n, s in SOURCES.items() if s.where is None or runs in s.where}
 
 
 @dataclass(frozen=True)
@@ -1025,7 +1040,7 @@ class Run:
         gone = set(self.cleared_elsewhere)
         if not gone:
             return
-        for name in sorted(SOURCES):
+        for name in sorted(judged_sources()):
             if name == self.source:
                 continue
 
@@ -1449,8 +1464,9 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
     elif pause is not None and parse_iso(pause["until"]) > now:
         paused_until = pause["until"]
 
+    judged = judged_sources()
     records: Dict[str, Optional[Dict[str, Any]]] = {}
-    for name in SOURCES:
+    for name in judged:
         state, obj = _state(_key(name), lambda raw, n=name: _parse_record(raw, n))
         if state == "unreadable":
             failing.append(Item(name, "record-unreadable", None, None, None))
@@ -1463,7 +1479,7 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
             ok_by_season[season] = _later(ok_by_season.get(season), t)
 
     windows: List[List[int]] = []
-    if any(s.late.get("rule") == "watch-day" for s in SOURCES.values()):
+    if any(s.late.get("rule") == "watch-day" for s in judged.values()):
         c_state, calendar = _state(CALENDAR_KEY, _parse_calendar)
         if c_state == "unreadable":
             failing.append(Item("calendar", "record-unreadable", None, None, None))
@@ -1482,7 +1498,7 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
     tick_seen: Dict[str, str] = dict((records.get("tick") or {}).get("change_seen") or {})
     curr = str(_curr_year())
 
-    for name, src in SOURCES.items():
+    for name, src in judged.items():
         if name not in records or src.visible.get("counted") is False:
             continue
         obj = records[name]
@@ -1584,7 +1600,7 @@ def public_record() -> dict:
     object that cannot be read; never raises."""
     out: Dict[str, Any] = {}
     at = now()
-    for name, src in SOURCES.items():
+    for name, src in judged_sources().items():
         state, obj = _state(_key(name), lambda raw, n=name: _parse_record(raw, n))
         if state == "unreadable":
             out[name] = {"unreadable": True}

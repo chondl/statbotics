@@ -259,8 +259,9 @@ class R2Mirror:
         content_type: str = CONTENT_TYPE,
         if_match: Optional[str] = None,
         if_none_match: bool = False,
-    ) -> str:
-        """The new object's ETag, as R2 answered it."""
+    ) -> Optional[str]:
+        """A conditional put's new ETag, as R2 answered it (the next condition); None for
+        an unconditional put."""
         extra: Dict[str, str] = {}
         if if_match is not None:
             extra["IfMatch"] = if_match
@@ -276,7 +277,7 @@ class R2Mirror:
                     CacheControl=cache_control,
                     **extra,
                 )
-                return str(answer["ETag"])
+                return str(answer["ETag"]) if extra else None
             except self._client.exceptions.ClientError as e:
                 status = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
                 if extra and status in (409, 412):
@@ -509,7 +510,7 @@ def _put_over(key: str, data: bytes, cache_control: str, etag: Optional[str]) ->
     ETag. Another version raises ``RecordConflict``; any other failure ``MirrorWriteError``."""
     backend = _backend()
     try:
-        return backend.put(key, data, cache_control, CONTENT_TYPE, if_match=etag, if_none_match=etag is None)
+        return str(backend.put(key, data, cache_control, CONTENT_TYPE, if_match=etag, if_none_match=etag is None))
     except (MirrorWriteError, RecordConflict):
         raise
     except Exception as e:

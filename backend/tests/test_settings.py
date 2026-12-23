@@ -211,6 +211,8 @@ def test_tunables_take_their_listed_defaults(monkeypatch):
         **ROW_STORE_TUNABLES,
         **REHEARSAL_TUNABLES,
         **WATCHER_TUNABLES,
+        # Where a watcher runs, for the failure check: none in production until the cutover.
+        "WATCHER_RUNS": "none",
     }
     for prod in ("True", "False"):
         monkeypatch.setenv("PROD", prod)
