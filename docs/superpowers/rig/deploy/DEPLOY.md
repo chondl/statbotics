@@ -2038,6 +2038,17 @@ send no holder number, are taken as before. What a watcher run adds:
 - **The row store's records**: the watcher keeps them in the private bucket
   (`ROW_STORE_RECORDS=r2`); the tick, its jobs and the rehearsal pipeline in Google's storage
   (`google`, which every roll and job sets).
+- **The watcher's settings** (`backend/src/settings.py`): what a watcher process must hold,
+  `REQUIRED_WATCHER` (no Google setting; `ROW_STORE_RECORDS=r2`), checked by `python3 -m
+  src.settings --check watcher`, and its tunables `WATCHER_TUNABLES`, each with its default
+  and reason beside it: the cycle and the asking tiers (`WATCHER_CYCLE_S`, `WATCHER_NEAR_DAYS`,
+  `WATCHER_MID_DAYS`, `WATCHER_MID_S`, `WATCHER_FAR_S`, `WATCHER_ENDED_S`), the write right
+  (`WATCHER_LEASE_S`, `WATCHER_RENEW_S`), an event's blindness (`WATCHER_BLIND_S`), the cycle
+  lines' ceiling (`WATCHER_CYCLE_LINES_PER_DAY`), the uploads' parallelism
+  (`WATCHER_UPLOAD_WORKERS`) and the row batches (`WATCHER_ROW_BATCH_ROWS`,
+  `WATCHER_ROW_PAUSE_S`). `--list watcher` prints both lists: what the grant passes at each
+  start. The rehearsal server's `WATCHER_RUNS` is set by its pipeline (`none`, `plain`,
+  `starter`; `matchday_command.WATCHER_RUNS`); production sets none.
 - **`PIPELINE=watcher`**: the job runs from the live image (`python -m src.watcher --instance
   statbotics-matchday-watcher`, `WATCHER_GRANT=none`) from the step `start`; the conductor cancels and runs it through the
   stretch without play and once for the restart. With no starter nothing is purged, and the
