@@ -13,15 +13,18 @@ whole-season publish). A file whose builder raises keeps its last copy and is
 ``render-failed``, as built (`storage.Rendered`).
 
 **Writing.** A rendered file whose content differs from the one last handed over goes to
-the files writer. A batch of files is uploaded through `site_store.mirror_put` (32 at a
-time), then the index is written (`site_store.publish_index`: the team parts,
-``manifest.bin``, then the live copies), then the manifest object is kept in the private
-bucket (``watcher/{year}/manifest.json``), conditional on the ETag last written: a
-conflict there is ``watcher-lease-lost``, never re-read and re-applied. Then the fixed
-addresses written (``manifest.bin`` and the live copies whose version changed) are
-purged through the grant. A file whose upload failed is ``write-failed`` naming it (the
-mirror's own tries as built); the index is not written for it, and its digest goes back
-to the one published, so the next cycle writes it.
+the files writer. A batch's versioned files are uploaded through `site_store.mirror_put`
+(32 at a time), then the index is written (`site_store.publish_index`: the team parts,
+``manifest.bin`` over the version this watcher last wrote or read, then the live copies),
+then the manifest object is kept in the private bucket (``watcher/{year}/manifest.json``),
+conditional on the ETag last written, then the fixed-name files. A conflict at the index
+or the manifest object is ``watcher-lease-lost``, never re-read and re-applied. The write
+right is asked before the batch, before the index and before the fixed-name files, so a
+watcher without it writes no address a page reads (versioned files are named by no index
+until one names them). Then the fixed addresses written are purged through the grant. A
+file whose upload failed is ``write-failed`` naming it (the mirror's own tries as built);
+the index is not written for it, and the file, as handed over, is kept and handed over
+again at every next cycle until it is written, which clears its ``write-failed``.
 """
 
 import re
@@ -34,6 +37,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import src.constants as constants
 from src import clock, failures
+from src.constants import HIST_EPOCH
 from src.data import trailing
 from src.data.locations import FIRST_PLACES_YEAR
 from src.site import events_order_publish, home, records_files, records_publish
@@ -41,12 +45,13 @@ from src.data.utils import nan_safe_eq, objs_type
 from src.db.models import Team, TeamYear
 from src.google import site_store, storage
 from src.google.publish import Manifest, content_hash, plan_uploads
-from src.google.store_calls import record
+from src.google.store_calls import record, subject_of
 from src.google.team_parts import TEAM_PART_STARTS
 from src.site.event import _read_event, _read_events, _read_team_to_events
 from src.site.home import _places
 from src.site.noteworthy import render_noteworthy, render_upcoming, upcoming_events
 from src.site.team import _read_all_teams, _read_team
+from src.types.enums import EventType
 from src.watcher.writers import Batch, Outcome
 
 # The live copies and the index are fixed addresses with an edge lifetime: what a cycle
@@ -303,6 +308,40 @@ def home_files(objs: objs_type, teams: List[Team], stored: Dict[str, Any], prev_
     return {home.LISTING: listing_out, home.LIVE: live}
 
 
+def previous_season(year: int, inputs: Inputs) -> Dict[str, Any]:
+    """The season before ``year``'s champions and top teams, as ``home.prev_season`` reads
+    them from the pipeline's tables: from the copy when that season is past, from the
+    watcher's own computation while it is live (the trailing season, which changes)."""
+    objs = inputs.live.get(year - 1)
+    if objs is None:
+        return inputs.past.prev_season
+    team_years = list(objs[1].values())
+    rated = [ty for ty in team_years if ty.norm_epa is not None]
+    top = sorted(rated, key=lambda ty: -ty.norm_epa)[: home.LAST_TOP]
+    out: Dict[str, Any] = {"last_champions": None, "last_top": [[ty.team, ty.name, ty.norm_epa] for ty in top]}
+    einstein = [e for e in objs[2].values() if e.type == EventType.EINSTEIN]
+    if einstein:
+        key = einstein[0].key
+        teams = home.champion_teams([m for m in objs[4].values() if m.event == key])
+        if teams:
+            names = {ty.team: ty.name for ty in team_years}
+            out["last_champions"] = {"event": key, "teams": teams, "names": [names.get(t) for t in teams]}
+    return out
+
+
+def team_years_by_team(inputs: Inputs) -> Dict[int, List[TeamYear]]:
+    """Each team's team years of every season but the current one, oldest first, as the
+    team files embed them: past seasons from the copy, a live earlier season (the trailing
+    one) from the watcher's own computation."""
+    out: Dict[int, List[TeamYear]] = {n: list(tys) for n, tys in inputs.past_by_team.items()}
+    for y in sorted(inputs.live):
+        if y == constants.CURR_YEAR:
+            continue
+        for ty in inputs.live[y][1].values():
+            out.setdefault(ty.team, []).append(ty)
+    return out
+
+
 def render_fixed(
     year: int, objs: objs_type, prev_objs: Optional[objs_type], inputs: Inputs, stored: Dict[str, Any],
     summaries: Dict[int, Any], out: storage.Rendered,
@@ -315,7 +354,7 @@ def render_fixed(
         out.one("events/all", lambda: storage._read_all_events(all_events(inputs.past, inputs.live)))
 
         def home_now() -> Dict[str, Any]:
-            built = home_files(objs, inputs.teams, stored, inputs.past.prev_season)
+            built = home_files(objs, inputs.teams, stored, previous_season(year, inputs))
             stored.update(built)
             return built
 
@@ -350,7 +389,7 @@ def render_whole(year: int, inputs: Inputs, summaries: Dict[int, Any]) -> storag
     if year == constants.CURR_YEAR:
         others = [o for y, o in sorted(inputs.live.items()) if y != year]
         upcoming = other_upcoming(others[0] if others else None, clock.now().timestamp())
-        render_current(year, objs, inputs.teams, inputs.past_by_team, None, None, {}, upcoming, out)
+        render_current(year, objs, inputs.teams, team_years_by_team(inputs), None, None, {}, upcoming, out)
     else:
         render_trailing(year, objs, inputs.teams, None, out)
     render_fixed(year, objs, None, inputs, {}, summaries, out)
@@ -392,11 +431,40 @@ class Files:
         self.lost = False
         self.files_written = 0
         self.class_a = 0
+        # The index's ETag as this watcher last read or wrote it: the index is written only
+        # over that version (another watcher's index is ``watcher-lease-lost``).
+        self.index_etag: Optional[str] = None
+        # Files handed over and not written (a failed upload or index write, or no right to
+        # write), each the newest version handed over: handed over again at every cycle
+        # until written, whether or not its inputs change again.
+        self.unwritten: Dict[str, bytes] = {}
+        # Paths whose write failed and is recorded ``write-failed``, cleared once written.
+        self.write_failed: Set[str] = set()
+        # Whether a write may start (the watcher's right, `Watcher.may_write`): asked before
+        # each batch, before the index and before the fixed-name files.
+        self.may_write: Any = lambda: True
+        # The index header the tick stamps (`stamp`), set by the watcher at each hand-over:
+        # the pipeline's hist_epoch and hist_epochs, the trailing season and its windows.
+        self.header: Dict[str, Any] = {"hist_epoch": 1, "hist_epochs": {}, "trailing_year": None, "trailing_windows": {}}
+
+    def stamp(self, manifest: Manifest) -> None:
+        """The index header as the tick's publish writes it on the same state: the global
+        epoch stamped as ``storage.update_manifest`` does (``HIST_EPOCH`` at least, the
+        per-season epochs it supersedes dropped), the trailing season as
+        ``stamp_trailing_bootstrap`` sets it and its windows as the trailing publish does."""
+        h = self.header
+        manifest.hist_epoch = max(manifest.hist_epoch, int(h["hist_epoch"]), HIST_EPOCH)
+        manifest.hist_epochs = {
+            str(y): int(e) for y, e in h["hist_epochs"].items() if int(e) > manifest.hist_epoch
+        }
+        manifest.trailing_year = h["trailing_year"]
+        manifest.trailing_windows = {k: list(v) for k, v in h["trailing_windows"].items()}
 
     def load(self, years: Optional[List[int]] = None) -> None:
-        """The private manifest object and the fixed-name files of the live seasons
-        (``years``), read at the start and again at a handover."""
+        """The private manifest object, the index's ETag and the fixed-name files of the
+        live seasons (``years``), read at the start and again at a handover."""
         got = self.store.read(manifest_key(constants.CURR_YEAR))
+        index_etag = site_store.index_etag()
         fixed: Dict[str, bytes] = {}
         for year in years or [constants.CURR_YEAR]:
             for path in fixed_paths(year):
@@ -408,6 +476,8 @@ class Files:
                 self.manifest, self.manifest_etag = Manifest(), None
             else:
                 self.manifest, self.manifest_etag = Manifest.from_json(got.body), got.etag
+            self.index_etag = index_etag
+            self.unwritten = {}
             self.planned = {p: self.manifest.hash_for(p) or "" for p in self.manifest.blobs}
             self.fixed = {p: content_hash(d) for p, d in fixed.items()}
             self.planned.update(self.fixed)
@@ -431,7 +501,7 @@ class Files:
             others = [o for y, o in sorted(inputs.live.items()) if y != year]
             upcoming = other_upcoming(others[0] if others else None, clock.now().timestamp())
             render_current(
-                year, objs, inputs.teams, inputs.past_by_team, prev_objs, inputs.prev_teams,
+                year, objs, inputs.teams, team_years_by_team(inputs), prev_objs, inputs.prev_teams,
                 self.published(), upcoming, out,
             )
         else:
@@ -449,24 +519,18 @@ class Files:
                 if self.planned.get(path) != digest:
                     changed[path] = data
                     self.planned[path] = digest
+            for path, data in self.unwritten.items():
+                if path not in changed and self.planned.get(path) == content_hash(data):
+                    changed[path] = data
         return changed
 
     def digests(self) -> Dict[str, str]:
         with self._lock:
             return dict(self.planned)
 
-    def write(self, batch: Batch) -> Outcome:
-        """Upload the batch's files, then the index, the manifest object and the purge
-        (the writer's thread)."""
-        fixed = {p: d for p, d in batch.items.items() if is_fixed(p)}
-        files: Dict[str, bytes] = {p: d for p, d in batch.items.items() if not is_fixed(p)}
-        with self._lock:
-            prev = deepcopy(self.manifest)
-        plan = plan_uploads(files, prev, clock.now().isoformat())
-        logical_of = {key: logical for logical, key in plan.blob_updates.items()}
-        jobs = {key: (key, data, site_store.IMMUTABLE_CACHE) for key, data in plan.uploads.items()}
-        jobs.update({path: (path, data, fixed_cache(path)) for path, data in fixed.items()})
-        logical_of.update({path: path for path in fixed})
+    def _upload(self, jobs: Dict[str, Tuple[str, bytes, str]], logical_of: Dict[str, str]) -> Set[str]:
+        """Upload ``jobs`` (key -> mirror_put's arguments), 32 at a time; the logical paths
+        whose upload failed, each recorded ``write-failed``."""
         failed: Set[str] = set()
         with ThreadPoolExecutor(max_workers=site_store.COPY_WORKERS) as pool:
             futures = {key: pool.submit(site_store.mirror_put, *job) for key, job in jobs.items()}
@@ -477,41 +541,68 @@ class Files:
             if not isinstance(error, site_store.MirrorWriteError):
                 raise error
             # The mirror's own tries are spent: the file is recorded and left out of the
-            # index (a fixed-name file keeps its last copy); pages keep its last version
-            # until the next cycle writes it.
+            # index (a fixed-name file keeps its last copy); pages keep its last version,
+            # and every next cycle hands it over again until it is written.
             record("write-failed", logical_of[key])
             failed.add(logical_of[key])
+        with self._lock:
+            self.write_failed |= failed
+        return failed
+
+    def write(self, batch: Batch) -> Outcome:
+        """Upload the batch's versioned files, then the index (over the version this
+        watcher last wrote), the manifest object, the fixed-name files, and the purge (the
+        writer's thread). The right is asked before the batch, before the index and before
+        the fixed-name files: a watcher without it writes no address a page reads."""
+        if self.lost or not self.may_write():
+            return self._settle(batch, set(), set(batch.items), {"purged": False, "class_a": 0})
+        fixed = {p: d for p, d in batch.items.items() if is_fixed(p)}
+        files: Dict[str, bytes] = {p: d for p, d in batch.items.items() if not is_fixed(p)}
+        with self._lock:
+            prev = deepcopy(self.manifest)
+        plan = plan_uploads(files, prev, clock.now().isoformat())
+        logical_of = {key: logical for logical, key in plan.blob_updates.items()}
+        jobs = {key: (key, data, site_store.IMMUTABLE_CACHE) for key, data in plan.uploads.items()}
+        failed = self._upload(jobs, logical_of)
         for logical in failed:
             plan.blob_updates.pop(logical, None)
         written_keys = [k for k in jobs if logical_of[k] not in failed]
         uploaded = len(written_keys)
-        failures.count("files_written", uploaded)
-        failures.count("bytes_written", sum(len(jobs[k][1]) for k in written_keys))
-        fixed_written = sorted(p for p in fixed if p not in failed)
-        with self._lock:
-            for p in fixed_written:
-                self.fixed[p] = content_hash(fixed[p])
         live_written: List[str] = []
         indexed = bool(files)
         if indexed:
             new = deepcopy(prev)
             plan.apply(new)
+            self.stamp(new)
             new.cycle = clock.now().isoformat()
             now_ms = clock.now_ms()
             bucket = R2Read()
             before_live = site_store.desired_live_copies(
                 prev.blobs, site_store._live_events(prev, now_ms, bucket), constants.CURR_YEAR, now_ms
             ) if prev.blobs else {}
-            if not self._index(new, bucket):
-                return self._settle(batch, set(fixed_written), set(files) | failed, {"purged": False, "class_a": uploaded})
+            if not self.may_write() or not self._index(new, bucket):
+                return self._settle(batch, set(), set(batch.items), {"purged": False, "class_a": uploaded})
             after_live = site_store.desired_live_copies(
                 new.blobs, site_store._live_events(new, now_ms, bucket), constants.CURR_YEAR, now_ms
             )
             if not self._keep_manifest(new):
-                return self._settle(batch, set(fixed_written), set(files) | failed, {"purged": False, "class_a": uploaded})
+                return self._settle(batch, set(), set(batch.items), {"purged": False, "class_a": uploaded})
             live_written = sorted(
                 {p for p, key in after_live.items() if before_live.get(p) != key} | (set(before_live) - set(after_live))
             )
+        # The fixed-name files after the index, whose conditional write proved the right.
+        fixed_jobs = {path: (path, data, fixed_cache(path)) for path, data in fixed.items()}
+        if fixed_jobs and (self.lost or not self.may_write()):
+            failed |= set(fixed)
+        elif fixed_jobs:
+            failed |= self._upload(fixed_jobs, {path: path for path in fixed})
+        fixed_written = sorted(p for p in fixed if p not in failed)
+        with self._lock:
+            for p in fixed_written:
+                self.fixed[p] = content_hash(fixed[p])
+        uploaded += len(fixed_written)
+        failures.count("files_written", uploaded)
+        failures.count("bytes_written", sum(len(jobs[k][1]) for k in written_keys) + sum(len(fixed[p]) for p in fixed_written))
         written = {p for p in batch.items if p not in failed}
         extra: Dict[str, Any] = {
             "class_a": uploaded + (1 + len(live_written) if indexed else 0),
@@ -525,14 +616,30 @@ class Files:
         return self._settle(batch, written, failed, extra)
 
     def _index(self, manifest: Manifest, bucket: R2Read) -> bool:
+        with self._lock:
+            held = self.index_etag
         try:
-            site_store.publish_index(manifest, bucket=bucket)
+            etag = site_store.publish_index(manifest, bucket=bucket, held=(held,))
+        except site_store.RecordConflict:
+            # Another watcher wrote the index since this one last did: the right is gone.
+            # Nothing more is written (the details, "The write right"; kept,
+            # allowed_fallbacks.json).
+            failures.current().fail("watcher-lease-lost", "watcher/index")
+            self.lost = True
+            return False
         except site_store.MirrorWriteError as e:
             # Recorded by publish_index (write-failed with its key, or live-copy-behind);
-            # nothing of the batch is named by an index, so the next cycle writes it all
-            # again (the design, "Failures stay visible"; kept, allowed_fallbacks.json).
+            # the batch is not kept in the manifest object, so every next cycle hands its
+            # files over again until they are written (``unwritten``; the design,
+            # "Failures stay visible"; kept, allowed_fallbacks.json). An index written
+            # before its live copies failed is this watcher's version from now on.
             print(f"WATCHER FILES: index not written: {e}")
+            if isinstance(e, site_store.LiveCopiesAfterIndexFailed):
+                with self._lock:
+                    self.index_etag = e.index_etag
             return False
+        with self._lock:
+            self.index_etag = etag
         return True
 
     def _keep_manifest(self, manifest: Manifest) -> bool:
@@ -551,12 +658,22 @@ class Files:
         return True
 
     def _settle(self, batch: Batch, written: Set[str], failed: Set[str], extra: Dict[str, Any]) -> Outcome:
+        """A file not written whose version is still the newest handed over is kept
+        (``unwritten``) and handed over again at every next cycle until it is written; a
+        file written clears its ``write-failed``."""
         with self._lock:
             for path in failed:
                 data = batch.items[path]
                 if self.planned.get(path) == content_hash(data):
-                    published = self.fixed.get(path) if is_fixed(path) else self.manifest.hash_for(path)
-                    self.planned[path] = published or ""
+                    self.unwritten[path] = data
+            for path in written:
+                kept = self.unwritten.get(path)
+                if kept is not None and content_hash(kept) == content_hash(batch.items[path]):
+                    del self.unwritten[path]
+            cleared = sorted(written & self.write_failed)
+            self.write_failed -= set(cleared)
             self.files_written += len(written)
             self.class_a += int(extra.get("class_a", 0))
+        for path in cleared:
+            failures.current().clear("write-failed", subject_of(path))
         return Outcome(batch=batch, written=written, failed=failed, done_ms=clock.now_ms(), extra=extra)

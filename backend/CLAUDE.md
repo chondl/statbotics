@@ -1210,11 +1210,13 @@ the tick imports it (`tests/test_watcher_isolation.py`).
   through `src.tba.main.session` (`season.serving`, the reader's force flag on), then
   `apply_locations`, `avg`, `wins`, `epa`. No rating code is changed or patched.
 - **A long-running process meets state a short run never does.** `models/epa/init.py`
-  `get_constants` was `lru_cache`d on the `Year`, which compares by its fields and is
-  changed in place: a process computing a season more than once got an old season's
-  averages back for a `Year` changed after it was cached, and the cache grew by one entry
-  per computation. It is no longer cached. The equivalence tests run many cycles in one
-  process so any such state shows as a difference with the tick's publish.
+  `get_constants` is `lru_cache`d on the `Year` (as upstream's and the tick's). A `Year`
+  hashes by its season and compares by every field (the attrs class's `__eq__`, ahead of
+  `Model.__eq__`), and every computation builds a new one, so each gets its own averages;
+  only the same object changed after it was cached would get older ones back, which no
+  computation does. The cache keeps every `Year` it is given, so the watcher empties it
+  before each computation (`season.compute_season`). The equivalence tests run many cycles
+  in one process so any carried state shows as a difference with the tick's publish.
 - **Tests**: `tests/watcher_fakes.py` (the cycle's rules in milliseconds, every part a
   fake) and `tests/watcher_harness.py` (the recorded slice through the stand-in, the real
   reader, rating code, renderers, row store protocol and store, compared with the tick's

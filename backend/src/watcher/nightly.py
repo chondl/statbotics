@@ -79,8 +79,64 @@ def whole(year: int, objs: objs_type, teams: Optional[List[Team]]) -> Dict[str, 
     return out
 
 
-def check(store: Any, years: List[int], curr: int) -> Tuple[Result, Dict[int, objs_type], List[Team], Answers]:
-    """The comparison on the frozen answers; the seasons as computed, for `tables`."""
+def published_files(years: List[int]) -> Dict[str, str]:
+    """What is published, path -> content digest, as pages read it: each file the index in
+    the site bucket names (``manifest.bin`` and its team parts; a versioned key carries its
+    content's digest) and each fixed-name file of ``years`` as the bucket holds it."""
+    import json
+    import zlib
+
+    from src.google import site_store
+    from src.google.publish import Manifest
+
+    raw = site_store.read_index()
+    if raw is None:
+        raise FileNotFoundError(f"the site bucket holds no {site_store.INDEX_KEY}: nothing is published")
+    index = json.loads(zlib.decompress(raw))
+    blobs: Dict[str, str] = dict(index["blobs"])
+    for key in index["team_parts"].values():
+        part = site_store.mirror_get(key)
+        if part is None:
+            raise FileNotFoundError(f"the index names {key}, which the site bucket does not hold")
+        blobs.update(json.loads(zlib.decompress(part))["blobs"])
+    named = Manifest(blobs=blobs)
+    out = {p: named.hash_for(p) or "" for p in blobs}
+    for year in years:
+        for path in files_mod.fixed_paths(year):
+            data = site_store.mirror_get(path)
+            if data is not None:
+                out[path] = content_hash(data)
+    return out
+
+
+def published_rows(year: int, expected: Dict[str, Dict[str, str]], client: Any) -> Set[str]:
+    """The tables of ``year`` whose published rows are not ``expected`` (table -> k -> h):
+    the row store's count and checksum (``send.check_season``, which records
+    ``row-store-differs``), or the last-sent record the watcher wrote."""
+    differ = set(send.check_season(year, expected, client))
+    for table, rows in expected.items():
+        if record.read_held(send.STORE, table, send.season_of(table, year)).rows != rows:
+            differ.add(table)
+    return differ
+
+
+def _client() -> Any:
+    from src import settings
+    from src.row_store.client import RowStoreClient
+
+    return RowStoreClient(settings.required("ROW_STORE_URL"), settings.required("ROW_STORE_TOKEN"), send.STORE)
+
+
+def check(
+    store: Any, years: List[int], curr: int, client: Any = None
+) -> Tuple[Result, Dict[int, objs_type], List[Team], Answers]:
+    """The comparison on the frozen answers, with what the watcher computed (its frozen
+    digests) and with what is published (the files in the site bucket, the row store and
+    its last-sent records); the seasons as computed, for `tables`. A file the index still
+    names that the season no longer renders (an event TBA dropped) is not compared: the
+    tick's publish keeps such an entry too."""
+    client = client or _client()
+    published = published_files(years)
     frozen = [read_frozen(store, y) for y in years]
     answers = held_answers(frozen)
     past = Past.read(store)
@@ -102,6 +158,11 @@ def check(store: Any, years: List[int], curr: int) -> Tuple[Result, Dict[int, ob
         rows = whole(f.year, objs, teams if f.year == curr else None)
         tables: Set[str] = {k.split("/", 1)[0] for k in set(rows) ^ set(f.rows)}
         tables |= {k.split("/", 1)[0] for k in rows if f.rows.get(k) not in (None, rows[k])}
+        expected: Dict[str, Dict[str, str]] = {t: {} for t in names(f.year, teams if f.year == curr else None)}
+        for k, h in rows.items():
+            table, key = k.split("/", 1)
+            expected[table][key] = h
+        tables |= published_rows(f.year, expected, client)
         for table in sorted(tables):
             subject = send.subject(table, f.year)
             result.differs.append(subject)
@@ -113,8 +174,8 @@ def check(store: Any, years: List[int], curr: int) -> Tuple[Result, Dict[int, ob
         out = files_mod.render_whole(f.year, inputs, summaries)
         mine = {p: content_hash(d) for p, d in out.files.items() if p not in timed}
         theirs = {p: d for p, d in f.files.items() if p not in timed and _of(p, f.year, curr)}
-        for path in sorted(set(mine) | set(theirs)):
-            if mine.get(path) != theirs.get(path):
+        for path in sorted(mine):
+            if mine[path] != theirs.get(path) or mine[path] != published.get(path):
                 result.differs.append(path)
                 failures.current().fail("watcher-differs", subject_of(path))
     return result, computed, teams, answers

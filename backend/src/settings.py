@@ -145,9 +145,17 @@ TUNABLE_DEFAULTS: Dict[str, str] = {
     "WATCHER_MID_S": "300",
     "WATCHER_FAR_S": "1800",
     "WATCHER_ENDED_S": "300",
-    "WATCHER_LEASE_S": "30",
+    # The write right lasts WATCHER_LEASE_S from its last renewal, renewed every
+    # WATCHER_RENEW_S from a thread of its own (src/watcher/grant.py): at most a third of
+    # the lease, so two renewals may go unanswered while writes go on.
+    "WATCHER_LEASE_S": "60",
     "WATCHER_RENEW_S": "10",
     "WATCHER_BLIND_S": "145",
+    # Where the match-day watcher is configured to run, for the failure check and /info
+    # (watcher_runs): `none` (production until the cutover: no watcher source is judged
+    # or shown), `plain` (the plain process: the source watcher), `starter` (the watcher
+    # in Cloudflare's containers: the sources watcher, watcher-nightly and starter).
+    "WATCHER_RUNS": "none",
     # The cycle lines one watcher process sends in a UTC day at most (a day of 30 s
     # cycles), apart from RUN_LINES_PER_DAY.
     "WATCHER_CYCLE_LINES_PER_DAY": "2880",
@@ -476,6 +484,26 @@ def _watcher_problem(name: str) -> Optional[str]:
     return f"{name}: {value!r} is not a number of seconds above 0 in decimals"
 
 
+WATCHER_RUNS: Tuple[str, ...] = ("none", "plain", "starter")
+
+
+def _watcher_runs_problem() -> Optional[str]:
+    value = tunable("WATCHER_RUNS")
+    if value in WATCHER_RUNS:
+        return None
+    return f"WATCHER_RUNS: {value!r} is not one of {', '.join(WATCHER_RUNS)}"
+
+
+def watcher_runs() -> str:
+    """Where a watcher is configured to run (the tunable ``WATCHER_RUNS``): ``none``,
+    ``plain`` or ``starter``. Any other value raises ``BadSetting`` naming it (``--check``
+    refuses it before the server starts)."""
+    problem = _watcher_runs_problem()
+    if problem is not None:
+        raise BadSetting(problem)
+    return tunable("WATCHER_RUNS")
+
+
 def watcher_setting(name: str) -> float:
     """One of ``WATCHER_TUNABLES``: seconds above 0, or a whole number above 0 for
     ``WATCHER_WHOLE``. A malformed value raises ``BadSetting`` naming it."""
@@ -510,7 +538,11 @@ def main(argv: Tuple[str, ...]) -> int:
         malformed = () if missing == ("PROD",) else _malformed(names)
         for name in missing:
             print(f"missing setting: {name}")
-        bad = [p for p in (_season_problem(_code_season()), _tba_url_problem(), _records_problem(argv[1])) if p]
+        bad = [
+            p
+            for p in (_season_problem(_code_season()), _tba_url_problem(), _records_problem(argv[1]), _watcher_runs_problem())
+            if p
+        ]
         if argv[1] == "watcher":
             bad += [p for p in (_watcher_problem(n) for n in WATCHER_TUNABLES) if p]
         try:

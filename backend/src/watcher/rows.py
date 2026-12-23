@@ -83,6 +83,9 @@ class Rows:
         self.upserted = 0
         self.rows_written = 0
         self.lost = False
+        # Whether a write may start (the watcher's right, `Watcher.may_write`); asked before
+        # each season's publish.
+        self.may_write: Callable[[], bool] = lambda: True
 
     def load(self, year: int, tables: List[str]) -> None:
         """The season's last-sent records, read at the start and again at a handover (what
@@ -137,7 +140,14 @@ class Rows:
         written: Set[RowKey] = set()
         failed: Set[RowKey] = set()
         for year in sorted(by_year):
-            ok, bad = self._publish(year, by_year[year])
+            if self.may_write():
+                ok, bad = self._publish(year, by_year[year])
+            else:
+                # No right to write: nothing is sent, and the rows go back to what the row
+                # store holds, so the next holder's cycles send them.
+                with self._lock:
+                    before = {t: deepcopy(self.written[(year, t)]) for t in by_year[year]}
+                ok, bad = self._settle(year, by_year[year], before, send.SendResult())
             written |= ok
             failed |= bad
         return Outcome(batch=batch, written=written, failed=failed, done_ms=clock.now_ms())

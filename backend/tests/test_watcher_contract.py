@@ -52,17 +52,17 @@ def test_the_grant_client_sends_and_reads_as_written():
         assert (path, body) == (x["path"], sent)
         return x["status"], x["answer"]
 
-    grant = Grant(GRANT["watcher_instance"], post=post)
-    now = _ms(GRANT["watcher_to_grant"]["start"])
+    wall = [_ms(GRANT["watcher_to_grant"]["start"])]
+    grant = Grant(GRANT["watcher_instance"], post=post, now_ms=lambda: wall[0])
     for x in exchanges:
-        now += x["advance_ms"]
+        wall[0] += x["advance_ms"]
         if x["client"] == "take":
             assert grant.take() is True
             assert (grant.holder(), grant.right.until_ms) == (x["answer"]["holder"], x["answer"]["until_ms"])
-            assert grant.held(now)
+            assert grant.held()
         elif x["client"] == "renew":
             assert grant.renew() is (x["status"] == 200)
-            assert grant.held(now) is (x["status"] == 200)
+            assert grant.held() is (x["status"] == 200)
         elif x["client"] == "purge":
             urls = urls_of(x)
             if x["body"] is not None:
@@ -95,8 +95,8 @@ def test_the_conductor_s_controls_are_sent_and_read_as_written():
     sent = []
 
     class _Answer:
-        def __init__(self, status):
-            self.status = status
+        def __init__(self, status, answer):
+            self.status, self.body = status, json.dumps(answer).encode()
 
     exchanges = [x for x in c["exchanges"] if x["auth"]]
     pending = list(exchanges)
@@ -104,7 +104,7 @@ def test_the_conductor_s_controls_are_sent_and_read_as_written():
     def http(method, url, headers, timeout):
         x = pending.pop(0)
         sent.append((method, url, headers["authorization"]))
-        return _Answer(x["status"])
+        return _Answer(x["status"], x["answer"])
 
     control = StarterControl("https://starter.test/", c["token"], http, "agent")
     for x in exchanges:
@@ -167,6 +167,7 @@ def test_the_watch_windows_are_judged_on_the_calendar_clock(private, monkeypatch
     """The grant's windows are calendar times: under a clock plan the failure check judges
     the wall time's rehearsal time against them, so a rehearsal's watcher is judged late on
     the rehearsal's watch day, and not by the wall's date."""
+    monkeypatch.setenv("WATCHER_RUNS", "starter")  # where the starter runs a watcher
     c = GRANT["calendar"]
     private.put(failures.CALENDAR_KEY, json.dumps(c["body"]).encode(), site_store.PRIVATE_CACHE, "application/json")
     wall = datetime(2026, 12, 23, 1, 0, tzinfo=timezone.utc)
@@ -189,6 +190,7 @@ def test_a_grant_that_stopped_writing_its_calendar_is_the_starter_late(private, 
     seconds (on the wall clock, whatever the calendar clock) is the source ``starter`` late,
     whether or not the day is a watch day. No calendar at all (no starter has run, as in
     production before the cutover) is no lateness."""
+    monkeypatch.setenv("WATCHER_RUNS", "starter")  # where the starter runs a watcher
     c = GRANT["calendar"]
     written = datetime.fromtimestamp(c["body"]["written_ms"] / 1000, tz=timezone.utc)
     seconds = failures.SOURCES["starter"].late["seconds"]
@@ -210,6 +212,7 @@ def test_a_grant_that_stopped_writing_its_calendar_is_the_starter_late(private, 
 def test_the_starter_record_is_read_as_written(private, monkeypatch):
     """The source ``starter``'s record parses as every source's does, and its failure
     counts at the failure check while it is visible."""
+    monkeypatch.setenv("WATCHER_RUNS", "starter")  # where the starter runs a watcher
     r = GRANT["starter_record"]
     assert r["key"] == failures._key("starter")
     private.put(r["key"], json.dumps(r["body"]).encode(), site_store.PRIVATE_CACHE, "application/json")

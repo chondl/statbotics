@@ -98,6 +98,9 @@ START_AHEAD = timedelta(minutes=30)
 # containers through its starter (`watcher-cloudflare`).
 WATCHER_PIPELINES = ("watcher", "watcher-cloudflare")
 PIPELINES = ("google",) + WATCHER_PIPELINES
+# The rehearsal server's WATCHER_RUNS for each pipeline: the watcher sources its failure
+# check judges (the plain process has no starter and runs no nightly pass).
+WATCHER_RUNS = {"google": "none", "watcher": "plain", "watcher-cloudflare": "starter"}
 # How long the standalone deploy (`--watcher-only`) waits for the grant's calendar to name a
 # ready watcher: a start (12 s at most, measured Wed 2026-12-16) and a rebuild (about 2
 # minutes believed, unit 1 measures it), several times over.
@@ -231,6 +234,9 @@ def pipeline_settings(revision, s, cfg):
         # The tick and its jobs keep the row store's records in Google's storage, as
         # production's roll sets (the watcher's job keeps them in R2: `watcher_settings`).
         "ROW_STORE_RECORDS": "google",
+        # Where the rehearsal's watcher runs, so its failure check judges the watcher's
+        # sources there and nowhere else (backend/src/settings.py, WATCHER_RUNS).
+        "WATCHER_RUNS": WATCHER_RUNS[pipeline_of(cfg)],
     })
     rehearsal_secrets = {
         "TBA_AUTH_KEY": s["MATCHDAY_TBA_KEY_SECRET"] + ":latest",

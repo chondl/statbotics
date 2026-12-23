@@ -4,6 +4,7 @@ writer's version is ``watcher-lease-lost``, never read again and applied again."
 
 from datetime import datetime, timedelta, timezone
 
+from src.google import site_store
 from src.row_store import record
 from src.watcher import files as files_mod
 from src.watcher import store
@@ -31,11 +32,11 @@ class GrantFake:
             if not self.give:
                 return 409, {"detail": "held by instance i0"}
             self.holder += 1
-            return 200, {"holder": self.holder, "until_ms": self.clock.ms() + 30_000}
+            return 200, {"holder": self.holder, "until_ms": self.clock.ms() + 60_000}
         if path == "/lease/renew":
             if not self.give:
                 return 409, {"detail": "not the holder"}
-            return 200, {"until_ms": self.clock.ms() + 30_000}
+            return 200, {"until_ms": self.clock.ms() + 60_000}
         raise AssertionError(path)
 
 
@@ -64,10 +65,11 @@ def test_no_write_without_right(monkeypatch):
         fake.give = False  # the grant moved the right on: renewals are refused
         written = len(w.rows.batches)
         tba.answers["event/2026aaa/matches"][0] = wf.match("2026aaa", 1, wf.A_TEAMS, 40)
-        clock.move(30)
+        clock.move(10)
+        w.keeper.step()  # the renewal, from the keeper's thread
         w.cycle()
         w.drain()
-    assert len(w.rows.batches) == written and not grant.held(clock.ms())
+    assert len(w.rows.batches) == written and not grant.held()
 
 
 def test_own_records_conflict_is_lease_lost(monkeypatch, failures_seen):
@@ -172,9 +174,14 @@ def test_records_conflict_is_lease_lost(monkeypatch, tmp_path, row_store, failur
         w.drain()
         assert w.lost()
         upserted = w.rows.upserted
+        index = site_store.FAKE.get(site_store.INDEX_KEY)
+        puts = len(site_store.FAKE.puts)
         sl.move(900)
         w.cycle()
         w.drain()
+    # The two writers run at once: whichever met the other writer's version first stopped
+    # both.
     lost = {f[3] for f in failures_seen if f[1:3] == ("fail", "watcher-lease-lost")}
-    assert lost == {"row_store/main", "watcher/manifest"}
+    assert lost and lost <= {"row_store/main", "watcher/manifest"}
     assert w.rows.upserted == upserted
+    assert site_store.FAKE.get(site_store.INDEX_KEY) == index and site_store.FAKE.puts[puts:] == []

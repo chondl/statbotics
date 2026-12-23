@@ -84,6 +84,13 @@ class Writer(Generic[K]):
             with self._lock:
                 self._in_flight = None
 
+    def drop_pending(self) -> None:
+        """Empty every batch still waiting (the write right is gone): each finishes as
+        nothing to write. A batch in flight asks the right itself before each write."""
+        with self._lock:
+            for batch in self._pending:
+                batch.items.clear()
+
     def pending_keys(self) -> Set[Any]:
         """Keys waiting or in flight."""
         with self._lock:

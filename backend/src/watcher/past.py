@@ -61,8 +61,11 @@ class Past:
         summaries: Optional[Dict[int, Dict[str, Any]]] = None,
         all_time_started: bool = False,
         prev_season: Optional[Dict[str, Any]] = None,
+        index_header: Optional[Dict[str, Any]] = None,
     ) -> None:
         self.by_year = by_year
+        # The pipeline's hist_epoch and hist_epochs, which past seasons' pages resolve by.
+        self.index_header = index_header or {"hist_epoch": 1, "hist_epochs": {}}
         self.events = events or []
         self.team_event_teams = team_event_teams or set()
         self.summaries = summaries or {}
@@ -97,6 +100,7 @@ class Past:
             summaries=summaries,
             all_time_started=store.read(seed_copy.ALL_TIME_STARTED_KEY) is not None,
             prev_season=json.loads(required(seed_copy.PREV_SEASON_KEY)),
+            index_header=json.loads(required(seed_copy.INDEX_HEADER_KEY)),
         )
 
     def seed(self, year: int, live: Dict[int, Dict[int, TeamYear]]) -> Dict[int, Dict[int, TeamYear]]:

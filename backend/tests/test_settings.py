@@ -58,7 +58,7 @@ WATCHER_TUNABLES = {
     "WATCHER_MID_S": "300",
     "WATCHER_FAR_S": "1800",
     "WATCHER_ENDED_S": "300",
-    "WATCHER_LEASE_S": "30",
+    "WATCHER_LEASE_S": "60",
     "WATCHER_RENEW_S": "10",
     "WATCHER_BLIND_S": "145",
     "WATCHER_CYCLE_LINES_PER_DAY": "2880",
@@ -211,6 +211,8 @@ def test_tunables_take_their_listed_defaults(monkeypatch):
         **ROW_STORE_TUNABLES,
         **REHEARSAL_TUNABLES,
         **WATCHER_TUNABLES,
+        # Where a watcher runs, for the failure check: none in production until the cutover.
+        "WATCHER_RUNS": "none",
     }
     for prod in ("True", "False"):
         monkeypatch.setenv("PROD", prod)

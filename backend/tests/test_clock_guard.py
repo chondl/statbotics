@@ -48,6 +48,8 @@ DURATIONS: Dict[Tuple[str, str, str], str] = {
     (_FAILURES, "Run._write_end", "src.failures.now"): _RECORD,
     (_FAILURES, "Run.checkpoint", "src.failures.now"): _RECORD + " (the watcher's cycle, a long run's step)",
     ("src/watcher/__main__.py", "loop", "clock.wall_now"): "the watcher's run is one a UTC day of wall time",
+    ("src/watcher/grant.py", "wall_ms", "clock.wall_now"):
+        "how long the write right lasts (WATCHER_LEASE_S from its last renewal), as the grant counts it",
     ("src/watcher/watcher.py", "Watcher.cycle", "clock.wall_now"):
         "the cycle lines' daily ceiling, a UTC day of wall time",
     (_FAILURES, "change_seen", "src.failures.now"): _RECORD + " (a cycle is late from a change seen)",

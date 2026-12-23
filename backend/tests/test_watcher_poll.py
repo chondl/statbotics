@@ -117,3 +117,33 @@ def test_ended_until_settled():
     # A watch day is one with an event inside its window.
     assert asking.is_watch_day([ended], just_after - 3 * 3_600_000)
     assert not asking.is_watch_day([ended], settled)
+
+
+def test_rankings_and_alliances_every_cycle_in_the_window():
+    """As the tick reads an active event's rankings and alliances before its matches
+    shortcut: within the watch window, rankings once a match is scored and alliances once
+    the qualification matches are over (or there are none), every cycle, whatever changed;
+    outside it, none."""
+    held = {
+        "2026play": [_match("qm", 1, True), _match("qm", 2, False)],
+        "2026next": [],
+        "2026ended": [_match("qm", 1, True)],
+    }
+    asks = asking.standing_asks(EVENTS, NOW_MS, lambda k: held.get(k))
+    assert asks == [Ask("event/2026play/rankings", True)]
+    held["2026play"][1] = _match("qm", 2, True)
+    assert paths(asking.standing_asks(EVENTS, NOW_MS, lambda k: held.get(k))) == [
+        "event/2026play/rankings", "event/2026play/alliances"
+    ]
+    # A division event with no qualification matches: its alliances from the window's start.
+    division = event("2026div", "2026-03-21", "2026-03-22")
+    assert paths(asking.standing_asks([division], NOW_MS, lambda k: [])) == ["event/2026div/alliances"]
+
+
+def test_undated_event_asked_every_cycle():
+    """An event without two valid dates is asked every cycle, matches and team list."""
+    undated = {"key": "2026nodate", "start_date": None, "end_date": "2026-03-21"}
+    assert asking.tier(undated, NOW_MS, S) == asking.PLAYING
+    assert paths(asking.first_asks(2026, [undated], NOW_MS, {"event/2026nodate/matches": NOW_MS}, S)) == [
+        "events/2026", "event/2026nodate/matches", "event/2026nodate/teams/simple"
+    ]
