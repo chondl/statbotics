@@ -434,6 +434,14 @@ class Watcher:
     def _hand_over(self, changed: List[str], scores: Dict[str, int], now_ms: int) -> None:
         self.files.header = self._header(now_ms)
         own_events = {k for k in (asking.event_of(p) for p in changed) if k}
+        # The current season's team files embed the trailing season's team years: when the
+        # trailing season changed, the current season renders whole, as the tick's chained
+        # full current-year cycle does (only files whose content changed are handed over).
+        trailing_changed = any(
+            not files_mod.same_season(self.objs[y], self.rendered_from.get(y))
+            for y in self.years()
+            if y != constants.CURR_YEAR
+        )
         for year in self.years():
             objs = self.objs[year]
             teams = self.teams if year == constants.CURR_YEAR else None
@@ -446,7 +454,8 @@ class Watcher:
                 live={y: self.objs[y] for y in self.years() if y in self.objs},
                 seeds=self.seeds,
             )
-            files = self.files.render(year, self.rendered_from.get(year), inputs)
+            whole = trailing_changed and year == constants.CURR_YEAR
+            files = self.files.render(year, None if whole else self.rendered_from.get(year), inputs)
             self.rendered_from[year] = objs
             own_rows, own_files = own_keys(year, objs, own_events)
             appeared = {

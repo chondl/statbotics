@@ -51,6 +51,7 @@ from src.site.event import _read_event, _read_events, _read_team_to_events
 from src.site.home import _places
 from src.site.noteworthy import render_noteworthy, render_upcoming, upcoming_events
 from src.site.team import _read_all_teams, _read_team
+from src.types.enums import EventType
 from src.watcher.writers import Batch, Outcome
 
 # The live copies and the index are fixed addresses with an edge lifetime: what a cycle
@@ -293,6 +294,40 @@ def home_files(objs: objs_type, teams: List[Team], stored: Dict[str, Any], prev_
     return {home.LISTING: listing_out, home.LIVE: live}
 
 
+def previous_season(year: int, inputs: Inputs) -> Dict[str, Any]:
+    """The season before ``year``'s champions and top teams, as ``home.prev_season`` reads
+    them from the pipeline's tables: from the copy when that season is past, from the
+    watcher's own computation while it is live (the trailing season, which changes)."""
+    objs = inputs.live.get(year - 1)
+    if objs is None:
+        return inputs.past.prev_season
+    team_years = list(objs[1].values())
+    rated = [ty for ty in team_years if ty.norm_epa is not None]
+    top = sorted(rated, key=lambda ty: -ty.norm_epa)[: home.LAST_TOP]
+    out: Dict[str, Any] = {"last_champions": None, "last_top": [[ty.team, ty.name, ty.norm_epa] for ty in top]}
+    einstein = [e for e in objs[2].values() if e.type == EventType.EINSTEIN]
+    if einstein:
+        key = einstein[0].key
+        teams = home.champion_teams([m for m in objs[4].values() if m.event == key])
+        if teams:
+            names = {ty.team: ty.name for ty in team_years}
+            out["last_champions"] = {"event": key, "teams": teams, "names": [names.get(t) for t in teams]}
+    return out
+
+
+def team_years_by_team(inputs: Inputs) -> Dict[int, List[TeamYear]]:
+    """Each team's team years of every season but the current one, oldest first, as the
+    team files embed them: past seasons from the copy, a live earlier season (the trailing
+    one) from the watcher's own computation."""
+    out: Dict[int, List[TeamYear]] = {n: list(tys) for n, tys in inputs.past_by_team.items()}
+    for y in sorted(inputs.live):
+        if y == constants.CURR_YEAR:
+            continue
+        for ty in inputs.live[y][1].values():
+            out.setdefault(ty.team, []).append(ty)
+    return out
+
+
 def render_fixed(
     year: int, objs: objs_type, prev_objs: Optional[objs_type], inputs: Inputs, stored: Dict[str, Any],
     summaries: Dict[int, Any], out: storage.Rendered,
@@ -305,7 +340,7 @@ def render_fixed(
         out.one("events/all", lambda: storage._read_all_events(all_events(inputs.past, inputs.live)))
 
         def home_now() -> Dict[str, Any]:
-            built = home_files(objs, inputs.teams, stored, inputs.past.prev_season)
+            built = home_files(objs, inputs.teams, stored, previous_season(year, inputs))
             stored.update(built)
             return built
 
@@ -340,7 +375,7 @@ def render_whole(year: int, inputs: Inputs, summaries: Dict[int, Any]) -> storag
     if year == constants.CURR_YEAR:
         others = [o for y, o in sorted(inputs.live.items()) if y != year]
         upcoming = other_upcoming(others[0] if others else None, clock.now().timestamp())
-        render_current(year, objs, inputs.teams, inputs.past_by_team, None, None, {}, upcoming, out)
+        render_current(year, objs, inputs.teams, team_years_by_team(inputs), None, None, {}, upcoming, out)
     else:
         render_trailing(year, objs, inputs.teams, None, out)
     render_fixed(year, objs, None, inputs, {}, summaries, out)
@@ -452,7 +487,7 @@ class Files:
             others = [o for y, o in sorted(inputs.live.items()) if y != year]
             upcoming = other_upcoming(others[0] if others else None, clock.now().timestamp())
             render_current(
-                year, objs, inputs.teams, inputs.past_by_team, prev_objs, inputs.prev_teams,
+                year, objs, inputs.teams, team_years_by_team(inputs), prev_objs, inputs.prev_teams,
                 self.published(), upcoming, out,
             )
         else:
