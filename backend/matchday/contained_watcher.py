@@ -197,6 +197,11 @@ class StubWatcher:
         self.stretch = False  # inside the stopped stretch (the starter's calendar: no play)
         self.cycles = 0
 
+    def _calendar_ms(self, wall_s: float) -> int:
+        """A stamp of the watcher's lines: the calendar clock at the wall time `wall_s`, as the
+        watcher stamps them (`src.clock.now_ms`)."""
+        return int(self.rehearsal_time(self.plan, datetime.fromtimestamp(wall_s, timezone.utc)).timestamp() * 1000)
+
     # -- control
 
     def stop(self, now: float) -> None:
@@ -239,7 +244,7 @@ class StubWatcher:
             if digest != self.digests.get(path):
                 self.digests[path] = digest
                 self.held[path] = body
-                self.seen.append(json.dumps({"path": path, "seen_ms": int(now * 1000)}))
+                self.seen.append(json.dumps({"path": path, "seen_ms": self._calendar_ms(now)}))
                 changed.add(path.split("/")[1])
         wrote = self._write(sorted(changed), now)
         if wrote:
@@ -292,7 +297,7 @@ class StubWatcher:
                 self.files[f"event/{event}"] = digest
         if rows:
             self.store.publish(rows, now + SEND_S)
-            self.written += [json.dumps({"row": name, "committed_ms": int((now + SEND_S) * 1000)})
+            self.written += [json.dumps({"row": name, "committed_ms": self._calendar_ms(now + SEND_S)})
                              for name in sorted(rows)]
         if files:
             for event, body in files.items():
@@ -303,7 +308,7 @@ class StubWatcher:
                     self.site.put(f"live/event/{event}.bin", body, "public, max-age=60")
             self.site.put("manifest.bin", zjson({"schema": 2, "blobs": self.index, "team_parts": {}}),
                           "public, max-age=60")
-            self.written += [json.dumps({"path": f"event/{event}", "purged_ms": int((now + UPLOAD_S) * 1000)})
+            self.written += [json.dumps({"path": f"event/{event}", "purged_ms": self._calendar_ms(now + UPLOAD_S)})
                              for event in sorted(files)]
         return bool(rows or files)
 

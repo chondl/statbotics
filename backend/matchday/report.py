@@ -27,7 +27,7 @@ import math
 import os
 import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 from zoneinfo import ZoneInfo
@@ -1043,8 +1043,8 @@ def read_inputs(bucket: Any, run: str, lines: Any) -> Inputs:
             comparison=read_comparison(bucket, run),
             changes=read_part_file(bucket, run, "changes"),
             controls=read_part_file(bucket, run, "controls"),
-            seen=read_watcher_file(bucket, run, SEEN),
-            written=read_watcher_file(bucket, run, WRITTEN),
+            seen=read_watcher_file(bucket, run, SEEN, plan),
+            written=read_watcher_file(bucket, run, WRITTEN, plan),
         )
     return Inputs(
         run=info,
@@ -1057,13 +1057,23 @@ def read_inputs(bucket: Any, run: str, lines: Any) -> Inputs:
     )
 
 
-def read_watcher_file(bucket: Any, run: str, name: str) -> Union[List[Any], Missing]:
-    """`seen.jsonl` or `written.jsonl` as the command copied it from the private bucket."""
+def read_watcher_file(bucket: Any, run: str, name: str, plan: Plan) -> Union[List[Any], Missing]:
+    """`seen.jsonl` or `written.jsonl` as the command copied it from the private bucket, each
+    time mapped to the wall time at which the rehearsal clock read it: the watcher stamps its
+    lines with the calendar clock (`src.clock.now_ms`, a stamp written being a calendar
+    reading), and the rules compare them with the appearances, which are wall times."""
     blob = bucket.get_blob(f"{obs.run_prefix(run)}{name}")
     if blob is None:
         return Missing(f"no runs/{run}/{name}: the watcher's file was not copied")
     text = blob.download_as_bytes().decode("utf-8")
-    return parse_seen(text) if name == SEEN else parse_written(text)
+
+    def wall_ms(ms: int) -> int:
+        at = datetime.fromtimestamp(ms / 1000, timezone.utc)
+        return int(round(wall_time(plan, min(max(at, plan.start), plan.end)).timestamp() * 1000))
+
+    if name == SEEN:
+        return [replace(s, seen_ms=wall_ms(s.seen_ms)) for s in parse_seen(text)]
+    return [replace(w, at_ms=wall_ms(w.at_ms)) for w in parse_written(text)]
 
 
 def main(argv: Optional[List[str]] = None) -> int:
