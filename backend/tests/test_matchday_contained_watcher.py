@@ -206,3 +206,91 @@ def test_the_watcher_s_lines_are_read_in_their_one_form_and_copied_whole():
     private.put(journal.part_key(2026, journal.WRITTEN, 7, 1), b'{"row": 1}\n', "no-store")
     with pytest.raises(ValueError):
         watcher_lines.copy(private, inputs, "r", 2026)
+
+
+# -- the comparison with the tick: the season-file build ---------------------------------------
+
+
+def _z(data: Any) -> bytes:
+    import zlib
+
+    return zlib.compress(json.dumps(data).encode())
+
+
+def recorded_point(extra: Dict[str, str]) -> Any:
+    """A saved moment of the shape the whole-day run recorded at 2026-03-22 00:00 UTC: the
+    watcher still holds `event/2026mnbt2` and names it in its index after the viability
+    filter dropped the event; the tick's publish, from an empty store, has neither, and its
+    events file no longer lists the event."""
+    from matchday import contained_real as cr
+
+    index = {"schema": 2, "blobs": {"event/2026mnmi": "v2/event/2026mnmi.aa", "events/2026": "v2/events/2026.bb"},
+             "team_parts": {}}
+    theirs_bytes = {"event/2026mnmi": _z({"event": {"key": "2026mnmi"}}),
+                    "events/2026": _z({"events": [{"key": "2026mnmi"}]}), "manifest.bin": _z(index)}
+    theirs = {"event/2026mnmi": "e1", "events/2026": "s1", "manifest.bin": "h",
+              "manifest.bin/blobs/event/2026mnmi": "k1", "manifest.bin/blobs/events/2026": "k2"}
+    mine_index = dict(index, blobs=dict(index["blobs"], **{"event/2026mnbt2": "v2/event/2026mnbt2.dcea5afb2d1a"}))
+    saved = {"points": ["2026-03-22T00:00:00+00:00"], "at": "2026-03-22T00:01:21+00:00", "cycle": 116,
+             "rows": {}, "files": dict(theirs_bytes, **{"manifest.bin": _z(mine_index)},
+                                       **{p: _z({}) for p in extra if not p.startswith("manifest.bin/")}),
+             "digests": dict(theirs, **extra)}
+    return cr.judge_point(saved, {}, theirs, theirs_bytes, 2026, None)
+
+
+def test_a_file_whose_event_left_the_season_is_named_and_the_moment_equal():
+    left = {"event/2026mnbt2": "e2", "manifest.bin/blobs/event/2026mnbt2": "k3"}
+    got = recorded_point(left)
+    assert got["equal"] and got["difference_count"] == 0
+    assert got["left_the_season"] == ["event/2026mnbt2"]
+    assert got["files"] == 3 and got["watcher_files"] == 4
+
+
+def test_any_other_file_only_the_watcher_has_fails_the_moment_naming_it():
+    # A file of an event the season still holds, which the tick's publish lacks.
+    got = recorded_point({"live/event/2026mnmi": "e3"})
+    assert not got["equal"] and got["left_the_season"] == []
+    # A file of no event.
+    got = recorded_point({"team/9999": "t"})
+    assert not got["equal"] and got["differences"] == ["file team/9999: only in the watcher"]
+    # A name in the watcher's index alone is shown from the index's bytes.
+    named = recorded_point({"manifest.bin/blobs/team/9999": "k5"})
+    assert not named["equal"] and named["differences"][0].startswith("file manifest.bin: ")
+
+
+def test_the_run_s_season_figures_line_and_its_season_file_figures():
+    from matchday import contained_real as cr
+
+    ok = {"season_figures_equal": True}
+    assert cr.season_figures_line([ok, ok]) == "season-figures: 2 publishes equal"
+    assert cr.season_figures_line([ok, {"season_figures_equal": False}]) == "season-figures: 1 of 2 publishes equal"
+    assert cr.season_figures_line([]) == "season-figures: 0 of 0 publishes equal"
+    cycles = [{"changes": 0, "render_s": 99.0},
+              {"changes": 2, "scores_seen": 1, "render_s": 4.0, "files_write_s": 2.0, "files_written": 45, "rows_sent": 64},
+              {"changes": 1, "scores_seen": 0, "render_s": 6.0, "files_write_s": 3.0, "files_written": 10, "rows_sent": 5},
+              {"changes": 3, "scores_seen": 2, "render_s": 8.0, "files_write_s": 5.0, "files_written": 90, "rows_sent": 120}]
+    assert cr.season_file_line(cycles) == (
+        "season-file: cycles=3 scored=2; render_s p50=6 max=8; upload_s p50=3 max=5; files a cycle p50=45 max=90;"
+        " files a score p50=45 max=45; rows a cycle p50=64 max=120; rows a score p50=64 max=64")
+
+
+def test_the_run_s_season_wide_fields_reach_every_writer_and_its_processes(monkeypatch):
+    from src import settings
+
+    assert cw.SEASON_WIDE_VALUES == settings.SEASON_WIDE_VALUES
+    monkeypatch.setenv("SEASON_WIDE_FIELDS", "embedded")
+    monkeypatch.setattr(settings, "SEASON_WIDE_FIELDS", "embedded")
+    monkeypatch.setenv("CURRENT_SEASON", "2026")  # the contained run's settings: a rehearsal process
+    cw.apply_season_wide_fields("left_out")
+    assert settings.SEASON_WIDE_FIELDS == "left_out" and settings.season_wide_left_out()
+    import os
+
+    assert os.environ["SEASON_WIDE_FIELDS"] == "left_out"
+    with pytest.raises(ValueError):
+        cw.apply_season_wide_fields("partly")
+    # Without a rehearsal setting the guard refuses it, as it does in production.
+    monkeypatch.delenv("CURRENT_SEASON")
+    for name in settings.REHEARSAL_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(ValueError, match="only a rehearsal process"):
+        cw.apply_season_wide_fields("left_out")

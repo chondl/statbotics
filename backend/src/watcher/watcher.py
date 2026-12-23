@@ -35,6 +35,7 @@ from src.data import trailing
 from src.data.utils import objs_type
 from src.db.models import Team
 from src.google import storage
+from src.google.year_path import year_from_path
 from src.watcher import asking, files as files_mod, journal
 from src.watcher.answers import Answers
 from src.watcher.asking import Ask
@@ -302,7 +303,7 @@ class Watcher:
                     if year_of(p) in (year, None)
                 },
                 "rows": self.rows.hashes(year),
-                "files": {p: d for p, d in sorted(file_digests.items()) if _file_year(p) in (year, None)},
+                "files": {p: d for p, d in sorted(file_digests.items()) if year_from_path(p) in (year, None)},
             }
             raw = zstandard.ZstdCompressor(level=3).compress(json.dumps(body, sort_keys=True).encode("utf-8"))
             key = frozen_key(year)
@@ -534,7 +535,7 @@ class Watcher:
             # purged_ms: when the purge naming it was accepted, or with no starter to purge
             # (done is None), when its fixed address was written (journal).
             for path in sorted(o.written) if o.batch.step == OWN else []:
-                year = _file_year(path) or constants.CURR_YEAR
+                year = year_from_path(path) or constants.CURR_YEAR
                 self._written.setdefault(year, []).append({"path": path, "purged_ms": o.done_ms})
             events = {p[len("event/") :] for p in o.written if p.startswith("event/")}
             for k, p in self.pending.items():
@@ -619,25 +620,6 @@ class Watcher:
         self.rows_writer.close()
         self.files_writer.close()
         self.files.close()
-
-
-def _file_year(path: str) -> Optional[int]:
-    """The season a prepared file is of, by its family: ``event/{key}``,
-    ``team/{num}/{year}``, ``events/{year}``, ``team_years/{year}…`` and
-    ``noteworthy_matches/{year}``; None for the files of no one season (``team/{num}``,
-    ``teams/all``, ``team_to_events``, the Upcoming files), which the current season's
-    render holds."""
-    parts = path.split("/")
-    if parts[0] == "event" and len(parts) == 2 and parts[1][:4].isdigit():
-        return int(parts[1][:4])
-    if parts[0] == "team" and len(parts) == 3 and parts[2].isdigit():
-        return int(parts[2])
-    if parts[0] in ("events", "team_years", "noteworthy_matches", "team_to_events", "event_places") and len(parts) == 2:
-        head = parts[1].split(".")[0]
-        return int(head) if head.isdigit() else None
-    if parts[0] == "records" and len(parts) == 3 and parts[1].isdigit():
-        return int(parts[1])
-    return None
 
 
 def own_keys(year: int, objs: objs_type, own_events: Set[str]) -> Tuple[Set[Any], Set[str]]:

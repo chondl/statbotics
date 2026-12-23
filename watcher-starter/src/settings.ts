@@ -44,6 +44,11 @@ export interface Env {
   // `POST /rehearsal/restart`.
   WITHOUT_PLAY?: string;
   STARTER_REHEARSAL_TOKEN?: string;
+  // Whether a live season's files carry the season-wide fields (`embedded`, production's value,
+  // also when unset) or leave them out (`left_out`, the rehearsal's until the season-file
+  // design's ship 3; backend/src/settings.py). Passed to each container, so WATCHER_SETTING_NAMES
+  // must name it when it is set; `left_out` only on a rehearsal starter.
+  SEASON_WIDE_FIELDS?: string;
 }
 
 export type Instance =
@@ -78,7 +83,11 @@ export type Settings = {
   withoutPlay: [number, number][];
   rehearsalToken: string | null;
   plan: Plan | null;
+  seasonWideFields: SeasonWideFields;
 };
+
+export type SeasonWideFields = "embedded" | "left_out";
+export const SEASON_WIDE_VALUES: readonly SeasonWideFields[] = ["embedded", "left_out"];
 
 // The settings only a rehearsal starter holds, and must hold.
 export const REHEARSAL_ONLY = ["WITHOUT_PLAY", "STARTER_REHEARSAL_TOKEN"] as const;
@@ -171,6 +180,23 @@ function containerEnv(env: Env): Record<string, string> {
   return out;
 }
 
+// SEASON_WIDE_FIELDS: one of its two values, `left_out` on a rehearsal starter only, and named in
+// WATCHER_SETTING_NAMES whenever it is set, so the container writes as the starter was told.
+function seasonWide(env: Env, rehearsal: boolean, containerEnv: Record<string, string>): SeasonWideFields {
+  const value = env.SEASON_WIDE_FIELDS;
+  if (value === undefined) return "embedded";
+  if (!(SEASON_WIDE_VALUES as readonly string[]).includes(value)) {
+    throw new BadSetting(`the setting SEASON_WIDE_FIELDS is not one of ${SEASON_WIDE_VALUES.join(", ")}: ${value}`);
+  }
+  if (value === "left_out" && !rehearsal) {
+    throw new BadSetting("the setting SEASON_WIDE_FIELDS is left_out, which only a rehearsal starter may give");
+  }
+  if (containerEnv.SEASON_WIDE_FIELDS !== value) {
+    throw new BadSetting("the setting SEASON_WIDE_FIELDS is set and WATCHER_SETTING_NAMES does not name it: no container would hold it");
+  }
+  return value as SeasonWideFields;
+}
+
 // The settings of `env`, or BadSetting naming the first fault.
 export function settingsOf(env: Env): Settings {
   const season = text(env, "CURRENT_SEASON");
@@ -197,6 +223,8 @@ export function settingsOf(env: Env): Settings {
   const midDays = positive(env, "WATCHER_MID_DAYS");
   const nearDays = positive(env, "WATCHER_NEAR_DAYS");
   if (midDays < nearDays) throw new BadSetting("the setting WATCHER_MID_DAYS is less than WATCHER_NEAR_DAYS");
+  const passed = containerEnv(env);
+  const seasonWideFields = seasonWide(env, rehearsal, passed);
   return {
     release: text(env, "RELEASE_COMMIT"),
     currentSeason: Number(season),
@@ -214,9 +242,10 @@ export function settingsOf(env: Env): Settings {
     leaseMs: positive(env, "WATCHER_LEASE_S") * 1000,
     watcherInstanceType: instance(env, "WATCHER_INSTANCE_TYPE"),
     nightlyInstanceType: instance(env, "NIGHTLY_INSTANCE_TYPE"),
-    containerEnv: containerEnv(env),
+    containerEnv: passed,
     withoutPlay: rehearsal ? stretches(env) : [],
     rehearsalToken: rehearsal ? text(env, "STARTER_REHEARSAL_TOKEN") : null,
     plan,
+    seasonWideFields,
   };
 }

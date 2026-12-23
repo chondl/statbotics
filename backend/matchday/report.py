@@ -634,18 +634,35 @@ WATCHER_TITLES = {
 
 PREPARED_LINE = re.compile(r"^prepared-files (\d{4}) files=(\d+) differ=(\d+) equal=(yes|no)$")
 PREPARED_DIFFERS = "prepared-files-differs "
+PREPARED_LEFT = "prepared-files-left-the-season "
+FIGURES_LINE = re.compile(r"^season-figures (\d{4}) files=(\d+) differ=(\d+) equal=(yes|no)$")
+FIGURES_DIFFERS = "season-figures-differs "
 
 
 def watcher_rule_4(comparison: str, prepared_files: str, season: int) -> Verdict:
     """The row store equals the tables of the tick's whole-season publish of the final answers
     (the comparison, `rule_4`), and the watcher's prepared files equal that publish's
-    (`matchday.reference`'s lines): every file of the season equal, each that differs named."""
+    (`matchday.reference`'s lines): every file of the season equal, each that differs named; a
+    file only the watcher has whose event left the season named, not failing
+    (`matchday.reference.Differences`); and that publish's season figures give its old fields
+    (`season-figures` lines), each file that differs named."""
     v = rule_4(comparison, season)
     summary = []
+    left: List[str] = []
+    figures: List[Tuple[int, bool]] = []
     for line in prepared_files.splitlines():
         line = line.strip()
         if line.startswith(PREPARED_DIFFERS):
             v.failed.append(f"file {line[len(PREPARED_DIFFERS):]} differs")
+        elif line.startswith(PREPARED_LEFT):
+            left.append(line[len(PREPARED_LEFT):])
+        elif line.startswith(FIGURES_DIFFERS):
+            v.failed.append(f"season figures of {line[len(FIGURES_DIFFERS):]} differ from the old fields")
+        elif line.startswith("season-figures "):
+            m = FIGURES_LINE.match(line)
+            if m is None:
+                raise ValueError(f"report: a season figures line of another form: {line!r}")
+            figures.append((int(m.group(1)), m.group(4) == "yes"))
         elif line.startswith("prepared-files "):
             m = PREPARED_LINE.match(line)
             if m is None:
@@ -658,6 +675,15 @@ def watcher_rule_4(comparison: str, prepared_files: str, season: int) -> Verdict
         if not equal and not any(f.startswith("file ") for f in v.failed):
             v.failed.append(f"{differ} of {files} files differ")
         v.figures += f"; files={files} differ={differ}"
+    checked = [equal for year, equal in figures if year == season]
+    if not checked:
+        v.short.append(f"the reference printed no season-figures line of {season}")
+    elif not all(checked) and not any(f.startswith("season figures ") for f in v.failed):
+        v.failed.append("season figures differ from the old fields")
+    elif all(checked):
+        v.figures += "; season figures equal"
+    if left:
+        v.figures += f"; left the season: {', '.join(left)}"
     return v
 
 
