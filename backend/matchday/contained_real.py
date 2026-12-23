@@ -237,6 +237,9 @@ def row_store(season: int, wall_iso: Callable[[], str], token: str) -> Any:
 # --- the figures -------------------------------------------------------------------------------
 
 
+PROCESS_STRIDE = 100_000  # keys of one watcher process's cycles: process * stride + cycle
+
+
 class Figures:
     """Each cycle's figures (module docstring)."""
 
@@ -247,9 +250,15 @@ class Figures:
         self.rebuilds: List[float] = []
         self.rss: List[float] = []
 
-    def _at(self, n: int) -> Dict[str, Any]:
-        return self.cycles.setdefault(n, {
-            "cycle": n, "compute_s": 0.0, "render_s": 0.0, "rows_build_s": 0.0, "rows_write_s": 0.0,
+    def key(self, n: int) -> int:
+        """The figures' key of the cycle numbered `n` by the watcher process running now: each
+        process (a start, the restart) numbers its cycles from 1, so the number alone would
+        join different processes' cycles."""
+        return len(self.rebuilds) * PROCESS_STRIDE + n
+
+    def _at(self, key: int) -> Dict[str, Any]:
+        return self.cycles.setdefault(key, {
+            "cycle": key % PROCESS_STRIDE, "process": key // PROCESS_STRIDE, "compute_s": 0.0, "render_s": 0.0, "rows_build_s": 0.0, "rows_write_s": 0.0,
             "files_write_s": 0.0, "compute_cpu_s": 0.0, "render_cpu_s": 0.0, "rows_build_cpu_s": 0.0,
             "rows_write_cpu_s": 0.0, "files_write_cpu_s": 0.0, "rows_sent": 0, "files_written": 0, "fixed_files": 0, "purge_addresses": 0,
             "purge_requests": 0, "asks": 0})
@@ -279,7 +288,7 @@ class Figures:
         def write(batch: Any) -> Any:
             started, cpu = time.monotonic(), time.thread_time()
             outcome = fn(batch)
-            n = batch.cycle
+            n = self.key(batch.cycle)  # the process's writes all finish before the next starts
             self.add(n, f"{kind}_write_s", time.monotonic() - started)
             self.add(n, f"{kind}_write_cpu_s", time.thread_time() - cpu)
             if kind == "rows":
@@ -393,8 +402,8 @@ class RealWatcher:
         self.cycles += 1
         if not self.running:
             return
-        n = self.w.cycle_n + 1
         f = self.figures
+        n = f.key(self.w.cycle_n + 1)
         f.current = n
         asks = self.tba.asks
         got = self.w.cycle()
@@ -403,12 +412,11 @@ class RealWatcher:
         self.ran += 1
         with f.lock:
             f._at(n).update({k: got[k] for k in ("cycle_s", "changes", "scores_seen", "behind_s")})
-            f._at(n)["process"] = len(f.rebuilds)
             f._at(n)["at_ms"] = int(now * 1000)
         f.rss.append(rss_mb())
         if self.log is not None:
             c = f.cycles[n]
-            self.log(f"cycle {n} at {datetime.fromtimestamp(now, timezone.utc).isoformat()} cycle_s={c['cycle_s']}"
+            self.log(f"cycle {c['cycle']} of process {c['process']} at {datetime.fromtimestamp(now, timezone.utc).isoformat()} cycle_s={c['cycle_s']}"
                      f" changes={c['changes']} scores={c['scores_seen']} compute_s={c['compute_s']:.1f}"
                      f" render_s={c['render_s']:.1f} rows_build_s={c['rows_build_s']:.1f} asks={c['asks']}"
                      f" rss_mb={f.rss[-1]:.0f}")
