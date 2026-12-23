@@ -178,7 +178,8 @@ class Figures:
     def _at(self, n: int) -> Dict[str, Any]:
         return self.cycles.setdefault(n, {
             "cycle": n, "compute_s": 0.0, "render_s": 0.0, "rows_build_s": 0.0, "rows_write_s": 0.0,
-            "files_write_s": 0.0, "rows_sent": 0, "files_written": 0, "fixed_files": 0, "purge_addresses": 0,
+            "files_write_s": 0.0, "compute_cpu_s": 0.0, "render_cpu_s": 0.0, "rows_build_cpu_s": 0.0,
+            "rows_write_cpu_s": 0.0, "files_write_cpu_s": 0.0, "rows_sent": 0, "files_written": 0, "fixed_files": 0, "purge_addresses": 0,
             "purge_requests": 0, "asks": 0})
 
     def add(self, n: int, name: str, value: float) -> None:
@@ -186,14 +187,17 @@ class Figures:
             self._at(n)[name] += value
 
     def timed(self, name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
-        """`fn`, its seconds added to the cycle under way."""
+        """`fn`, its seconds added to the cycle under way: wall seconds under `name`, and the
+        calling thread's processor seconds under `name` with `_cpu` (which a busy machine
+        does not lengthen)."""
         def run(*args: Any, **kwargs: Any) -> Any:
-            started = time.monotonic()
+            started, cpu = time.monotonic(), time.thread_time()
             try:
                 return fn(*args, **kwargs)
             finally:
                 if self.current is not None:
                     self.add(self.current, name, time.monotonic() - started)
+                    self.add(self.current, name.replace("_s", "_cpu_s"), time.thread_time() - cpu)
         return run
 
     def writer(self, kind: str, fn: Callable[[Any], Any]) -> Callable[[Any], Any]:
@@ -201,10 +205,11 @@ class Figures:
         from src.watcher.files import is_fixed
 
         def write(batch: Any) -> Any:
-            started = time.monotonic()
+            started, cpu = time.monotonic(), time.thread_time()
             outcome = fn(batch)
             n = batch.cycle
             self.add(n, f"{kind}_write_s", time.monotonic() - started)
+            self.add(n, f"{kind}_write_cpu_s", time.thread_time() - cpu)
             if kind == "rows":
                 self.add(n, "rows_sent", len(outcome.written))
             else:
@@ -220,7 +225,8 @@ class Figures:
 
 
 TABLE_FIGURES = ("rows_sent", "files_written", "fixed_files", "purge_addresses", "purge_requests", "asks",
-                 "cycle_s", "compute_s", "render_s", "rows_build_s", "rows_write_s", "files_write_s")
+                 "cycle_s", "compute_s", "render_s", "rows_build_s", "rows_write_s", "files_write_s",
+                 "compute_cpu_s", "render_cpu_s", "rows_build_cpu_s", "rows_write_cpu_s", "files_write_cpu_s")
 
 
 def _percentile(values: List[float], p: float) -> float:
