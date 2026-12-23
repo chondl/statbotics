@@ -101,26 +101,32 @@ class _Prefix:
         blob.upload_from_string(data, content_type="application/json")
 
 
-def _store(location: str, bucket: Any = None) -> Any:
+def _store(location: str, bucket: Any = None, project: Optional[str] = None) -> Any:
+    """`project` is the Google project a `gs://` location's bucket is reached in: the rig's
+    `PROJECT_ID`, which every step run from the rig passes (`--project`). A part running in
+    Cloud Run (the stand-in, the conductor) passes none: Google's client takes the project the
+    part runs in."""
     if not location.startswith("gs://"):
         return _Folder(location)
     name, _, prefix = location[len("gs://"):].partition("/")
     if bucket is None:
         from google.cloud import storage
 
-        bucket = storage.Client().bucket(name)
+        bucket = storage.Client(project=project).bucket(name)
     return _Prefix(bucket, prefix)
 
 
-def write(location: str, manifest: Manifest, bodies: Mapping[str, bytes], bucket: Any = None) -> None:
+def write(location: str, manifest: Manifest, bodies: Mapping[str, bytes], bucket: Any = None,
+          project: Optional[str] = None) -> None:
     """Writes a recording: every body, then the manifest (so a manifest names only bodies
-    already written). `bucket` stands in for the `gs://` location's bucket in tests."""
+    already written). `bucket` stands in for the `gs://` location's bucket in tests; `project`
+    as `_store`'s."""
     if set(bodies) != set(manifest.paths):
         raise ValueError("the manifest and the bodies name different paths")
     for path, body in bodies.items():
         if sha256(body) != manifest.paths[path].sha256:
             raise ValueError(f"{path}: the body does not match the manifest's SHA-256")
-    store = _store(location, bucket)
+    store = _store(location, bucket, project)
     items = sorted(bodies.items())
     with ThreadPoolExecutor(max_workers=16) as pool:
         list(pool.map(lambda item: store.write(object_name(item[0]), item[1]), items))
@@ -146,12 +152,12 @@ class Recording:
         self.memo: Dict[Any, Any] = {}
 
     @classmethod
-    def open(cls, location: str, bucket: Any = None) -> "Recording":
+    def open(cls, location: str, bucket: Any = None, project: Optional[str] = None) -> "Recording":
         """Opens the recording at `location`: a `gs://bucket/prefix/` address or a local
         folder. Raises when its manifest is missing or names a path whose object is absent
         or whose bytes do not match their SHA-256. `bucket` stands in for the `gs://`
-        location's bucket in tests."""
-        store = _store(location, bucket)
+        location's bucket in tests; `project` as `_store`'s."""
+        store = _store(location, bucket, project)
         manifest = Manifest.from_json(store.read(MANIFEST))
         paths = sorted(manifest.paths)
         with ThreadPoolExecutor(max_workers=16) as pool:

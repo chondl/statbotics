@@ -7,7 +7,7 @@ The disturbances' seed and values are `matchday.env`'s defaults (`MATCHDAY_SEED`
 `MATCHDAY_CLUMP_RELEASE_EVERY_S`, `MATCHDAY_SLOW_*`, `MATCHDAY_CORRECTIONS_*`), read from
 `matchday/matchday.env` (`matchday.names`).
 
-`python -m matchday.plan --recording LOCATION --day DAY --start START` prints the run's plan,
+`python -m matchday.plan --recording LOCATION --day DAY --start START --project P` prints the run's plan,
 disturbances, window and real-pace hours as one JSON object: the command (`make matchday`,
 its step `plan`) reads it.
 """
@@ -107,9 +107,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--recording", required=True, help="the recording's location, ending in /")
     ap.add_argument("--day", required=True, type=date.fromisoformat)
     ap.add_argument("--start", required=True, help="start_wall, ISO 8601 in UTC")
+    ap.add_argument("--project", required=True, help="the Google project the recording is read in (the rig's PROJECT_ID)")
     a = ap.parse_args(argv)
     start = datetime.fromisoformat(a.start.replace("Z", "+00:00"))
-    print(json.dumps(run_plan(Recording.open(a.recording), a.day, start)))
+    print(json.dumps(run_plan(Recording.open(a.recording, project=a.project), a.day, start)))
     return 0
 
 

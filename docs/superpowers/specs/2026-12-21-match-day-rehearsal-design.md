@@ -579,7 +579,22 @@ finish line: source, start, `duration_s`, `outcome`, `note_kinds`, `row_store_se
 `row_store_owed`), and the output of the row store comparison (`python -m matchday.compare`,
 the fill's check over every season, run as the fill job with the rehearsal's settings as the
 run's last step, which writes its `row-store-fill` lines to `runs/{run}/comparison.txt`). The
-judging is a pure function of those three inputs.
+judging is a pure function of those three inputs. It reads the inputs bucket in the rig's
+project (`--project`, the rig's `PROJECT_ID`), as every rehearsal step run from the rig does.
+
+A **tick's own finish line** is the tick run that started while the conductor sent the tick
+and that is not a payment run. A tick that started a cycle pays the row store after it in a
+tick run of its own: inside the server's own request `GET /v3/data/pay_owed`, with the trigger
+`tick`, where the conductor's ticks carry `scheduler`; a release from before that request ran
+the payment in the tick's background task, with the tick's trigger and none of the gate's
+figures (`probes`, `idle`, `scheduled`), which every gate run that ended `ok` counts. A
+payment run can seem to start inside the next tick's sending (throttled after the tick's
+answer, its finish line can carry a `duration_s` shorter than the run took), so the time
+alone does not tell them apart. Two lines that are not payments starting within one tick's
+sending, or a tick line without its trigger or with the figures absent that would tell it,
+stop the report naming the runs. A tick answered `pipeline-busy` enters no run, so it has no
+finish line and starts no cycle: its busy answer is its failure. A cycle's finish line carries
+no season: the source `cycle-current` is the current season's.
 
 A **send window** is a publish's `[opened_seen_wall − 5 s, committed_at]` as the row store
 saw it: cycles' publishes and ticks' payments alike.

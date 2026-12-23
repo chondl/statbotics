@@ -1,5 +1,5 @@
 """A calibration run of the stand-in (the match-day rehearsal's design, "How it is kept true"):
-`python -m matchday.calibrate --day DAY --recordings gs://…/recordings/`, behind `make
+`python -m matchday.calibrate --day DAY --recordings gs://…/recordings/ --project P`, behind `make
 matchday-calibrate`. Done when the stand-in is extended or evidence disagrees with it; it is not
 a test and nothing runs it on a schedule.
 
@@ -109,6 +109,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m matchday.calibrate", description=__doc__.split("\n\n")[0])
     ap.add_argument("--day", required=True, type=date.fromisoformat)
     ap.add_argument("--recordings", required=True, help="the recordings' location, ending in /")
+    ap.add_argument("--project", required=True, help="the Google project the recording is read in (the rig's PROJECT_ID)")
     ap.add_argument("--sample", type=int, default=SAMPLE)
     ap.add_argument("--seed", type=int)
     args = ap.parse_args(argv)
@@ -118,7 +119,7 @@ def main(argv=None) -> int:
 
     from matchday.recording import Recording
 
-    rec = Recording.open(f"{args.recordings.rstrip('/')}/{args.day.year}/")
+    rec = Recording.open(f"{args.recordings.rstrip('/')}/{args.day.year}/", project=args.project)
     seed = args.seed if args.seed is not None else int(args.day.strftime("%Y%m%d"))
     paths = sample_paths(rec.paths(), args.sample, seed)
     with requests.Session() as session:

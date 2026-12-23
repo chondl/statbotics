@@ -1,7 +1,7 @@
 """The report of a match-day rehearsal run (the design, "The report"; the pass rules and the
 reported figure are the owner's page, "It passes when all of these hold").
 
-`python -m matchday.report --run RUN --inputs gs://BUCKET --sentry-project PROJECT` reads the
+`python -m matchday.report --run RUN --inputs gs://BUCKET --sentry-project PROJECT --project P` reads the
 run's observations (`runs/{run}/` in the inputs bucket, `matchday.observations`), the
 rehearsal pipeline's finish lines from its Sentry project (`matchday.run_lines`) and the row
 store comparison (the output of `python -m src.row_store.fill --check-only`, at
@@ -50,6 +50,11 @@ WINDOW_LEAD_S = 5.0
 # A tick's finish line belongs to the tick whose sending it started within: the conductor's
 # and the pipeline's clocks are both the machines' own, a second or two apart at most.
 TICK_MATCH_S = 5.0
+# The trigger of the tick's own run: the conductor sends each tick with Cloud Scheduler's user
+# agent (`matchday.load.user_agent`), as production's scheduler does.
+GATE_TRIGGER = "scheduler"
+# What the gate counts in its run: a tick run that counted none of these made no gate decision.
+GATE_FIGURES = ("probes", "idle", "scheduled")
 ORDINARY_TARGET_S = 2.0
 BULK_TARGET_S = 5.0
 MIN_ANSWERS = 200
@@ -217,31 +222,63 @@ def judged_kinds() -> Tuple[str, ...]:
 
 # -- rule 1 -------------------------------------------------------------------------------
 
+def is_payment(line: RunLine) -> bool:
+    """Whether a tick finish line is a payment run's, not a tick's own (the gate's). A tick that
+    scheduled a cycle pays after it in a tick run of its own: inside the server's own request
+    `GET /v3/data/pay_owed`, trigger `tick`; before that request existed, in the tick's
+    background task, with the tick's trigger and none of the gate's figures. A gate run always
+    counts one (idle, a probe, a cycle started) unless it failed or stopped before deciding.
+    A line without its trigger, or with the tick's trigger, outcome `ok`, no gate figure above
+    0 and one absent, cannot be told apart: it raises, naming it."""
+    if not line.trigger:
+        raise ValueError(f"report: the tick finish line of run {line.run} carries no trigger: "
+                         f"a tick's own run cannot be told from a payment run")
+    if line.trigger != GATE_TRIGGER:
+        return True
+    if line.outcome != "ok":
+        return False
+    figures = {name: getattr(line, name) for name in GATE_FIGURES}
+    if any(figures.values()):
+        return False
+    blind = [name for name, value in figures.items() if value is None]
+    if blind:
+        raise ValueError(f"report: the tick finish line of run {line.run} carries no {', '.join(blind)}: "
+                         f"a tick's own run cannot be told from a payment run")
+    return True
+
+
 def _tick_lines(ticks: List[obs.Tick], lines: List[RunLine]) -> Dict[int, RunLine]:
-    """Each tick's finish line, by the tick's index: the tick finish line whose run started
-    while the tick was being sent."""
+    """Each tick's finish line, by the tick's index: the tick's own run (not a payment run,
+    `is_payment`) that started while the tick was being sent. Two such runs for one tick
+    raise, naming them."""
     out: Dict[int, RunLine] = {}
-    tick_lines = [x for x in lines if x.source == TICK_SOURCE]
+    own = [x for x in lines if x.source == TICK_SOURCE and not is_payment(x)]
     for i, t in enumerate(ticks):
         sent = utc(t.wall)
         lo, hi = sent - timedelta(seconds=TICK_MATCH_S), sent + timedelta(seconds=t.seconds + TICK_MATCH_S)
-        found = [x for x in tick_lines if lo <= x.start <= hi]
+        found = [x for x in own if lo <= x.start <= hi]
         if len(found) > 1:
-            raise ValueError(f"report: {len(found)} tick finish lines for the tick sent at {t.wall}")
+            raise ValueError(f"report: {len(found)} tick finish lines (runs {', '.join(x.run for x in found)}) "
+                             f"for the tick sent at {t.wall}")
         if found:
             out[i] = found[0]
     return out
 
 
-def rule_1(ticks: List[obs.Tick], lines: List[RunLine], season: int, hours: Hours,
-           kinds: Tuple[str, ...]) -> Verdict:
+def current_cycles(lines: List[RunLine]) -> List[RunLine]:
+    """The current season's cycles: the finish lines of the source `cycle-current`, which is
+    the current season's by its name (its lines carry no season; only the reprocess job's do)."""
+    return [x for x in lines if x.source == CYCLE_SOURCE]
+
+
+def rule_1(ticks: List[obs.Tick], lines: List[RunLine], hours: Hours, kinds: Tuple[str, ...]) -> Verdict:
     """Every publish ends before the next is due: no tick in scope answered `pipeline-busy`,
     and every current-season cycle a tick started finished, with outcome `ok`, before the next
     tick."""
     v = Verdict()
     gate = sorted((t for t in ticks if t.route == TICK_ROUTE), key=lambda t: utc(t.wall))
     own = _tick_lines(gate, lines)
-    cycles = [x for x in lines if x.source == CYCLE_SOURCE and x.season == season]
+    cycles = current_cycles(lines)
     scope = [i for i, t in enumerate(gate) if hours.judged(utc(t.rehearsal), kinds)]
     if not scope:
         v.short.append("no tick in the hours judged")
@@ -258,8 +295,11 @@ def rule_1(ticks: List[obs.Tick], lines: List[RunLine], season: int, hours: Hour
             v.short.append(f"the tick at {when} answered {t.http} without the gate's status")
             continue
         if t.reason == BUSY:
+            # A busy tick enters no run (the gate sends a skip line, `failures.skipped`), so it
+            # has no finish line and starts no cycle.
             busy += 1
             v.failed.append(f"the tick at {when} answered {BUSY}")
+            continue
         if i not in own:
             v.short.append(f"the tick at {when} has no finish line")
         if i + 1 >= len(gate):
@@ -490,12 +530,12 @@ def _late_scores(scores: List[obs.Score], spans: List[Tuple[datetime, datetime]]
     return len(late), max(late.values(), default=0.0), len(unseen)
 
 
-def owed_rows_figure(lines: List[RunLine], scores: List[obs.Score], season: int, hours: Hours) -> Figure:
+def owed_rows_figure(lines: List[RunLine], scores: List[obs.Score], hours: Hours) -> Figure:
     """The current-season cycles whose finish line has `row_store_owed` above 0 (the budget
     stopped their send with rows owed), the whole day and the real-pace hours apart, the owed
     rows of each, and the scores that appeared before such a cycle and became visible after
     it, with the latest's wait. Tick payments are not cycles and are not counted."""
-    cycles = [x for x in lines if x.source == CYCLE_SOURCE and x.season == season]
+    cycles = current_cycles(lines)
     unknown = [c for c in cycles if c.row_store_owed is None]
     if unknown:
         return Figure([f"figure owed rows: no figure ({len(unknown)} cycle finish lines without row_store_owed)"])
@@ -600,7 +640,7 @@ def judge(inputs: Inputs, budget: bool, pipeline: str) -> Report:
     else:
         assert not isinstance(inputs.ticks, Missing) and not isinstance(inputs.run_lines, Missing)
         ticks, lines = inputs.ticks, inputs.run_lines
-        add(1, rule_1(ticks, lines, season, hours, kinds), lambda k: rule_1(ticks, lines, season, hours, k))
+        add(1, rule_1(ticks, lines, hours, kinds), lambda k: rule_1(ticks, lines, hours, k))
 
     miss = _missing(requests=inputs.requests, publishes=inputs.publishes)
     if miss:
@@ -630,7 +670,7 @@ def judge(inputs: Inputs, budget: bool, pipeline: str) -> Report:
             out.append(f"figure owed rows: no figure (missing: {', '.join(miss)})")
         else:
             assert not isinstance(inputs.run_lines, Missing) and not isinstance(inputs.scores, Missing)
-            out.extend(owed_rows_figure(inputs.run_lines, inputs.scores, season, hours).text)
+            out.extend(owed_rows_figure(inputs.run_lines, inputs.scores, hours).text)
     else:
         miss = _missing(publishes=inputs.publishes, ticks=inputs.ticks, scores=inputs.scores)
         if miss:
@@ -723,13 +763,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--run", required=True)
     parser.add_argument("--inputs", required=True, help="the inputs bucket, gs://<name>")
     parser.add_argument("--sentry-project", required=True)
+    parser.add_argument("--project", required=True, help="the Google project the inputs bucket is read in (the rig's PROJECT_ID)")
     args = parser.parse_args(argv)
     if not args.inputs.startswith("gs://"):
         raise SystemExit(f"report: --inputs is not gs://<bucket>: {args.inputs!r}")
     import requests
     from google.cloud import storage
 
-    bucket = storage.Client().bucket(args.inputs[len("gs://"):].rstrip("/"))
+    bucket = storage.Client(project=args.project).bucket(args.inputs[len("gs://"):].rstrip("/"))
     settings = rl.read_settings()
     token = os.environ["SENTRY_AUTH_TOKEN"] if "SENTRY_AUTH_TOKEN" in os.environ else None
 
