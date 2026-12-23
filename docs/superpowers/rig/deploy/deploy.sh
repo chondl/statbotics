@@ -113,6 +113,11 @@
 #     ./deploy.sh matchday-services # the stand-in and the rehearsal pipeline as new revisions
 #     ./deploy.sh matchday-jobs     # the conductor's, the setup and the row store fill jobs
 #     ./deploy.sh matchday-scale-down # the stand-in's minimum set to zero instances
+#   Run by `make watcher-measure` (the watcher plan's unit 1), with MEASURE_OUT and MEASURE_DATA:
+#     ./deploy.sh matchday-measure  # build the measurement image, deploy the Worker and container
+#                                   #   application statbotics-matchday-measure, run the measurement
+#                                   #   per size, then remove both, the image and measure/ objects
+#     ./deploy.sh matchday-measure-remove # remove whatever of those is left
 #
 set -euo pipefail
 # A failed call inside $(…) stops the step too (cf_call is used that way).
@@ -1084,6 +1089,39 @@ step_matchday_scale_down() {
   echo "matchday-scale-down: $MATCHDAY_STAND_IN_SERVICE may scale to zero"
 }
 
+# The watcher's size and speed in a Cloudflare container (the watcher plan's unit 1;
+# watcher_measure.py does the work). Its Worker, container application and image repository are
+# statbotics-matchday-measure, its objects are under measure/ of the rehearsal's site bucket, and
+# its secrets are the rehearsal's own (matchday.env); each name is checked here and again in the
+# script, which refuses any name that is not the rehearsal's.
+MEASURE_NAME=statbotics-matchday-measure
+step_matchday_measure() {
+  load_matchday
+  matchday_name "$MEASURE_NAME" >/dev/null
+  matchday_name "$MATCHDAY_R2_BUCKET" >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID >/dev/null
+  if [ -z "${MEASURE_OUT:-}" ] || [ -z "${MEASURE_DATA:-}" ]; then
+    echo "ERROR: MEASURE_OUT (the figures' folder) and MEASURE_DATA (matchday-fetch's folder of the day) must be set" >&2
+    return 1
+  fi
+  local sizes=()
+  [ -z "${MEASURE_SIZES:-}" ] || sizes=(--sizes "$MEASURE_SIZES")
+  [ -z "${MEASURE_RESTART_ONLY:-}" ] || sizes+=(--restart-only "$MEASURE_RESTART_ONLY")
+  [ -z "${MEASURE_ROWS:-}" ] || sizes+=(--rows "$MEASURE_ROWS")
+  PROJECT_ID="$PROJECT_ID" python3 "$REPO_DIR/docs/superpowers/rig/deploy/watcher_measure.py" measure \
+    --out "$MEASURE_OUT" --data "$MEASURE_DATA" "${sizes[@]}"
+}
+
+step_matchday_measure_remove() {
+  load_matchday
+  matchday_name "$MEASURE_NAME" >/dev/null
+  matchday_name "$MATCHDAY_R2_BUCKET" >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID >/dev/null
+  python3 "$REPO_DIR/docs/superpowers/rig/deploy/watcher_measure.py" remove
+}
+
 case "${1:-all}" in
   apis) step_apis ;;
   bucket) step_bucket ;;
@@ -1109,6 +1147,8 @@ case "${1:-all}" in
   matchday-services) step_matchday_services ;;
   matchday-jobs) step_matchday_jobs ;;
   matchday-scale-down) step_matchday_scale_down ;;
+  matchday-measure) step_matchday_measure ;;
+  matchday-measure-remove) step_matchday_measure_remove ;;
   all)
     step_apis; step_bucket; step_secrets; step_images
     step_backend; step_seed; step_scheduler; step_dns_pp; step_dns_legacy ;;

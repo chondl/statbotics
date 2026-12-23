@@ -2004,3 +2004,20 @@ client to find a project in the machine's environment (`test_matchday_rig.py`,
 from The Blue Alliance again and compares each, byte for byte, with what the stand-in
 serves after the day. It is done when the stand-in is extended or evidence disagrees
 with it; nothing runs it on a schedule.
+
+### The watcher's measurement in Cloudflare containers
+
+`make watcher-measure` (the watcher plan's unit 1; needs `crane` on the path, `gcloud`,
+`POPCORNPENGUINS_CLOUDFLARE_*` and `make matchday-fetch DAY=2026-03-21`'s folder) runs
+`deploy.sh matchday-measure`: it builds the measurement image (`backend/watcher_measure/`)
+with no Docker daemon, deploys the Worker and container application
+`statbotics-matchday-measure` (`durable_object` scheduling policy, the size chosen at each
+start), sets the Worker's secrets from the rehearsal's own (its R2 key, its row store token,
+its stand-in's key), runs the measurement once per shape and writes each run's figures to
+`docs/superpowers/research/2026-12-23-match-day-watcher/runs/`. Each run sends rows to the
+rehearsal's row store, asks the rehearsal's stand-in and writes objects under `measure/` of
+`statbotics-matchday-site`; so it is not run while `make matchday` runs. It then removes the
+Worker, the container application, the image and every object under `measure/`, also when a
+step fails; `make watcher-measure-remove` removes whatever is left. Both steps refuse any name
+that is not the rehearsal's. The figures are read in
+[the measurements](../../research/2026-12-23-match-day-watcher/measurements.md).

@@ -24,7 +24,13 @@ TEST_MATCHDAY_API_WORKER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen
 TEST_MATCHDAY_RIG = python3 -m unittest discover -s $(RIG_DIR) -p "test_matchday_*.py"
 
 .PHONY: test-matchday matchday-traffic matchday-record matchday-local matchday-fetch \
-  matchday-report matchday matchday-isolation matchday-calibrate
+  matchday-report matchday matchday-isolation matchday-calibrate watcher-measure watcher-measure-remove
+
+# The watcher's size and speed in a Cloudflare container (the watcher plan's unit 1): the figures'
+# raw runs land here, read by docs/superpowers/research/2026-12-23-match-day-watcher/measurements.md.
+# The recorded Saturday whose busy stretch the entry measures (backend/watcher_measure/settings.py).
+WATCHER_MEASURE_DAY = 2026-03-21
+WATCHER_MEASURE_OUT ?=$(MAIN_DIR)/docs/superpowers/research/2026-12-23-match-day-watcher/runs
 
 test-matchday: ## The rehearsal's tests: the backend's, the API Worker's and the rig's; prints each one's time
 	@fail=0; \
@@ -72,6 +78,16 @@ matchday-isolation: ## Ask every forbidden write with the rehearsal's credential
 	@$(NEED_PROJECT)
 	python3 $(RIG_DIR)/matchday_isolation.py --project $(PROJECT_ID) --region $(REGION) \
 	  --production-service $(API_SERVICE)
+
+watcher-measure: ## The watcher's peak memory and step times in Cloudflare containers of each size, then everything it made removed (watcher plan, unit 1). Usage: make watcher-measure [SIZES=1x2048,1x4096] [RESTART_ONLY=1x8192] [ROWS=fake]
+	@test -d "$(MATCHDAY_LOCAL)/$(WATCHER_MEASURE_DAY)/recording" || { echo "ERROR: no recording at $(MATCHDAY_LOCAL)/$(WATCHER_MEASURE_DAY); run make matchday-fetch DAY=$(WATCHER_MEASURE_DAY)" >&2; exit 1; }
+	@$(NEED_PROJECT)
+	@command -v crane >/dev/null || { echo "ERROR: crane is not on the path (the image is pushed with it)" >&2; exit 1; }
+	MEASURE_OUT=$(WATCHER_MEASURE_OUT) MEASURE_DATA=$(MATCHDAY_LOCAL)/$(WATCHER_MEASURE_DAY) MEASURE_SIZES=$(SIZES) MEASURE_RESTART_ONLY=$(RESTART_ONLY) MEASURE_ROWS=$(ROWS) \
+	  PROJECT_ID=$(PROJECT_ID) $(RIG_DIR)/deploy.sh matchday-measure
+
+watcher-measure-remove: ## Remove whatever watcher-measure left: its Worker, container application, image and measure/ objects
+	$(RIG_DIR)/deploy.sh matchday-measure-remove
 
 matchday-calibrate: ## Fetch a sample of 50 recorded paths from TBA again and compare each with the stand-in's answer after the day (unit I). Usage: make matchday-calibrate DAY=<day>
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }

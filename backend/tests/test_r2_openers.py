@@ -14,17 +14,20 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parent.parent
 # Every Python file a pipeline or rehearsal process runs: the server, its jobs, the rehearsal's code.
 # (deploy/ holds no Python today; the image copies it, so it is scanned too.)
-SCOPE = ("src/**/*.py", "matchday/**/*.py", "main.py", "scripts/**/*.py", "deploy/**/*.py")
+SCOPE = ("src/**/*.py", "matchday/**/*.py", "watcher_measure/**/*.py", "main.py", "scripts/**/*.py",
+         "deploy/**/*.py")
 CLIENT_MAKER = ("src/google/site_store.py", "R2Mirror.__init__")
 # The isolation check's module imports boto3 only to replace its client maker with a recorder
 # (it makes no client and holds no credential).
 RECORDER = ("matchday/isolation.py", "Network.install")
 # The constructions of R2Mirror: the site bucket's and the private bucket's clients, the setup
-# job's two buckets (one call site each).
+# job's two buckets (one call site each), and the watcher measurement's site bucket (a rehearsal
+# process: the guard holds it to the rehearsal's two buckets).
 OPENERS = {
     ("src/google/site_store.py", "_backend"),
     ("src/google/site_store.py", "private"),
     ("matchday/setup.py", "_open"),
+    ("watcher_measure/steps.py", "open_site_bucket"),
 }
 
 
