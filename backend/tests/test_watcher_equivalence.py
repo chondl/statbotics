@@ -10,13 +10,17 @@ ingest of its held answers, its writers' coalescing and its render-by-digest, cy
 cycle.
 """
 
+import json
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from src import failures
 from src.db.models import Year
 from src.models.epa.init import get_constants
 from src.watcher import nightly
 from src.watcher.answers import body_sha
+from tests.season_file_fixture import SETTING_VALUES, slice_run  # noqa: F401 (a fixture)
 from tests.watcher_harness import SEASON, Slice, differences, with_corrections
 
 
@@ -31,6 +35,8 @@ def assert_equal(sl: Slice, w, season: int = SEASON) -> None:
         f"noteworthy_matches/{season}", "home/listing", "home/live", f"records/{season}/holders",
         f"team_to_events/{season}", f"event_places/{season}", "event/2026arli", f"events/{SEASON}",
         f"records/{SEASON}/holders", "upcoming_matches.limit=20.metric=predicted_time",
+        f"season_figures/{season}", f"season_figures/{SEASON}", f"live/season_figures/{season}",
+        f"team_figures/{season}.part=0", f"team_figures/{SEASON}.part=0",
     }
     assert families <= set(theirs_files)
     assert any(p.startswith("live/") for p in theirs_files) and any(p.startswith("team/") for p in theirs_files)
@@ -39,21 +45,31 @@ def assert_equal(sl: Slice, w, season: int = SEASON) -> None:
     assert differences(mine_files, theirs_files) == []
 
 
-def test_slice_every_cycle_equals_tick_publish(monkeypatch, tmp_path, row_store):
+@pytest.mark.parametrize("value", SETTING_VALUES)
+def test_slice_every_cycle_equals_tick_publish(slice_run, value):
     """Through the day's busiest stretch with the stand-in's corrections on (half the
-    scores first shown one point off, put right three minutes later), every cycle."""
-    sl = Slice(monkeypatch, tmp_path, row_store, dist=with_corrections())
-    start, _ = sl.day_window()
-    sl.at(start + timedelta(hours=3))
-    w = sl.watcher()
+    scores first shown one point off, put right three minutes later), every cycle, under
+    each value of ``SEASON_WIDE_FIELDS``: both writers call the same renderers and read the
+    same setting (the shared run of ``tests/season_file_fixture.py``)."""
+    run = slice_run(value)
     scores = 0
-    with sl.running(w):
-        w.rebuild()
-        for _ in range(4):
-            figures = w.cycle()
-            scores += figures["scores_seen"]
-            assert_equal(sl, w)
-            sl.move(600)
+    for c in run.cycles:
+        scores += c.scores_seen
+        families = {
+            "teams/all", "events/all", f"events/{SEASON}", "team_to_events", f"team_years/{SEASON}",
+            f"noteworthy_matches/{SEASON}", "home/listing", "home/live", f"records/{SEASON}/holders",
+            f"team_to_events/{SEASON}", f"event_places/{SEASON}", "event/2026arli",
+            "upcoming_matches.limit=20.metric=predicted_time", f"season_figures/{SEASON}",
+            f"live/season_figures/{SEASON}", f"team_figures/{SEASON}.part=0",
+        }
+        assert families <= set(c.tick_files)
+        assert any(p.startswith("team/") for p in c.tick_files)
+        assert {k.split("/")[0] for k in c.tick_rows} == {"year", "events", "team_years", "team_events", "matches", "teams"}
+        assert [(k, c.watcher_rows.get(k), c.tick_rows.get(k)) for k in differences(c.watcher_rows, c.tick_rows)] == []
+        assert differences(c.watcher_files, c.tick_files) == []
+        # The setting took: the event files carry the old fields under `embedded` only.
+        event = json.loads(c.watcher_bodies["event/2026arli"])
+        assert ("year" in event) is (value == "embedded")
     assert scores >= 3
 
 

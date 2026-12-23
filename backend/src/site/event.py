@@ -7,9 +7,12 @@ No route serves these shapes: pages read the prepared files (F3.1).
 from collections import defaultdict
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from src import settings
+from src.data import trailing
 from src.data.playoffs import event_file_additions
 from src.db.models import Event, Match, TeamEvent, Year
 from src.site.freshness import season_windows
+from src.site.season_figures import event_file_left_out
 from src.types.enums import EventStatus
 
 
@@ -96,10 +99,13 @@ def _read_event(
     matches: List[Match],
     team_events: List[TeamEvent],
 ) -> Dict[str, Any]:
+    """``event/{key}``. Under ``SEASON_WIDE_FIELDS=left_out`` a live season's file leaves out
+    the old fields (``season_figures.event_file_left_out``: ``year`` and each team event's
+    ``epa.norm``, which its season figures file carries); a past season's keeps every field."""
     matches = sorted(matches, key=lambda x: x.time)
     team_matches = _build_team_matches_from_matches(matches)
 
-    return {
+    data = {
         "event": event.to_dict(),
         "matches": [x.to_dict() for x in matches],
         "team_events": [x.to_dict() for x in team_events],
@@ -108,3 +114,6 @@ def _read_event(
         # alliances, playoff_groups, round_1_predictions (contract 1.3)
         **event_file_additions(event, matches),
     }
+    if settings.season_wide_left_out() and trailing.is_live_year(year_obj.year):
+        return event_file_left_out(data)
+    return data

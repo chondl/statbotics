@@ -6,7 +6,10 @@ No route serves these shapes: pages read the prepared files (F3.1).
 
 from typing import Any, Dict, List, Optional
 
+import src.constants as constants
+from src import settings
 from src.db.models import Match, Team, TeamEvent, TeamYear, Year
+from src.site.season_figures import team_file_left_out, team_year_row
 
 
 def _read_all_teams(teams: List[Team]) -> List[Dict[str, Any]]:
@@ -14,32 +17,19 @@ def _read_all_teams(teams: List[Team]) -> List[Dict[str, Any]]:
 
 
 def _read_team(team: Team, team_years: List[TeamYear]) -> Dict[str, Any]:
+    """``team/{n}``: each season's row is ``season_figures.team_year_row``, the row the team
+    figures parts carry. Under ``SEASON_WIDE_FIELDS=left_out`` the file leaves out the old
+    fields (``season_figures.team_file_left_out``: ``team.norm_epa``, and of the current
+    season's row all but ``year``, ``team`` and ``ca_half``); every other season's row stays
+    whole."""
     team_years = sorted(team_years, key=lambda x: x.year)
-    team_year_stats = [
-        {
-            "year": x.year,
-            "team": x.team,
-            "norm_epa": x.norm_epa,
-            "unitless_epa": x.unitless_epa,
-            "epa_rank": x.total_epa_rank,
-            "epa_percentile": x.total_epa_percentile,
-            "country_epa_rank": x.country_epa_rank,
-            "country_epa_percentile": x.country_epa_percentile,
-            "district_epa_rank": x.district_epa_rank,
-            "district_epa_percentile": x.district_epa_percentile,
-            "state_epa_rank": x.state_epa_rank,
-            "state_epa_percentile": x.state_epa_percentile,
-            "ca_half": x.ca_half,
-            "ca_half_epa_rank": x.ca_half_epa_rank,
-            "ca_half_epa_percentile": x.ca_half_epa_percentile,
-        }
-        for x in team_years
-    ]
-
-    return {
+    data = {
         "team": team.to_dict(),
-        "team_years": team_year_stats,
+        "team_years": [team_year_row(x) for x in team_years],
     }
+    if settings.season_wide_left_out():
+        return team_file_left_out(data, constants.CURR_YEAR)
+    return data
 
 
 def _read_team_year(
