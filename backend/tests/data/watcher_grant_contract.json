@@ -1,0 +1,94 @@
+{
+  "about": "The settled contract between the match-day watcher (backend/src/watcher/) and its starter (watcher-starter/): the requests each side sends and the answers it gets, exactly. backend/tests/test_watcher_contract.py holds the watcher to it and watcher-starter/test/contract.test.ts the starter, so a change on either side fails a contained test until this file and the other side agree. The design: docs/superpowers/specs/2026-12-23-match-day-watcher-design-details.md, 'Interfaces between the units'.",
+  "data_address": "data-matchday-statbotics.popcornpenguins.com",
+  "watcher_instance": "watcher-aaaaaaaaaaaa-1",
+  "nightly_instance": "nightly-2026-03-21",
+  "container_env": {
+    "WATCHER_GRANT": "starter",
+    "WATCHER_INSTANCE": "watcher-aaaaaaaaaaaa-1",
+    "WATCHER_DATA_URL": "https://data-matchday-statbotics.popcornpenguins.com"
+  },
+  "watcher_to_grant": {
+    "start": "2026-03-21T18:00:00Z",
+    "events": [{"key": "2026casj", "start_date": "2026-03-20", "end_date": "2026-03-22"}],
+    "exchanges": [
+      {"client": "take", "advance_ms": 0, "path": "/lease", "body": {"instance": "watcher-aaaaaaaaaaaa-1"},
+       "status": 200, "answer": {"holder": 1, "until_ms": 1774116030000}},
+      {"client": "renew", "advance_ms": 10000, "path": "/lease/renew", "body": {"instance": "watcher-aaaaaaaaaaaa-1", "holder": 1},
+       "status": 200, "answer": {"holder": 1, "until_ms": 1774116040000}},
+      {"client": "purge", "advance_ms": 0, "path": "/purge",
+       "body": {"urls": ["https://data-matchday-statbotics.popcornpenguins.com/manifest.bin", "https://data-matchday-statbotics.popcornpenguins.com/live/event/2026casj.bin"]},
+       "status": 200, "answer": {"purged": 2},
+       "cloudflare": {"files": ["https://data-matchday-statbotics.popcornpenguins.com/manifest.bin", "https://data-matchday-statbotics.popcornpenguins.com/live/event/2026casj.bin"]},
+       "live_paths": ["event/2026casj"]},
+      {"client": "renew", "advance_ms": 30000, "path": "/lease/renew", "body": {"instance": "watcher-aaaaaaaaaaaa-1", "holder": 1},
+       "status": 409, "answer": {"detail": "instance watcher-aaaaaaaaaaaa-1 holds no write right", "holder": null}},
+      {"client": "take", "advance_ms": 0, "path": "/lease", "body": {"instance": "watcher-aaaaaaaaaaaa-1"},
+       "status": 200, "answer": {"holder": 2, "until_ms": 1774116070000}},
+      {"client": null, "advance_ms": 0, "path": "/lease/renew", "body": {"instance": "watcher-aaaaaaaaaaaa-1", "holder": 1},
+       "status": 409, "answer": {"detail": "the write right's holder is 2, not 1", "holder": 2}},
+      {"client": null, "advance_ms": 0, "path": "/lease/renew", "body": {"instance": "watcher-aaaaaaaaaaaa-1"},
+       "status": 400, "answer": {"detail": "holder must be the whole number of the right renewed"}},
+      {"client": null, "advance_ms": 0, "path": "/lease", "body": {"instance": "watcher-other-9"},
+       "status": 403, "answer": {"detail": "the request names instance watcher-other-9, not its own"}},
+      {"client": null, "advance_ms": 0, "path": "/purge", "body": {"urls": ["https://data-matchday-statbotics.popcornpenguins.com/team/254.json"]},
+       "status": 403, "answer": {"detail": "not a fixed address (manifest.bin or a live copy): https://data-matchday-statbotics.popcornpenguins.com/team/254.json"}}
+    ]
+  },
+  "nightly_to_grant": {
+    "start": "2026-03-21T09:59:30Z",
+    "differs": ["matches"],
+    "exchanges": [
+      {"client": "report_nightly", "from": "nightly", "path": "/changed",
+       "body": {"paths": {"event/2026casj/matches": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}},
+       "status": 200, "answer": {}},
+      {"client": "report_nightly", "from": "nightly", "path": "/resync", "body": {}, "status": 200, "answer": {}},
+      {"client": null, "from": "watcher", "path": "/resync", "body": {},
+       "status": 403, "answer": {"detail": "instance watcher-aaaaaaaaaaaa-1 is not the nightly pass"}},
+      {"client": null, "from": "nightly", "path": "/lease", "body": {"instance": "nightly-2026-03-21"},
+       "status": 409, "answer": {"detail": "instance nightly-2026-03-21 is not the one the grant has chosen to write", "holder": null}}
+    ]
+  },
+  "grant_to_container": [
+    {"method": "GET", "path": "/ready", "body": null, "status": 200},
+    {"method": "POST", "path": "/freeze", "body": null, "status": 200},
+    {"method": "POST", "path": "/changed", "body": {"paths": {"event/2026casj/matches": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}}, "status": 200},
+    {"method": "POST", "path": "/resync", "body": null, "status": 200},
+    {"method": "POST", "path": "/stop", "body": null, "status": 200}
+  ],
+  "calendar": {
+    "key": "watcher/calendar.json",
+    "at": "2026-03-21T18:00:00Z",
+    "events": [{"key": "2026casj", "start_date": "2026-03-20", "end_date": "2026-03-22"}, {"key": "2026nodate", "start_date": "", "end_date": ""}],
+    "body": {
+      "schema": 1,
+      "watch_windows": [[1773914400000, 1774267200000]],
+      "written_ms": 1774116000000,
+      "calendar_ms": 1774116000000,
+      "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cycle_s": 30,
+      "live_seasons": [2026],
+      "watch_day": true,
+      "events": {"2026": 2},
+      "undated": ["2026nodate"],
+      "watcher": {"instance": "watcher-aaaaaaaaaaaa-1", "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ready": false},
+      "handing_over_from": null,
+      "holder": null,
+      "pending_paths": 1,
+      "pending_resync": false,
+      "nightly": {"date": "2026-03-21", "name": null, "frozen": false}
+    }
+  },
+  "starter_record": {
+    "key": "failures/starter.json",
+    "cloudflare_answer": {"status": 403, "body": {"success": false, "errors": [{"code": 10000, "message": "Authentication error"}]}},
+    "body": {
+      "schema": 1, "source": "starter", "last_started": null, "last_finished": null,
+      "failures": [
+        {"kind": "purge-failed", "subject": "purge", "first": "2026-03-21T18:00:40Z", "last": "2026-03-21T18:00:40Z", "count": 1,
+         "detail": "Cloudflare answered 403: [{\"code\":10000,\"message\":\"Authentication error\"}]"}
+      ],
+      "notes": []
+    }
+  }
+}

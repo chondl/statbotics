@@ -5,8 +5,14 @@ The grant answers the container at the intercepted host ``starter.internal``:
 
 - ``POST /lease {"instance": id}``: ``{"holder": n, "until_ms": t}``, or 409 naming the
   holder;
-- ``POST /lease/renew {"instance": id, "holder": n}``: ``{"until_ms": t}``, or 409;
-- ``POST /purge {"urls": [...]}``: 200 when Cloudflare accepted it, else the failure.
+- ``POST /lease/renew {"instance": id, "holder": n}``: ``{"holder": n, "until_ms": t}``,
+  or 409 when the right held is not this instance's number ``n`` (or has run out);
+- ``POST /purge {"urls": [...]}``: 200 when Cloudflare accepted it, else the failure;
+- from the nightly pass, ``POST /changed`` and ``POST /resync`` (``report_nightly``).
+
+The right has no release call: it ends with the container (the grant frees it when the
+instance ends) or with its time. The requests and answers are settled in
+``tests/data/watcher_grant_contract.json``, which the starter's suite holds to as well.
 
 A watcher writes nothing without a held right: ``held(now_ms)`` is true only while the
 right's ``until_ms`` is ahead. The plain process (``WATCHER_GRANT=none``) is one watcher
@@ -108,14 +114,18 @@ class Alone(Grant):
         raise RuntimeError("the plain process has no starter to purge through")
 
 
-def report_nightly(differs: List[str], changed: Dict[str, str], post: Optional[Callable[..., Any]] = None) -> int:
-    """The nightly pass's result to the grant (``POST /nightly``): what differed, so the
-    grant asks the watcher to resynchronise (``POST /resync``), and the paths whose answers
-    changed, handed to the watcher as a change (``POST /changed``)."""
-    status, _ = (post or _post)("/nightly", {"differs": differs, "changed": changed})
-    if status != 200:
-        raise GrantRefused(f"POST /nightly answered {status}")
-    return status
+def report_nightly(differs: List[str], changed: Dict[str, str], post: Optional[Callable[..., Any]] = None) -> None:
+    """The nightly pass's result to the grant, which hands each to the watcher at its next
+    cycle, starting it if stopped: the paths whose answers changed (``POST /changed
+    {"paths": {path: sha256}}``), and, when anything differed (each already recorded as
+    ``watcher-differs`` by the pass), a resynchronisation (``POST /resync {}``). Nothing is
+    sent for what is empty."""
+    send = post or _post
+    calls = ([("/changed", {"paths": changed})] if changed else []) + ([("/resync", {})] if differs else [])
+    for path, body in calls:
+        status, _ = send(path, body)
+        if status != 200:
+            raise GrantRefused(f"POST {path} answered {status}")
 
 
 def _refuse(path: str, body: Dict[str, Any]) -> Any:

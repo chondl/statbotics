@@ -250,8 +250,11 @@ STARTED_KEY = "failures/_started.json"
 PAUSE_KEY = "failures/pause.json"
 ALERTED_KEY = "failures/_alerted.json"
 # The grant's calendar (watcher-starter/): ``{"schema": 1, "watch_windows": [[from_ms,
-# until_ms], ...]}``, the watch windows of every event of the live seasons. The failure
-# check judges the watcher's lateness (the rule ``watch-day``) only inside one.
+# until_ms], ...], ...}``, the watch windows of every event of the live seasons on the
+# calendar clock, with the grant's state beside them (the shape:
+# tests/data/watcher_grant_contract.json). The failure check judges the watcher's lateness
+# (the rule ``watch-day``) only inside one. The starter's own failures and notes are its
+# record, ``failures/starter.json``, read like every source's.
 CALENDAR_KEY = "watcher/calendar.json"
 CONTENT_TYPE = "application/json"
 
@@ -1468,7 +1471,12 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
             windows = calendar["watch_windows"]
 
     def watch_day(at: datetime) -> bool:
-        at_ms = int(at.timestamp() * 1000)
+        # The windows are on the calendar clock, as the grant reads it (the rehearsal clock
+        # under CLOCK_PLAN); ``at`` is the wall clock's.
+        from src import clock
+
+        plan = clock.plan_in_force()
+        at_ms = int((at if plan is None else clock.rehearsal_time(plan, at)).timestamp() * 1000)
         return any(start <= at_ms < until for start, until in windows)
 
     tick_seen: Dict[str, str] = dict((records.get("tick") or {}).get("change_seen") or {})

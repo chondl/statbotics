@@ -29,8 +29,8 @@ export interface Env {
   WATCHER_LEASE_S: string;
   // The container's size for the watcher and for the nightly pass: a named instance type or
   // {"vcpu", "memoryMib", "diskMb"} as JSON.
-  WATCHER_INSTANCE: string;
-  NIGHTLY_INSTANCE: string;
+  WATCHER_INSTANCE_TYPE: string;
+  NIGHTLY_INSTANCE_TYPE: string;
   // The names of the settings passed to every container at its start, comma-separated:
   // every setting `python3 -m src.settings --check watcher` names. Each must be a setting
   // or secret of this Worker.
@@ -70,8 +70,8 @@ export type Settings = {
   farMs: number;
   endedMs: number;
   leaseMs: number;
-  watcherInstance: Instance;
-  nightlyInstance: Instance;
+  watcherInstanceType: Instance;
+  nightlyInstanceType: Instance;
   containerEnv: Record<string, string>;
   // The rehearsal's stretches without play (none in production) and its token (null in
   // production, where the path it opens is refused).
@@ -82,6 +82,8 @@ export type Settings = {
 
 // The settings only a rehearsal starter holds, and must hold.
 export const REHEARSAL_ONLY = ["WITHOUT_PLAY", "STARTER_REHEARSAL_TOKEN"] as const;
+// The container's settings the grant gives each start itself, never from the Worker's own.
+export const GRANT_SET = ["WATCHER_GRANT", "WATCHER_INSTANCE", "WATCHER_DATA_URL"];
 
 // The data addresses a starter may purge at: production's and the rehearsal's.
 export const PRODUCTION_DATA_ADDRESS = "data-statbotics.popcornpenguins.com";
@@ -153,6 +155,8 @@ function containerEnv(env: Env): Record<string, string> {
     if (name === "PURGE_TOKEN" || name === "STARTER_REHEARSAL_TOKEN") {
       throw new BadSetting(`WATCHER_SETTING_NAMES names ${name}, which no container holds`);
     }
+    // The grant sets these itself at each start (grant.ts, containerEnvOf).
+    if (GRANT_SET.includes(name)) throw new BadSetting(`WATCHER_SETTING_NAMES names ${name}, which the grant sets at each start`);
     const value = (env as unknown as Record<string, unknown>)[name];
     if (typeof value !== "string") throw new BadSetting(`the setting ${name}, which WATCHER_SETTING_NAMES names, is not set`);
     out[name] = value;
@@ -201,8 +205,8 @@ export function settingsOf(env: Env): Settings {
     farMs: positive(env, "WATCHER_FAR_S") * 1000,
     endedMs: positive(env, "WATCHER_ENDED_S") * 1000,
     leaseMs: positive(env, "WATCHER_LEASE_S") * 1000,
-    watcherInstance: instance(env, "WATCHER_INSTANCE"),
-    nightlyInstance: instance(env, "NIGHTLY_INSTANCE"),
+    watcherInstanceType: instance(env, "WATCHER_INSTANCE_TYPE"),
+    nightlyInstanceType: instance(env, "NIGHTLY_INSTANCE_TYPE"),
     containerEnv: containerEnv(env),
     withoutPlay: rehearsal ? stretches(env) : [],
     rehearsalToken: rehearsal ? text(env, "STARTER_REHEARSAL_TOKEN") : null,
