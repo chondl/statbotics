@@ -1,74 +1,67 @@
 # Season-wide figures in one file per season: details
 
 The backing for [the design](2026-12-23-season-file-design.md), sectioned like it: the file
-shapes, the code seams with their paths, the tests, and how each figure was obtained. Terms
-are the design's. Paths are relative to the repository's root.
+shapes, the code seams with their paths, every page's request paths, the tests, and how each
+figure was obtained. Terms are the design's. Paths are relative to the repository's root.
 
-Figures carry one of three marks: **measured** (with the pipeline's own compute and renderers
-over the recorded 2026 season, on `cph-staging` at `341cbe3a`, Wed 2026-12-23 10:58 to 11:35
-PT: the recorded Saturday Sat 2026-03-21 and one week-1 score Sat 2026-03-07, each season
-rendered 1 s before and 1 s after the chosen scores and diffed field by field, nothing
-uploaded), **seen** (in code or a document) and **estimated** (computed from measured figures,
-the computation given).
+Figures carry one of three marks: **measured** (with the repository's own code, method
+stated), **seen** (in code or a document) and **estimated** (computed from measured figures,
+the computation given). The file counts were measured Wed 2026-12-23 between 12:40 and 13:40
+PT, `cph-staging` at `341cbe3a`: the recorded 2026 season served by the rehearsal's stand-in,
+computed by the pipeline's own steps 1 s before and 1 s after the chosen scores, the teams
+post-processed as the watcher's cycle makes them (`src.data.main.post_process` over every
+season's team years, past seasons from production's stored tables as copied for the
+rehearsal on Mon 2026-12-21, then the prune; `watcher/season.py` `published_teams`), every
+current-season prepared file rendered by `storage.write_objs`, `publish_home`,
+`publish_records` and `publish_events_order`, captured and never uploaded, then each file
+compared today and under the design's layout. Team files were rendered without their past
+seasons' rows, which are equal on both sides.
 
 ## Terms
 
-The design's terms hold. One more, used only here: **the forced set**, the files a score's
-own data changes: its event file, the files of its teams' upcoming events, `events/{year}`,
-the season list `team_years/{year}`, its top-100 file, the season parts, `home/live`, the
-four Upcoming files and the record files. A live season is decided by
-`backend/src/data/trailing.py`.
+The design's terms hold. A live season is decided by `backend/src/data/trailing.py`.
 
 ## The design
 
-### What causes the rewriting today (measured)
+### The old fields, and why each
 
-One qualification score (2026mibkn_qm32, Sat 2026-03-21 13:29 PT) changes 2,200 prepared
-files. Besides the forced set, 1,831 other teams' `team/{n}` change through ranks and
-percentiles (total 1,757, country 1,353, state and district 233, `norm_epa` 139), and all
-342 other event files change through `year` (its `percentiles` and `metrics` move with every
-scored match), 258 of them also through `team_events[].epa.norm`. Pages read `year.year`,
-`year.score_sd` (the simulation worker) and `year.percentiles` (cell colours on the event,
-match, Teams and Events pages); no page reads `year.metrics` (seen: `git log -G` over
-`frontend/` since Nov 1). Cutting `year` to what pages read does not help: the percentiles
-move with every score too.
+| Field | Changes with an unrelated score (measured, one score) | Read by |
+|---|---|---|
+| `event/{key}` `year` | all 342 other event files: its `percentiles` and `metrics` | event and match pages (`year.year`, `score_sd`, `percentiles`); `metrics` by none |
+| `event/{key}` `team_events[].epa.norm` | 258 of them | the event page's insights table and Bubble chart |
+| `team/{n}` current row: ranks and percentiles | 1,763 total, 1,359 country, 239 state and district | the Summary view |
+| `team/{n}` current row: `norm_epa` | 145 | the Summary view, the Compare chart |
+| `team/{n}` `team.norm_epa` (current, recent, mean, max) | 145, set by `post_process` (`src/data/epa/main.py`) from the latest season's value | no page (seen: only the type in `frontend/src/types/api.tsx`) |
+| `team/{n}` current row: `unitless_epa` | the scoring teams only, except in week 1, when the season's score average moves every team's | the Summary view, the Compare chart |
 
-`unitless_epa` changes only with a team's own EPA, except in week 1, when the season's score
-average moves every team's. It leaves `team/{n}` with the rest of the current row so that a
-week-1 score does not rewrite every team file.
+`team.record` (the career record, `src/data/wins.py` `post_process`) changes only for the
+scoring teams: their own data, so it stays. `team_events[].epa.unitless` stays in event files:
+outside week 1 it moved only in forced files (6, 34 and 141 files in the three weeks-2-to-8
+cases), and the counts were measured with it kept.
 
 ### The season figures file
 
 ```json
-{"year": { "...": "Year.to_dict(), exactly as _read_event embeds it" },
+{"year": { "...": "Year.to_dict(), as _read_event embeds it" },
  "norm_epa": {"epa": [101 numbers], "norm": [101 numbers]}}
 ```
 
-- `year` is `Year.to_dict()` (`backend/src/db/models/year.py`), so the event page's `year` is
-  the object it reads today, byte for byte: 813 B compressed (measured).
-- `norm_epa` is the 101-point table of `get_epa_to_norm_epa_func`
-  (`backend/src/models/epa/unitless.py`): `quantiles` and `quantile_norm_epas`, 1.3 KB
-  compressed (measured). It is `null` when the season has no season team, as `agg.py` then
-  sets every normalised EPA to `None`. `unitless.py` gains `norm_epa_table(year_epas)`,
-  returning the two lists, and `get_epa_to_norm_epa_func` builds its interpolation from that
-  table, so `agg.py` computes every stored value from the very table the file carries.
-- **The page's computation**, from the event file's `team_events[].epa.total_points` (the
-  pipeline's `te.epa`, printed unrounded, seen in `team_event.py` `to_dict`): `i` =
-  `bisect_left(epa, x)`; `i == 0` gives `norm[0]`, `i == 101` gives `norm[100]`, else
-  `y0 + (y1 - y0) * (x - x0) / (x1 - x0)`; then `Math.trunc(v + 0.5)`, the pipeline's `r()`
-  (`int(x + 0.5)`). The same IEEE-754 operations in the same order give the same double;
-  `orjson` writes the shortest form that reads back to the same double. Measured: rebuilt
-  from `team_years/2026` and applied this way, it reproduces 11,951 of 11,951 team-event
-  values (and 3,758 of 3,758 team-year values, which the design copies rather than computes).
-- Built by `src/site/season_figures.py` (`season_figures_file(objs)`), published by
-  `publish_season_figures(year, objs)` in `src/data/main.py` beside `publish_records`, at every
-  current-season cycle, trailing cycle and recompute of a past season; `put_fixed`, so a
-  publish that changes nothing writes nothing. The watcher's `files.render_fixed` calls the
-  same builder; `files.fixed_paths`, `_FIXED` and `fixed_cache` gain both families, with the
-  fixed-name files' edge lifetime of 60 s.
-- **Order of writing**: with the fixed-name files, after the index write. In the watcher the
-  season figures file and the team figures parts go in the batch of the score's own files, so
-  a score's event file and the figures it is drawn with are written together.
+- `year` is `Year.to_dict()` (`backend/src/db/models/year.py`). `norm_epa` is the table of
+  `get_epa_to_norm_epa_func` (`backend/src/models/epa/unitless.py`), `null` for a season with
+  no season team (as `agg.py` then stores no normalised EPA). `unitless.py` gains
+  `norm_epa_table(year_epas)`, and `get_epa_to_norm_epa_func` interpolates from that table, so
+  `agg.py` computes every stored value from the table the file carries. 2.2 KB compressed in
+  all four cases (measured).
+- **The page's computation**, from `team_events[].epa.total_points` (the pipeline's `te.epa`,
+  printed unrounded): `i = bisect_left(epa, x)`; `i == 0` gives `norm[0]`, `i == 101`
+  `norm[100]`, else `y0 + (y1 - y0) * (x - x0) / (x1 - x0)`; then `Math.trunc(v + 0.5)`, the
+  pipeline's `r()`. The same IEEE-754 operations in the same order give the same double, and
+  `orjson` writes floats that read back exactly. `bisect_left` leaves `x0 < x <= x1`, so equal
+  table points never divide by zero.
+- **Written** by `write_objs` (current season), `render_site_blobs` (trailing and past
+  seasons, so window close and every reprocess write it under the epoch) and the watcher's
+  `files.render_current`, through the same builder, `src/site/season_figures.py`. It is in the
+  live set (`site_store.desired_live_copies`) for each live season.
 
 ### The team figures parts
 
@@ -76,314 +69,361 @@ week-1 score does not rewrite every team file.
 {"year": 2027, "start": 4000, "teams": {"4414": { "...": "the row _read_team builds" }}}
 ```
 
-- Each row is the current-season row of `_read_team` (`backend/src/site/team.py`): `year`,
-  `team`, `norm_epa`, `unitless_epa`, the ranks and percentiles (total, country, district,
-  state, California half), `ca_half`. One row builder, `team_year_row(ty)`, serves both
-  `_read_team` and the parts. Teams are sorted by number; ranges from `TEAM_PART_STARTS` by
-  `team_part_start`, as the season parts.
-- Size: the 3,758 rows of 2026 with percentiles are 90.7 KB compressed as one table
-  (measured), about 8 KB a part (estimated; the parts' rows range as the season parts' 57 to
-  96 KB do).
-- Written for each live season at each of its publishes, so a page of the previous build
-  still finds its season's part through the carry period after a season's turn; kept, never
-  removed. Percentiles are copied, not computed: they need no second copy of a rule.
+- Each row is `_read_team`'s current-season row; one builder, `team_year_row(ty)`, serves both.
+  Built in `storage.season_lists` beside the season parts, so they are versioned and named by
+  the index with them; no live copy (no page reads them at a fixed address). Written for each
+  live season, so a page of the previous build finds its season's part through the carry
+  period after a season's turn. 11.0 to 21.4 KB compressed (measured).
 
 ### The old fields leaving (ship 3)
 
 - `_read_event` leaves out `year` and each team event's `epa.norm` for a live season;
-  `team/{n}` keeps of the current season's row only `year`, `team` and `ca_half` (the year menu
-  and `hasTeamYear` read them). The renders of past seasons (`render_site_blobs` through
-  `year_epoch.publish_past_year`, window close, reprocesses) keep the old fields, so a past
-  season's files never differ from their copy under the year epoch for this reason and no year
-  epoch moves.
-- **At a season's turn** the new current season's backend release (season prep's first
-  release) renders every `team/{n}` in its first full cycle, so the previous season's row is
-  whole again; the pages' release follows, as season prep already orders it.
-  `test_rollover_rehearsal.py` checks both at its three dates; `check_prepared.py` fails a
-  ship where a sampled `team/{n}` lacks the figures of a season other than the current one.
+  `_read_team` leaves out `team.norm_epa` and keeps of the current season's row only `year`,
+  `team` and `ca_half` (read by the year menu and `hasTeamYear`). Renders of past seasons keep
+  every field, so no past season's file differs from its copy under the epoch for this reason.
+- **At a season's turn** the new season's backend release (season prep's first release)
+  renders every `team/{n}` in its first full cycle, so the previous season's row is whole
+  again; the pages' release follows. `test_rollover_rehearsal.py` checks both at its three
+  dates, and the ship's check fails on a sampled `team/{n}` lacking the figures of a season
+  other than the current one.
 
 ### The render gate
 
-The watcher renders a file when an object it is built from changed (`files.render_current`);
-the tick's `write_objs` uses the same rule. Today an event file is rendered whenever `year`
-changed, and a team file whenever its `TeamYear` changed in any field, ranks included, so
-every event and about 1,840 team files are rendered every cycle and the digest skip then
+Today an event file is rendered whenever `year` changed and a team file whenever its team row
+or `TeamYear` changed in any field (`storage._team_render_set`, `files.render_current`), so
+every event file and about 1,840 team files are rendered every cycle and the digest skip then
 uploads only differences. With the old fields left out, an event file's inputs are the event,
-its matches and its team events without `norm_epa`; a team file's, its team row and its
-`TeamYear` without the season-wide fields. `_team_render_set` (`storage.py`) and the event
-condition in both writers compare those. It applies under `left_out` and from ship 3; under
-`embedded` the gate is as built, because the files still carry the fields.
+its matches and its team events without `norm_epa`, and a team file's its team row without
+the `norm_epa` fields and its `TeamYear`s without the season-wide fields. Both writers compare
+those under `left_out` and from ship 3; under `embedded` the gate is as built.
+
+### Window close
+
+`_close_trailing_year_held` renders the trailing season through `render_site_blobs`, now
+with its season figures file, publishes it with `year_epoch.publish_past_year` (`gap_filled`
+for a season never under an epoch, else `advanced` or `unchanged`) and retires the season in
+one index write. A page holding the earlier index resolves both files through it (the
+replaced versions stay until the blob collection's 8 h grace); a page holding the new one
+resolves both under the epoch. Whatever the pages' live-or-past rule does to an event file
+around the close, it does to the season figures file, which resolves by the same rule.
 
 ### The pages
 
-- **Event and match**: `readEventFile` in `frontend/src/api/core/pageReads.ts`, the one
-  function that decides an event's first reads (intent reads call it too), reads
-  `event/{key}` and `season_figures/{year}` (the key's four leading digits) under the event's
-  freshness, and returns `ok` only when both are; a `missing` of either is the status line
-  with that file's path. `joinSeasonFigures` in a new import-free module
-  `src/api/core/seasonFigures.ts` sets the data's `year` from the file and each team event's
-  `epa.norm` from `normEpa`. Until ship 3 the event file still carries the old fields; the join
-  replaces them, so no page of ship 2 reads them.
-- **Summary view and Compare chart**: one reader in `pageReads.ts` reads `team/{n}` and
-  `team_figures/{current season}.part={start}`, both settled as `team/{n}` is there
-  (`teamFileFreshness`), and replaces the current season's row. A team with a current-season
-  row in `team/{n}` and none in its part is `missing` (the status line). The current-season
-  team page keeps reading `team/{n}` alone.
-- **Addresses**: both families are fixed addresses in `addressFor` (`paths.ts`), read at their
-  own address with `cache: "no-cache"`, like the record files.
-- **Head script** (`earlyReads.ts`, at most 1,200 bytes): the event and match routes request
-  the season figures file whenever they request the event file, and when no hint is held for
-  it; the Summary route requests the team figures part with `team/{n}`'s reads.
-- Neither family is a `SEASON_FILE` (the frontend's name for files judged by the windows they
-  carry): they carry none.
+- **Event and match** (`readEventFile` in `frontend/src/api/core/pageReads.ts`, which intent
+  reads call too): the season figures file is read at its live copy when the event is
+  (unsettled, or `knownFresh` says so), through the index beside the versioned or epoch file
+  when the event is read through the index, and in the probe at its live copy at once and
+  through the index once the index arrives, the first 200 taken (as the probe treats the
+  event file). `joinSeasonFigures` in a new import-free `src/api/core/seasonFigures.ts` sets
+  `year` and each `epa.norm`; the result is `ok` only when both are, and a `missing` of
+  either is the status line with that file's path. Until ship 3 the join replaces the old
+  fields, so no page of ship 2 reads them.
+- **Freshness** (`store.ts`): the season figures file is read with `{kind: "given"}` windows:
+  the held event file's window (`peekStored`, as the current-season team page peeks its
+  season part), else the event's window from data the page holds (a season part's
+  `event_windows`, the season's event list), else none (fresh). Never the season's windows,
+  so a settled event's first view cannot take a copy stored days earlier under another event:
+  with none known it is fresh and read. **Co-reading**: every network read of an event file
+  (any page, intent reads, the current-season team page's event reads) and every background
+  check of one reads its season's season figures file in the same stage, one shared request;
+  so its stored copy is never older than a stored event copy of that season. The head script
+  decides by the event file's hint alone; the season figures file's hint is rewritten under
+  the event it was read for (`rehint`).
+- **Summary view and Compare chart**: one reader replaces the current season's row of
+  `team/{n}` with the team's row in its part. The current-season team page reads the part
+  through the index once its content is drawn (`whenContentDrawn`), under its season part's
+  windows (`teamFreshness`); the Summary view and Compare read it `SETTLED`, as `team/{n}` is
+  read there, so the click from the team page finds both in memory. A team with a
+  current-season row in `team/{n}` and none in the part (one copy older than the other) has
+  the part read once more from the network, `readNow`; still absent, the status line.
+- **The head script** (`earlyReads.ts`): the live-year branch of the event and match route
+  adds the season figures file's live copy wherever it asks for the event's. Measured with
+  the production data address: 1,199 bytes of the 1,200 allowed, after three savings in the
+  same text: the hint reader returns the stored number without `||null`, `C` tests `v>n`
+  alone, and the route tests `v?` for a hint present (an absent or unreadable hint is
+  `undefined`, `NaN` or `0`, all falsy and none greater than now). The existing tests pass but
+  the two whose expected URLs gain the file (run against the changed text). No route is
+  added; the Summary view and Compare use none.
 
 ## What a visitor sees
 
-### Requests by page kind (seen in the readers; after: the design)
+### Every entry path (seen in the readers; after: the design)
 
-| Page, cold load | Today, in order | Added |
-|---|---|---|
-| Event, match, unsettled event | `live/event/{e}` (or the probe: live copy and index, then the versioned file) | `season_figures/{year}` with the first request |
-| Event, match, settled event of a live season | `manifest.bin`, then `v2/event/{e}` | the same, with `manifest.bin` |
-| Event, match, past season | `manifest.bin`, then `hist/{epoch}/event/{e}` | the same, with `manifest.bin` |
-| Team, Summary view | `manifest.bin`, team part file, `team/{n}` | `team_figures/{current}.part={s}` with `manifest.bin` |
-| Compare, multi-season chart | the same, one `team/{n}` per team | one team figures part per distinct range, with `manifest.bin` |
+Each row is asserted in the page suite (`frontend/tests/pages/seasonFigures.test.mjs`: the
+requests of the path, by stage, against the same path before the change) and timed as a cell
+of the page-load measurement (scenario, load mode, profile).
 
-Warm loads: each companion takes the freshness of the file it completes, so it is drawn from
-the store or requested exactly when that file is. A first visit after ship 2 holding a stored
-event file and no season figures file requests the latter once.
+| Page and entry | Today, in stages | Added | Measured as |
+|---|---|---|---|
+| Unsettled event or match, cold, hint absent | live event copy and index; then versioned event file only if the live copy fails | season figures live copy in the first stage | `event-live`, `match-live`, cold; open case: season figures held 150 ms |
+| The same, hint expired | live event copy | season figures live copy, same stage | repeat after the fresh period |
+| The same, hint current, store current | none | none | repeat inside the fresh period |
+| Settled event of a live season, cold, hint absent | probe (live copy, index); then versioned event | season figures live copy in the first stage, versioned after the index, first taken | `event-settled`, cold |
+| Settled event, warm | stored event drawn; background check later | stored season figures drawn; checked with it | semi-warm, reloads |
+| Past season's event or match, cold | index; then epoch file | season figures epoch file beside it | `event-past`, cold |
+| Past season, warm | stored copy drawn | stored copy drawn | semi-warm, reloads |
+| Click: event to event, event to match, match to event | memo, or the event's read (live copy or index) | memo, or in the same stage | moves `ev-ev`, `ev-match`, `match-ev` |
+| Click: team page to event | the event's read, `knownFresh` from the season part | season figures in the same stage, by the same rule | move `team-ev` |
+| Current-season team page, any load | season part; event files; `team/{n}` and index beside | team figures part after content drawn; season figures file with the event files, neither awaited | `team-254`, every mode |
+| Click: team page to Summary view | `team/{n}` from memory: no request | team figures part from memory: no request | move `team-summary` |
+| Compare chart, cold | per team: index, team part file, `team/{n}` | team figures parts after the index, one per range | `compare`, cold |
+| Compare, warm or click | stored `team/{n}` drawn | stored parts drawn | semi-warm; move `teams-compare` |
+| Teams, Events, Home, Matches, Records, past or trailing team page | | none | the existing cells, as a check |
+
+The page suite opens each context with the idle set already run (as it does now) and with
+the store holding what the path's earlier steps stored.
 
 ### Edge misses, and the open case
 
-- **Time of a miss** (estimated): the intent-read measurement of Sat 2026-12-12 saw cache
-  misses answered in 138 to 724 ms (median about 200) where hits answered in 34 to 48 ms at
-  San Jose: a miss costs about 150 ms more at the median.
-- **Under the tick** (production until the cutover), each edge copy of a fixed address or a
-  live copy lives 60 s from its own read from R2, independently. A visitor's page reading
-  both files can find the event file held and the season figures file expired: the open case.
-  The season figures file is read by every event and match page of its season, so it is held
-  at a location more often than any one event file, but not always.
-- **Under the watcher**, every publish purges each fixed address it wrote. Today every
-  publish changes every live event's file (through `year`), so the first visitor after it
-  misses on the event file. With this design the publish purges the season figures file and
-  only the scored events' files; a visitor misses on the season figures file only if no page
-  of the season read it since the publish. On a match day the watcher publishes every 30 s,
-  more often than copies expire, so the purges set the misses.
-- **Settled and past events, the Summary view and Compare**: the companion runs beside a
-  chain of two or three requests in a row, so it delays content only if its own read outlasts
-  the chain. Today a settled event's file gets a new address at every publish (through
-  `year`), so it misses after each; with this design it keeps its address and hits.
+- Under the tick, each live copy's edge copy lives 60 s from its own read from R2,
+  independently, so a cold page of an unsettled event can find the event file held and the
+  season figures file expired. The season figures live copy is read by every event and match
+  page of its season, so it is held at a location more often than any one event file, but
+  not always.
+- Under the watcher, a publish purges each live copy it wrote. Today every publish changes
+  every live event's file (through `year`); with this design it changes the season figures
+  file and only the scored events' files. A visitor misses on the season figures file only
+  if no page of the season read it since the publish.
+- Settled and past events: the versioned season figures file of a live season changes at
+  every publish that moves `year`, which today is every publish that changes a settled event
+  file; a past season's is immutable. Both are read after the index, beside the event file.
 
-### Mixed publishes
+### Mixed publishes (Choice 3)
 
-The season figures file and the event file are separate objects with separate copies at the
-edge and in the browser, so a page can join two consecutive publishes' files: in the watcher
-for the moments between the batch's writes, and at most one fresh period apart (60 s, 30 s
-from the cutover) through a browser's or the edge's copies. Each value shown is then a
-publish's, except a team event's normalised EPA, which places one publish's EPA on the other's
-table: one score moves 625 of 11,951 such values (measured), by one point.
+Measured by joining each case's later event files with the earlier season figures file:
+
+| Case | Team-event normalised EPA values differing | By at most | Percentiles moved |
+|---|---|---|---|
+| One score | 611 of 11,951 | 1 | 10 of the season's |
+| Busy 30 s, 3 scores | 293 | 1 | 10 |
+| Busy five minutes, 22 scores | 1,289 | 1 | 38 |
+| One week-1 score | 1,450 of 11,946 | 2 | 35 |
+
+The percentiles listed moved by 0.01 to 0.38 points in weeks 2 to 8 and up to 0.86 in week 1
+(total points' 99th percentile 114.29 to 114.91). How long (estimated from the caching
+rules): under the tick an edge copy up to 60 s old and the page's fresh period of 60 s, so up
+to about two minutes after a publish; under the watcher the purge and a 30 s fresh period,
+about one minute. When the data address cannot be read and both come from the store, the
+page's notice gives the older copy's time.
 
 ## Requirements and how each is proven
 
-### Contained tests (in the suites)
+### Contained tests
 
 - `backend/tests/test_season_figures.py`: the file's `year` equals `_read_event`'s; the table
-  is the one `agg.py` computed with; applied as the page applies it, it reproduces every team
-  event's `norm_epa` of each cycle of the recorded slice (`tests/watcher_harness.py`); each
-  team figures part row equals `_read_team`'s current row.
+  is the one `agg.py` used; applied as the page applies it, it reproduces every team event's
+  `norm_epa` at each cycle of the recorded slice (`tests/watcher_harness.py`); each team
+  figures part row equals `_read_team`'s current row.
 - Shared vectors `backend/tests/data/norm_epa_vectors.json`, written by
-  `backend/scripts/make_norm_epa_vectors.py` from the recorded 2026 season at two moments
-  (after the week-1 score and at the recorded Saturday's end): each table and every team
-  event's EPA and stored value, plus the edges (below the first point, above the last, on a
-  point, equal points, values within 1e-9 of a half), about 260 KB (estimated). The backend
-  test checks them against the pipeline's function, `frontend/tests/seasonFigures.test.mjs`
-  against `normEpa`, as `year_from_path_vectors.json` holds the two copies of the year-epoch
-  rule.
-- The slice equality (`test_watcher_publish.py`, the watcher against the tick's whole-season
-  publish of the same answers) compares every file the index names, resolved as pages
-  resolve it, and every fixed-name file, byte for byte, under `embedded` and under
-  `left_out`. That definition holds at every step: both writers call the same renderers and
-  read the same setting, and each ship changes both.
-- `test_watcher_volume.py`: under `left_out`, the recorded qualification score writes the
-  forced set, the season figures file and the 11 team figures parts and nothing else (39 files,
-  from the measurement).
-- `frontend/tests/pages/` (the fake site and the fake data address with its held answers):
-  the event, match, Summary and Compare pages request the companion in the same task as the
-  first read, none after an answer; with the season figures file held, the event page draws
-  nothing until it is released (Choice 1 (a)); warm loads request the companion exactly when
-  they request the file it completes; a missing season figures file or team figures part is the
-  status line naming it.
-- `earlyReads.test.mjs` (route table and the 1,200-byte bound), `intentReads.test.mjs`,
-  `fetchers.test.mjs` (every declared file from the fake bucket), `fallbacks.test.mjs` (no
-  default in the joins), `test_declared_list.py`, `test_rollover_rehearsal.py`,
-  `test_settings.py` ("no rehearsal setting is production as before", and `left_out` refused
-  outside a rehearsal process), the year-from-path vectors.
+  `backend/scripts/make_norm_epa_vectors.py` from the recorded season (after the week-1
+  score and at the recorded Saturday's end): each table and every team event's EPA and value,
+  plus the edges (below the first point, above the last, on a point, equal points, values
+  within 1e-9 of a half), about 260 KB (estimated). Checked by the backend test against the
+  pipeline's function and by `frontend/tests/seasonFigures.test.mjs` against `normEpa`.
+- The slice equality (`test_watcher_publish.py`): every file the index names, resolved as
+  pages resolve it, and every fixed-name file, byte for byte, the watcher against the tick's
+  whole-season publish of the same answers, under `embedded` and `left_out`. It holds at every
+  step because both writers call the same renderers and read the same setting, and each ship
+  changes both.
+- `test_watcher_volume.py`, under `left_out`, in the watcher's harness (which runs
+  `post_process`): the recorded qualification score writes the forced set and nothing else.
+- The page suite, per row of the table above; the missing-file and missing-row cases end in
+  the status line naming the file.
+- `earlyReads.test.mjs` (the route table and the 1,200-byte bound), `intentReads.test.mjs`,
+  `fetchers.test.mjs`, `fallbacks.test.mjs`, `test_declared_list.py`,
+  `test_rollover_rehearsal.py`, `test_settings.py` (`left_out` refused outside a rehearsal
+  process), the year-from-path vectors.
 
-### Comparisons on real data
+### On real data
 
-- **The rehearsal's contained run** (`make matchday-local`) over the whole recorded Saturday
-  and the week-1 day, under `embedded`: at every publish, the values the pages compute from
-  the new files equal the old fields of the same publish. Its run under `left_out` measures
-  the render and upload times.
-- **The fill** (`make fill-season-figures YEAR=<season>|all`, a job like `make fill-records`)
-  checks each past season before writing it: the table reproduces every stored `norm_epa` of
-  the season's team events, and `year` equals the one in the season's published
-  `events/{year}`. A season that fails is named and not written.
-- **`check_prepared.py`** (in `make ship`): every season's season figures file and each live
-  season's 11 team figures parts are present and decode; for sampled past seasons, the table
-  reproduces sampled event files' values and `year` equals theirs (past files keep the old
-  fields, so this check stays after ship 3).
+- **The rehearsal's contained run** (`make matchday-local`), whole recorded Saturday and
+  week-1 day, under `embedded`: at every publish the values computed from the new files equal
+  the old fields of the same publish. Under `left_out` it measures render and upload times.
+- **The fill's check**, run without writing over production's stored tables as copied Mon
+  2026-12-21 (`fillcheck.py`, measured): for each of 2002 to 2025 without 2021, the table
+  rebuilt from the season teams' stored EPAs reproduced every stored team-year and team-event
+  value: 154,357 of 154,357. The fill runs the same check before writing each season.
+- **The ship's check**: every season's season figures file and each live season's 11 team
+  figures parts are present and decode; for sampled past seasons the table reproduces sampled
+  event files' values and `year` equals theirs (past files keep the old fields, so this check
+  stays after ship 3).
 
 ### The page-load measurement
 
-- **Contained, before ship 2**: `docs/superpowers/research/2026-12-11-page-load-performance/harness/run.js`
-  with its `broadband` (40 ms, 50 Mb/s) and `phone` (150 ms, 9 Mb/s, processor four times
-  slower) profiles, against the page suite's fake site and fake data address
-  (`frontend/tests/pages/fakeSite.mjs`, `fakeData.mjs`) instead of the live site, which needs
-  two additions: a target address for the runner, and a per-key wait in the fake data address.
-  Each build (before and after the page change) over the same fixtures, 7 runs a cell: cold,
-  repeat, semi-warm, reloads inside and after the minute; the moves team to event, event to
-  match, event to event, event to team; for an unsettled event, a settled event, a past event,
-  an unsettled match, the current-season team page, the Summary view, Compare, Teams, Events
-  and Home. The open case: the season figures file's answer waits 150 ms while the event file
-  answers at once, and the reverse as today's equivalent.
-- **Live, after ship 2**: the harness against the live site, edge as found, against a
-  baseline taken the same day from the same place, an unsettled event included (the first
-  event days of 2027, or the rehearsal's data address); its records' `cf-cache-status` for the
-  season figures file and the event file of each cold event load give the open case's
-  frequency.
+`docs/superpowers/research/2026-12-11-page-load-performance/harness/run.js` with its
+`broadband` (40 ms, 50 Mb/s) and `phone` (150 ms, 9 Mb/s, processor four times slower)
+profiles, pointed at the page suite's fake site and data address
+(`frontend/tests/pages/fakeSite.mjs`, `fakeData.mjs`): two additions, a target address for the
+runner (its site and data addresses are written in at four places) and a per-key wait in the
+fake data address. The earlier build and the new one over the same fixtures, 7 runs a cell.
+It sees added stages and held draws, not the edge. After ship 2 the live harness, edge as
+found, a same-day baseline from the same place; an unsettled event from the first event days
+of 2027 (the rehearsal's data address cannot serve the earlier build under `left_out`).
 
 ## Steps to production and to the rehearsal
 
-- **Ship 1** carries: the builders and publish function; the watcher's `render_fixed`,
-  `fixed_paths`, `_FIXED`, `fixed_cache`; the nightly pass's comparison over the new files; the
-  setting and its guard; the gate under `left_out`; the fill job and its Makefile target; the
-  declared list (`season_figures/{year}` for current, trailing and past seasons, pages `event`
-  and `match`; `team_figures/{year}.part={start}` for current and trailing, pages `team` and
-  `compare`); the path grammar and both copies' vectors; `check_prepared.py`; the starter's
-  purge list (`watcher-starter/src/purge.ts`) and the shared contract
-  `backend/tests/data/watcher_grant_contract.json`; the rehearsal's rule 5 reading the season
-  figures file through the edge. The ship's procedure in DEPLOY.md runs the fill for 2002 to
-  2025 after the ship; from ship 2 `check_prepared.py` fails without them, so a fill not run
-  stops the pages' ship.
-- **The setting**: `SEASON_WIDE_FIELDS` in `backend/src/settings.py`, read through its typed
-  surface; a value other than `embedded` or `left_out` is `BadSetting`. `rehearsal_problems`
-  refuses `left_out` in a process given none of `CLOCK_PLAN`, `CURRENT_SEASON` and `TBA_URL`,
-  so `python3 -m src.settings --check` and the import of `src.constants` refuse it in
-  production. `backend/matchday/matchday.env` sets `left_out`; the watcher's `--check watcher`
-  names it, so the starter passes it to the watcher's container.
-- **Ship 2** carries the frontend: the joins, the addresses, the head script, intent reads.
-- **The 7 days** count from the first ship 2 whose `shipped` line succeeded, with no later ship
-  of pages that read the old fields (going back restarts the wait).
-- **Ship 3** carries: `_read_event` and `_read_team` without the old fields for live seasons;
-  the gate as under `left_out`; the setting and its guard removed, with `matchday.env`'s line.
+- **Ship 1**: the builders; `write_objs`, `render_site_blobs`, `season_lists`; the watcher's
+  `render_current` and nightly comparison; the live set; the setting and its guard; the gate
+  under `left_out`; the fill job and its Makefile target `fill-season-figures`; the declared
+  list (`season_figures/{year}`: current and trailing through the index, past under the epoch,
+  pages `event` and `match`; `team_figures/{year}.part={start}`: current and trailing through
+  the index, pages `team` and `compare`); the path grammar and both copies' vectors; the
+  ship's check; the shared starter contract's vectors for the new live copy; the rehearsal's
+  rule 5 reading the season figures live copy through the edge.
+- **The fill**: every past season with matches, from the record files' season list
+  (`records_publish.seasons()`: 2002 to the season before the trailing one, without 2021),
+  plus 2026 if ship 1 comes after Mon 2026-12-28 00:00 PT; before that, window close writes
+  2026's. It writes `hist/{epoch}/season_figures/{year}` under the season's current epoch
+  where absent (a name no page has read) and records nothing in the index. A season that
+  fails its check is named and not written; it is then reprocessed (`make reprocess-year`),
+  which advances its epoch and rewrites its files once (2025: 3,803 team-year files, its
+  event files and lists) and shows that season's values as today's rule computes them. None
+  failed on the copy measured.
+- **The setting**: `SEASON_WIDE_FIELDS` in `backend/src/settings.py`, typed; another value is
+  `BadSetting`. `rehearsal_problems` refuses `left_out` in a process given none of
+  `CLOCK_PLAN`, `CURRENT_SEASON`, `TBA_URL`, so `--check` and the import of `src.constants`
+  refuse it in production. `backend/matchday/matchday.env` sets it; `--check watcher` names
+  it, so the starter passes it to the watcher's container.
+- **Ship 2**: the joins, the co-reading, the head script, intent reads, the team page's read
+  of its part.
+- **Ship 3**: `_read_event` and `_read_team` without the old fields for live seasons; the
+  gate as under `left_out`; the setting, its guard and `matchday.env`'s line removed.
 
 ## Figures
 
-- **Counts after** (measured): the renders with the old fields out and the season parts, the
-  season list and the top-100 file kept, plus a season figures file: one score 28 rendered
-  files and 42 writes (with the index, its team part files and the live copies); a 30 s cycle
-  62 and 78; 22 scores 194 and 229; a week-1 score 371 and 413. Plus 11 team figures parts each
-  (counted). Live copies fall from 52 to 13 for one score (measured).
-- **Bytes after**: 2.4 MB for one score and 4.8 MB for 22 (measured renders), plus 11 parts of
-  about 8 KB; the 30 s cycle's 2.6 MB interpolated between them (estimated). A week-1 score's
-  about 5 to 6 MB (estimated): its event files are most of today's 6.2 MB and all still change.
-- **A year** (estimated, the watcher design's model: 10,955 publishes holding 15,971 scores in
-  weeks 2 to 8, 1,341 in week 1, writes linear in the score count): 10,955 × 42 + 5,016 × 8.9 +
-  1,341 × 413 = 1.06 million, plus 12,296 × 11 = 0.14 million for the parts: about 1.2 million,
-  against 27.8 million from today's counts. Busiest month (March: week 1 and 45% of weeks 2
-  to 8): about 0.8 million plus 0.07 million. Bytes: about 35 GB plus 12,296 × 88 KB, about
-  36 GB, against about 150 GB.
-- **Upload**: rounds of the parallel puts times the put median (the watcher measurement:
-  3,674 objects took 19.2 s at 0.14 s, 27.3 s at 0.21 s and 63 to 65 s at 0.53 to 0.54 s, 32 at
-  a time). 89 objects: one round of 128, 0.14 to 0.54 s. Today's 1,861: 15 rounds, 2.1 to
-  8.1 s.
-- **Lateness chain** (the watcher design's links, slow host, slow puts): rendering the forced
-  set about 2 s (1.1 s measured locally earlier, doubled as the design doubles for a slow
-  host), its upload 0.54 s, the index, live copies and purge 7 s as believed there. Page
-  loaded 61 + 30 + 3.2 + 14.5 + 2 + 0.5 + 7 = 118 s; within a visit 178 s. Week 1: 424 objects,
-  4 rounds, 2.2 s instead of 8 s; render unchanged (believed): 61 + 42 + 0.3 + 5 + 37 + 2.2 +
-  7 = 154 s.
-- **Other effects**: the purge list falls from about 56 addresses a cycle to about 30, so the
-  watcher design's bound on R2 reads after purges about halves; the processor time of renders
-  and uploads falls (not estimated).
+### What causes the rewriting as built (measured)
+
+One qualification score (2026mibkn_qm32, Sat 2026-03-21 13:29 PT) changes 2,200 prepared
+files: besides the forced set, 1,831 other teams' `team/{n}` and all 342 other event files,
+for the fields in "The old fields, and why each". The counts with the teams post-processed
+equal the first measurement's (2,200; 1,797; 3,705 against 3,704; 1,908): the `team.norm_epa`
+changes fall in files that change anyway today, and stay once the rows leave.
+
+### Counts
+
+| Case (scores) | Today: files, writes, bytes | After: files, writes, bytes | After, by kind |
+|---|---|---|---|
+| Qualification 2026mibkn_qm32 (1) | 2,200, 2,264, 12.9 MB | 45, 64, 2.7 MB | 7 event, 6 team, 11 + 11 parts, 10 others; index, 4 team part files, 14 live copies |
+| Sat 03-21 12:10:00 to 12:10:30 PT (3) | 1,797, 1,861, 12.6 MB | 91, 117, 3.0 MB | 37 event, 18 team |
+| Sat 03-21 12:09 to 12:14 PT (22) | 3,705, 3,769, 13.4 MB | 337, 384, 5.1 MB | 166 event, 132 team |
+| Week 1, 2026miche_qm25 (1) | 1,908, 1,961, 6.3 MB | 388, 437, 5.9 MB | 343 event, 6 team |
+
+Writes add to the files the index (1), the index's team part files of changed team files, and
+the live copies of changed live files, the season figures file's included (counted, not
+measured: derived from the changed set and the live set rule). Bytes are the changed files'
+compressed sizes.
+
+### A year (estimated)
+
+The watcher design's calendar: 10,955 publishes holding 15,971 scores in weeks 2 to 8; 1,341
+holding 2,401 in week 1; writes linear in the score count between the 1- and 22-score cases
+(15.2 writes an added score). Weeks 2 to 8: 10,955 × 64 + 5,016 × 15.2 = 0.78 million. Week
+1: 1,341 × 437 + 1,060 × 15.2 = 0.60 million. The year: about 1.4 million, against 27.8
+million from today's counts. March (week 1 and 45% of weeks 2 to 8): about 0.95 million, at
+R2's free million a month, so $0 to about $1. Bytes, the same way: about 30 GB plus 8 GB.
+
+### Upload and the lateness chain (estimated)
+
+Upload time is rounds of parallel puts times the put median (3,674 objects took 19.2 s at
+0.14 s, 63 to 65 s at 0.53 to 0.54 s, 32 at a time). 117 objects: one round of 128, 0.14 to
+0.54 s; 384: three rounds, 0.4 to 1.6 s; 437: four, 0.6 to 2.2 s; today's 1,861: 15 rounds,
+2.1 to 8.1 s. The chain uses the watcher design's links (slow host, slow puts): rendering the
+forced set about 2 s (1.1 s measured locally earlier, doubled for a slow host), upload 0.5 s,
+index, live copies and purge 7 s as believed there: 61 + 30 + 3.2 + 14.5 + 2 + 0.5 + 7 = 118 s
+loaded, 178 s within a visit. Week 1: 61 + 42 + 0.3 + 5 + 37 + 2.2 + 7 = 154 s (render
+unchanged, believed: its event files are most of it). The purge list falls from about 56
+addresses a cycle to about 20.
 
 ## What is not known
 
-- The open case's frequency on the live site, under the tick and under the watcher.
-- Whether each of the 24 past seasons' stored normalised EPA was computed under today's rule
-  (season teams only, since Tue 2026-12-15); the fill finds out. A season computed earlier is
-  reprocessed (`make reprocess-year YEAR=<season>`) before the fill writes it, which advances
-  its year epoch once and makes its pages show the values today's rule gives.
-- The render and upload times at production's speed; R2's put time varied 0.14 to 0.54 s at
-  the median between runs, cause unknown.
+- The open case's frequency on the live site.
+- Render and upload times at production's speed.
+- Whether a past season's stored values change before the fill runs (it checks again).
 
 ## New entities & identifiers
 
 - **Grammar**: `year_path.py`'s pattern `^(?:events|team_years|noteworthy_matches)/(\d{4})(?!\d)`
   gains `season_figures` and `team_figures`, mirrored in `frontend/src/api/yearFromPath.ts`;
-  `year_from_path_vectors.json` gains `season_figures/2026`, `season_figures/2002`,
-  `team_figures/2027.part=4000`. R2 keys add `.bin` as every prepared file's (`site_store.r2_key`).
-- **Lifecycle**: written by every publish of the season, skipped when unchanged; a past
-  season's file changes only when the season is recomputed; nothing deletes either family.
-  Neither is named by the index, so the blob collection never sees them.
-- **The setting** lives from ship 1 to ship 3 and has no other use.
+  the shared vectors gain `season_figures/2026`, `season_figures/2002`,
+  `team_figures/2027.part=4000`.
+- **Lifecycle**: versions superseded by later publishes are collected after the blob
+  collection's grace like any versioned file (one more a publish); a past season's season
+  figures file changes only with a reprocess that advances its epoch; the team figures parts
+  of a season are no longer named once window close retires it.
 
 ## Choices for the owner
 
-- **Choice 1**: the time of an edge miss is in "Edge misses, and the open case". Under (b),
-  each event table and the Bubble chart draw first without percentiles, which today happens
-  only for a season with none (`colorLevels.ts` returns no level then); the normalised EPA
-  column draws empty. A failed season figures file under (b) still ends in the status line.
-- **Choice 2**: the copy is `get_norm_epa`'s interpolation and `r()`, about ten lines. Under
-  (b) the event page reads a 41.5 KB list (measured for 2026) that changes every score; under
-  (c) the event files keep `epa.norm` and 258 of them keep changing with every score
-  (measured), so one score writes about 300 files.
+- **Choice 1**: a miss's time is in "Edge misses, and the open case". Under (b) each event
+  table and the Bubble chart draw first without percentiles, which today happens only for a
+  season with none (`colorLevels.ts`), and the normalised EPA column draws empty.
+- **Choice 2**: the copy is `get_norm_epa`'s interpolation and `r()`. Under (b) the event page
+  reads a 41.5 KB list (measured, 2026) changing every score; under (c) 258 event files keep
+  changing with every score (measured).
+- **Choice 3**: the measurements are in "Mixed publishes". Under (b) each event file carries
+  `written`, the publish number of its last write (it changes only when the file does, so no
+  extra writes), and the season figures file a map of each event's last publish number
+  (about 343 entries, about 2 KB compressed, estimated); the page compares them after both
+  arrive and reads the older at an address no cache holds (as the reader reads the index
+  after a 404), one R2 read; a publish caught between its event files and its season figures
+  file needs a rule (read again, or show the status line), to be designed with it.
+
+## Adversarial review (folded in)
+
+| Finding | What changed |
+|---|---|
+| H1: `team/{n}` carries `team.norm_epa`, which `post_process` sets every cycle, and the measurement left `post_process` out | measured again with `post_process` and the prune; `team.norm_epa` joined the old fields (no page reads it); the scoring teams' files and team part files are in the forced set; counts, year and cost restated (45 files a score, about 1.4 million writes a year) |
+| H2: the Summary view is reached only from the team page, where today the click makes no request | the team page reads the part after its content is drawn; the click reads nothing; the move `team-summary` is in both measurements; no head script route |
+| H3: past seasons' and settled events' pages would gain a short-lived file missing at the edge | the season figures file is versioned: under the epoch for past seasons, through the index beside the event file for settled events; window close moves it with its event files |
+| H4: the head script had 9 bytes left | the change fits: 1,199 of 1,200 bytes, measured, with three savings named |
+| M1: the companion's freshness was not expressible, and shared settled copies could show another visit's values or a false status line | windows from the held event or the page's data, else fresh; co-reading in one stage; the part settled only after the team page read it; a missing row re-reads the part once |
+| M2: the mixed case was not measured and relaxes the requirement | measured in four cases; its own choice (Choice 3) |
+| M3: the fill's range | every past season with matches, from the record files' list, without 2021, with 2026 after Mon 2026-12-28 00:00 PT |
+| M4: past seasons might fail the fill | the fill's check run on every past season: none fails; the reprocess remedy sized |
+| L1: terms used undefined, one check under three names | defined; "the ship's check" throughout |
+| L2: marks | today's writes marked derived; sizes marked measured |
+| L3: as-built state under "The design" | moved to "Figures" |
+| L4: what the contained measurement can see | stated; the live unsettled event comes from 2027's first event days |
+| L5: `unitless` kept in event files | stated; the counts measured with it kept |
+| L6: week 1's yearly term counted one score a publish | uses 2,401 scores |
 
 ## Differences from the code as built
 
-- **Backend**: `src/models/epa/unitless.py` (the table function), `src/data/epa/agg.py` (uses
-  it), `src/site/season_figures.py` (new), `src/site/event.py` and `src/site/team.py` (the old
-  fields by season; `team_year_row`), `src/google/storage.py` (`write_objs`,
-  `_team_render_set`), `src/data/main.py` (`publish_season_figures`), `src/watcher/files.py`
-  and `src/watcher/nightly.py`, `src/settings.py`, `src/google/year_path.py`,
-  `backend/scripts/make_norm_epa_vectors.py` (new), `backend/matchday/matchday.env`.
+- **Backend**: `src/models/epa/unitless.py`, `src/data/epa/agg.py`, `src/site/season_figures.py`
+  (new), `src/site/event.py`, `src/site/team.py`, `src/google/storage.py` (`write_objs`,
+  `season_lists`, `render_site_blobs`, `_team_render_set`), `src/google/site_store.py`
+  (`desired_live_copies`), `src/watcher/files.py`, `src/watcher/nightly.py`, `src/settings.py`,
+  `src/google/year_path.py`, `backend/scripts/make_norm_epa_vectors.py` (new), the fill,
+  `backend/matchday/matchday.env`.
 - **Tests and data**: `tests/data/prepared_files.json`, `tests/data/year_from_path_vectors.json`,
   `tests/data/norm_epa_vectors.json` (new), `tests/data/watcher_grant_contract.json`, and the
   tests named above.
-- **Rig**: `docs/superpowers/rig/deploy/check_prepared.py`, the Makefile's
-  `fill-season-figures`, DEPLOY.md (ship 1's fill), the rehearsal's rule 5.
-- **Starter**: `watcher-starter/src/purge.ts` and its contract test.
+- **Rig**: `docs/superpowers/rig/deploy/check_prepared.py`, the Makefile, DEPLOY.md (ship 1's
+  fill), the rehearsal's rule 5.
 - **Frontend**: `src/api/core/seasonFigures.ts` (new), `src/api/core/pageReads.ts`,
-  `src/api/core/paths.ts`, `src/api/earlyReads.ts`, `src/api/event.tsx`, `src/api/match.tsx`,
-  `src/api/team.tsx`, `src/pagesContent/team/summaryTabs.tsx`,
-  `src/pagesContent/compare/multiYear.tsx`, `src/types/`, `src/api/yearFromPath.ts`.
+  `src/api/core/store.ts`, `src/api/core/teamYear.ts`, `src/api/core/paths.ts`,
+  `src/api/earlyReads.ts`, `src/api/event.tsx`, `src/api/match.tsx`, `src/api/team.tsx`,
+  `src/pagesContent/team/summaryTabs.tsx`, `src/pagesContent/compare/multiYear.tsx`,
+  `src/types/`, `src/api/yearFromPath.ts`.
 - **Documents to sweep**: [backend/CLAUDE.md](../../../backend/CLAUDE.md) ("Publishing to R2":
-  the fixed-name families, the windows paragraph), [frontend/CLAUDE.md](../../../frontend/CLAUDE.md)
-  ("Data Flow": fixed addresses, early reads, the joins), the
+  the live set, the two families), [frontend/CLAUDE.md](../../../frontend/CLAUDE.md) ("Data
+  Flow": the joins, co-reading, early reads), the
   [watcher design](2026-12-23-match-day-watcher-design.md) ("The later improvement", "Cost
   through the year") and [its details](2026-12-23-match-day-watcher-design-details.md), and
-  [the backlog](../backlog.md), whose item for this change leaves it.
+  [the backlog](../backlog.md), whose item for this change has left it.
 
 ## Against the review lenses
 
-- **Identity**: two path families and one setting, in "New entities & identifiers"; no
-  ephemeral identifier becomes an address.
-- **Single source**: one Python builder for both writers; the table comes from the function
-  `agg.py` uses; one row builder for `team/{n}` and the parts. One true copy, the
-  interpolation in TypeScript, is Choice 2, guarded by shared vectors.
-- **State and caching**: both families are derived from the season's objects and rebuilt by
-  any publish; pages tolerate a publish's lag, bounded in "Mixed publishes". The one manual
-  step, the fill, is guarded by the ship's check.
+- **Identity**: two path families and one setting, in "New entities & identifiers".
+- **Single source**: one builder for both writers; the table is the one `agg.py` uses; one row
+  builder; the one true copy, the interpolation, is Choice 2, guarded by shared vectors.
+- **State and caching**: both families are derived from the season's objects and rebuilt by any
+  publish; the companions' freshness follows the files they complete; the mixed case is
+  Choice 3. The fill is guarded by the ship's check.
 - **Config**: one setting, typed, failing closed, refused outside a rehearsal process,
   removed at ship 3. No secret.
-- **Placement**: builders in `src/site/` beside the record files', joins in the readers;
-  no new layer.
-- **Succession**: the old fields leave live seasons' files at ship 3, the setting with them;
-  the narrative sweep is listed above.
-- **Naming**: "season figures file" and "team figures part" are new; neither is a
-  `SEASON_FILE`, a season part or a team part file, and the terms say so.
-- **Security**: neutral; public data in the public bucket, no new outbound channel; the tenet
-  is kept.
-- **Proportionality**: the added costs are 12 files a publish, a one-time fill, a setting
-  that lives three ships, and one guarded copy of ten lines.
+- **Placement**: builders in `src/site/` and `storage.py`, joins in the readers.
+- **Succession**: the old fields leave live seasons' files at ship 3, the setting with them.
+- **Naming**: "season figures file" and "team figures part" collide with no existing name.
+- **Security**: neutral; public data in the public bucket, no new outbound channel.
+- **Proportionality**: costs named to the owner: the fill after ship 1, a reprocess of any
+  season failing it, the setting for three ships, one guarded copy of ten lines.
