@@ -587,7 +587,10 @@ and that is not a payment run. A tick that started a cycle pays the row store af
 tick run of its own: inside the server's own request `GET /v3/data/pay_owed`, with the trigger
 `tick`, where the conductor's ticks carry `scheduler`; a release from before that request ran
 the payment in the tick's background task, with the tick's trigger and none of the gate's
-figures (`probes`, `idle`, `scheduled`), which every gate run that ended `ok` counts. A
+figures (`probes`, `idle`, `scheduled`), which every gate run that ended `ok` counts; such a
+line that failed is a payment when its failures are only the row store's kinds and the gate's
+when it names `snapshot-unreadable`, which only the gate records. A tick whose own run did not
+end `ok` fails rule 1. A
 payment run can seem to start inside the next tick's sending (throttled after the tick's
 answer, its finish line can carry a `duration_s` shorter than the run took), so the time
 alone does not tell them apart. Two lines that are not payments starting within one tick's

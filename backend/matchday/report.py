@@ -55,6 +55,10 @@ TICK_MATCH_S = 5.0
 GATE_TRIGGER = "scheduler"
 # What the gate counts in its run: a tick run that counted none of these made no gate decision.
 GATE_FIGURES = ("probes", "idle", "scheduled")
+# The failure kinds a payment records (`src/data/router.py`, ROW_STORE_KINDS), and the one only
+# the gate records before its decision (an unreadable snapshot, `_curr_year_gate`).
+PAYMENT_KINDS = frozenset({"row-store-failed", "row-store-owed", "row-store-differs"})
+GATE_ONLY_KINDS = frozenset({"snapshot-unreadable"})
 ORDINARY_TARGET_S = 2.0
 BULK_TARGET_S = 5.0
 MIN_ANSWERS = 200
@@ -228,15 +232,16 @@ def is_payment(line: RunLine) -> bool:
     `GET /v3/data/pay_owed`, trigger `tick`; before that request existed, in the tick's
     background task, with the tick's trigger and none of the gate's figures. A gate run always
     counts one (idle, a probe, a cycle started) unless it failed or stopped before deciding.
-    A line without its trigger, or with the tick's trigger, outcome `ok`, no gate figure above
-    0 and one absent, cannot be told apart: it raises, naming it."""
+    With the tick's trigger and no gate figure: outcome `ok` is a payment; a failure only of the
+    row store's kinds is a payment (a gate that did not decide paid nothing); one naming
+    `snapshot-unreadable` is the gate's (only the gate records it). Anything else, or a line
+    without its trigger or with a gate figure absent, cannot be told apart: it raises, naming
+    it."""
     if not line.trigger:
         raise ValueError(f"report: the tick finish line of run {line.run} carries no trigger: "
                          f"a tick's own run cannot be told from a payment run")
     if line.trigger != GATE_TRIGGER:
         return True
-    if line.outcome != "ok":
-        return False
     figures = {name: getattr(line, name) for name in GATE_FIGURES}
     if any(figures.values()):
         return False
@@ -244,7 +249,16 @@ def is_payment(line: RunLine) -> bool:
     if blind:
         raise ValueError(f"report: the tick finish line of run {line.run} carries no {', '.join(blind)}: "
                          f"a tick's own run cannot be told from a payment run")
-    return True
+    if line.outcome == "ok":
+        return True
+    kinds = {k.split(":", 1)[0] for k in line.failure_kinds.split(",") if k}
+    if kinds and kinds <= PAYMENT_KINDS:
+        return True
+    if GATE_ONLY_KINDS & kinds:
+        return False
+    raise ValueError(f"report: the tick finish line of run {line.run} ended {line.outcome}"
+                     f" ({line.failure_kinds or 'no failure kind'}) with no gate figure: a tick's own run"
+                     f" cannot be told from a payment run")
 
 
 def _tick_lines(ticks: List[obs.Tick], lines: List[RunLine]) -> Dict[int, RunLine]:
@@ -294,14 +308,18 @@ def rule_1(ticks: List[obs.Tick], lines: List[RunLine], hours: Hours, kinds: Tup
         if t.status is None:
             v.short.append(f"the tick at {when} answered {t.http} without the gate's status")
             continue
-        if t.reason == BUSY:
-            # A busy tick enters no run (the gate sends a skip line, `failures.skipped`), so it
-            # has no finish line and starts no cycle.
+        # A busy tick enters no run (the gate sends a skip line, `failures.skipped`), so it has
+        # no finish line and starts no cycle; a cycle in its interval (a chained one) still counts.
+        is_busy = t.reason == BUSY
+        if is_busy:
             busy += 1
             v.failed.append(f"the tick at {when} answered {BUSY}")
-            continue
-        if i not in own:
+        elif i not in own:
             v.short.append(f"the tick at {when} has no finish line")
+        elif own[i].outcome != "ok":
+            # The tick's own run failed or stopped: its publish is not known to have run.
+            v.failed.append(f"the tick at {when} ended {own[i].outcome}"
+                            + (f" ({own[i].failure_kinds})" if own[i].failure_kinds else ""))
         if i + 1 >= len(gate):
             v.short.append(f"the tick at {when} has no next tick")
             continue
@@ -310,7 +328,7 @@ def rule_1(ticks: List[obs.Tick], lines: List[RunLine], hours: Hours, kinds: Tup
         scheduled = own[i].scheduled if i in own else 0.0
         if scheduled is None:
             v.short.append(f"the finish line of the tick at {when} carries no scheduled")
-        elif scheduled > 0 and not started:
+        elif scheduled > 0 and not started and not is_busy:
             v.short.append(f"a cycle the tick at {when} started has no finish line")
         for c in started:
             n_cycles += 1
