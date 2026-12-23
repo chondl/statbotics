@@ -1104,7 +1104,7 @@ sentry-test: ## Send one test error and one test log line from the server (a one
 
 # ---------------------------------- TESTS ------------------------------------
 # Every suite of the checkout this Makefile is in, each printing its total time.
-# `make test` runs all five (the page suite builds a test export, so it is the
+# `make test` runs all six (the page suite builds a test export, so it is the
 # slowest) and fails if any failed. Set UV_CACHE_DIR in the environment for a
 # private uv cache, YARN_CACHE_FOLDER for yarn's. The API Worker's suite installs
 # its packages from the lockfile first (a no-op when they match) and runs in
@@ -1144,16 +1144,26 @@ TEST_WATCHER_STARTER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen-loc
   && ln -sfn ../api-worker/node_modules $(MAIN_DIR)/watcher-starter/node_modules \
   && cd $(MAIN_DIR)/watcher-starter && ../api-worker/node_modules/.bin/tsc --noEmit \
   && ../api-worker/node_modules/.bin/vitest run
-.PHONY: test-watcher-starter
+# The watcher's own backend tests (every backend/tests/test_watcher_*.py, which the backend
+# suite also runs), for a quick run of the watcher alone.
+TEST_WATCHER_BACKEND = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.24.1 python -m pytest tests/test_watcher_*.py -q
+.PHONY: test-watcher-starter test-watcher
 test-watcher-starter: ## The match-day watcher's starter suite (vitest in Cloudflare's local runtime)
 	@$(call timed,test-watcher-starter,$(TEST_WATCHER_STARTER))
 
-test: ## All five suites; prints each one's time and the total
+test-watcher: ## The match-day watcher's backend tests and its starter's suite, each one's time
+	@fail=0; \
+	$(call timed,test-watcher-backend,$(TEST_WATCHER_BACKEND)) || fail=1; \
+	$(call timed,test-watcher-starter,$(TEST_WATCHER_STARTER)) || fail=1; \
+	exit $$fail
+
+test: ## All six suites; prints each one's time and the total
 	@t0=$$(date +%s); fail=0; \
 	$(call timed,test-backend,$(TEST_BACKEND)) || fail=1; \
 	$(call timed,test-frontend,$(TEST_FRONTEND)) || fail=1; \
 	$(call timed,test-deploy,$(TEST_DEPLOY)) || fail=1; \
 	$(call timed,test-api-worker,$(TEST_API_WORKER)) || fail=1; \
+	$(call timed,test-watcher-starter,$(TEST_WATCHER_STARTER)) || fail=1; \
 	$(call timed,test-pages,$(TEST_PAGES)) || fail=1; \
 	echo "test: $$(( $$(date +%s) - t0 )) s in all$$( [ $$fail = 0 ] || echo ', FAILED' )"; exit $$fail
 
