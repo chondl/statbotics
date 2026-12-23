@@ -379,7 +379,12 @@ class Watcher:
             if p.endswith("/matches") and asking.choosing_alliances(h.data)
         ]
         follow = asking.follow_asks([k for k in changed_events if k], [k for k in choosing if k])
-        changed += self.answers.ask(follow, now_ms)
+        for year in self.years():
+            follow += asking.standing_asks(self._events(year), now_ms, lambda k: self.answers.data(asking.matches_path(k)))
+        unique: Dict[str, Ask] = {}
+        for a in follow:
+            unique.setdefault(a.path, a)
+        changed += self.answers.ask(list(unique.values()), now_ms)
         self._follow(now_ms)
         scores: Dict[str, int] = {}
         for p in changed:

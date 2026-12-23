@@ -12,7 +12,11 @@ in, the asks of this cycle come out. `Answers` asks them.
 | the same, events further out | every `far_s` | as above |
 | matches of events ended and not settled | every `ended_s` | `If-None-Match` |
 | rankings and alliances | when the event's matches changed | `If-None-Match` |
+| rankings, events in their watch window with a match scored | every cycle | `If-None-Match` |
+| alliances, the same with their qualification matches over or none | every cycle | `If-None-Match` |
 | alliances | every cycle while they are chosen | `If-None-Match` |
+
+An event without two valid dates is asked as a playing one.
 
 Team lists are asked without a condition: TBA's ETag for `teams/simple` stayed the same
 while a list went from 0 to 30 teams (`backend/CLAUDE.md`, "TBA ETags are NOT content
@@ -103,12 +107,13 @@ def watch_window(event: Dict[str, Any]) -> Optional[Tuple[int, int]]:
     return start_ms - WATCH_BEFORE_MS, end_ms + WATCH_AFTER_MS
 
 
-def tier(event: Dict[str, Any], now_ms: int, s: Settings) -> Optional[str]:
-    """The tier an event is asked by at ``now_ms``; None for an event without valid
-    dates (the health check ``event_without_valid_dates`` names it)."""
+def tier(event: Dict[str, Any], now_ms: int, s: Settings) -> str:
+    """The tier an event is asked by at ``now_ms``. An event without two valid dates (the
+    health check ``event_without_valid_dates`` names it; the calendar's ``undated``) is
+    asked every cycle, as the starter asks it and the tick's full read reads it."""
     window = watch_window(event)
     if window is None:
-        return None
+        return PLAYING
     if freshness.is_settled(event.get("start_date"), event.get("end_date"), now_ms):
         return SETTLED
     if now_ms >= window[1]:
@@ -148,7 +153,7 @@ def first_asks(
     team_lists: List[Ask] = []
     for event in sorted(events, key=lambda e: e["key"]):
         kind = tier(event, now_ms, s)
-        if kind is None or kind == SETTLED:
+        if kind == SETTLED:
             continue
         key, every = event["key"], interval_s(kind, s)
         if _due(matches_path(key), every, now_ms, last_asked):
@@ -164,6 +169,29 @@ def follow_asks(changed_events: Iterable[str], choosing: Iterable[str]) -> List[
     changed = sorted(set(changed_events))
     asks = [Ask(rankings_path(k), True) for k in changed]
     asks += [Ask(alliances_path(k), True) for k in sorted(set(changed) | set(choosing))]
+    return asks
+
+
+def standing_asks(events: List[Dict[str, Any]], now_ms: int, matches_of: Any) -> List[Ask]:
+    """Every cycle, as the tick reads an active event's rankings and alliances before its
+    matches shortcut (`src/data/tba.py` `check_year_partial`): within each event's watch
+    window, its rankings once a match is scored, its alliances once its qualification
+    matches are all scored or when it has none. ``matches_of(key)``: the event's held
+    matches. TBA's cache can answer an event's rankings older than its matches; asked
+    every cycle, a rankings change without a match change is seen within a cycle of TBA."""
+    asks: List[Ask] = []
+    for event in sorted(events, key=lambda e: e["key"]):
+        window = watch_window(event)
+        if window is None or not window[0] <= now_ms < window[1]:
+            continue
+        key = event["key"]
+        matches = matches_of(key)
+        matches = [m for m in matches if isinstance(m, dict)] if isinstance(matches, list) else []
+        if any(_scored(m) for m in matches):
+            asks.append(Ask(rankings_path(key), True))
+        quals = [m for m in matches if m.get("comp_level") == "qm"]
+        if not quals or all(_scored(m) for m in quals):
+            asks.append(Ask(alliances_path(key), True))
     return asks
 
 
