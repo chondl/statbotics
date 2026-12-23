@@ -222,6 +222,20 @@ HOME_PATHS = [home.LISTING, home.LIVE]
 _FIXED = re.compile(r"^(home/|records/|team_to_events/\d{4}$|event_places/\d{4}$)")
 
 
+def purge_urls(data_url: str, indexed: bool, live_written: List[str], fixed_written: List[str]) -> List[str]:
+    """The addresses a cycle asks the grant to purge: ``manifest.bin`` when the index was
+    written, then each live copy written, then each fixed-name file written, all at the data
+    address. Each is a file pages read at an address that does not change, with an edge copy
+    of 60 s, so the design's lateness counts it as purged when written; the starter purges
+    exactly these (``watcher-starter/src/purge.ts``), in requests of at most 100, and the
+    shared contract ``tests/data/watcher_grant_contract.json`` holds both sides to them."""
+    return (
+        ([f"{data_url}/{INDEX_KEY}"] if indexed else [])
+        + [f"{data_url}/{site_store.live_key(p)}" for p in live_written]
+        + [f"{data_url}/{site_store.r2_key(p)}" for p in fixed_written]
+    )
+
+
 def is_fixed(path: str) -> bool:
     """A fixed-name prepared file: written at its own address, not named by the index."""
     return _FIXED.match(path) is not None
@@ -505,9 +519,7 @@ class Files:
             "purged": None,
         }
         if self.grant.purges and self.data_url is not None and (indexed or fixed_written):
-            urls = ([f"{self.data_url}/{INDEX_KEY}"] if indexed else []) + [
-                f"{self.data_url}/{site_store.live_key(p)}" for p in live_written
-            ] + [f"{self.data_url}/{site_store.r2_key(p)}" for p in fixed_written]
+            urls = purge_urls(self.data_url, indexed, live_written, fixed_written)
             extra["urls"] = urls
             extra["purged"] = self.grant.purge(urls) == 200
         return self._settle(batch, written, failed, extra)

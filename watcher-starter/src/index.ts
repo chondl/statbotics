@@ -1,6 +1,6 @@
 // The starter (the watcher design, "Terms" and "Where it runs"): a Worker with two kinds of
 // Durable Object, the grant and one per watcher instance. It answers no public request but
-// the rehearsal's restart, on the rehearsal's starter only.
+// the conductor's three controls, on the rehearsal's starter only.
 // Its cron arms the grant's alarm (a backstop: the alarm re-arms itself); containers reach
 // the grant at `starter.internal` through StarterEntrypoint.
 import { WorkerEntrypoint } from "cloudflare:workers";
@@ -57,19 +57,30 @@ async function authorised(request: Request, token: string): Promise<boolean> {
   return crypto.subtle.timingSafeEqual(a, b);
 }
 
+// The conductor's controls, on the rehearsal's starter only, each with the rehearsal token:
+// `stop` and `start` at the stopped stretch's edges (the evidence rule 6 needs, answered by
+// the grant's own calendar) and `restart`, the deliberate restart of rule 7.
+export const REHEARSAL_PATHS = ["/rehearsal/stop", "/rehearsal/start", "/rehearsal/restart"];
+
 export default {
-  // One path, on the rehearsal's starter only: `POST /rehearsal/restart`, the conductor's
-  // deliberate restart (the watcher design's rehearsal rule 7), with the rehearsal token.
-  // Every other request, and this one at a production starter, is 404.
+  // The rehearsal's three controls; every other request, and these at a production starter,
+  // is 404.
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const token = settingsOf(env).rehearsalToken;
-    if (token === null || url.pathname !== "/rehearsal/restart" || request.method !== "POST") {
+    if (token === null || !REHEARSAL_PATHS.includes(url.pathname) || request.method !== "POST") {
       return json(404, { detail: "Not Found" });
     }
     if (!(await authorised(request, token))) return json(401, { detail: "Not authenticated" });
-    const stopped = await grantOf(env).restart();
-    return stopped === null ? json(409, { detail: "no watcher is running" }) : json(200, { stopped });
+    if (url.pathname === "/rehearsal/restart") {
+      const stopped = await grantOf(env).restart();
+      return stopped === null ? json(409, { detail: "no watcher is running" }) : json(200, { stopped });
+    }
+    const reply = (await grantOf(env).rehearsalControl(url.pathname === "/rehearsal/stop" ? "stop" : "start")) as {
+      status: number;
+      body: Record<string, unknown>;
+    };
+    return json(reply.status, reply.body);
   },
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     await grantOf(env).ensure();

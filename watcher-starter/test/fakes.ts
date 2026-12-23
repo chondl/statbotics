@@ -82,13 +82,29 @@ export class FakeMachine implements Machine {
     this.intercepts.set(host, target);
   }
 
+  // Faults the test sets for the next starts: a start refused before the container runs,
+  // and a start cut after it began (its keep fails), as an eviction mid-start would.
+  static refuseStarts = 0;
+  static cutStarts = 0;
+  starts = 0;
+
   start(spec: StartSpec): void {
     if (this.running) throw new Error("already running");
+    if (FakeMachine.refuseStarts > 0) {
+      FakeMachine.refuseStarts -= 1;
+      throw new Error("the container could not start");
+    }
     this.running = true;
+    this.starts += 1;
     this.spec = spec;
   }
 
-  async keep(): Promise<void> {}
+  async keep(): Promise<void> {
+    if (FakeMachine.cutStarts > 0) {
+      FakeMachine.cutStarts -= 1;
+      throw new Error("the start was cut");
+    }
+  }
 
   async fetch(path: string, init?: RequestInit): Promise<Response> {
     if (!this.running) throw new Error("container not running");

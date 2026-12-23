@@ -34,7 +34,11 @@ export function lease(state: LeaseState, instance: string, nowMs: number, leaseM
       body: { detail: `holder ${right.holder} (instance ${right.instance}) holds the write right`, holder: right.holder },
     };
   }
-  const holder = right !== null ? right.holder : state.highest + 1;
+  // A new right's number is the wall clock in ms, or one more than the last number given if
+  // that is higher: so a grant made again (its storage removed, as the rehearsal's removal
+  // does) gives numbers above every one an earlier grant gave, which the row store keeps the
+  // highest of and refuses anything below.
+  const holder = right !== null ? right.holder : Math.max(state.highest + 1, nowMs);
   state.highest = holder;
   state.right = { holder, instance, until_ms: nowMs + leaseMs };
   return { status: 200, body: { holder, until_ms: state.right.until_ms } };
