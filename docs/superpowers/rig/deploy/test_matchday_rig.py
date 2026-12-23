@@ -1056,10 +1056,11 @@ def watcher_cfg(pipeline):
 
 class FakeCloudflare:
     """Cloudflare's interface as the watcher's steps use it: a Worker's settings, an R2 bucket's
-    custom domains, the zone, the workers.dev subdomain. SEEN Wed 2026-12-23 (GET, this
-    token): the custom domain list's shape `{"domains": [{"domain", "status", "zoneId",
-    "enabled", …}]}` and the zone's id; BELIEVED (Cloudflare's documentation): the settings
-    PATCH as a multipart `settings` part whose `inherit` bindings keep the others."""
+    custom domains, the zone, the workers.dev subdomain. SEEN Wed 2026-12-23 with the deploy
+    token: the custom domain list's shape `{"domains": [{"domain", "status", "zoneId",
+    "enabled", …}]}`, the attach (POST) of the rehearsal's data address, the zone's id, and the
+    settings PATCH as a multipart `settings` part whose `inherit` bindings kept every other
+    binding of the rehearsal Worker (two Durable Object namespaces, a secret, six variables)."""
 
     def __init__(self, bindings=None, domains=None, lose_on_patch=False):
         self.bindings = bindings if bindings is not None else [
