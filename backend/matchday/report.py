@@ -112,6 +112,8 @@ class Inputs:
     controls: Union[List[obs.Control], Missing] = Missing("not read: the tick's run")
     seen: Union[List[Seen], Missing] = Missing("not read: the tick's run")
     written: Union[List[Written], Missing] = Missing("not read: the tick's run")
+    # A watcher run's prepared files against the reference publish (`matchday.reference`).
+    prepared_files: Union[str, Missing] = Missing("not read: the tick's run")
 
 
 def utc(text: str) -> datetime:
@@ -623,11 +625,40 @@ WATCHER_TITLES = {
     1: "the watcher's own part within 270 s (rows) and 235 s (files)",
     2: "answers inside targets while publishes write",
     3: "changes in the API within 5 min",
-    4: "row store equals the tables",
+    4: "row store and prepared files equal the reference publish",
     5: "changes in prepared files within 5 min",
     6: "postings with the watcher stopped",
     7: "a restart",
 }
+
+
+PREPARED_LINE = re.compile(r"^prepared-files (\d{4}) files=(\d+) differ=(\d+) equal=(yes|no)$")
+PREPARED_DIFFERS = "prepared-files-differs "
+
+
+def watcher_rule_4(comparison: str, prepared_files: str, season: int) -> Verdict:
+    """The row store equals the tables of the tick's whole-season publish of the final answers
+    (the comparison, `rule_4`), and the watcher's prepared files equal that publish's
+    (`matchday.reference`'s lines): every file of the season equal, each that differs named."""
+    v = rule_4(comparison, season)
+    summary = []
+    for line in prepared_files.splitlines():
+        line = line.strip()
+        if line.startswith(PREPARED_DIFFERS):
+            v.failed.append(f"file {line[len(PREPARED_DIFFERS):]} differs")
+        elif line.startswith("prepared-files "):
+            m = PREPARED_LINE.match(line)
+            if m is None:
+                raise ValueError(f"report: a prepared files line of another form: {line!r}")
+            summary.append((int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4) == "yes"))
+    mine = [x for x in summary if x[0] == season]
+    if not mine:
+        v.short.append(f"the reference printed no prepared files line of {season}")
+    for year, files, differ, equal in mine:
+        if not equal and not any(f.startswith("file ") for f in v.failed):
+            v.failed.append(f"{differ} of {files} files differ")
+        v.figures += f"; files={files} differ={differ}"
+    return v
 
 
 def tba_path(c: obs.Change) -> str:
@@ -827,10 +858,12 @@ def judge_watcher(inputs: Inputs, pipeline: str) -> "Report":
     add(2, _missing(requests=i.requests, publishes=i.publishes),
         lambda k: rule_2(i.requests, i.publishes, hours, k))  # type: ignore[arg-type]
     add(3, _missing(changes=i.changes), lambda k: watcher_api(i.changes, hours, k))  # type: ignore[arg-type]
-    if isinstance(i.comparison, Missing):
-        add(4, _missing(comparison=i.comparison), None)
+    miss = _missing(comparison=i.comparison, prepared_files=i.prepared_files)
+    if miss:
+        add(4, miss, None)
     else:
-        add(4, [], lambda k: rule_4(i.comparison, season), per_kind=False)  # type: ignore[arg-type]
+        add(4, [], lambda k: watcher_rule_4(i.comparison, i.prepared_files, season),  # type: ignore[arg-type]
+            per_kind=False)
     add(5, _missing(changes=i.changes), lambda k: watcher_files(i.changes, hours, k))  # type: ignore[arg-type]
     add(6, _missing(changes=i.changes), lambda k: watcher_rule_6(i.changes, hours, k),  # type: ignore[arg-type]
         per_kind=False)
@@ -1023,6 +1056,17 @@ def read_comparison(bucket: Any, run: str) -> Union[str, Missing]:
     return blob.download_as_bytes().decode("utf-8")
 
 
+def read_prepared_files(bucket: Any, run: str) -> Union[str, Missing]:
+    """A watcher run's prepared files against the reference publish (`matchday.reference`)."""
+    from matchday.reference import PREPARED
+
+    name = f"{obs.run_prefix(run)}{PREPARED}"
+    blob = bucket.get_blob(name)
+    if blob is None:
+        return Missing(f"no {name}: the reference publish did not run")
+    return blob.download_as_bytes().decode("utf-8")
+
+
 def read_inputs(bucket: Any, run: str, lines: Any) -> Inputs:
     """`lines` reads the finish lines of the run's wall period: `(start, end) -> list or
     Missing`."""
@@ -1045,6 +1089,7 @@ def read_inputs(bucket: Any, run: str, lines: Any) -> Inputs:
             controls=read_part_file(bucket, run, "controls"),
             seen=read_watcher_file(bucket, run, SEEN),
             written=read_watcher_file(bucket, run, WRITTEN),
+            prepared_files=read_prepared_files(bucket, run),
         )
     return Inputs(
         run=info,

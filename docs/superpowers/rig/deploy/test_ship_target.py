@@ -1080,12 +1080,16 @@ class RowStoreTargets(MakeCase):
                                          os.path.join(fixture, "requests_edge.txt")])
 
     def test_test_runs_test_api_worker_and_prints_its_time(self):
+        # The suite's second half runs the proxies' HTTP tests with node; faked like yarn, so the
+        # target is tested without the API Worker's packages installed in this checkout.
+        fakes.fake_bin(self.bin, "node")
         rc, out, err = self.make("test", "TEST_BACKEND=true", "TEST_FRONTEND=true", "TEST_DEPLOY=true",
                                  "TEST_PAGES=true")
         self.assertEqual(rc, 0, out + err)
         self.assertRegex(out, r"(?m)^test-api-worker: \d+ s$")
         self.assertEqual([c["args"][:2] for c in self.calls("yarn")], [["-s", "install"], ["-s", "vitest"]])
         self.assertIn("--frozen-lockfile", self.calls("yarn")[0]["args"])
+        self.assertEqual(self.calls("node")[0]["args"][:2], ["--test", "--test-reporter=dot"])
         self.answer("yarn", ["vitest"], "1 failed\n", 1)
         rc, out, _ = self.make("test-api-worker")
         self.assertNotEqual(rc, 0)

@@ -719,7 +719,26 @@ def watcher_good() -> Dict[str, Any]:
                             detail="the starter's restart")]
     return dict(run=WATCHER_INFO, ticks=[], scores=[], run_lines=[], requests=data["requests"],
                 publishes=data["publishes"], comparison=COMPARISON, changes=changes, controls=controls,
-                seen=seen, written=written)
+                seen=seen, written=written, prepared_files=PREPARED_FILES)
+
+
+PREPARED_FILES = "prepared-files 2026 files=9902 differ=0 equal=yes\n"
+
+
+def test_watcher_rule_4_holds_the_rows_and_the_files_to_the_reference_publish():
+    ok = watcher_run()
+    assert verdict(ok, 4).state == "pass"
+    assert out_line(ok, "rule 4 ").endswith("pass tables=11 equal=11; files=9902 differ=0")
+    bad = watcher_run(prepared_files="prepared-files 2026 files=9902 differ=2 equal=no\n"
+                                     "prepared-files-differs event/2026txhou\nprepared-files-differs home/live\n")
+    assert verdict(bad, 4).failed == ["file event/2026txhou differs", "file home/live differs"]
+    rows = watcher_run(comparison=COMPARISON.replace("2025 matches upserts=0 deletes=0 count=10 equal=yes",
+                                                     "2025 matches upserts=0 deletes=0 count=10 equal=no"))
+    assert verdict(rows, 4).failed == ["2025 matches not equal"]
+    assert verdict(watcher_run(prepared_files=""), 4).short == ["the reference printed no prepared files line of 2026"]
+    missing = watcher_run(prepared_files=rp.Missing("no runs/x/prepared_files.txt: the reference publish did not run"))
+    assert verdict(missing, 4).state == "no verdict"
+    assert "prepared files (no runs/x/prepared_files.txt" in out_line(missing, "rule 4 ")
 
 
 def watcher_run(**over: Any) -> rp.Report:

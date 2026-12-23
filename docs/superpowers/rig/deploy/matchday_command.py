@@ -70,6 +70,7 @@ Standard library only.
 import argparse
 import json
 import os
+import signal
 import sys
 import tempfile
 import urllib.request
@@ -410,6 +411,9 @@ class Command:
                     "pipeline": args.pipeline}
         self.revision = None
         self.deployed = False
+        # Set before a watcher (its job, or the starter) is first started: from then on the
+        # command's end stops it (`run_steps`).
+        self.watcher_started = False
         self.step = None
 
     def cloudflare(self):
@@ -700,6 +704,8 @@ def step_start(cmd):
                    plan_text=with_start(cmd.cfg["plan_text"], start))
     deploy_parts(cmd)
     step_read_back(cmd)
+    if cmd.args.pipeline in WATCHER_PIPELINES:
+        cmd.watcher_started = True
     if cmd.args.pipeline == "watcher":
         # The plain process runs from now, its clock held at the window's start until the
         # run's start; the conductor stops it through the stretch and restarts it once.
@@ -755,6 +761,51 @@ def step_starting_data(cmd):
             + (", the watcher's past seasons copied" if cmd.args.pipeline in WATCHER_PIPELINES else ""))
 
 
+def stop_watcher(cmd):
+    """What a watcher run started, stopped: the plain process's running executions cancelled
+    (`deploy.sh matchday-watcher-stop`), or the starter and its container application removed
+    (`deploy.sh watcher-remove`); each leaves nothing running or billing and does nothing when
+    there is nothing to stop."""
+    if cmd.args.pipeline == "watcher":
+        cmd.deploy_sh("matchday-watcher-stop")
+    elif cmd.args.pipeline == "watcher-cloudflare":
+        cmd.deploy_sh("watcher-remove")
+
+
+def step_watcher_stop(cmd):
+    """After the day, the watcher stopped before the reference is made: what it published is
+    then what the comparison and the report judge."""
+    if cmd.args.pipeline in WATCHER_PIPELINES:
+        stop_watcher(cmd)
+        cmd.say("watcher stop: the watcher stopped")
+
+
+def reference_args(s, cfg):
+    return ["-m", "matchday.reference", "--run", cfg["run"], "--inputs", s["MATCHDAY_INPUTS_BUCKET"],
+            "--season", str(cfg["season"])]
+
+
+def step_reference(cmd):
+    """A watcher run's reference (`matchday.reference`): the rehearsal's Google bucket put back
+    to the morning's start (the setup job, `--google-only`, which leaves the R2 buckets as the
+    watcher wrote them), then the tick's whole-season publish of the stand-in's final answers
+    into it, its files kept in memory and compared with the watcher's
+    (`runs/{run}/prepared_files.txt`); the comparison then holds the row store to its tables.
+    Files that differ do not stop the command: the report fails rule 4 naming them."""
+    if cmd.args.pipeline not in WATCHER_PIPELINES:
+        return
+    cmd.execute(cmd.s["MATCHDAY_SETUP_JOB"], *setup_args(cmd.s, cmd.cfg), "--google-only")
+    job = cmd.s["MATCHDAY_FILL_JOB"]
+    args = reference_args(cmd.s, cmd.cfg)
+    code, _, err = cmd.call(["gcloud", f"--project={cmd.args.project}", "run", "jobs", "execute", job,
+                             f"--region={cmd.args.region}", "--wait", f"--args={','.join(args)}"], None)
+    if code != 0:
+        cmd.say(f"reference: the job {job} ended with exit {code} ({err.strip()[-200:]});"
+                " the report judges rule 4 from what it wrote")
+    else:
+        cmd.say("reference: the watcher's prepared files equal the reference publish's")
+
+
 def step_comparison(cmd):
     """The comparison writes its lines to `runs/{run}/comparison.txt`, which the report judges
     (rule 4). A table not equal ends the job with exit 1; the command goes on to the report,
@@ -790,7 +841,7 @@ def step_report(cmd):
 
 STEPS = (("checks", step_checks), ("isolation", step_isolation), ("plan", step_plan), ("deploy", step_deploy),
          ("read-back", step_read_back), ("starting data", step_starting_data), ("start", step_start),
-         ("day", step_day),
+         ("day", step_day), ("watcher stop", step_watcher_stop), ("reference", step_reference),
          ("comparison", step_comparison), ("watcher lines", step_watcher_lines), ("report", step_report))
 
 
@@ -814,6 +865,9 @@ def step_watcher_checks(cmd):
 
 
 def step_watcher_deploy(cmd):
+    """The image, the data address and the starter; the command's end removes the starter
+    and its container application again, once `/ready` is proven or not."""
+    cmd.watcher_started = True
     prepare_cloudflare(cmd, cmd.args.watcher_commit)
     deploy_starter(cmd, cmd.args.watcher_commit)
 
@@ -842,8 +896,16 @@ def run_steps(cmd, steps=STEPS):
     except Stop as stop:
         sys.exit(f"matchday: stopped at {cmd.step}: {stop}")
     finally:
-        if cmd.deployed:
-            scale_down(cmd)
+        # Whatever the outcome, an interruption (SIGINT, SIGTERM: `main`) included: the
+        # stand-in scaled to zero, and what a watcher run started stopped, each tried even when
+        # the other fails.
+        try:
+            if cmd.deployed:
+                scale_down(cmd)
+        finally:
+            if cmd.watcher_started:
+                stop_watcher(cmd)
+                cmd.say("matchday: what the run started of the watcher is stopped")
     cmd.say("matchday: done")
     return 0
 
@@ -856,8 +918,17 @@ def unbuffered_output():
     sys.stderr.reconfigure(line_buffering=True)
 
 
+def stop_on_sigterm():
+    """SIGTERM (a terminal closed, a job killed) ends the command through `run_steps`' cleanup,
+    as SIGINT does, instead of killing it where it stands."""
+    def terminated(signum, frame):
+        sys.exit("matchday: interrupted (SIGTERM)")
+    signal.signal(signal.SIGTERM, terminated)
+
+
 def main(argv=None):
     unbuffered_output()
+    stop_on_sigterm()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--day", required=True)
     ap.add_argument("--pipeline", required=True)

@@ -147,17 +147,23 @@ def watcher_kept(season: int) -> List[str]:
     return [PAST_COPY] + [f"{WATCHER_TABLES}{year}/" for year in range(FIRST_SEASON, season)]
 
 
-def empty(buckets: Buckets, keep: List[str], keep_private: Sequence[str] = ()) -> None:
+def empty(buckets: Buckets, keep: List[str], keep_private: Sequence[str] = (), google_only: bool = False) -> None:
     """Deletes every object of the rehearsal bucket not in `keep` (the copy's list), every
     object of the site bucket, and every object of the private bucket but those under a
     prefix of `keep_private` (a watcher run's `watcher_kept`; none for the tick's). Refuses,
     before deleting anything, any bucket whose name is not the one `matchday.env` gives for
-    its place."""
+    its place. With `google_only` (a watcher run's end, before its reference publish:
+    `matchday.reference`) the two R2 buckets, which hold what the watcher wrote, are left as
+    they are."""
     _check_all(buckets)
     kept = set(keep)
     gone = [b for b in buckets.rehearsal.list_blobs() if b.name not in kept]
     if gone:
         buckets.rehearsal.delete_blobs(gone)
+    if google_only:
+        print(f"matchday-setup emptied {buckets.rehearsal.name}={len(gone)} kept={len(kept)};"
+              f" {buckets.site.bucket},{buckets.private.bucket} left as they are")
+        return
     held = 0
     for mirror, prefixes in ((buckets.site, ()), (buckets.private, tuple(keep_private))):
         listed = [key for key, _ in mirror.list("")]
@@ -233,6 +239,9 @@ def main(argv: List[str]) -> None:
     parser.add_argument("--private", required=True, help="matchday.env's MATCHDAY_R2_PRIVATE_BUCKET")
     parser.add_argument("--pipeline", choices=PIPELINES, default="google",
                         help="a watcher run keeps the watcher's copy of past seasons in the private bucket")
+    parser.add_argument("--google-only", action="store_true",
+                        help="the Google bucket put back to the morning's start, the R2 buckets left as they are"
+                             " (a watcher run's end, before its reference publish)")
     args = parser.parse_args(argv)
     # Every name checked before any client is made.
     _check("rehearsal", args.rehearsal)
@@ -241,7 +250,8 @@ def main(argv: List[str]) -> None:
     _check_production(args.production)
     production, buckets = _open(args.production, args.rehearsal, args.site, args.private)
     keep = copy_list(production, FIRST_SEASON, constants.CURR_YEAR)
-    empty(buckets, keep, watcher_kept(constants.CURR_YEAR) if args.pipeline != "google" else ())
+    empty(buckets, keep, watcher_kept(constants.CURR_YEAR) if args.pipeline != "google" else (),
+          google_only=args.google_only)
     copy(production, buckets.rehearsal)
 
 
