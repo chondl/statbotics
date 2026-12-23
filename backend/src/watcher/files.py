@@ -3,9 +3,12 @@
 **Rendering by input digest.** A file is rendered when an object it is built from
 changed since the cycle before, by the renderers the tick's publish calls and the same
 rule as its change gate (`storage.write_objs`): ``teams/all`` from the teams; the
-current season's team lists and parts, ``events/{year}``, ``team_to_events``, each
-``event/{key}``, each ``team/{num}`` (`storage._team_render_set`), the Noteworthy file
-and the four Upcoming files (which follow the clock, and are rendered every cycle). A
+current season's team lists, season parts and team figures parts, its season figures
+file, ``events/{year}``, ``team_to_events``, each ``event/{key}``
+(`storage.event_inputs_changed`), each ``team/{num}`` (`storage._team_render_set`), the
+Noteworthy file and the four Upcoming files (which follow the clock, and are rendered
+every cycle). Under ``SEASON_WIDE_FIELDS=left_out`` an event or team file holds no
+season-wide figure, and a season-wide change alone renders none. A
 trailing live season's files are rendered as its trailing publish renders them
 (`storage.render_site_blobs(..., live=True)`), when any of its objects changed. Given no
 earlier objects, every file is rendered (the rebuild, and the comparison with the tick's
@@ -38,7 +41,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import src.constants as constants
-from src import clock, failures
+from src import clock, failures, settings
 from src.constants import HIST_EPOCH
 from src.data import trailing
 from src.data.locations import FIRST_PLACES_YEAR
@@ -48,10 +51,10 @@ from src.db.models import Team, TeamYear
 from src.google import site_store, storage
 from src.google.publish import Manifest, content_hash, plan_uploads
 from src.google.store_calls import record, subject_of
-from src.google.team_parts import TEAM_PART_STARTS
 from src.site.event import _read_event, _read_events, _read_team_to_events
 from src.site.home import _places
 from src.site.noteworthy import render_noteworthy, render_upcoming, upcoming_events
+from src.site.season_figures import season_figures, season_figures_path
 from src.site.team import _read_all_teams, _read_team
 from src.types.enums import EventType
 from src.watcher.uploads import NO_END, Uploads
@@ -85,9 +88,8 @@ class R2Read:
 
 
 def season_paths(year: int) -> List[str]:
-    return [f"team_years/{year}", f"team_years/{year}.limit=100.metric=epa"] + [
-        f"team_years/{year}.part={s}" for s in TEAM_PART_STARTS
-    ]
+    """The season lists, season parts and team figures parts (``storage.season_lists``)."""
+    return storage.season_list_paths(year)
 
 
 def _by(items: List[Any], attr: str) -> Dict[Any, List[Any]]:
@@ -130,6 +132,8 @@ def render_current(
             season_paths(year),
             lambda: storage.season_lists(year, year_obj, team_years, events, team_events),
         )
+    if changed(0) or changed(1) or changed(2) or changed(3) or changed(4):
+        out.one(season_figures_path(year), lambda: season_figures(objs))
     if changed(2) or changed(0):
         out.one(f"events/{year}", lambda: _read_events(year_obj, events, place=_places(year)))
     if changed(2) or changed(3) or changed(0):
@@ -140,7 +144,9 @@ def render_current(
     prev_events = {} if whole else prev_objs[2]  # type: ignore[index]
     prev_matches = defaultdict(list) if whole else _by(list(prev_objs[4].values()), "event")  # type: ignore[index]
     prev_tes = defaultdict(list) if whole else _by(list(prev_objs[3].values()), "event")  # type: ignore[index]
-    year_changed = changed(0)
+    # Under SEASON_WIDE_FIELDS=left_out an event file holds no `year` and no normalised EPA:
+    # a change of the season object alone renders none (`storage.event_inputs_changed`).
+    year_changed = changed(0) and not settings.season_wide_left_out()
     for event in events:
         path = f"event/{event.key}"
         if (
@@ -148,9 +154,10 @@ def render_current(
             or year_changed
             or path not in published
             or path in out.retry
-            or not nan_safe_eq(event, prev_events.get(event.pk()))
-            or not nan_safe_eq(matches_by_event[event.key], prev_matches[event.key])
-            or not nan_safe_eq(tes_by_event[event.key], prev_tes[event.key])
+            or storage.event_inputs_changed(
+                event, matches_by_event[event.key], tes_by_event[event.key],
+                prev_events.get(event.pk()), prev_matches[event.key], prev_tes[event.key],
+            )
         ):
             out.one(
                 path,

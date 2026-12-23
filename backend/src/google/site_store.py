@@ -534,7 +534,7 @@ def _put_over(key: str, data: bytes, cache_control: str, etag: Optional[str]) ->
 # change with one conditional request instead of the index and then the
 # versioned object. The live set is exactly: every event of a live year while
 # it is unsettled (src/site/freshness.py), the current season's 11 season
-# parts and its top-100 file. Live copies and the copy record exist only in
+# parts and its top-100 file, and each live year's season figures file. Live copies and the copy record exist only in
 # R2. The copy record says which version each live copy holds, so a sync
 # copies only what changed, in this process or any earlier one.
 
@@ -580,11 +580,17 @@ def desired_live_copies(
     now_ms: int,
 ) -> Dict[str, str]:
     """The live set at ``now_ms``: logical path -> the versioned key its live
-    copy must hold. ``events_by_year`` holds the live years' events only."""
+    copy must hold. ``events_by_year`` holds the live years' events only; each
+    live year's season figures file ``season_figures/{year}`` has a live copy at
+    all times, as an unsettled event's page reads it beside its event's."""
     from src.site.freshness import event_window
 
     out: Dict[str, str] = {}
     for path in _season_live_paths(curr_year):
+        if path in blobs:
+            out[path] = blobs[path]
+    for year in sorted({curr_year} | set(events_by_year)):
+        path = f"season_figures/{year}"
         if path in blobs:
             out[path] = blobs[path]
     for events in events_by_year.values():

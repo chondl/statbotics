@@ -39,6 +39,9 @@ Standard library only: the image's start command runs
   ``WATCHER_TUNABLES`` (``watcher_setting``), and ``REQUIRED_WATCHER``, which
   ``--check watcher`` checks (with ``ROW_STORE_RECORDS=r2``) and ``--list
   watcher`` prints with the tunables: what the grant passes at each start.
+- ``SEASON_WIDE_FIELDS`` (``season_wide_left_out``): ``embedded`` by default, ``left_out``
+  only in a rehearsal process (``rehearsal_problems`` refuses it elsewhere), from ship 1 of
+  the season-file design to ship 3.
 """
 
 import os
@@ -377,14 +380,17 @@ def _dsn_project(dsn: str) -> str:
 
 
 def rehearsal_problems() -> Tuple[str, ...]:
-    """In production mode, for a rehearsal process: each of ``REHEARSAL_OWN`` that is set
-    (empty included) and is not the rehearsal's own value, one line naming the setting. A
-    setting that is unset is not given; ``required`` refuses it where it is read. Empty for
-    a process with no rehearsal setting, which reads nothing here."""
+    """``SEASON_WIDE_FIELDS`` set to a value it cannot have, or to ``left_out`` in a process
+    that is not a rehearsal process (in either mode); then, in production mode, for a
+    rehearsal process: each of ``REHEARSAL_OWN`` that is set (empty included) and is not the
+    rehearsal's own value, one line naming the setting. A setting that is unset is not
+    given; ``required`` refuses it where it is read. Empty for a process with no rehearsal
+    setting and no ``SEASON_WIDE_FIELDS``, which reads no names file here."""
+    season_wide = _season_wide_problem()
+    problems = [] if season_wide is None else [season_wide]
     if not rehearsal() or os.environ.get("PROD") != "True":
-        return ()
+        return tuple(problems)
     names = rehearsal_names()
-    problems = []
     for setting, own in REHEARSAL_OWN.items():
         if setting not in os.environ:
             continue
@@ -397,6 +403,45 @@ def rehearsal_problems() -> Tuple[str, ...]:
             problems.append(f"{setting}: {value!r} is not the rehearsal's {names[own]!r} ({own} in matchday.env),"
                             f" and {_rehearsal_given()} is set")
     return tuple(problems)
+
+
+# --- SEASON_WIDE_FIELDS (the season-file design, "Steps to production and to the rehearsal")
+# Whether a live season's event and team files carry the old fields, the season-wide
+# figures that make one score rewrite files about other events and teams: ``embedded``
+# (production, as before) or ``left_out`` (the rehearsal until ship 3; the writers then
+# leave them out and render no event or team file for a season-wide change alone). Every
+# writer reads the module attribute at call time (``season_wide_left_out``), so a test sets
+# it with ``monkeypatch.setattr``; the environment sets it at import. ``left_out`` is
+# refused in any process that is not a rehearsal process (``rehearsal_problems``: the
+# check, and the import of ``src.constants``), so production cannot run with it. Removed at
+# ship 3, when every process writes as ``left_out`` does.
+SEASON_WIDE_VALUES: Tuple[str, ...] = ("embedded", "left_out")
+SEASON_WIDE_FIELDS: str = os.environ.get("SEASON_WIDE_FIELDS", "embedded")
+
+
+def _season_wide_problem() -> Optional[str]:
+    value = os.environ.get("SEASON_WIDE_FIELDS")
+    if value is None:
+        return None
+    if value not in SEASON_WIDE_VALUES:
+        return f"SEASON_WIDE_FIELDS: {value!r} is not one of {', '.join(SEASON_WIDE_VALUES)}"
+    if value == "left_out" and not rehearsal():
+        return (
+            "SEASON_WIDE_FIELDS: 'left_out' leaves the season-wide figures out of the live seasons' files,"
+            f" which only a rehearsal process may do, and none of {', '.join(REHEARSAL_SETTINGS)} is set"
+        )
+    return None
+
+
+def season_wide_left_out() -> bool:
+    """Whether the writers leave the old fields out of the live seasons' files: the module
+    attribute ``SEASON_WIDE_FIELDS``, read now. Another value raises ``BadSetting`` naming
+    the setting."""
+    if SEASON_WIDE_FIELDS == "embedded":
+        return False
+    if SEASON_WIDE_FIELDS == "left_out":
+        return True
+    raise BadSetting(f"SEASON_WIDE_FIELDS: {SEASON_WIDE_FIELDS!r} is not one of {', '.join(SEASON_WIDE_VALUES)}")
 
 
 def refuse_outside_the_rehearsal() -> None:
@@ -597,8 +642,9 @@ def main(argv: Tuple[str, ...]) -> int:
         elif argv[1] == "roll":
             names = SET_BY_ROLL + ROLL_TUNABLES
         elif argv[1] == "watcher":
-            # What the grant passes a watcher at every start.
-            names = REQUIRED_WATCHER + WATCHER_TUNABLES
+            # What the grant passes a watcher at every start; SEASON_WIDE_FIELDS last, so the
+            # rehearsal's value reaches the watcher's container.
+            names = REQUIRED_WATCHER + WATCHER_TUNABLES + ("SEASON_WIDE_FIELDS",)
         else:
             names = SET_BY_ROLL_SECRETS
         print("\n".join(names))
