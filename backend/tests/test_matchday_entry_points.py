@@ -34,7 +34,7 @@ def revision():
               "R2_BUCKET": "statbotics-site", "R2_PRIVATE_BUCKET": "statbotics-private",
               "SENTRY_DSN": "https://k@o1.ingest.us.sentry.io/1", "BACKEND_URL": "https://statbotics-api-x.a.run.app",
               "RELEASE_COMMIT": "c" * 40, "ROW_STORE_URL": "https://api-test-statbotics.popcornpenguins.com",
-              "ROW_STORE_SEND_BUDGET_S": "15"}
+              "ROW_STORE_SEND_BUDGET_S": "15", "ROW_STORE_RECORDS": "google"}
     env = [{"name": n, "valueFrom": {"secretKeyRef": {"name": n.lower(), "key": "latest"}}} if n in secret
            else {"name": n, "value": values[n]} for n in settings.REQUIRED_SERVICE]
     return {"metadata": {"name": "statbotics-api-00001", "annotations": {"autoscaling.knative.dev/maxScale": "2"}},

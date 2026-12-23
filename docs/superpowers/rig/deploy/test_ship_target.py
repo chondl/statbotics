@@ -297,8 +297,11 @@ class Ship(MakeCase):
         with open(os.path.join(HERE, "ship.env")) as f:
             env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
         for name in settings_list("roll")[3:]:
-            if name not in ("BACKEND_URL", "ROW_STORE_SEND_BUDGET_S"):
+            if name not in ("BACKEND_URL", "ROW_STORE_SEND_BUDGET_S", "ROW_STORE_RECORDS"):
                 self.assertIn(f"{name}={env[name]}", value.split(","))
+        # The tick keeps the row store's records in Google's storage, as it always has.
+        self.assertIn("ROW_STORE_RECORDS=google", value.split(","))
+        self.assertIn("ROW_STORE_RECORDS=google", self.printed("JOB_ENV").split("|"))
         # The send budget is the routing switch's: ship.env's switch names the proxy.
         self.assertEqual(env["API_ADDRESSES_SERVED_BY"], "statbotics-proxy")
         self.assertIn(f"ROW_STORE_SEND_BUDGET_S={env['ROW_STORE_SEND_BUDGET_S_PROXY']}", value.split(","))
