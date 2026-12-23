@@ -73,6 +73,37 @@ export function watchDay(events: Event[], nowMs: number, s: Settings): boolean {
   return events.some((e) => dated(e) && inWindow(e, nowMs));
 }
 
+// The watch windows of `events` in calendar ms, sorted, overlapping ones joined, with the
+// rehearsal's stretches without play cut out: `[from, until)` pairs inside which `watchDay`
+// is true. An event's window is `inWindow`'s solved for the time: from 14 hours before its
+// start date's 00:00 UTC to 36 hours after its end date's. The failure check reads them
+// from the calendar to judge the watcher's lateness, so a grant that stopped writing the
+// calendar still leaves the watch days it knew.
+export function watchWindows(events: Event[], s: Settings): [number, number][] {
+  const spans = events
+    .filter(dated)
+    .map((e) => [(midnightMs(e.start_date) as number) - 14 * HOUR_MS, (midnightMs(e.end_date) as number) + 36 * HOUR_MS] as [number, number])
+    .filter(([from, until]) => until > from)
+    .sort((a, b) => a[0] - b[0]);
+  const joined: [number, number][] = [];
+  for (const [from, until] of spans) {
+    const last = joined[joined.length - 1];
+    if (last !== undefined && from <= last[1]) last[1] = Math.max(last[1], until);
+    else joined.push([from, until]);
+  }
+  let out = joined;
+  for (const [cutFrom, cutTo] of s.withoutPlay) {
+    out = out.flatMap(([from, until]): [number, number][] => {
+      if (cutTo <= from || cutFrom >= until) return [[from, until]];
+      const kept: [number, number][] = [];
+      if (cutFrom > from) kept.push([from, cutFrom]);
+      if (cutTo < until) kept.push([cutTo, until]);
+      return kept;
+    });
+  }
+  return out;
+}
+
 // Dec 28 00:00 Pacific falls in standard time every year: 08:00 UTC.
 export function trailingCloseMs(year: number): number {
   return Date.UTC(year, 11, 28, 8);

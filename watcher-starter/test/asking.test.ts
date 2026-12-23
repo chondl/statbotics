@@ -97,7 +97,14 @@ describe("changes", () => {
     const name = st.watcher!.name;
     const m = machines.of(name);
     expect(m.spec!.entrypoint).toEqual(["python", "-m", "src.watcher"]);
-    expect(m.spec!.env).toEqual({ CURRENT_SEASON: "2026", TBA_URL: "https://tba.test/api/v3/", TBA_AUTH_KEY: "tba-key-for-tests" });
+    expect(m.spec!.env).toEqual({
+      CURRENT_SEASON: "2026",
+      TBA_URL: "https://tba.test/api/v3/",
+      TBA_AUTH_KEY: "tba-key-for-tests",
+      WATCHER_GRANT: "starter",
+      WATCHER_INSTANCE: "watcher-aaaaaaaaaaaa-1",
+      WATCHER_DATA_URL: "https://data-matchday-statbotics.popcornpenguins.com",
+    });
     expect(m.spec!.instance).toEqual({ vcpu: 1, memoryMib: 2048, diskMb: 8192 });
 
     // Not ready yet: nothing handed. Ready: the change is handed once.

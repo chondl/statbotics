@@ -5,8 +5,9 @@
 // gives it only to the instance it has chosen to write (`designated`), and only while no
 // other instance holds it: the holder keeps it until its time runs out (WATCHER_LEASE_S
 // after its last renewal) or its container ends (the grant then clears it). A renewal by
-// anyone but the holder, or after the time ran out, is refused: that holder writes nothing
-// more and must ask again, for a higher number.
+// anyone but the holder, for another number than the one held, or after the time ran out, is
+// refused: that holder writes nothing more and must ask again, for a higher number. The right
+// has no release call: it ends with the holder's container (`ended`) or with its time.
 
 export type Right = { holder: number; instance: string; until_ms: number };
 export type LeaseState = { right: Right | null; highest: number; designated: string | null };
@@ -39,13 +40,20 @@ export function lease(state: LeaseState, instance: string, nowMs: number, leaseM
   return { status: 200, body: { holder, until_ms: state.right.until_ms } };
 }
 
-export function renew(state: LeaseState, instance: string, nowMs: number, leaseMs: number): LeaseAnswer {
+// A renewal names the holder number it renews: a right given again since (a higher number)
+// is not renewed by a request made for the older one.
+export function renew(state: LeaseState, instance: string, holder: number, nowMs: number, leaseMs: number): LeaseAnswer {
   const right = held(state, nowMs);
-  if (right === null || right.instance !== instance) {
+  if (right === null || right.instance !== instance || right.holder !== holder) {
     return {
       status: 409,
       body: {
-        detail: right === null ? `instance ${instance} holds no write right` : `holder ${right.holder} (instance ${right.instance}) holds the write right`,
+        detail:
+          right === null
+            ? `instance ${instance} holds no write right`
+            : right.instance !== instance
+              ? `holder ${right.holder} (instance ${right.instance}) holds the write right`
+              : `the write right's holder is ${right.holder}, not ${holder}`,
         holder: right?.holder ?? null,
       },
     };

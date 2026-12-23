@@ -69,4 +69,4 @@ def test_new_answers_handed_over_without_failure(monkeypatch, tmp_path, row_stor
     assert f"watcher/parquet/{SEASON}/matches.parquet" in written
     sent = []
     grant_mod.report_nightly(result.differs, result.changed, post=lambda path, body: (sent.append((path, body)), (200, {}))[1])
-    assert sent == [("/nightly", {"differs": [], "changed": result.changed})]
+    assert sent == [("/changed", {"paths": result.changed})]

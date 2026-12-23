@@ -1,0 +1,17 @@
+{
+  "about": "The row store's holder check (api-worker/src/row_store/holder.ts) and the watcher's publish openings (backend/src/watcher/rows.py, HolderClient), exactly: each opening in turn on one row store, its setting ROW_STORE_HOLDER, the body sent to POST /publish and the answer. \"schema\": null stands for the row store's column version (schema.json), which each side fills in. backend/tests/test_watcher_contract.py holds the watcher to it and api-worker/test/row_store/holder_contract.test.ts the row store.",
+  "openings": [
+    {"mode": "required", "holder": 3,
+     "body": {"source": "watcher", "schema": null, "curr_year": 2027, "upcoming_seasons": [2027, 2026], "breakdown_seasons": [2026], "probe_year": 2026, "holder": 3},
+     "status": 200, "client": "opened"},
+    {"mode": "required", "holder": 4,
+     "body": {"source": "watcher", "schema": null, "curr_year": 2027, "upcoming_seasons": [2027, 2026], "breakdown_seasons": [2026], "probe_year": 2026, "holder": 4},
+     "status": 200, "client": "opened"},
+    {"mode": "required", "holder": 3,
+     "body": {"source": "watcher", "schema": null, "curr_year": 2027, "upcoming_seasons": [2027, 2026], "breakdown_seasons": [2026], "probe_year": 2026, "holder": 3},
+     "status": 409, "answer": {"detail": "holder 3 is older than 4"}, "client": "lease-lost"},
+    {"mode": "none", "holder": null,
+     "body": {"source": "watcher", "schema": null, "curr_year": 2027, "upcoming_seasons": [2027, 2026], "breakdown_seasons": [2026], "probe_year": 2026},
+     "status": 200, "client": "opened"}
+  ]
+}
