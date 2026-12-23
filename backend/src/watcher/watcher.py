@@ -511,8 +511,13 @@ class Watcher:
         return self._take(self.rows_writer.collect(), self.files_writer.collect())
 
     def drain(self) -> float:
-        """Wait for every write handed over, and record it (the stop, the freeze)."""
-        return self._take(self.rows_writer.drain(), self.files_writer.drain())
+        """Wait for every write handed over, and record it (the stop, the freeze): in the
+        record of written changes too, whose lines a cycle writes before its writes finish,
+        so the last writes before a stop would otherwise never reach it."""
+        worst = self._take(self.rows_writer.drain(), self.files_writer.drain())
+        if self.may_write():
+            self._flush_jsonl()
+        return worst
 
     def _take(self, rows_done: List[Outcome], files_done: List[Outcome]) -> float:
         worst = 0.0

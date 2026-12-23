@@ -133,6 +133,26 @@ def test_record_parts_one_per_cycle(monkeypatch):
     assert b"".join(parts) == b"".join(b for _, b, _ in seen)
 
 
+def test_writes_drained_at_the_stop_are_recorded(monkeypatch):
+    """A score seen in the last cycle before a stop, its writes waited for by the stop's
+    drain, has its row and file in the record of written changes: the rehearsal's rule 1
+    reads only that record, and a write the record lacks reads as never written. (The
+    contained whole-day run found the changes seen just before each stop missing.)"""
+    from src.watcher import journal
+
+    clock = wf.Clock(monkeypatch, T0)
+    w, tba = wf.world(monkeypatch, wf.two_events())
+    with wf.running(w):
+        w.rebuild()
+        tba.answers["event/2026aaa/matches"][0] = wf.match("2026aaa", 1, wf.A_TEAMS, 10)
+        clock.move(30)
+        w.cycle()  # hands the score's writes over; they finish after the cycle's flush
+        w.stop()
+        w.drain()
+    written = b"".join(journal.read(_Listing(w.store), 2026, journal.WRITTEN))
+    assert b'"row": "matches/2026aaa_qm1"' in written and b'"path": "event/2026aaa"' in written
+
+
 class _Listing:
     """The fake store's objects with the bucket surface `journal.read` reads."""
 
