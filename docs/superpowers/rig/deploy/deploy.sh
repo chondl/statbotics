@@ -121,6 +121,7 @@
 #     ./deploy.sh matchday-data-address # data-matchday-statbotics… on the rehearsal's site bucket
 #     ./deploy.sh matchday-holder   # the rehearsal Worker's ROW_STORE_HOLDER set to HOLDER
 #     ./deploy.sh watcher-remove    # the starter and its container application deleted
+#     ./deploy.sh matchday-watcher-stop # every running execution of the plain process's job cancelled
 #
 set -euo pipefail
 # A failed call inside $(…) stops the step too (cf_call is used that way).
@@ -1186,6 +1187,27 @@ watcher_remove() {
   python3 "$WATCHER_PY" remove
 }
 
+# matchday_watcher_stop — every running execution of the plain process's job cancelled; nothing
+# when the job does not exist or none runs.
+matchday_watcher_stop() {
+  load_matchday
+  local job listed name
+  job="$(watcher_name "$MATCHDAY_WATCHER_JOB")"
+  if ! gc run jobs describe "$job" --region="$REGION" --format='value(name)' >/dev/null 2>&1; then
+    echo "matchday-watcher-stop: the job $job does not exist; nothing runs"
+    return 0
+  fi
+  listed="$(gc run jobs executions list --job="$job" --region="$REGION" --format=json)"
+  for name in $(python3 -c 'import json, sys
+for e in json.loads(sys.argv[1] or "[]"):
+    if not (e.get("status") or {}).get("completionTime"):
+        print(e["metadata"]["name"])' "$listed"); do
+    gc run jobs executions cancel "$name" --region="$REGION" --quiet >/dev/null
+    echo "matchday-watcher-stop: execution $name of $job cancelled"
+  done
+  echo "matchday-watcher-stop: no execution of $job runs"
+}
+
 case "${1:-all}" in
   apis) step_apis ;;
   bucket) step_bucket ;;
@@ -1215,6 +1237,7 @@ case "${1:-all}" in
   watcher-deploy) watcher_deploy ;;
   watcher-ready) watcher_ready ;;
   watcher-remove) watcher_remove ;;
+  matchday-watcher-stop) matchday_watcher_stop ;;
   matchday-data-address) matchday_data_address ;;
   matchday-holder) matchday_holder ;;
   all)

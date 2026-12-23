@@ -38,12 +38,13 @@ from requests.structures import CaseInsensitiveDict
 import src.constants as constants
 import src.tba.main as tba_main
 from matchday.recording import Recording
+from matchday.reference import differences, prepared  # noqa: F401 (the equality tests import both from here)
 from matchday.stand_in import timeline
 from src import clock, failures
 from src.data import main as data_main
 from src.db.models import Team, TeamYear, Year
 from src.google import parquet, site_store, storage
-from src.google.publish import Manifest, content_hash
+from src.google.publish import Manifest
 from src.row_store import rows as rs
 from src.watcher import files as files_mod
 from src.watcher import season, seed_copy, store
@@ -297,36 +298,6 @@ class Slice:
         return rows, prepared(site_store.FAKE, manifest)
 
 
-# Stamps of when a file was written or checked, not of what it holds: the home files'.
-STAMPS = ("changed_at", "checked_at")
-
-
-def prepared(mirror: Any, manifest: Manifest) -> Dict[str, str]:
-    """Every prepared file a page reads from a site bucket, path -> content digest: each
-    file its index names (the tables, ``parquet/…``, which no page reads, left out), each
-    fixed-name file, each live copy. The home files are compared without their stamps,
-    and the four Upcoming files are the same at the same clock."""
-    import json
-    import zlib
-
-    out: Dict[str, str] = {}
-    for logical, key in manifest.blobs.items():
-        if logical.startswith("parquet/"):
-            continue
-        data = mirror.get(site_store.r2_key(key))
-        assert data is not None, f"the index names {key}, which the bucket does not hold"
-        out[logical] = content_hash(data)
-    for key, data in mirror.objects.items():
-        name = key[: -len(site_store.SUFFIX)] if key.endswith(site_store.SUFFIX) else key
-        if files_mod.is_fixed(name):
-            if name.startswith("home/"):
-                body = {k: v for k, v in json.loads(zlib.decompress(data)).items() if k not in STAMPS}
-                data = json.dumps(body, sort_keys=True).encode()
-            out[name] = content_hash(data)
-        elif name.startswith(site_store.LIVE_PREFIX) and key != site_store.RECORD_KEY:
-            out[name] = content_hash(data)
-    return out
-
-
-def differences(mine: Dict[str, str], theirs: Dict[str, str]) -> List[str]:
-    return sorted(k for k in set(mine) | set(theirs) if mine.get(k) != theirs.get(k))
+# What a page reads, and the exclusions (the tables, the home files' stamps), are defined once,
+# in the rehearsal's reference (`matchday.reference`), which judges a real watcher run the same
+# way: `prepared` and `differences`.

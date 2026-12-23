@@ -82,9 +82,9 @@ def plan(text):
             continue
         word, _, rest = line.partition(" ")
         if word == "FROM":
-            m = re.fullmatch(r"--platform=(\S+) (python:(\d+\.\d+)-slim)", rest)
+            m = re.fullmatch(r"--platform=(\S+) (python:(\d+\.\d+)-slim@sha256:[0-9a-f]{64})", rest)
             if not m or "base" in out:
-                raise Refused(f"line {number}: FROM must be once, `--platform=P python:X.Y-slim`")
+                raise Refused(f"line {number}: FROM must be once, `--platform=P python:X.Y-slim@sha256:<digest>`")
             out.update(platform=m.group(1), base=m.group(2), python=m.group(3))
         elif "base" not in out:
             raise Refused(f"line {number}: {word} before FROM")
@@ -203,7 +203,8 @@ def build(commit, repo_name, work, repo_dir=REPO):
             platform = {"linux/amd64": "x86_64-manylinux_2_28", "linux/arm64": "aarch64-manylinux_2_28"}
             if steps["platform"] not in platform:
                 raise Refused(f"no package platform for {steps['platform']}")
-            run([uv, "pip", "install", "--quiet", "--python-platform", platform[steps["platform"]],
+            # Wheels only: a package built here would be built for this machine's processor.
+            run([uv, "pip", "install", "--quiet", "--only-binary", ":all:", "--python-platform", platform[steps["platform"]],
                  "--python-version", steps["python"], "--target", str(site), "-r", str(backend / b)])
             layers.append(layer(work, f"layer{i}", site, a))
     helper_dir = work / "helper"

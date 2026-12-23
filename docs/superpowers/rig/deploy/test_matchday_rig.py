@@ -26,6 +26,7 @@ import json
 import os
 import re
 import select
+import signal
 import subprocess
 import sys
 import tarfile
@@ -605,8 +606,8 @@ class CommandTest(unittest.TestCase):
 
     def test_command_steps_in_order_and_stops(self):
         self.assertEqual([name for name, _ in mc.STEPS], [
-            "checks", "isolation", "plan", "deploy", "read-back", "starting data", "start", "day", "comparison",
-            "watcher lines", "report"])
+            "checks", "isolation", "plan", "deploy", "read-back", "starting data", "start", "day", "watcher stop",
+            "reference", "comparison", "watcher lines", "report"])
         ran, said = [], []
 
         def step(name, fails=False, deploys=False):
@@ -768,7 +769,7 @@ class GoogleProjectTest(unittest.TestCase):
         self.assertEqual(source.count('"uv"'), 1)
         local = set(re.findall(r'cmd\.backend\("-m", "(matchday\.\w+)"', source))
         self.assertEqual(set(re.findall(r'"-m", "(matchday\.\w+)"', source)),
-                         local | {"matchday.compare", "matchday.watcher_lines"})
+                         local | {"matchday.compare", "matchday.watcher_lines", "matchday.reference"})
         self.assertEqual(local, {"matchday.plan", "matchday.report"})
         seen = []
         args = SimpleNamespace(day="2026-03-21", pipeline="google", project=PROJECT, region="us-central1",
@@ -1003,6 +1004,24 @@ class DeployStepsTest(unittest.TestCase):
         res = self.deploy("matchday-jobs", env=self.spec_file(bad))
         self.assertNotEqual(res.returncode, 0)
         self.assertEqual([c for c in self.calls() if c["args"][1:4] == ["run", "jobs", "deploy"]], [])
+
+    def test_watcher_stop_cancels_only_the_running_executions_of_the_job(self):
+        listed = json.dumps([{"metadata": {"name": "statbotics-matchday-watcher-abc"}, "status": {}},
+                             {"metadata": {"name": "statbotics-matchday-watcher-old"},
+                              "status": {"completionTime": "2027-01-05T10:00:00Z"}}])
+        res = self.deploy("matchday-watcher-stop", [[["jobs", "describe"], "statbotics-matchday-watcher\n", 0],
+                                                    [["executions", "list"], listed, 0]])
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        cancels = [c["args"] for c in self.calls() if c["args"][1:5] == ["run", "jobs", "executions", "cancel"]]
+        self.assertEqual([c[5] for c in cancels], ["statbotics-matchday-watcher-abc"])
+        self.assertTrue(all("--job=statbotics-matchday-watcher" in c["args"] for c in self.calls()
+                            if "list" in c["args"]))
+        # No such job (a run that never deployed it): nothing to cancel, and no failure.
+        self.log.write_text("")
+        res = self.deploy("matchday-watcher-stop", [[["jobs", "describe"], "", 1]])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("does not exist; nothing runs", res.stdout)
+        self.assertEqual([c for c in self.calls() if "cancel" in c["args"]], [])
 
     def test_watcher_steps_refuse_before_any_call(self):
         # The image needs its commit; the holder only its two values; a name that is not the
@@ -1278,10 +1297,13 @@ class HolderTest(unittest.TestCase):
             cmd.cfg.update(pipeline=pipeline, pipeline_url=config()["pipeline_url"],
                            stand_in_url=config()["stand_in_url"])
             mc.step_starting_data(cmd)
-            seen = [(a[2], e["HOLDER"]) if a[0] == "bash" else ("job", a[a.index("execute") + 1], a[-1])
-                    for a, e in calls]
+            seen = [(a[2], e["HOLDER"] if "HOLDER" in e else None) if a[0] == "bash"
+                    else ("job", a[a.index("execute") + 1], a[-1]) for a, e in calls]
             fill = next(i for i, x in enumerate(seen) if x[:2] == ("job", "statbotics-matchday-fill"))
-            self.assertEqual(seen[0], ("matchday-holder", "none"), pipeline)
+            # Review H3: before anything is emptied or filled, any watcher an earlier run left
+            # is stopped, whatever this run's pipeline.
+            self.assertEqual(seen[:2], [("matchday-watcher-stop", None), ("watcher-remove", None)], pipeline)
+            self.assertEqual(seen[2], ("matchday-holder", "none"), pipeline)
             self.assertEqual(seen[-1], ("matchday-holder", holder), pipeline)
             self.assertLess(0, fill)
             seeded = [x for x in seen if x[0] == "job" and "src.watcher.seed_copy" in x[2]]
@@ -1433,6 +1455,78 @@ class WatcherCommandTest(unittest.TestCase):
                 self.assertIn("--args=-m,matchday.watcher_lines,--run,r,--inputs,statbotics-matchday-inputs,"
                               "--season,2026", calls[0])
 
+    def test_the_run_s_end_stops_what_it_started_whatever_the_outcome(self):
+        """Ended, failed, interrupted (SIGINT's KeyboardInterrupt, SIGTERM's SystemExit) or with
+        the stand-in's scale-down failing: the watcher's job or starter is stopped."""
+        def ending(how):
+            def step(cmd):
+                cmd.deployed = cmd.watcher_started = True
+                if how == "fails":
+                    raise mc.Stop("the job statbotics-matchday-run failed (exit 1)")
+                if how == "sigint":
+                    raise KeyboardInterrupt
+                if how == "sigterm":
+                    sys.exit("matchday: interrupted (SIGTERM)")
+            return [("start", step)]
+
+        for pipeline, stop in (("watcher", "matchday-watcher-stop"), ("watcher-cloudflare", "watcher-remove")):
+            for how in ("ends", "fails", "sigint", "sigterm", "scale-down fails"):
+                with self.subTest(pipeline=pipeline, how=how):
+                    steps = []
+
+                    def call(argv, env):
+                        if argv[0] == "bash":
+                            steps.append(argv[2])
+                            if how == "scale-down fails" and argv[2] == "matchday-scale-down":
+                                return 1, "", "denied"
+                        return 0, "", ""
+                    cmd = CommandTest.command(None, [], call)
+                    cmd.args.pipeline = pipeline
+                    if how == "ends":
+                        self.assertEqual(mc.run_steps(cmd, ending(how)), 0)
+                    else:
+                        with self.assertRaises((SystemExit, KeyboardInterrupt, mc.Stop)):
+                            mc.run_steps(cmd, ending(how))
+                    self.assertEqual(steps, ["matchday-scale-down", stop])
+        # Nothing of the watcher started (the tick's run, or a watcher run stopped before its
+        # start): nothing to stop.
+        steps = []
+        cmd = CommandTest.command(None, [], lambda argv, env: steps.append(argv[2]) or (0, "", ""))
+        cmd.args.pipeline = "watcher"
+        mc.run_steps(cmd, [("deploy", lambda c: setattr(c, "deployed", True))])
+        self.assertEqual(steps, ["matchday-scale-down"])
+
+    def test_sigterm_ends_the_command_through_its_cleanup(self):
+        before = signal.getsignal(signal.SIGTERM)
+        try:
+            mc.stop_on_sigterm()
+            with self.assertRaises(SystemExit) as stopped:
+                os.kill(os.getpid(), signal.SIGTERM)
+            self.assertIn("SIGTERM", str(stopped.exception.code))
+        finally:
+            signal.signal(signal.SIGTERM, before)
+
+    def test_a_watcher_run_s_reference_puts_back_google_then_publishes_and_goes_on(self):
+        for pipeline, code in (("watcher-cloudflare", 0), ("watcher", 1), ("google", 0)):
+            calls, said = [], []
+
+            def call(argv, env):
+                calls.append(argv)
+                return (code if "matchday.reference" in " ".join(argv) else 0), "", "files differ"
+            cmd = CommandTest.command(None, said, call)
+            cmd.args.pipeline = pipeline
+            cmd.cfg.update(run="r", pipeline=pipeline)
+            mc.step_reference(cmd)
+            if pipeline == "google":
+                self.assertEqual(calls, [])
+                continue
+            setup, ref = calls
+            self.assertIn("statbotics-matchday-setup", setup)
+            self.assertTrue(setup[-1].startswith("--args=--production,") and setup[-1].endswith(",--google-only"))
+            self.assertIn("statbotics-matchday-fill", ref)
+            self.assertIn("--args=-m,matchday.reference,--run,r,--inputs,statbotics-matchday-inputs,--season,2026", ref)
+            self.assertEqual(any("exit 1" in line for line in said), code == 1)
+
     def test_a_watcher_run_needs_the_starter_s_token_stored(self):
         def call(argv, env):
             if "secrets" in argv:
@@ -1465,10 +1559,13 @@ elif name == "crane" and args[0] == "digest":
 '''
 
 
+BASE = "python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf"
+
+
 class WatcherImageTest(unittest.TestCase):
     def test_the_dockerfile_s_instructions_are_the_build_s(self):
         steps = wi.plan((Path(mc.MAIN_DIR) / "backend/Dockerfile.watcher").read_text())
-        self.assertEqual((steps["base"], steps["platform"], steps["python"]), ("python:3.11-slim", "linux/amd64", "3.11"))
+        self.assertEqual((steps["base"], steps["platform"], steps["python"]), (BASE, "linux/amd64", "3.11"))
         self.assertEqual(steps["entrypoint"], ["python", "-m", "src.watcher"])
         self.assertEqual(steps["layers"], [("copy", "requirements.txt", "/app/requirements.txt"),
                                            ("pip", "/app/site", "requirements.txt"),
@@ -1479,9 +1576,11 @@ class WatcherImageTest(unittest.TestCase):
         # The entry the starter starts is the watcher's (watcher-starter/src/grant.ts).
         grant = (Path(mc.MAIN_DIR) / "watcher-starter/src/grant.ts").read_text()
         self.assertIn('WATCHER_ENTRYPOINT = ["python", "-m", "src.watcher"]', grant)
-        for bad in ("FROM python:3.11-slim\n", "FROM --platform=linux/amd64 python:3.11-slim\nRUN apt-get update\n",
-                    "FROM --platform=linux/amd64 python:3.11-slim\nCOPY ../x /x\n",
-                    "FROM --platform=linux/amd64 python:3.11-slim\nUSER app\n"):
+        # Review L5: the base is named by its digest, never a tag alone.
+        for bad in (f"FROM {BASE}\n", "FROM --platform=linux/amd64 python:3.11-slim\n",
+                    f"FROM --platform=linux/amd64 {BASE}\nRUN apt-get update\n",
+                    f"FROM --platform=linux/amd64 {BASE}\nCOPY ../x /x\n",
+                    f"FROM --platform=linux/amd64 {BASE}\nUSER app\n"):
             with self.assertRaises(wi.Refused):
                 wi.plan(bad)
 
@@ -1515,11 +1614,12 @@ class WatcherImageTest(unittest.TestCase):
             git = [c["args"] for c in calls if c["cmd"] == "git"][0]
             self.assertEqual(git[-2:], ["c" * 40, "backend"])
             [append] = [c["args"] for c in calls if c["cmd"] == "crane" and c["args"][0] == "append"]
-            self.assertEqual(append[1:7], ["--platform", "linux/amd64", "--base", "python:3.11-slim", "--new_tag",
+            self.assertEqual(append[1:7], ["--platform", "linux/amd64", "--base", BASE, "--new_tag",
                                            "registry.cloudflare.com/acct/statbotics-watcher-matchday:cccccccccccc"])
             self.assertEqual(append.count("--new_layer"), 4)
             [uv] = [c["args"] for c in calls if c["cmd"] == "uv"]
             self.assertIn("x86_64-manylinux_2_28", uv)
+            self.assertEqual(uv[uv.index("--only-binary") + 1], ":all:")
             [mutate] = [c["args"] for c in calls if c["cmd"] == "crane" and c["args"][0] == "mutate"]
             self.assertIn("python,-m,src.watcher", mutate)
             self.assertNotIn("planted-token", log.read_text() + done.stdout + done.stderr)
