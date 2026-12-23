@@ -40,8 +40,10 @@ import time
 import zlib
 from contextlib import ExitStack
 from datetime import datetime, timezone
+from collections.abc import MutableMapping
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from urllib.parse import quote, unquote
 
 import requests
 import zstandard
@@ -68,6 +70,48 @@ def rss_mb() -> float:
 
 def peak_mb() -> float:
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+
+
+# --- the site bucket shared with the upload process -----------------------------------------
+
+
+class FolderObjects(MutableMapping):
+    """The site bucket's objects as files in a folder, named as the upload process's
+    `src.watcher.uploads.FolderMirror` names them, so the watcher's process (its index, live
+    copies and reads) and its upload process (its puts) share one bucket."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        folder.mkdir(parents=True, exist_ok=True)
+
+    def _path(self, key: Any) -> Path:
+        return self.folder / quote(key, safe="")
+
+    def __setitem__(self, key: Any, data: bytes) -> None:
+        part = self.folder / f".part-{threading.get_ident()}"
+        part.write_bytes(bytes(data))
+        part.replace(self._path(key))
+
+    def __getitem__(self, key: Any) -> bytes:
+        path = self._path(key)
+        if not path.exists():
+            raise KeyError(key)
+        return path.read_bytes()
+
+    def __delitem__(self, key: Any) -> None:
+        path = self._path(key)
+        if not path.exists():
+            raise KeyError(key)
+        path.unlink()
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and self._path(key).exists()
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(sorted(unquote(p.name) for p in self.folder.iterdir() if not p.name.startswith(".part-")))
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
 
 
 # --- TBA -------------------------------------------------------------------------------------

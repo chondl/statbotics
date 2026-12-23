@@ -54,6 +54,7 @@ import argparse
 import hashlib
 import json
 import os
+import resource
 import sys
 import tempfile
 import threading
@@ -537,7 +538,8 @@ def fakes(rec: Recording, plan: Any, dist: Any, production: Path, wall_s: Any, l
 
     files = contained.ObjectFiles(contained.objects_folder())
     site, private = site_store.FAKE, site_store.PRIVATE_FAKE
-    site.objects = contained.OnDisk(files)  # type: ignore[assignment]
+    # Shared with the watcher's upload process, which keeps the bucket as files in this folder.
+    site.objects = cr.FolderObjects(files.folder / "site")  # type: ignore[assignment]
     private.objects = contained.OnDisk(files)  # type: ignore[assignment]
     # The setup job: the empty start, then production's past seasons into the rehearsal bucket,
     # which the copy below and the tick's comparison cycles read (as the rehearsal's pipeline).
@@ -568,6 +570,7 @@ def real_setup(rec: Recording, plan: Any, dist: Any, production: Path, clock: St
     from src.watcher import store as watcher_store
     from src.watcher.__main__ import build
     from src.watcher.config import GRANT_NONE, Settings
+    from src.watcher.uploads import Uploads
 
     season = rec.manifest.season
     parts = fakes(rec, plan, dist, production, clock.now_s, log)
@@ -590,8 +593,16 @@ def real_setup(rec: Recording, plan: Any, dist: Any, production: Path, clock: St
     folder.mkdir(parents=True, exist_ok=True)
     comparison = cr.Comparison(rows, season, [] if plan is None else comparison_points(plan), plan, folder, log)
     figures = cr.Figures()
-    watcher = cr.RealWatcher(lambda: build(Settings(grant=GRANT_NONE), watcher_store, "contained"),
-                             figures, parts["tba"], comparison.due, log)
+    site_folder = str(parts["files"].folder / "site")
+
+    def make() -> Any:
+        """The watcher as `python -m src.watcher` builds the plain process (`build`), its
+        upload process keeping the site bucket in the folder this process reads it from."""
+        w = build(Settings(grant=GRANT_NONE), watcher_store, "contained")
+        w.files.uploads = Uploads(w.files.uploads.workers, separate=True, folder=site_folder)
+        return w
+
+    watcher = cr.RealWatcher(make, figures, parts["tba"], comparison.due, log)
     log(f"contained watcher: the copy made from {production}; rss {cr.rss_mb():.0f} MB")
     return {**parts, "row_store": rows, "comparison": comparison, "figures": figures, "watcher": watcher}
 
@@ -622,6 +633,11 @@ def real_finish(parts: Dict[str, Any], clock: SteppedClock, plan: Any, status: i
         "cycles": [figures.cycles[n] for n in sorted(figures.cycles)],
         "rebuild_s": figures.rebuilds, "rss_after_cycles_mb": round(max(figures.rss), 1) if figures.rss else None,
         "peak_mb": round(cr.peak_mb(), 1), "stand_in_asks": parts["tba"].asks,
+        "uploads_peak_mb": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 1),
+        "uploads_cpu_s": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
+                               + resource.getrusage(resource.RUSAGE_CHILDREN).ru_stime, 1),
+        "watcher_cpu_s": round(resource.getrusage(resource.RUSAGE_SELF).ru_utime
+                               + resource.getrusage(resource.RUSAGE_SELF).ru_stime, 1),
         "unrecorded": sorted(set(parts["tba"].unrecorded)), "sentry": titles,
         "objects_peak_bytes": parts["files"].peak, "ran_cycles": watcher.ran,
     }
