@@ -157,15 +157,23 @@ const ROWS = [
     id: "event page",
     from: CASJ_HREF,
     link: "/event/2024casj",
-    intent: [k("event/2024casj")],
+    // The event file and its season figures file.
+    intent: [k("event/2024casj"), k("season_figures/2024")],
   },
   {
     // The second stage too: the season part's row names the team's events, and their
-    // files are read once it arrives (2027aaa is the page shown, held and current).
+    // files are read once it arrives (2027aaa is the page shown, held and current), the
+    // season figures file with them, at the read event's address.
     id: "current-season team page",
     from: "/event/2027aaa",
     link: "/team/254/2027",
-    intent: ["live/team_years/2027.part=0", S.fx.partKeyOf("A", 0), k("team/254"), k("event/2027bbb")],
+    intent: [
+      "live/team_years/2027.part=0",
+      S.fx.partKeyOf("A", 0),
+      k("team/254"),
+      k("event/2027bbb"),
+      k("season_figures/2027"),
+    ],
   },
 ];
 

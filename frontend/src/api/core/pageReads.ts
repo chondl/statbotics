@@ -10,7 +10,10 @@ import { eventKeyOfMatch, paths, teamYearIsBuilt } from "./paths.ts";
 import { recordsFreshness, recordsSource } from "./records.ts";
 import type { Freshness } from "./store";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { LIVE_LIST, OWN_WINDOWS, SEASON_FILE, SETTLED, eventFreshness, homeListingFreshness, seasonEventsFreshness } from "./store.ts";
+import { LIVE_LIST, OWN_WINDOWS, SEASON_FILE, SETTLED, eventFreshness, homeListingFreshness, seasonEventsFreshness, seasonFiguresFreshness } from "./store.ts";
+import type { SeasonFiguresFile } from "../../types/seasonFigures";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { joinSeasonFigures, seasonFiguresPathOf } from "./seasonFigures.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { eventPlacesPath, hasEventPlaces, teamEventsFreshness, teamEventsPath } from "./teamEvents.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
@@ -203,9 +206,15 @@ export function destinationKey(d: Destination): string {
   return paths.event(d.kind === "match" ? d.event : d.key);
 }
 
-// An event page's and a match page's data file: fresh inside the event's own window.
-export function readEventFile(key: string, read: Read): Promise<Fetched<EventData>> {
-  return read<EventData>(paths.event(key), eventFreshness as Freshness<EventData>);
+// An event page's and a match page's data: the event file, fresh inside the event's own
+// window, joined with its season's season figures file, read with it in the same stage
+// (store.ts, "Companions") and judged by the event's window. The page draws once, when
+// both are in hand; either missing is the status line naming it.
+export async function readEventFile(key: string, read: Read): Promise<Fetched<EventData>> {
+  const path = paths.event(key);
+  const event = read<EventData>(path, eventFreshness as Freshness<EventData>);
+  const figures = read<SeasonFiguresFile>(seasonFiguresPathOf(path), seasonFiguresFreshness(path) as Freshness<SeasonFiguresFile>);
+  return joinSeasonFigures(await event, await figures);
 }
 
 // A team page's season: the current season is built from its season part, event files and
