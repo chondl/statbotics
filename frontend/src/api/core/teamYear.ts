@@ -3,6 +3,7 @@
 // Erasable TypeScript; it imports only other import-free modules, by their .ts path.
 import type { APITeamEvent, APITeamYear } from "../../types/api";
 import type { EventData, TeamData, TeamYearData } from "../../types/data";
+import type { TeamFiguresPart } from "../../types/seasonFigures";
 import type { Fetched } from "./fetched";
 import type { UnsettledWindow } from "./freshness";
 import type { Freshness } from "./store";
@@ -113,6 +114,52 @@ export async function readPastTeamYear(
   const team = await readTeam();
   if (team.status !== "ok") return team;
   return hasTeamYear(team.data, year) ? ty : { status: "not_found" };
+}
+
+// A team's team figures part, `team_figures/{year}.part={start}`: the current-season rows
+// of every team of its range, exactly as team/{n} carries them (the season-file design).
+export function teamFiguresPartPath(year: number, team: number): string {
+  return `team_figures/${year}.part=${teamPartStart(team)}`;
+}
+
+// team/{n} for the Summary view and the Compare chart: its current season's row taken from
+// the team's team figures part, read beside it, both settled (the current-season team page
+// read both after its content was drawn, so a click from it finds them in memory). A team
+// with no current-season row has nothing to take. A part that cannot be read is the status
+// line naming it; a team with a current-season row and none in the part (one copy older
+// than the other) has the part read once more from the network (`readNow`), and still
+// without the row it is the status line naming the part. There is no fallback to the row
+// team/{n} carries.
+export async function readTeamWithFigures(
+  team: number,
+  currYear: number,
+  deps: {
+    read: Read;
+    // team/{n} under the given freshness, with the not_found rule of its fetcher.
+    readTeam: (freshness: Freshness<TeamData>) => Promise<Fetched<TeamData>>;
+    readNow: <T>(path: string) => Promise<Fetched<T>>;
+  }
+): Promise<Fetched<TeamData>> {
+  const partPath = teamFiguresPartPath(currYear, team);
+  const teamP = deps.readTeam(SETTLED);
+  const partP = deps.read<TeamFiguresPart>(partPath, SETTLED);
+  const teamResult = await teamP;
+  if (teamResult.status !== "ok" || !hasTeamYear(teamResult.data, currYear)) return teamResult;
+  let part = await partP;
+  if (part.status !== "ok") return part;
+  let row = part.data.teams[String(team)];
+  if (!row) {
+    part = await deps.readNow<TeamFiguresPart>(partPath);
+    if (part.status !== "ok") return part;
+    row = part.data.teams[String(team)];
+    if (!row) return { status: "missing", path: partPath, httpStatus: 200 };
+  }
+  const data: TeamData = {
+    ...teamResult.data,
+    team_years: teamResult.data.team_years.map((ty) => (ty.year === currYear ? (row as unknown as TeamData["team_years"][number]) : ty)),
+  };
+  const times = [teamResult.storedAt, part.storedAt].filter((t): t is number => t !== undefined);
+  return times.length ? { status: "ok", data, storedAt: Math.min(...times) } : { status: "ok", data };
 }
 
 // The team's season page from its season part row, team file and event files.

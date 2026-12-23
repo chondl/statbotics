@@ -99,6 +99,8 @@ function scenarios() {
       ],
       inside: [],
       warm: [],
+      // The team's team figures part, read once the content is drawn (the Summary view's).
+      coldAfter: [k("team_figures/2027.part=0", "before")],
       warmAfter: [`live/${SEASON}.part=0`, "manifest"],
     },
     {
@@ -129,7 +131,7 @@ for (const sc of scenarios()) {
         `${sc.id} cold: before content drawn`
       );
       if (sc.warmAfter)
-        assert.deepEqual(listed(cold.after, exclude), [], `${sc.id} cold: after content drawn`);
+        assert.deepEqual(listed(cold.after, exclude), [...(sc.coldAfter ?? [])].sort(), `${sc.id} cold: after content drawn`);
       // Every request the head script sent is one the page takes: an early read dropped
       // untaken is a request the page did not need (it also leaves the page's own request
       // of the same file to be sent again).
@@ -288,6 +290,8 @@ test("a page holding the season's windows, all closed, probes no event", async (
         k("event/2027aaa", "before"),
         // Read with the event file, at its address.
         k("season_figures/2027", "before"),
+        // The team's team figures part, once the page has its data (the Summary view's).
+        k("team_figures/2027.part=0", "before"),
       ].sort()
     );
     // Back to one of the team's events: the page holds it, nothing is asked.
