@@ -14,6 +14,7 @@ its step `plan`) reads it.
 import argparse
 import json
 import sys
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -21,12 +22,17 @@ from typing import Any, Dict, List, Optional, Tuple
 from matchday.names import ENV_FILE, env_values
 from matchday.recording import Recording
 from matchday.stand_in import timeline
-from matchday.stand_in.timeline import Clump, Corrections, Disturbances, Slow
+from matchday.stand_in.disturb import unit
+from matchday.stand_in.timeline import Clump, Corrections, Disturbances, Posting, Postings, Slow
 from src.clock import Plan, Segment
 
 REAL_PACE_RATE = 1
 FAST_RATE = 3
 REAL_PACE_HOURS = 4
+# A watcher run's stopped stretch is the first 1/STOPPED_SHARE of the real-pace hours, and
+# its deliberate restart at RESTART_AT of them (`watcher_stretches`).
+STOPPED_SHARE = 4
+RESTART_AT = 7 / 8
 
 HOUR = timedelta(hours=1)
 
@@ -49,10 +55,37 @@ def _densest(times, start: datetime, end: datetime) -> datetime:
     return best
 
 
+def watcher_stretches(real_pace: Tuple[datetime, datetime]) -> Tuple[Tuple[datetime, datetime], datetime]:
+    """A watcher run's two moments inside the real-pace hours (rehearsal times): the stretch
+    in which the conductor stops the watcher, the first quarter of them (the first hour of
+    four), and the deliberate restart, at seven eighths of them (mid-afternoon on
+    2026-03-21, after the clump and slow hours)."""
+    lo, hi = real_pace
+    span = hi - lo
+    return (lo, lo + span / STOPPED_SHARE), lo + span * RESTART_AT
+
+
+def draw_postings(rec: Recording, day: date, seed: int, real_pace: Tuple[datetime, datetime]) -> Postings:
+    """The posting scenario: each event of `timeline.next_week_events`, in key order, posts
+    its team list and then its schedule at times drawn from `seed`; every other event inside
+    the stopped stretch, the rest in the real-pace hours after it, so half the postings meet
+    a stopped watcher."""
+    (stop_from, stop_to), _ = watcher_stretches(real_pace)
+    events = []
+    for i, key in enumerate(timeline.next_week_events(rec, day)):
+        lo, hi = (stop_from, stop_to) if i % 2 == 0 else (stop_to, real_pace[1])
+        span = (hi - lo).total_seconds()
+        teams = lo + timedelta(seconds=int(unit(seed, "posting-teams", key) * span))
+        schedule = teams + timedelta(seconds=int(unit(seed, "posting-schedule", key) * (hi - teams).total_seconds()))
+        events.append(Posting(key, teams, schedule))
+    return Postings(stop_from, stop_to, tuple(events))
+
+
 def make_plan(rec: Recording, day: date, start_wall: datetime,
-              env: Path = ENV_FILE) -> Tuple[Plan, Disturbances]:
+              env: Path = ENV_FILE, watcher: bool = False) -> Tuple[Plan, Disturbances]:
     """The plan whose rehearsal clock starts moving at `start_wall`, and the disturbances
-    placed in it, with the seed and values of `matchday.env`'s disturbance defaults."""
+    placed in it, with the seed and values of `matchday.env`'s disturbance defaults; for a
+    run of the watcher (`watcher`), with the posting scenario (`draw_postings`)."""
     start, end = timeline.day_window(rec, day)
     times = [t for _, t in timeline.day_matches(rec, day)]
     real = _densest(times, start, end)
@@ -71,6 +104,8 @@ def make_plan(rec: Recording, day: date, start_wall: datetime,
                   int(v["MATCHDAY_SLOW_EXTRA_MS_P95"]), float(v["MATCHDAY_SLOW_NO_ANSWER_SHARE"])),
         corrections=Corrections(float(v["MATCHDAY_CORRECTIONS_SHARE"]), int(v["MATCHDAY_CORRECTIONS_AFTER_S"])),
     )
+    if watcher:
+        dist = replace(dist, postings=draw_postings(rec, day, dist.seed, (real, real_end)))
     return Plan(start_wall.astimezone(timezone.utc), tuple(segments)), dist
 
 
@@ -92,14 +127,19 @@ def plan_json(plan: Plan) -> str:
                        "segments": [{"from": _z(s.start), "to": _z(s.end), "rate": s.rate} for s in plan.segments]})
 
 
-def run_plan(rec: Recording, day: date, start_wall: datetime) -> Dict[str, Any]:
+def run_plan(rec: Recording, day: date, start_wall: datetime, watcher: bool = False) -> Dict[str, Any]:
     """What the command reads: the plan and the disturbances (each the JSON of its setting),
-    the day's window and the real-pace hours."""
-    plan, dist = make_plan(rec, day, start_wall)
-    return {"plan": json.loads(plan_json(plan)),
-            "disturbances": json.loads(timeline.dump_disturbances(dist)),
-            "window": [_z(t) for t in timeline.day_window(rec, day)],
-            "real_pace_hours": [_z(t) for t in real_pace_hours(plan)]}
+    the day's window and the real-pace hours; for a watcher run, the disturbances hold the
+    posting scenario, and the stopped stretch and the restart are given too."""
+    plan, dist = make_plan(rec, day, start_wall, watcher=watcher)
+    out = {"plan": json.loads(plan_json(plan)),
+           "disturbances": json.loads(timeline.dump_disturbances(dist)),
+           "window": [_z(t) for t in timeline.day_window(rec, day)],
+           "real_pace_hours": [_z(t) for t in real_pace_hours(plan)]}
+    if watcher:
+        (stop_from, stop_to), restart = watcher_stretches(real_pace_hours(plan))
+        out.update(stopped=[_z(stop_from), _z(stop_to)], restart=_z(restart))
+    return out
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -108,9 +148,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--day", required=True, type=date.fromisoformat)
     ap.add_argument("--start", required=True, help="start_wall, ISO 8601 in UTC")
     ap.add_argument("--project", required=True, help="the Google project the recording is read in (the rig's PROJECT_ID)")
+    ap.add_argument("--watcher", action="store_true", help="a watcher run: the posting scenario, the stopped"
+                                                           " stretch and the restart")
     a = ap.parse_args(argv)
     start = datetime.fromisoformat(a.start.replace("Z", "+00:00"))
-    print(json.dumps(run_plan(Recording.open(a.recording, project=a.project), a.day, start)))
+    print(json.dumps(run_plan(Recording.open(a.recording, project=a.project), a.day, start, watcher=a.watcher)))
     return 0
 
 

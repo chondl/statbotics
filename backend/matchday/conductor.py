@@ -33,6 +33,23 @@ The run's load stops at the plan's end; ticks, meta reads and the watches go on 
 last watch has ended (at most 30 minutes after the last appearance), so that every score
 gets its full watch.
 
+**A watcher run** (`--pipeline watcher` or `watcher-cloudflare`; the watcher's design
+details, "The rehearsal's rules for the watcher") sends no tick and no daily job: the watcher
+cycles by itself. In their place:
+
+- Each change (a score's or a correction's appearance, a team list or a schedule of the
+  posting scenario) gets two watches from its appearance (`matchday.load.changes`): the API
+  and the event's prepared file, read as a page reads it at the rehearsal's data address
+  (`--data-address`, through Cloudflare's edge) or, with `watcher`, at the site bucket
+  itself. Each change is one line of `changes`.
+- The controls (`matchday.control`): the watcher stopped through the stretch of the posting
+  scenario and restarted once mid-afternoon (`matchday.plan.watcher_stretches`), each one
+  line of `controls`. With `watcher` the job's executions are cancelled and run through
+  Cloud Run (`--watcher-job`, `--project`, `--region`); with `watcher-cloudflare` the stretch
+  is the starter's calendar and the restart is asked of the starter (`--starter`, its token
+  the setting `STARTER_REHEARSAL_TOKEN`).
+- The stand-in's list of unrecorded paths read every five minutes.
+
 Settings, from the environment: `CLOCK_PLAN` and `STAND_IN_DISTURBANCES` (the run's, as the
 stand-in and the pipeline read them) and `ROW_STORE_TOKEN` (the rehearsal Worker's token,
 for the meta reads; never printed).
@@ -62,7 +79,8 @@ from matchday.load.bursts import PAGES as BURST_PAGES
 from matchday.load.watch import LIMIT_S as WATCH_LIMIT_S
 from matchday.load.watch import Watch
 from matchday.load.watch import path as watch_path
-from matchday.stand_in.timeline import Appearance
+from matchday.load.changes import ChangeWatch, FileReader
+from matchday.stand_in.timeline import Appearance, PostingAppearance
 from src.clock import Plan, rehearsal_time, wall_time
 
 TICK_EVERY_S = 300
@@ -70,6 +88,8 @@ MORNING_TICK_S = 60
 META_EVERY_S = 5
 FLUSH_EVERY_S = 60
 IN_FLIGHT = 64
+# A watcher run's file reads run on threads of their own (a read through the index is two).
+FILE_READERS = 8
 # The rehearsal Worker's cap of requests in flight per client (`api-worker/src/limits`,
 # `CAP_IN_FLIGHT`): a request sent while its client already has this many in flight waits in
 # the Worker's queue. The Worker's answer does not carry the wait, so the conductor counts
@@ -91,6 +111,10 @@ SOURCES = Path(__file__).resolve().parents[1] / "src" / "failures" / "sources.js
 # past seasons and team media, outside it.
 DAILY_SENT = ("job-blob-collection", "job-team-refresh")
 CONDUCTOR = "conductor"
+# Where the rehearsal pipeline runs (the command's PIPELINE): the tick at Google, or the
+# watcher as a Cloud Run job of the rehearsal or in its containers through the starter.
+WATCHER_PIPELINES = ("watcher", "watcher-cloudflare")
+PIPELINES = ("google",) + WATCHER_PIPELINES
 
 
 # --- the transport ----------------------------------------------------------------------
@@ -312,6 +336,22 @@ class Config:
     traffic_file: str
     multiplier: int
     row_store_token: str = field(repr=False)
+    # A run of the watcher (`--pipeline watcher` or `watcher-cloudflare`); None for the tick's.
+    watcher: Optional["WatcherRun"] = None
+
+
+@dataclass(frozen=True)
+class WatcherRun:
+    """What a watcher run adds (the watcher's design details, "The rehearsal's rules for the
+    watcher"): the postings of the scenario, the stretch in which the watcher is stopped and
+    the deliberate restart (rehearsal times), where the prepared files are read (`files`) and
+    how the watcher is stopped and started (`control`, `matchday.control`)."""
+
+    postings: Tuple[PostingAppearance, ...]
+    stopped: Tuple[datetime, datetime]
+    restart_at: datetime
+    files: FileReader
+    control: Callable[[str], Tuple[Optional[int], str]]
 
 
 @dataclass(frozen=True)
@@ -381,7 +421,8 @@ class Conductor:
         self.left_out_later_season = left_out_later_season
         start_s = c.plan.start_wall.timestamp()
         end_s = c.plan.end_wall.timestamp()
-        jobs, self.not_sent = daily_jobs(c.window, self.sources)
+        # The watcher cycles by itself and runs none of the tick's daily jobs.
+        jobs, self.not_sent = daily_jobs(c.window, self.sources) if c.watcher is None else ([], [])
         if self.clock.now_s() > start_s + LATE_START_S:
             # Every overdue tick and request would go out at once, and the day judged would not
             # be the one planned: the run is refused, saying so.
@@ -390,18 +431,27 @@ class Conductor:
             obs.write_run(self.bucket, self.info())
             print(f"conductor: stopped: {self.stopped}", flush=True)
             return 1
-        watch_end = max((self.wall_s(a.at) + WATCH_LIMIT_S for a in appearances), default=end_s)
+        postings = c.watcher.postings if c.watcher is not None else ()
+        watch_end = max([self.wall_s(a.at) + WATCH_LIMIT_S for a in appearances]
+                        + [self.wall_s(p.at) + WATCH_LIMIT_S for p in postings], default=end_s)
         run_end = max(end_s, watch_end)
         obs.write_run(self.bucket, self.info())
         for s in sends:
             if s.at_s < end_s:
                 self.at(s.at_s, lambda s=s: self.send(s))
-        for a in appearances:
-            w = Watch(a, self.wall_s(a.at))
-            self.watches.append(w)
-            self.at(w.first_poll_s(), lambda w=w: self.poll(w, w.first_poll_s()))
-        for t in tick_times(start_s, run_end):
-            self.at(t, lambda: self.tick())
+        if c.watcher is None:
+            for a in appearances:
+                w = Watch(a, self.wall_s(a.at))
+                self.watches.append(w)
+                self.at(w.first_poll_s(), lambda w=w: self.poll(w, w.first_poll_s()))
+            for t in tick_times(start_s, run_end):
+                self.at(t, lambda: self.tick())
+        else:
+            self.plan_watcher(c.watcher, appearances)
+            # No tick: the watcher cycles by itself. The stand-in's list of unrecorded paths is
+            # still read every five minutes.
+            for t in tick_times(start_s, run_end):
+                self.at(t, lambda: self.check_stand_in())
         for j in jobs:
             self.at(self.wall_s(j.at), lambda j=j: self.daily(j))
         t = start_s
@@ -529,6 +579,9 @@ class Conductor:
                           f" (last {ans.status})")
         else:
             self.ticks_5xx = 0
+        self.on_unrecorded(None, unrecorded)
+
+    def on_unrecorded(self, _: Any, unrecorded: Answer) -> None:
         if unrecorded.status != 200:
             self.stop(f"the stand-in's list of unrecorded paths answered {unrecorded.status}")
             return
@@ -537,6 +590,65 @@ class Conductor:
             raise ValueError(f"conductor: the stand-in's list of unrecorded paths is not a list of paths: {paths!r}")
         if paths:
             self.stop(f"the stand-in was asked a path it has not recorded: {paths[0]} ({len(paths)} in all)")
+
+    def check_stand_in(self) -> None:
+        """A watcher run's five-minute read of the stand-in's list of unrecorded paths."""
+        headers = {"user-agent": user_agent("tick", CONDUCTOR)}
+        self.submit("tick", _Tag("unrecorded"),
+                    lambda: self.http("GET", f"{self.cfg.stand_in}{UNRECORDED_PATH}", headers, STAND_IN_TIMEOUT_S))
+
+    # -- a watcher run
+
+    def plan_watcher(self, w: "WatcherRun", appearances: Sequence[Appearance]) -> None:
+        """Each change's two watches from its appearance, and the controls: the watcher
+        stopped through the stretch and restarted once."""
+        for a in appearances:
+            self.watch_change(ChangeWatch(
+                "correction" if a.correction else "score", a.match, a.event, self.wall_s(a.at),
+                iso(a.at.timestamp()), w.stopped[0] <= a.at < w.stopped[1], "live", w.files.at,
+                a.red_score, a.blue_score))
+        for p in w.postings:
+            self.watch_change(ChangeWatch(p.kind, p.event, p.event, self.wall_s(p.at), iso(p.at.timestamp()),
+                                          p.stopped, "index", w.files.at))
+        for action, at in (("stop", w.stopped[0]), ("start", w.stopped[1]), ("restart", w.restart_at)):
+            self.at(self.wall_s(at), lambda action=action: self.control(action))
+
+    def watch_change(self, w: ChangeWatch) -> None:
+        self.watches.append(w)  # type: ignore[arg-type]
+        self.at(w.appeared_s, lambda: self.send(Send(w.appeared_s, "watch", w.client, w.api_path()), w))
+        self.at(w.appeared_s, lambda: self.read_file(w))
+
+    def read_file(self, w: ChangeWatch) -> None:
+        files = self.cfg.watcher.files  # type: ignore[union-attr]
+
+        def call() -> Tuple[float, Any, float]:
+            sent = self.clock.now_s()
+            data = files.read(f"event/{w.event}", w.via)
+            return sent, data, self.clock.now_s()
+
+        self.submit("files", _Tag("file", w), call)
+
+    def on_file(self, w: ChangeWatch, result: Tuple[float, Any, float]) -> None:
+        sent, data, read = result
+        if self.stopped:
+            return
+        nxt = w.read(sent, read, data)
+        if nxt is not None:
+            self.at(nxt, lambda: self.read_file(w))
+        elif w.done:
+            self.record("changes", w.change())
+
+    def control(self, action: str) -> None:
+        sent = self.clock.now_s()
+        control = self.cfg.watcher.control  # type: ignore[union-attr]
+        self.submit("control", _Tag("control", (action, sent)), lambda: control(action))
+
+    def on_control(self, data: Tuple[str, float], result: Tuple[Optional[int], str]) -> None:
+        action, sent = data
+        status, detail = result
+        self.record("controls", obs.Control(wall=iso(sent), rehearsal=self.rehearsal_iso(sent), action=action,
+                                            status=status, detail=detail))
+        print(f"conductor: {action} the watcher: {status} {detail}", flush=True)
 
     def daily(self, job: DailyJob) -> None:
         url = f"{self.cfg.pipeline_url}{job.route}"
@@ -615,7 +727,12 @@ class Conductor:
         if watch is None or self.stopped:
             return
         nxt = watch.answered(sent, answered, ans.status, ans.body)
-        if nxt is None:
+        if isinstance(watch, ChangeWatch):
+            if nxt is not None:
+                self.at(nxt, lambda: self.send(Send(nxt, "watch", watch.client, watch.api_path()), watch))
+            elif watch.done:
+                self.record("changes", watch.change())
+        elif nxt is None:
             self.record("scores", watch.score(iso(watch.appearance.at.timestamp())))
         else:
             self.at(nxt, lambda: self.poll(watch, nxt))
@@ -628,7 +745,8 @@ def make_lanes(results: "Queue[Tuple[Any, Future]]", wake: threading.Event, thre
     """The lanes: the load's `IN_FLIGHT` threads, the bursts' own (one a page), and one thread
     each for the ticks, the daily jobs and the meta reads (which are read in order). Without
     threads every call runs at once in the caller."""
-    sizes = {"load": IN_FLIGHT, "burst": BURST_PAGES, "tick": 1, "daily": 1, "meta": 1}
+    sizes = {"load": IN_FLIGHT, "burst": BURST_PAGES, "tick": 1, "daily": 1, "meta": 1, "files": FILE_READERS,
+             "control": 1}
     return {k: Lane(v if threads else 0, results, wake) for k, v in sizes.items()}
 
 
@@ -706,8 +824,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     for name in ("--run", "--day", "--address", "--pipeline-url", "--stand-in", "--recording", "--inputs",
                  "--traffic", "--release"):
         ru.add_argument(name, required=True)
-    ru.add_argument("--pipeline", required=True, choices=("google",))
+    ru.add_argument("--pipeline", required=True, choices=PIPELINES)
     ru.add_argument("--multiplier", type=int, required=True)
+    ru.add_argument("--watcher-job", help="watcher: the rehearsal's watcher job (matchday.env's MATCHDAY_WATCHER_JOB)")
+    ru.add_argument("--project", help="watcher: the Google project the watcher job runs in")
+    ru.add_argument("--region", help="watcher: the watcher job's region")
+    ru.add_argument("--starter", help="watcher-cloudflare: the rehearsal starter's address")
+    ru.add_argument("--data-address", help="watcher-cloudflare: the rehearsal's data address")
     a = ap.parse_args(argv)
     if a.command == "morning":
         return morning(a.pipeline_url.rstrip("/"), a.stand_in.rstrip("/"), http=RequestsHttp(), clock=RealClock())
@@ -725,18 +848,52 @@ def main(argv: Optional[List[str]] = None) -> int:
     day = date.fromisoformat(a.day)
     rec = Recording.open(a.recording)
     appearances = timeline.appearances(rec, day, dist)
+    http = RequestsHttp()
     cfg = Config(run=a.run, day=day, address=a.address, pipeline=a.pipeline, pipeline_url=a.pipeline_url.rstrip("/"),
                  stand_in=a.stand_in.rstrip("/"), plan=plan, plan_json=json.loads(plan_text),
                  disturbances_json=json.loads(dist_text), window=timeline.day_window(rec, day),
                  real_pace=real_pace_hours(plan), release=a.release, traffic_file=a.traffic,
-                 multiplier=a.multiplier, row_store_token=setting("ROW_STORE_TOKEN"))
+                 multiplier=a.multiplier, row_store_token=setting("ROW_STORE_TOKEN"),
+                 watcher=watcher_run(a, dist, real_pace_hours(plan), http) if a.pipeline in WATCHER_PIPELINES else None)
     bucket = storage.Client().bucket(a.inputs)
     teams = written.teams_from_recording(rec.answer, sorted({x.event for x in appearances}))
     sends, figures = plan_load(cfg, traffic=bucket.blob(a.traffic).download_as_bytes(), appearances=appearances,
                                teams=teams, seed=dist.seed)
     print("conductor: load " + " ".join(f"{k}={v}" for k, v in figures.items()), flush=True)
-    return Conductor(cfg, http=RequestsHttp(), clock=RealClock(), bucket=bucket).run(
+    return Conductor(cfg, http=http, clock=RealClock(), bucket=bucket).run(
         sends, appearances, left_out_later_season=figures["left_out_later_season"])
+
+
+def watcher_run(a: argparse.Namespace, dist: Any, real_pace: Tuple[datetime, datetime], http: Http) -> WatcherRun:
+    """A watcher run's parts from the command's arguments: with `watcher`, the files read at
+    the site bucket (the rehearsal's R2 key; `site_store` opens it through `R2Mirror`, whose
+    guard refuses any bucket but the rehearsal's) and the job stopped and run through Cloud
+    Run; with `watcher-cloudflare`, the files read at the data address and the restart asked
+    of the starter (its token the setting `STARTER_REHEARSAL_TOKEN`)."""
+    from matchday.control import JobControl, StarterControl
+    from matchday.load.changes import edge_get
+    from matchday.plan import watcher_stretches
+    from matchday.stand_in import timeline
+
+    if dist.postings is None:
+        sys.exit("conductor: a watcher run's STAND_IN_DISTURBANCES holds no postings (make_plan(watcher=True))")
+    stopped, restart = watcher_stretches(real_pace)
+    agent = user_agent("tick", CONDUCTOR)
+    if a.pipeline == "watcher":
+        for name in ("watcher_job", "project", "region"):
+            if not getattr(a, name):
+                sys.exit(f"conductor: --pipeline watcher needs --{name.replace('_', '-')}")
+        from src.google import site_store
+
+        files = FileReader(site_store.mirror_get, "bucket")
+        control: Callable[[str], Tuple[Optional[int], str]] = JobControl(a.project, a.region, a.watcher_job, http, agent)
+    else:
+        for name in ("starter", "data_address"):
+            if not getattr(a, name):
+                sys.exit(f"conductor: --pipeline watcher-cloudflare needs --{name.replace('_', '-')}")
+        files = FileReader(edge_get(http, a.data_address, agent, LOAD_TIMEOUT_S), "edge")
+        control = StarterControl(a.starter, setting("STARTER_REHEARSAL_TOKEN"), http, agent)
+    return WatcherRun(tuple(timeline.posting_appearances(dist)), stopped, restart, files, control)
 
 
 if __name__ == "__main__":

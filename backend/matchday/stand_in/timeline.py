@@ -20,6 +20,10 @@ The rules, for an event of the recording, at the rehearsal time `t` less the edg
 - Every other path (`events/…`, `districts/…`, `district/…/teams`, `teams/…`,
   `event/…/teams/simple`) and any path whose recorded answer is not a 200 of the expected
   shape: as recorded, all day.
+- In a watcher run, the posting scenario (`Postings`, the watcher's design details, "The
+  stand-in's posting scenario"): a posted event's `teams/simple` is `[]` until its team list
+  is posted, then as recorded; its `matches` is `[]` until its schedule is posted, then its
+  qualification matches unscored until its start.
 
 The stand-in's own rules, where the recording says nothing, are listed as believed in
 `app.py`'s docstring.
@@ -69,14 +73,47 @@ class Corrections:
 
 
 @dataclass(frozen=True)
+class Posting:
+    """One event's postings (the watcher's design details, "The stand-in's posting
+    scenario"): `event/{event}/teams/simple` answers `[]` before `teams_at` and the recorded
+    list from then; `event/{event}/matches` answers `[]` before `schedule_at` and the recorded
+    qualification schedule, unscored, from then until the event's start. JSON `event`,
+    `teams_at`, `schedule_at`."""
+
+    event: str
+    teams_at: datetime
+    schedule_at: datetime
+
+
+@dataclass(frozen=True)
+class Postings:
+    """The posting scenario of a watcher run: the stretch `[stopped_from, stopped_to)`
+    (rehearsal times) in which the conductor stops the watcher, and each posted event. JSON
+    `{"stopped": {"from", "to"}, "events": [Posting, ...]}`."""
+
+    stopped_from: datetime
+    stopped_to: datetime
+    events: Tuple[Posting, ...]
+
+    def of(self, event: str) -> Optional[Posting]:
+        return next((p for p in self.events if p.event == event), None)
+
+    def stopped(self, at: datetime) -> bool:
+        return self.stopped_from <= at < self.stopped_to
+
+
+@dataclass(frozen=True)
 class Disturbances:
-    """The setting `STAND_IN_DISTURBANCES` (JSON `{"seed", "clump", "slow", "corrections"}`);
-    every draw comes from `seed`, so a run repeats exactly."""
+    """The setting `STAND_IN_DISTURBANCES` (JSON `{"seed", "clump", "slow", "corrections"}`,
+    and `"postings"` for a run of the watcher); every draw comes from `seed`, so a run
+    repeats exactly. With no postings (the tick's runs) every team list and schedule is
+    served as recorded."""
 
     seed: int
     clump: Clump
     slow: Slow
     corrections: Corrections
+    postings: Optional[Postings] = None
 
 
 def _bad(message: str) -> Exception:
@@ -115,7 +152,8 @@ def parse_disturbances(text: str) -> Disturbances:
         data = json.loads(text)
     except ValueError:
         raise _bad("not JSON") from None
-    d = _keys(data, "the value", {"seed", "clump", "slow", "corrections"})
+    base = {"seed", "clump", "slow", "corrections"}
+    d = _keys(data, "the value", base | {"postings"} if isinstance(data, dict) and "postings" in data else base)
     c = _keys(d["clump"], "clump", {"from", "to", "release_every_s"})
     s = _keys(d["slow"], "slow", {"from", "to", "extra_ms_p50", "extra_ms_p95", "no_answer_share"})
     k = _keys(d["corrections"], "corrections", {"share", "after_s"})
@@ -131,7 +169,31 @@ def parse_disturbances(text: str) -> Disturbances:
         raise _bad("slow.extra_ms_p95 is below slow.extra_ms_p50")
     corrections = Corrections(float(_number(k["share"], "corrections.share", float, 0, 1)),
                               _number(k["after_s"], "corrections.after_s", int, 0, 86_400))
-    return Disturbances(_number(d["seed"], "seed", int, 0, 2**63), clump, slow, corrections)
+    postings = _parse_postings(d["postings"]) if "postings" in d else None
+    return Disturbances(_number(d["seed"], "seed", int, 0, 2**63), clump, slow, corrections, postings)
+
+
+def _parse_postings(data: object) -> Postings:
+    p = _keys(data, "postings", {"stopped", "events"})
+    s = _keys(p["stopped"], "postings.stopped", {"from", "to"})
+    start, end = _time(s["from"], "postings.stopped.from"), _time(s["to"], "postings.stopped.to")
+    if end <= start:
+        raise _bad("postings.stopped does not end after it starts")
+    if not isinstance(p["events"], list):
+        raise _bad("postings.events is not a list")
+    events = []
+    for i, e in enumerate(p["events"]):
+        k = _keys(e, f"postings.events[{i}]", {"event", "teams_at", "schedule_at"})
+        if not isinstance(k["event"], str) or not k["event"]:
+            raise _bad(f"postings.events[{i}].event is not an event key")
+        teams_at = _time(k["teams_at"], f"postings.events[{i}].teams_at")
+        schedule_at = _time(k["schedule_at"], f"postings.events[{i}].schedule_at")
+        if schedule_at < teams_at:
+            raise _bad(f"postings.events[{i}] posts its schedule before its team list")
+        events.append(Posting(k["event"], teams_at, schedule_at))
+    if len({e.event for e in events}) != len(events):
+        raise _bad("postings.events names an event twice")
+    return Postings(start, end, tuple(events))
 
 
 def _z(at: datetime) -> str:
@@ -140,14 +202,22 @@ def _z(at: datetime) -> str:
 
 def dump_disturbances(dist: Disturbances) -> str:
     """The setting's JSON for `dist` (`parse_disturbances` reads it back)."""
-    return json.dumps({
+    data: Dict[str, Any] = {
         "seed": dist.seed,
         "clump": {"from": _z(dist.clump.start), "to": _z(dist.clump.end),
                   "release_every_s": dist.clump.release_every_s},
         "slow": {"from": _z(dist.slow.start), "to": _z(dist.slow.end), "extra_ms_p50": dist.slow.extra_ms_p50,
                  "extra_ms_p95": dist.slow.extra_ms_p95, "no_answer_share": dist.slow.no_answer_share},
         "corrections": {"share": dist.corrections.share, "after_s": dist.corrections.after_s},
-    })
+    }
+    if dist.postings is not None:
+        p = dist.postings
+        data["postings"] = {
+            "stopped": {"from": _z(p.stopped_from), "to": _z(p.stopped_to)},
+            "events": [{"event": e.event, "teams_at": _z(e.teams_at), "schedule_at": _z(e.schedule_at)}
+                       for e in p.events],
+        }
+    return json.dumps(data)
 
 
 @dataclass(frozen=True)
@@ -388,14 +458,32 @@ def _rankings_at(tl: _Timeline, recorded: bytes, at: datetime) -> bytes:
     return _dumps(ranks.rebuild(appeared, final))
 
 
+def _posting(dist: Disturbances, event: str) -> Optional[Posting]:
+    return None if dist.postings is None else dist.postings.of(event)
+
+
+def _schedule_at(tl: _Timeline, at: datetime) -> bytes:
+    """A posted event's qualification schedule before its start: every qualification match
+    in TBA's unscored shape (believed: TBA posts it whole at once)."""
+    return _dumps([_unscored(m, at) for m in tl.matches if _qual(m)])
+
+
 def _body_at(rec: Recording, path: str, status: int, recorded: bytes, at: datetime, dist: Disturbances) -> bytes:
     parts = path.split("/")
-    if status != 200 or len(parts) != 3 or parts[0] != "event":
+    if status != 200 or parts[0] != "event":
+        return recorded
+    if len(parts) == 4 and parts[2:] == ["teams", "simple"]:
+        posted = _posting(dist, parts[1])
+        return b"[]" if posted is not None and at < posted.teams_at else recorded
+    if len(parts) != 3:
         return recorded
     tl = _timeline(rec, parts[1], dist)
     if tl is None:
         return recorded
     if parts[2] == "matches":
+        posted = _posting(dist, parts[1])
+        if posted is not None and not tl.asked(at):
+            return b"[]" if at < posted.schedule_at else _schedule_at(tl, at)
         return _matches_at(tl, recorded, at)
     if parts[2] == "rankings":
         return _rankings_at(tl, recorded, at)
@@ -448,6 +536,45 @@ def appearances(rec: Recording, day: date, dist: Disturbances) -> List[Appearanc
             else:
                 out.append(Appearance(k, key, tl.appearance[k], False, red, blue))
     out.sort(key=lambda a: (a.at, a.match, a.correction))
+    return out
+
+
+@dataclass(frozen=True)
+class PostingAppearance:
+    """A posting's appearance: `kind` `teams` (the team list filled) or `schedule` (the
+    qualification schedule posted) of `event`, at the rehearsal time `at`; `stopped` true
+    when it falls in the stretch in which the watcher is stopped."""
+
+    kind: str
+    event: str
+    at: datetime
+    stopped: bool
+
+
+def posting_appearances(dist: Disturbances) -> List[PostingAppearance]:
+    """Every posting of the scenario, in order of `at`; none without postings."""
+    if dist.postings is None:
+        return []
+    p = dist.postings
+    out = [PostingAppearance(kind, e.event, at, p.stopped(at))
+           for e in p.events for kind, at in (("teams", e.teams_at), ("schedule", e.schedule_at))]
+    out.sort(key=lambda a: (a.at, a.event, a.kind))
+    return out
+
+
+def next_week_events(rec: Recording, day: date) -> List[str]:
+    """The events that start in the seven days after `day` whose team list and
+    qualification schedule the recording holds (the events the posting scenario posts)."""
+    out = []
+    for key, event in sorted(_events(rec).items()):
+        if not day < date.fromisoformat(event["start_date"]) <= day + timedelta(days=7):
+            continue
+        teams, matches = rec.answer(f"event/{key}/teams/simple"), rec.answer(f"event/{key}/matches")
+        if teams is None or matches is None or teams[0] != 200 or matches[0] != 200:
+            continue
+        listed, scheduled = json.loads(teams[1]), json.loads(matches[1])
+        if isinstance(listed, list) and listed and isinstance(scheduled, list) and any(_qual(m) for m in scheduled):
+            out.append(key)
     return out
 
 

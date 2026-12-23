@@ -24,13 +24,26 @@ beside the slice's answers, and the slice cut again with `python -m matchday.rec
 team pages (all of them in `district/2026tx/teams`), so only `events/2026`, the manifest and
 2026txbel's paths changed. The manifest keeps the recording's fetch time and `answer_ms`.
 
+## 2026txman added, from the same recording, Wed 2026-12-23
+
+The watcher's posting scenario (the stand-in turns an event's team list from `[]` to the
+recorded list and posts its qualification schedule during the day) needs an event that starts
+the week after the day. 2026txman (Fri to Sun 2026-03-27 to 03-29, in the district already
+sliced) was cut from the whole recording fetched Mon 2026-12-21 (no new fetch) with
+`python -m matchday.record --trim --events 2026arli,2026txbel,2026txman,2026txmca,2026txwac`.
+The four earlier events' entries of `events/2026` and their answers came out byte for byte as
+before, and every 2026txman team was already on the team pages, so only `events/2026`, the
+manifest and 2026txman's paths changed. The tick's runs serve its team list as recorded all
+day; only a run with the posting scenario changes what the stand-in serves for it.
+
 | Paths | Why |
 |---|---|
 | `event/2026arli/…` (matches, rankings, alliances, teams/simple) | A regional in play on Sat 2026-03-21 (Wed to Sat, America/Chicago): qualifications from earlier days, the last ones, alliances and the playoffs on the day |
 | `event/2026txwac/…` | A district event in play on Sat 2026-03-21 (Thu to Sat, America/Chicago), ending the day with alliances and playoffs |
 | `event/2026txmca/…` | A district event that ended on Sat 2026-03-14, before the day |
 | `event/2026txbel/…` | A district event of week 1, ended Sat 2026-03-07: the season's score averages |
-| `events/2026` | Only those four events' entries |
+| `event/2026txman/…` | A district event that starts the week after the day (Fri 2026-03-27): the event the posting scenario posts |
+| `events/2026` | Only those five events' entries |
 | `districts/2026`, `district/2026tx/teams` | Only their district, its team list whole |
 | `teams/0` to `teams/49` | Every page the pipeline reads, each holding only the teams of the four events and of the district |
 

@@ -116,13 +116,58 @@ class RunInfo:
     stopped: Optional[str]
 
 
+@dataclass(frozen=True)
+class Change:
+    """A change at the stand-in in a run of the watcher, and when the API and the prepared
+    files first showed it (the watcher's design details, "The rehearsal's rules for the
+    watcher"). `kind` is one of `CHANGE_KINDS`: a score's appearance, a correction's, a team
+    list posted (`teams`) or a qualification schedule posted (`schedule`); `key` the match
+    (a score, a correction) or the event (a posting); `stopped` true when it appeared in the
+    stretch in which the watcher was stopped. `api_wall` and `file_wall` are None when that
+    watch ended at 30 minutes without it. `file_via` is how a page reads the file (`live`:
+    its live copy; `index`: through the index), `file_at` where the conductor read it
+    (`edge`: the rehearsal's data address; `bucket`: the site bucket itself, in a run with no
+    starter to purge)."""
+
+    kind: str
+    key: str
+    event: str
+    appeared_wall: str
+    appeared_rehearsal: str
+    stopped: bool
+    api_wall: Optional[str]
+    file_wall: Optional[str]
+    file_via: str
+    file_at: str
+    api_polls: int
+    file_polls: int
+
+
+@dataclass(frozen=True)
+class Control:
+    """The conductor's stop or start of the watcher: `action` one of `CONTROL_ACTIONS`
+    (`stop` and `start` around the stopped stretch, `restart` the deliberate restart),
+    `status` the HTTP status of the call that did it (None when no answer came, or when the
+    starter's calendar does it with no call), `detail` what was asked."""
+
+    wall: str
+    rehearsal: str
+    action: str
+    status: Optional[int]
+    detail: str
+
+
 KINDS = ("recorded", "written", "burst", "watch", "tick")
 SIZES = ("ordinary", "bulk")
+CHANGE_KINDS = ("score", "correction", "teams", "schedule")
+CONTROL_ACTIONS = ("stop", "start", "restart")
 
-L = TypeVar("L", Tick, Request, Score, Publish)
+L = TypeVar("L", Tick, Request, Score, Publish, Change, Control)
 
-# Each part-folder file's name and its line type.
-FILES: Dict[str, type] = {"ticks": Tick, "requests": Request, "scores": Score, "publishes": Publish}
+# Each part-folder file's name and its line type. `changes` and `controls` are a watcher
+# run's; `ticks` and `scores` the tick's.
+FILES: Dict[str, type] = {"ticks": Tick, "requests": Request, "scores": Score, "publishes": Publish,
+                          "changes": Change, "controls": Control}
 RUN_FILE = "run.json"
 PART_S = 60
 

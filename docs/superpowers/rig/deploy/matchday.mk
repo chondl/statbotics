@@ -51,10 +51,15 @@ matchday-fetch: ## Copy the recording and production's past seasons' tables into
 	  --recordings $(MATCHDAY_INPUTS)/$(MATCHDAY_RECORDINGS_PREFIX)/ \
 	  --production gs://$(BUCKET_NAME) --into $(MATCHDAY_LOCAL)/$(DAY)
 
-matchday-local: ## The whole day contained, from matchday-fetch's folder: the volume figures against their bounds, no timing judged (unit H). Usage: make matchday-local DAY=<day>
+matchday-local: ## The whole day contained, from matchday-fetch's folder: the tick's volume figures against their bounds, or with PIPELINE=watcher|watcher-cloudflare a watcher run judged by the watcher's rules (unit H; the watcher plan's unit 5). Usage: make matchday-local DAY=<day> [PIPELINE=google]
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
-	$(MATCHDAY_PY) matchday.contained --day $(DAY) --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ \
-	  --production $(MATCHDAY_LOCAL)/$(DAY)/production/ --release $$(git -C $(MAIN_DIR) rev-parse HEAD) --no-second-run
+	@case "$(or $(PIPELINE),google)" in \
+	  google) $(MATCHDAY_PY) matchday.contained --day $(DAY) --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ \
+	    --production $(MATCHDAY_LOCAL)/$(DAY)/production/ --release $$(git -C $(MAIN_DIR) rev-parse HEAD) --no-second-run ;; \
+	  watcher|watcher-cloudflare) $(MATCHDAY_PY) matchday.contained_watcher --day $(DAY) \
+	    --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ --pipeline $(PIPELINE) ;; \
+	  *) echo "ERROR: PIPELINE=$(PIPELINE) is not google, watcher or watcher-cloudflare" >&2; exit 1 ;; \
+	esac
 
 matchday-report: ## Each pass rule's verdict and the reported figure of a run (unit R). Usage: make matchday-report RUN=<run>
 	@test -n "$(RUN)" || { echo "ERROR: set RUN=<run>, e.g. 2026-03-21-20270105T1600Z" >&2; exit 1; }
@@ -62,7 +67,7 @@ matchday-report: ## Each pass rule's verdict and the reported figure of a run (u
 	$(MATCHDAY_PY) matchday.report --run $(RUN) --inputs $(MATCHDAY_INPUTS) --sentry-project $(MATCHDAY_SENTRY_PROJECT) \
 	  --project $(PROJECT_ID)
 
-matchday: ## The match-day rehearsal on the real infrastructure: checks, isolation, empty state, the day, the report (unit I). Usage: make matchday DAY=<day> [PIPELINE=google]
+matchday: ## The match-day rehearsal on the real infrastructure: checks, isolation, empty state, the day, the report (unit I). Usage: make matchday DAY=<day> [PIPELINE=google] (the command refuses watcher and watcher-cloudflare until the joining step wires them)
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
 	@$(NEED_PROJECT)
 	python3 $(RIG_DIR)/matchday_command.py --day $(DAY) --pipeline $(or $(PIPELINE),google) --project $(PROJECT_ID) \
