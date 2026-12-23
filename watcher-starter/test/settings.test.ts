@@ -64,6 +64,35 @@ describe("settings", () => {
     }
   });
 
+  it("passes SEASON_WIDE_FIELDS to the container, left_out on a rehearsal starter only", () => {
+    // The rig's rehearsal starter (matchday.env's MATCHDAY_SEASON_WIDE_FIELDS): named, so each
+    // container leaves the season-wide fields out as the reference publish does.
+    const names = `${env.WATCHER_SETTING_NAMES},SEASON_WIDE_FIELDS`;
+    const rehearsal = settingsOf({ ...env, SEASON_WIDE_FIELDS: "left_out", WATCHER_SETTING_NAMES: names });
+    expect(rehearsal.containerEnv.SEASON_WIDE_FIELDS).toBe("left_out");
+    expect(rehearsal.seasonWideFields).toBe("left_out");
+    // Unset, the watcher writes as production does.
+    expect(settingsOf(env).seasonWideFields).toBe("embedded");
+    expect(settingsOf(env).containerEnv).not.toHaveProperty("SEASON_WIDE_FIELDS");
+    // Given but not named, no container would hold it: refused.
+    expect(() => settingsOf({ ...env, SEASON_WIDE_FIELDS: "left_out" })).toThrow("SEASON_WIDE_FIELDS");
+    expect(() => settingsOf({ ...env, SEASON_WIDE_FIELDS: "partly", WATCHER_SETTING_NAMES: names })).toThrow(
+      "SEASON_WIDE_FIELDS",
+    );
+    // A production starter may not leave the fields out (backend/src/settings.py's rule for a
+    // process given no rehearsal setting); `embedded` is production's value.
+    const production = {
+      ...env,
+      TBA_URL: "https://www.thebluealliance.com/api/v3/",
+      DATA_ADDRESS: "data-statbotics.popcornpenguins.com",
+      WITHOUT_PLAY: undefined,
+      STARTER_REHEARSAL_TOKEN: undefined,
+      WATCHER_SETTING_NAMES: names,
+    };
+    expect(() => settingsOf({ ...production, SEASON_WIDE_FIELDS: "left_out" })).toThrow("SEASON_WIDE_FIELDS");
+    expect(settingsOf({ ...production, SEASON_WIDE_FIELDS: "embedded" }).seasonWideFields).toBe("embedded");
+  });
+
   it("refuses a named setting that the grant sets itself at each start", () => {
     for (const name of ["WATCHER_GRANT", "WATCHER_INSTANCE", "WATCHER_DATA_URL"]) {
       expect(() => settingsOf({ ...env, [name]: "x", WATCHER_SETTING_NAMES: `CURRENT_SEASON,${name}` }), name).toThrow(name);
