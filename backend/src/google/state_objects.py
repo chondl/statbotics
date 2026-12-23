@@ -27,9 +27,18 @@ So these objects are:
 ``READ_BACK`` lists their names: the snapshots and every other ``state/``
 object, the TBA cache archives, ``trailing/status.json`` and
 ``manifest.json``.
+
+The same guarantees for objects of the private R2 bucket, by ETag in place of
+generation (``read_r2``, ``write_r2``), are in the section below: the watcher's
+store (``src/watcher/store.py``) and, in a process whose
+``settings.records_store()`` is ``r2``, the row store's last-sent records
+(``src/row_store/record.py``) use them. They live here, not in the watcher's
+package, because the records are the tick's code too, and no module of the tick
+imports the watcher.
 """
 
-from typing import Any, Callable, Dict, Optional, Tuple
+import hashlib
+from typing import Any, Callable, Dict, NamedTuple, Optional, Set, Tuple
 
 from google.api_core.exceptions import NotFound
 
@@ -181,6 +190,149 @@ def upload(bucket: Any, name: str, data: Any, content_type: str, **kwargs: Any) 
     return blob
 
 
+# --- The same objects in the private R2 bucket, read and written by ETag -----------------
+#
+# The watcher keeps its state in the private bucket (the match-day watcher's design,
+# "Differences from the code as built", item 3), and the row store's last-sent records and
+# ledger there when ``settings.records_store()`` is ``r2``. R2 has no generations; its
+# guarantees here are made with ETags:
+#
+# - **No older copy is used.** Every read goes to the bucket through the S3 interface
+#   (``site_store.private()``, an ``R2Mirror``; no address of the private bucket is cached
+#   anywhere: it has no public address). R2 is strongly consistent, believed (Cloudflare's
+#   documentation); still, a read answered with a copy this process has since replaced (an
+#   ETag it wrote over) is ``read-failed`` naming the key and ``StoreFailed``, never a use of
+#   the older bytes. Held values (``held_r2``) are only the copies this process itself read
+#   or wrote, and every write is conditional on the ETag held, so another process's write
+#   since makes the next write a ``StoreConflict``.
+# - **Every write is conditional**: on the ETag given (``If-Match``), or on the key being
+#   absent (``If-None-Match: *``). A precondition that fails is ``StoreConflict``, never read
+#   again and applied again here.
+# - **A failure is recorded with its key**: a read or write that still fails after the
+#   client's own tries (botocore's, and ``R2Mirror``'s for one write a second to a key) is
+#   recorded in the running entry point's run (``read-failed``, ``write-failed``, the key as
+#   its subject, ``store_calls.record``) and raised as ``StoreFailed``.
+#
+# The ETag a write returns is the quoted MD5 of the body: R2 answers a single-part
+# ``PutObject`` with that ETag (believed, Cloudflare's documentation; ``FakeMirror`` does the
+# same), and ``R2Mirror.put`` does not hand the answer's ETag back.
+
+
+class Stored(NamedTuple):
+    """An object of the private bucket and its ETag."""
+
+    body: bytes
+    etag: str
+
+
+class StoreConflict(Exception):
+    """A conditional write lost: the object is not the copy the write was conditional on."""
+
+    def __init__(self, message: str, key: str) -> None:
+        super().__init__(message)
+        self.key = key
+
+
+class StoreFailed(Exception):
+    """A read or write of the private bucket that failed after the client's tries, or a read
+    answered with an older copy; recorded with its key before it is raised."""
+
+    def __init__(self, message: str, key: str) -> None:
+        super().__init__(message)
+        self.key = key
+
+
+# Per key, the ETags this process wrote over (a read answered with one is an older copy).
+_replaced_r2: Dict[str, Set[str]] = {}
+
+
+def etag_of(body: bytes) -> str:
+    """The ETag R2 gives an object written in one ``PutObject``: its MD5, quoted."""
+    return '"' + hashlib.md5(body).hexdigest() + '"'
+
+
+def _private() -> Any:
+    from src.google import site_store  # site_store's module reads settings at call time
+
+    return site_store.private()
+
+
+def _failed(kind: str, key: str, message: str) -> StoreFailed:
+    from src.google import store_calls
+
+    store_calls.record(kind, key)
+    return StoreFailed(message, key)
+
+
+def read_r2(key: str) -> Optional[Stored]:
+    """The live copy of ``key`` in the private bucket and its ETag; None when absent."""
+    try:
+        got = _private().get_tagged(key)
+    except Exception as e:
+        raise _failed("read-failed", key, f"{key}: could not be read ({type(e).__name__})") from e
+    if got is None:
+        return None
+    body, etag = got
+    if etag in _replaced_r2.get(key, set()):
+        raise _failed("read-failed", key, f"{key}: the answer is the copy {etag} this process wrote over")
+    return Stored(body=body, etag=etag)
+
+
+def write_r2(key: str, body: bytes, if_match: Optional[str], content_type: str) -> str:
+    """Write ``key`` ``no-store``, conditional on ``if_match`` (None: only when the key is
+    absent); returns the new ETag. ``StoreConflict`` when the condition fails,
+    ``StoreFailed`` (recorded) when the write fails."""
+    from src.google import site_store
+
+    try:
+        _private().put(
+            key, body, NO_STORE, content_type, if_match=if_match, if_none_match=if_match is None
+        )
+    except site_store.RecordConflict as e:
+        raise StoreConflict(
+            f"{key}: not written, the object is not {'absent' if if_match is None else if_match}", key
+        ) from e
+    except Exception as e:
+        raise _failed("write-failed", key, f"{key}: could not be written ({type(e).__name__})") from e
+    etag = etag_of(body)
+    replaced = _replaced_r2.setdefault(key, set())
+    replaced.discard(etag)
+    if if_match is not None and if_match != etag:
+        replaced.add(if_match)
+    return etag
+
+
+class Held(NamedTuple):
+    """A parsed copy this process read or wrote, with its ETag (None: known absent)."""
+
+    etag: Optional[str]
+    value: Any
+
+
+# key -> the copy this process last read or wrote.
+_held_r2: Dict[str, Held] = {}
+
+
+def held_r2(key: str) -> Optional[Held]:
+    return _held_r2.get(key)
+
+
+def hold_r2(key: str, etag: Optional[str], value: Any) -> None:
+    _held_r2[key] = Held(etag, value)
+
+
+def release_r2(key: str) -> None:
+    _held_r2.pop(key, None)
+
+
+def release_r2_under(prefix: str) -> None:
+    """Forget every copy held under ``prefix``: the next read of each goes to the bucket."""
+    for key in [k for k in _held_r2 if k.startswith(prefix)]:
+        del _held_r2[key]
+
+
 def reset_for_tests() -> None:
     _written.clear()
     _held.clear()
+    _replaced_r2.clear()
+    _held_r2.clear()

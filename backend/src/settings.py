@@ -32,6 +32,12 @@ Standard library only: the image's start command runs
   place an R2 bucket is opened, ``site_store.R2Mirror``, refuses any bucket
   but the rehearsal's two). With no rehearsal setting neither reads anything,
   and production behaves as before.
+- The match-day watcher's settings: ``ROW_STORE_RECORDS`` (``records_store``:
+  where the row store's last-sent records and ledger are kept, ``google`` or
+  ``r2``; unset in production, where it is Google's storage as before), the
+  ``WATCHER_TUNABLES`` (``watcher_setting``), and ``REQUIRED_WATCHER``, which
+  ``--check watcher`` checks (with ``ROW_STORE_RECORDS=r2``) and ``--list
+  watcher`` prints with the tunables: what the grant passes at each start.
 """
 
 import os
@@ -125,7 +131,55 @@ TUNABLE_DEFAULTS: Dict[str, str] = {
     "CLOCK_PLAN": "",
     # The address every TBA read starts with (src/tba/main.py, read through tba_url()).
     "TBA_URL": "https://www.thebluealliance.com/api/v3/",
+    # The watcher's intervals (the match-day watcher's design details, "Interfaces between
+    # the units"), read through watcher_setting(); tests set them small.
+    "WATCHER_CYCLE_S": "30",
+    "WATCHER_NEAR_DAYS": "7",
+    "WATCHER_MID_DAYS": "60",
+    "WATCHER_MID_S": "300",
+    "WATCHER_FAR_S": "1800",
+    "WATCHER_ENDED_S": "300",
+    "WATCHER_LEASE_S": "30",
+    "WATCHER_RENEW_S": "10",
+    "WATCHER_BLIND_S": "145",
+    # The cycle lines one watcher process sends in a UTC day at most (a day of 30 s
+    # cycles), apart from RUN_LINES_PER_DAY.
+    "WATCHER_CYCLE_LINES_PER_DAY": "2880",
 }
+# The watcher's tunables, each passed by the grant at every start (`--list watcher`).
+WATCHER_TUNABLES: Tuple[str, ...] = (
+    "WATCHER_CYCLE_S",
+    "WATCHER_NEAR_DAYS",
+    "WATCHER_MID_DAYS",
+    "WATCHER_MID_S",
+    "WATCHER_FAR_S",
+    "WATCHER_ENDED_S",
+    "WATCHER_LEASE_S",
+    "WATCHER_RENEW_S",
+    "WATCHER_BLIND_S",
+    "WATCHER_CYCLE_LINES_PER_DAY",
+)
+# Those that count whole days or lines; the rest are seconds above 0.
+WATCHER_WHOLE: Tuple[str, ...] = ("WATCHER_NEAR_DAYS", "WATCHER_MID_DAYS", "WATCHER_CYCLE_LINES_PER_DAY")
+
+# What a watcher process must hold (`python3 -m src.settings --check watcher`): no Google
+# setting (the watcher keeps its state in the private R2 bucket and holds no Google
+# credential), and ROW_STORE_RECORDS, which must be r2.
+REQUIRED_WATCHER: Tuple[str, ...] = (
+    "PROD",
+    "TBA_AUTH_KEY",
+    "R2_ACCOUNT_ID",
+    "R2_ACCESS_KEY_ID",
+    "R2_SECRET_ACCESS_KEY",
+    "R2_BUCKET",
+    "R2_PRIVATE_BUCKET",
+    "SENTRY_DSN",
+    "RELEASE_COMMIT",
+    "ROW_STORE_URL",
+    "ROW_STORE_TOKEN",
+    "ROW_STORE_SEND_BUDGET_S",
+    "ROW_STORE_RECORDS",
+)
 # The tunables the roll sets from ship.env (`--list roll`), so changing one is
 # a one-line change to ship.env and a ship.
 ROLL_TUNABLES: Tuple[str, ...] = (
@@ -370,6 +424,59 @@ def send_budget_s() -> float:
     return seconds
 
 
+RECORDS_STORES: Tuple[str, ...] = ("google", "r2")
+
+
+def _records_problem(kind: str) -> Optional[str]:
+    """What is wrong with ``ROW_STORE_RECORDS`` for a process of ``kind``: a value that is
+    neither store; for the watcher, anything but ``r2`` (it holds no Google credential); for
+    the server and its jobs, ``r2`` (the tick keeps Google's storage)."""
+    value = os.environ.get("ROW_STORE_RECORDS")
+    if value is not None and value not in RECORDS_STORES:
+        return f"ROW_STORE_RECORDS: {value!r} is not one of {', '.join(RECORDS_STORES)}"
+    if kind == "watcher" and value is not None and value != "r2":
+        return f"ROW_STORE_RECORDS: {value!r}, but the watcher keeps the row store's records in R2 (r2)"
+    if kind != "watcher" and value == "r2":
+        return f"ROW_STORE_RECORDS: 'r2', but the {kind} keeps the row store's records in Google's storage"
+    return None
+
+
+def records_store() -> Literal["google", "r2"]:
+    """Where this process keeps the row store's last-sent records and ledger: the setting
+    ``ROW_STORE_RECORDS``, ``google`` or ``r2``. The watcher requires ``r2`` (``--check
+    watcher``); unset, the server and its jobs keep them in Google's storage as before, like
+    the rehearsal's settings, which are unset in production. Any other value raises
+    ``BadSetting`` naming the setting."""
+    value = os.environ.get("ROW_STORE_RECORDS")
+    if value is None or value == "google":
+        return "google"
+    if value == "r2":
+        return "r2"
+    raise BadSetting(f"ROW_STORE_RECORDS: {value!r} is not one of {', '.join(RECORDS_STORES)}")
+
+
+def _watcher_problem(name: str) -> Optional[str]:
+    value = tunable(name)
+    if name in WATCHER_WHOLE:
+        if re.fullmatch(r"[1-9][0-9]*", value):
+            return None
+        return f"{name}: {value!r} is not a whole number above 0"
+    if _seconds(value) is not None:
+        return None
+    return f"{name}: {value!r} is not a number of seconds above 0 in decimals"
+
+
+def watcher_setting(name: str) -> float:
+    """One of ``WATCHER_TUNABLES``: seconds above 0, or a whole number above 0 for
+    ``WATCHER_WHOLE``. A malformed value raises ``BadSetting`` naming it."""
+    if name not in WATCHER_TUNABLES:
+        raise KeyError(f"not a watcher setting: {name}")
+    problem = _watcher_problem(name)
+    if problem is not None:
+        raise BadSetting(problem)
+    return float(tunable(name))
+
+
 def _malformed(names: Tuple[str, ...]) -> Tuple[str, ...]:
     """The ``SECONDS`` settings among these that are set and not a number of seconds above 0."""
     return tuple(n for n in names if n in SECONDS and os.environ.get(n) and _seconds(os.environ[n]) is None)
@@ -387,13 +494,15 @@ def _missing(names: Tuple[str, ...]) -> Tuple[str, ...]:
 
 
 def main(argv: Tuple[str, ...]) -> int:
-    if len(argv) == 2 and argv[0] == "--check" and argv[1] in ("server", "job"):
-        names = REQUIRED_SERVICE if argv[1] == "server" else REQUIRED_JOB
+    if len(argv) == 2 and argv[0] == "--check" and argv[1] in ("server", "job", "watcher"):
+        names = {"server": REQUIRED_SERVICE, "job": REQUIRED_JOB, "watcher": REQUIRED_WATCHER}[argv[1]]
         missing = _missing(names)
         malformed = () if missing == ("PROD",) else _malformed(names)
         for name in missing:
             print(f"missing setting: {name}")
-        bad = [p for p in (_season_problem(_code_season()), _tba_url_problem()) if p]
+        bad = [p for p in (_season_problem(_code_season()), _tba_url_problem(), _records_problem(argv[1])) if p]
+        if argv[1] == "watcher":
+            bad += [p for p in (_watcher_problem(n) for n in WATCHER_TUNABLES) if p]
         try:
             bad += rehearsal_problems()
         except BadSetting as e:
@@ -411,7 +520,7 @@ def main(argv: Tuple[str, ...]) -> int:
             sys.stdout.flush()
             sys.exit(f"bad setting: {e}")
         return 1 if missing or malformed or bad else 0
-    lists = ("service", "job", "roll", "roll-secrets")
+    lists = ("service", "job", "roll", "roll-secrets", "watcher")
     if len(argv) == 2 and argv[0] == "--list" and argv[1] in lists:
         if argv[1] == "service":
             by_roll = SET_BY_ROLL + SET_BY_ROLL_SECRETS
@@ -420,13 +529,16 @@ def main(argv: Tuple[str, ...]) -> int:
             names = REQUIRED_JOB
         elif argv[1] == "roll":
             names = SET_BY_ROLL + ROLL_TUNABLES
+        elif argv[1] == "watcher":
+            # What the grant passes a watcher at every start.
+            names = REQUIRED_WATCHER + WATCHER_TUNABLES
         else:
             names = SET_BY_ROLL_SECRETS
         print("\n".join(names))
         return 0
     print(
-        "usage: python3 -m src.settings --check server|job"
-        " | --list service|job|roll|roll-secrets"
+        "usage: python3 -m src.settings --check server|job|watcher"
+        " | --list service|job|roll|roll-secrets|watcher"
     )
     return 2
 

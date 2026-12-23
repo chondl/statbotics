@@ -46,6 +46,26 @@ ROW_STORE_TUNABLES = {
 # The match-day rehearsal's tunables, unset in production: the wall clock, TBA's address.
 TBA = "https://www.thebluealliance.com/api/v3/"
 REHEARSAL_TUNABLES = {"CLOCK_PLAN": "", "TBA_URL": TBA}
+# The watcher's intervals, the design's values (the match-day watcher's design details,
+# "Interfaces between the units"), and its cycle lines' ceiling ("Failures").
+WATCHER_TUNABLES = {
+    "WATCHER_CYCLE_S": "30",
+    "WATCHER_NEAR_DAYS": "7",
+    "WATCHER_MID_DAYS": "60",
+    "WATCHER_MID_S": "300",
+    "WATCHER_FAR_S": "1800",
+    "WATCHER_ENDED_S": "300",
+    "WATCHER_LEASE_S": "30",
+    "WATCHER_RENEW_S": "10",
+    "WATCHER_BLIND_S": "145",
+    "WATCHER_CYCLE_LINES_PER_DAY": "2880",
+}
+# What a watcher must hold: no Google setting, and the row store's records in R2.
+WATCHER = (
+    "PROD", "TBA_AUTH_KEY", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET",
+    "R2_PRIVATE_BUCKET", "SENTRY_DSN", "RELEASE_COMMIT", "ROW_STORE_URL", "ROW_STORE_TOKEN",
+    "ROW_STORE_SEND_BUDGET_S", "ROW_STORE_RECORDS",
+)
 
 # A value every SECONDS setting accepts.
 VALID = {"ROW_STORE_SEND_BUDGET_S": "15"}
@@ -187,6 +207,7 @@ def test_tunables_take_their_listed_defaults(monkeypatch):
         "K_REVISION": "",
         **ROW_STORE_TUNABLES,
         **REHEARSAL_TUNABLES,
+        **WATCHER_TUNABLES,
     }
     for prod in ("True", "False"):
         monkeypatch.setenv("PROD", prod)
@@ -467,3 +488,79 @@ def test_the_check_names_every_bad_setting_and_every_missing_one():
         "bad setting: TBA_URL: 'nowhere' is not an http or https address ending in /api/v3/",
     ]
     assert checked.stderr.startswith("bad setting: CLOCK_PLAN: ")
+
+
+# --- the match-day watcher's settings ------------------------------------------------
+
+
+def _full_watcher():
+    env = {n: VALID.get(n, f"value-of-{n}") for n in WATCHER}
+    env.update(PROD="True", ROW_STORE_RECORDS="r2")
+    return env
+
+
+def test_check_watcher_names_what_a_watcher_must_hold():
+    assert settings.REQUIRED_WATCHER == WATCHER
+    assert settings.WATCHER_TUNABLES == tuple(WATCHER_TUNABLES)
+    # No Google setting: the watcher holds no Google credential.
+    assert "GCS_BUCKET" not in WATCHER
+    assert _settings_cli("--check", "watcher", env=_full_watcher()).returncode == 0
+    lacking = {k: v for k, v in _full_watcher().items() if k not in ("ROW_STORE_RECORDS", "R2_PRIVATE_BUCKET")}
+    checked = _settings_cli("--check", "watcher", env=lacking)
+    assert checked.returncode == 1
+    assert checked.stdout.splitlines() == [
+        "missing setting: R2_PRIVATE_BUCKET",
+        "missing setting: ROW_STORE_RECORDS",
+    ]
+
+
+def test_list_watcher_is_what_the_grant_passes():
+    listed = _settings_cli("--list", "watcher", env={}).stdout.splitlines()
+    assert listed == list(WATCHER) + list(WATCHER_TUNABLES)
+
+
+def test_the_watcher_keeps_the_records_in_r2_and_the_tick_in_google():
+    checked = _settings_cli("--check", "watcher", env={**_full_watcher(), "ROW_STORE_RECORDS": "google"})
+    assert checked.stdout.splitlines() == [
+        "bad setting: ROW_STORE_RECORDS: 'google', but the watcher keeps the row store's records in R2 (r2)"
+    ]
+    for kind in ("server", "job"):
+        checked = _settings_cli("--check", kind, env={**_full_production(), "ROW_STORE_RECORDS": "r2"})
+        assert checked.returncode == 1
+        assert checked.stdout.splitlines() == [
+            f"bad setting: ROW_STORE_RECORDS: 'r2', but the {kind} keeps the row store's records in Google's storage"
+        ]
+    checked = _settings_cli("--check", "server", env={**_full_production(), "ROW_STORE_RECORDS": "gcs"})
+    assert checked.stdout.splitlines() == ["bad setting: ROW_STORE_RECORDS: 'gcs' is not one of google, r2"]
+
+
+def test_records_store_unset_is_google_as_before(monkeypatch):
+    for prod in ("True", "False"):
+        monkeypatch.setenv("PROD", prod)
+        monkeypatch.delenv("ROW_STORE_RECORDS", raising=False)
+        assert settings.records_store() == "google"
+        monkeypatch.setenv("ROW_STORE_RECORDS", "r2")
+        assert settings.records_store() == "r2"
+        for bad in ("", "R2", "gcs"):
+            monkeypatch.setenv("ROW_STORE_RECORDS", bad)
+            with pytest.raises(settings.BadSetting, match="^ROW_STORE_RECORDS: "):
+                settings.records_store()
+
+
+def test_watcher_settings_are_read_and_checked(monkeypatch):
+    for name, default in WATCHER_TUNABLES.items():
+        monkeypatch.delenv(name, raising=False)
+        assert settings.watcher_setting(name) == float(default)
+    monkeypatch.setenv("WATCHER_CYCLE_S", "0.05")
+    assert settings.watcher_setting("WATCHER_CYCLE_S") == 0.05
+    for name, bad in (("WATCHER_CYCLE_S", "0"), ("WATCHER_LEASE_S", "thirty"), ("WATCHER_NEAR_DAYS", "1.5")):
+        monkeypatch.setenv(name, bad)
+        with pytest.raises(settings.BadSetting, match=f"^{name}: "):
+            settings.watcher_setting(name)
+    with pytest.raises(KeyError):
+        settings.watcher_setting("RUN_PROGRESS_S")
+    checked = _settings_cli("--check", "watcher", env={**_full_watcher(), "WATCHER_RENEW_S": "-1"})
+    assert checked.returncode == 1
+    assert checked.stdout.splitlines() == [
+        "bad setting: WATCHER_RENEW_S: '-1' is not a number of seconds above 0 in decimals"
+    ]

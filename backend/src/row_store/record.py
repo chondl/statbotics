@@ -28,12 +28,22 @@ write that fails, or a record of another shape, raises ``RecordUnavailable`` nam
 object: in the server's publish step it is one ``row-store-failed`` at the step's outer
 edge (``send.publish_rows``), and in the fill an exception that fails its run. It is
 never recorded as the pipeline's own ``read-failed`` or ``write-failed``: the record
-belongs to the row store's step, whose failure costs the run nothing in phases 1 and 2."""
+belongs to the row store's step, whose failure costs the run nothing in phases 1 and 2.
+
+Where they are kept is chosen per process by ``ROW_STORE_RECORDS``
+(``settings.records_store()``): ``google`` (the tick, its jobs, the fill and the replay)
+as above; ``r2`` (the watcher) in the private R2 bucket at the same keys, read and written
+by ETag (``state_objects.read_r2``, ``write_r2``), every write conditional on the copy this
+process read or wrote. There a write that finds another copy is ``LeaseLost``
+(``watcher-lease-lost``), never read again and applied again; a read or write that fails is
+recorded ``read-failed`` or ``write-failed`` with its key by the store and is
+``RecordUnavailable`` here, as in Google's storage."""
 
 import json
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
+from src import settings
 from src.google import state_objects, storage
 from src.row_store.client import PublishStepFailed
 
@@ -46,6 +56,18 @@ class RecordUnavailable(PublishStepFailed):
     def __init__(self, message: str, table: str) -> None:
         super().__init__(message)
         self.table = table
+
+
+class LeaseLost(Exception):
+    """With the records in R2 (the watcher): a record or the ledger was not the copy this
+    process read or wrote when it wrote it, so another watcher has written since and this
+    one has lost the write right: the failure ``watcher-lease-lost``. Not a
+    ``PublishStepFailed``: the publish step's outer edge does not take it as
+    ``row-store-failed``, it leaves the step."""
+
+    def __init__(self, message: str, key: str) -> None:
+        super().__init__(message)
+        self.key = key
 
 
 def record_key(store: str, table: str, year: Optional[int]) -> str:
@@ -73,15 +95,37 @@ def _parse(key: str, table: str) -> Callable[[bytes], Dict[str, Any]]:
 
 
 def _read_json(key: str, table: str) -> Optional[Dict[str, Any]]:
-    """The object, parsed, held between publishes (``state_objects.read_held``): once
-    held, a read is one metadata call while no other process has written it. Shared:
-    callers copy what they change."""
+    """The object, parsed, held between publishes. Shared: callers copy what they change.
+
+    In Google's storage (``state_objects.read_held``): once held, a read is one metadata
+    call while no other process has written it. In the private R2 bucket
+    (``ROW_STORE_RECORDS=r2``, the watcher): the copy this process last read or wrote is
+    used with no call; every write is conditional on its ETag, so a write by another
+    process since is found at this process's next write (``LeaseLost``)."""
+    if settings.records_store() == "r2":
+        return _read_r2(key, table)
     try:
         return state_objects.read_held(storage._bucket(), key, _parse(key, table))
     except RecordUnavailable:
         raise
     except Exception as e:
         raise RecordUnavailable(f"{key}: could not be read ({type(e).__name__})", table) from e
+
+
+def _read_r2(key: str, table: str) -> Optional[Dict[str, Any]]:
+    held = state_objects.held_r2(key)
+    if held is not None:
+        return held.value
+    try:
+        got = state_objects.read_r2(key)
+    except state_objects.StoreFailed as e:
+        raise RecordUnavailable(f"{key}: could not be read ({type(e).__name__})", table) from e
+    if got is None:
+        state_objects.hold_r2(key, None, None)
+        return None
+    value = _parse(key, table)(got.body)
+    state_objects.hold_r2(key, got.etag, value)
+    return value
 
 
 def _read(key: str, table: str) -> Optional[Dict[str, Any]]:
@@ -95,6 +139,9 @@ def _read(key: str, table: str) -> Optional[Dict[str, Any]]:
 
 def _upload(key: str, table: str, obj: Dict[str, Any]) -> None:
     body = json.dumps(obj, separators=(",", ":"))
+    if settings.records_store() == "r2":
+        _upload_r2(key, table, body.encode(), obj)
+        return
     # Forgotten first: a write that fails may or may not have landed, so the next read
     # downloads whatever is live.
     state_objects.release(key)
@@ -104,6 +151,24 @@ def _upload(key: str, table: str, obj: Dict[str, Any]) -> None:
         raise RecordUnavailable(f"{key}: could not be written ({type(e).__name__})", table) from e
     # Held as written (written through): the next publish reads it with one metadata call.
     state_objects.hold(key, blob.generation, obj)
+
+
+def _upload_r2(key: str, table: str, body: bytes, obj: Dict[str, Any]) -> None:
+    """Written only over the copy this process holds (read or wrote), or where none exists
+    when it holds none. A copy that is not that one is ``LeaseLost``: another watcher wrote
+    the record, and this one no longer has the write right; it is never read again and
+    applied again."""
+    held = state_objects.held_r2(key)
+    # Forgotten first: a write that fails may or may not have landed, so the next read
+    # reads whatever is live.
+    state_objects.release_r2(key)
+    try:
+        etag = state_objects.write_r2(key, body, None if held is None else held.etag, "application/json")
+    except state_objects.StoreConflict as e:
+        raise LeaseLost(f"{key}: written by another process since this one read it", key) from e
+    except state_objects.StoreFailed as e:
+        raise RecordUnavailable(f"{key}: could not be written ({type(e).__name__})", table) from e
+    state_objects.hold_r2(key, etag, obj)
 
 
 def _write(
@@ -225,6 +290,14 @@ def release_season(store: str, year: int) -> None:
 
     for table in SEASONAL:
         state_objects.release(record_key(store, table, year))
+        state_objects.release_r2(record_key(store, table, year))
+
+
+def release_all(store: str) -> None:
+    """With the records in R2: forget every record and the ledger of ``store`` held in
+    memory, so the next read of each goes to the bucket (a watcher given the write right
+    reads the records again before its first write)."""
+    state_objects.release_r2_under(f"state/row_store/{store}/")
 
 
 # --- what is owed -------------------------------------------------------------------
