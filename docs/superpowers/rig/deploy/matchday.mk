@@ -10,6 +10,10 @@ MATCHDAY_PY = uv run --directory $(MAIN_DIR)/backend --no-project --python 3.11 
 MATCHDAY_INPUTS = gs://$(MATCHDAY_INPUTS_BUCKET)
 # matchday-fetch's local folder, which matchday-local reads (matchday.contained.LOCAL_ROOT).
 MATCHDAY_LOCAL ?= $(HOME)/.cache/statbotics-matchday
+# Every target that reaches Google is given the rig's project (--project $(PROJECT_ID)) and runs
+# this first, so none runs without it and none leaves Google's client to guess it
+# (test_matchday_rig.py holds every such target to both).
+NEED_PROJECT = test -n "$(PROJECT_ID)" || { echo "ERROR: PROJECT_ID is not set (the Google project the rehearsal's buckets are read in)" >&2; exit 1; }
 
 # Run from backend/, so the shell expands the test files' patterns there.
 TEST_MATCHDAY_BACKEND = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt \
@@ -31,16 +35,18 @@ test-matchday: ## The rehearsal's tests: the backend's, the API Worker's and the
 
 matchday-traffic: ## Export the server's public API requests of FIRST..LAST (UTC days) into the inputs bucket's traffic/ (step 0). Usage: make matchday-traffic FIRST=<day> LAST=<day>
 	@test -n "$(FIRST)" -a -n "$(LAST)" || { echo "ERROR: set FIRST=<YYYY-MM-DD> LAST=<YYYY-MM-DD>" >&2; exit 1; }
+	@$(NEED_PROJECT)
 	$(MATCHDAY_PY) matchday.traffic export --project $(PROJECT_ID) --service $(API_SERVICE) --region $(REGION) \
 	  --bucket $(MATCHDAY_INPUTS_BUCKET) --first $(FIRST) --last $(LAST)
 
 matchday-record: ## Record TBA's answers for every path a cycle of SEASON asks into the inputs bucket (unit S). Usage: make matchday-record SEASON=2026
 	@test -n "$(SEASON)" || { echo "ERROR: set SEASON=<year>" >&2; exit 1; }
-	$(MATCHDAY_PY) matchday.record --season $(SEASON) --into $(MATCHDAY_INPUTS)/$(MATCHDAY_RECORDINGS_PREFIX)/$(SEASON)/
+	@$(NEED_PROJECT)
+	$(MATCHDAY_PY) matchday.record --season $(SEASON) --project $(PROJECT_ID) --into $(MATCHDAY_INPUTS)/$(MATCHDAY_RECORDINGS_PREFIX)/$(SEASON)/
 
 matchday-fetch: ## Copy the recording and production's past seasons' tables into a local folder, read-only (unit H). Usage: make matchday-fetch DAY=<day>
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
-	@test -n "$(PROJECT_ID)" || { echo "ERROR: PROJECT_ID is not set (the Google project the buckets are read in)" >&2; exit 1; }
+	@$(NEED_PROJECT)
 	$(MATCHDAY_PY) matchday.fetch --day $(DAY) --project $(PROJECT_ID) \
 	  --recordings $(MATCHDAY_INPUTS)/$(MATCHDAY_RECORDINGS_PREFIX)/ \
 	  --production gs://$(BUCKET_NAME) --into $(MATCHDAY_LOCAL)/$(DAY)
@@ -52,17 +58,23 @@ matchday-local: ## The whole day contained, from matchday-fetch's folder: the vo
 
 matchday-report: ## Each pass rule's verdict and the reported figure of a run (unit R). Usage: make matchday-report RUN=<run>
 	@test -n "$(RUN)" || { echo "ERROR: set RUN=<run>, e.g. 2026-03-21-20270105T1600Z" >&2; exit 1; }
-	$(MATCHDAY_PY) matchday.report --run $(RUN) --inputs $(MATCHDAY_INPUTS) --sentry-project $(MATCHDAY_SENTRY_PROJECT)
+	@$(NEED_PROJECT)
+	$(MATCHDAY_PY) matchday.report --run $(RUN) --inputs $(MATCHDAY_INPUTS) --sentry-project $(MATCHDAY_SENTRY_PROJECT) \
+	  --project $(PROJECT_ID)
 
 matchday: ## The match-day rehearsal on the real infrastructure: checks, isolation, empty state, the day, the report (unit I). Usage: make matchday DAY=<day> [PIPELINE=google]
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
+	@$(NEED_PROJECT)
 	python3 $(RIG_DIR)/matchday_command.py --day $(DAY) --pipeline $(or $(PIPELINE),google) --project $(PROJECT_ID) \
 	  --region $(REGION) --production-service $(API_SERVICE)
 
 matchday-isolation: ## Ask every forbidden write with the rehearsal's credentials and drive the live release's R2 guards with production's names; stop unless each is refused (unit I)
+	@$(NEED_PROJECT)
 	python3 $(RIG_DIR)/matchday_isolation.py --project $(PROJECT_ID) --region $(REGION) \
 	  --production-service $(API_SERVICE)
 
 matchday-calibrate: ## Fetch a sample of 50 recorded paths from TBA again and compare each with the stand-in's answer after the day (unit I). Usage: make matchday-calibrate DAY=<day>
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
-	$(MATCHDAY_PY) matchday.calibrate --day $(DAY) --recordings $(MATCHDAY_INPUTS)/$(MATCHDAY_RECORDINGS_PREFIX)/
+	@$(NEED_PROJECT)
+	$(MATCHDAY_PY) matchday.calibrate --day $(DAY) --project $(PROJECT_ID) \
+	  --recordings $(MATCHDAY_INPUTS)/$(MATCHDAY_RECORDINGS_PREFIX)/

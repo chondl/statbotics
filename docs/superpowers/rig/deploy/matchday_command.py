@@ -41,8 +41,10 @@ Its steps, in order; the first that fails stops the command with
 Once `deploy` has run, the stand-in is scaled to zero on every exit (`deploy.sh
 matchday-scale-down`); the pipeline has no minimum and scales to zero by itself.
 
-Every call to Google goes through `gcloud`; no secret value passes through this script (the
-services read theirs from Google's secret store by reference). Standard library only.
+Every call to Google from this script goes through `gcloud --project`, and every backend module
+it runs here (`Command.backend`: the plan, the report) is given `--project`; no secret value
+passes through this script (the services read theirs from Google's secret store by reference).
+Standard library only.
 """
 import argparse
 import json
@@ -370,8 +372,14 @@ class Command:
                            what=f"the job {job}{' ' + ' '.join(args) if args else ''}")
 
     def backend(self, *argv, what):
+        """A backend module run on this machine. Each reaches Google's storage (the recording,
+        the run's observations), so each is given the project the rig names: Google's client
+        is never left to guess it from the machine."""
+        if not self.args.project:
+            raise Stop("PROJECT_ID is not set (the Google project the rehearsal's buckets are read in)")
         return self.run(["uv", "run", "--directory", os.path.join(MAIN_DIR, "backend"), "--no-project",
-                         "--python", "3.11", "--with-requirements", "requirements.txt", "python", *argv], what=what)
+                         "--python", "3.11", "--with-requirements", "requirements.txt", "python", *argv,
+                         "--project", self.args.project], what=what)
 
 
 def live_revision(cmd):
@@ -612,7 +620,16 @@ def run_steps(cmd, steps=STEPS):
     return 0
 
 
+def unbuffered_output():
+    """Each line written as it is printed. Make's output is a pipe (into the operator's log), and
+    Python holds a pipe's output in blocks until the process ends: the first run's log stayed
+    empty for the whole ten-hour day."""
+    sys.stdout.reconfigure(line_buffering=True)
+    sys.stderr.reconfigure(line_buffering=True)
+
+
 def main(argv=None):
+    unbuffered_output()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--day", required=True)
     ap.add_argument("--pipeline", required=True)
