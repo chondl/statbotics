@@ -1,0 +1,129 @@
+// The Summary view and the Compare chart with the team figures part (the season-file
+// design, "Pages"; the details' table "Every entry path"): the current-season team page
+// reads its team's part after its content is drawn, so the click to the Summary view finds
+// it and team/{n} in memory and sends no request; Compare reads the part beside team/{n};
+// over files with and without the old fields (`embedded`, `left_out`) the views draw the
+// same values; a missing part or row is the status line naming the part. Only the real
+// export shows when the part is asked for and what a click sends.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { deflateSync } from "node:zlib";
+
+import { SEASON_WIDE_VALUES, T0, stateName } from "./makeFixtures.mjs";
+import { DATA_ORIGIN, listed, suite } from "./suite.mjs";
+
+const S = await suite();
+// A failure bound only: a passing test never waits it out.
+const LIMIT_MS = 20000;
+const PART = "team_figures/2027.part=0";
+// The event pages' season figures file (read with the team page's event files) is
+// another unit's, and left out of the lists here.
+const other = (path) => /season_figures\//.test(path);
+
+async function chooseSummary(pg) {
+  await pg.page.locator("#react-select-year-select-input").click({ force: true });
+  await pg.page.getByText("Summary", { exact: true }).last().click();
+  await pg.page.waitForFunction(() => /Years Summary/.test(document.body.innerText), null, { timeout: LIMIT_MS });
+  await pg.waitQuiet();
+}
+
+const summaryText = (pg) =>
+  pg.page.evaluate(() => document.querySelector("#__next .min-h-screen > :nth-child(2)")?.textContent ?? "");
+
+const summaries = new Map();
+
+for (const value of SEASON_WIDE_VALUES) {
+  test(`current-season team page (${value}): the part after content drawn, the click to the Summary view sends nothing`, async () => {
+    const k = (path) => S.fx.keyOf(stateName("A", value), path);
+    S.data.use(stateName("A", value));
+    const pg = await S.open();
+    try {
+      const cold = await pg.load("/team/254", { clock: T0 });
+      assert.ok(!listed(cold.before).some((p) => p.includes("team_figures/")), "the part was asked before content drawn");
+      assert.deepEqual(listed(cold.after, other), [k(PART)], "cold: after content drawn");
+      const mark = S.data.mark();
+      await chooseSummary(pg);
+      assert.deepEqual(S.data.since(mark).map((e) => e.path), [], "the click to the Summary view asked for data");
+      const text = await summaryText(pg);
+      assert.match(text, /Years Summary/);
+      if (summaries.has("summary")) assert.equal(text, summaries.get("summary"), `${value} draws other values`);
+      else summaries.set("summary", text);
+      // A later load: the stored part, under the season part's windows, inside its minute.
+      const inside = await pg.load("/team/254", { clock: (await pg.later(0)) + 10_000, how: "reload" });
+      assert.deepEqual(listed(inside.after, other), [], "inside the minute: after content drawn");
+    } finally {
+      await pg.close();
+    }
+  });
+
+  test(`Compare chart (${value}): the team figures part beside team/{n}, cold; nothing more warm`, async () => {
+    const k = (path) => S.fx.keyOf(stateName("A", value), path);
+    const partFile = S.fx.partKeyOf(stateName("A", value), 0);
+    S.data.use(stateName("A", value));
+    const pg = await S.open();
+    try {
+      await pg.load("/compare", { clock: T0 });
+      await pg.page.getByText("All Time", { exact: true }).click();
+      const input = pg.page.locator("#react-select-team-select-input");
+      await input.waitFor({ timeout: LIMIT_MS });
+      const mark = S.data.mark();
+      await input.fill("254");
+      await input.press("Enter");
+      await pg.page.waitForFunction(() => document.querySelector("svg path") !== null, null, { timeout: LIMIT_MS });
+      await pg.waitQuiet();
+      const asked = S.data
+        .since(mark)
+        .map((e) => e.path.replace(/\.bin$/, ""))
+        .filter((p) => p !== "manifest")
+        .sort();
+      assert.deepEqual(asked, [partFile, k("team/254"), k(PART)].sort(), "cold");
+      // Warm: both stored copies drawn, settled.
+      await pg.load("/compare", { clock: await pg.later(61_000), how: "reload" });
+      await pg.page.getByText("All Time", { exact: true }).click();
+      await input.waitFor({ timeout: LIMIT_MS });
+      const again = S.data.mark();
+      await input.fill("254");
+      await input.press("Enter");
+      await pg.page.waitForFunction(() => document.querySelector("svg path") !== null, null, { timeout: LIMIT_MS });
+      await pg.waitQuiet();
+      const warm = S.data.since(again).map((e) => e.path.replace(/\.bin$/, "")).filter((p) => p !== "manifest");
+      assert.deepEqual(warm, [], "warm");
+      assert.doesNotMatch(await pg.page.innerText("body"), /Could not load/);
+    } finally {
+      await pg.close();
+    }
+  });
+}
+
+// A part with no row for the team (one copy older than the other) is read once more from
+// the network; still without it, the status line naming the part. A part that cannot be
+// read is the status line naming it. No fallback to team/{n}'s own row.
+test("a missing team figures part, or a part without the team's row, is the status line naming the part", async () => {
+  const emptyPart = deflateSync(Buffer.from(JSON.stringify({ year: 2027, start: 0, teams: {} })));
+  for (const [kind, fulfil, status, asks] of [
+    ["missing", { status: 404, contentType: "text/html", body: "Not Found" }, "404", 2],
+    ["without the row", { status: 200, contentType: "application/octet-stream", body: emptyPart }, "200", 2],
+  ]) {
+    S.data.use("A.left_out");
+    const pg = await S.open();
+    let partAsks = 0;
+    try {
+      await pg.context.route(`${DATA_ORIGIN}/**/team_figures/**`, (route) => {
+        partAsks += 1;
+        return route.fulfill(fulfil);
+      });
+      await pg.load("/team/254", { clock: T0 });
+      const report = S.sentry.received((e) => e.tags?.subject === PART, LIMIT_MS + 15000, S.sentry.mark());
+      await pg.page.locator("#react-select-year-select-input").click({ force: true });
+      await pg.page.getByText("Summary", { exact: true }).last().click();
+      const { event } = await report;
+      assert.equal(event.tags.status, status, kind);
+      assert.match(await pg.page.innerText("body"), /Could not load this page's data/, kind);
+      // The team page's read, then the Summary view's: a missing part is read again at the
+      // click (a failed read is not kept); a part without the row once more from the network.
+      assert.equal(partAsks, asks, kind);
+    } finally {
+      await pg.close();
+    }
+  }
+});
