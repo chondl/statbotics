@@ -213,6 +213,250 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## The match-day rehearsal's first real run, Tue 2026-12-22
+
+**Verdict: none printed.** The run went through its whole plan, but the report crashed before
+printing any verdict (defect 2 below). The judging functions of `matchday.report`, called one at
+a time on the same observations, give: rule 2 **pass**, rule 3 **fail**, rule 4 **pass**. Rule 1
+is not judged; its facts (below) would fail it. So the run shows two things the cutover needs
+fixed: the payment after a cycle (defect 1), and the time from a score to the API (rule 3).
+
+**Made ready** from the primary checkout at `76234209` (the live release):
+
+- `deploy.sh matchday-secrets` at 09:45 PT: `matchday-r2-access-key-id and
+  matchday-r2-secret-access-key stored (the R2 key derived from
+  POPCORNPENGUINS_CLOUDFLARE_API_TOKEN), granted to statbotics-matchday and
+  statbotics-matchday-setup`.
+- `make matchday-local DAY=2026-03-21`, 09:44 to 11:55 PT (2 h 10 min; the run's own figure
+  7,816.6 s): **passed**, and wrote `held-76234209ba1968d26fea3852e52cdc854ff8bc1f.json`.
+  - Peak memory: 9,552 MB (`Maximum resident set size` 9,782,084 kB).
+  - Volume figures:
+    - rows a scored match: 272 (bound 250 to 650);
+    - rows a publish with scores: median 4,908 (bound 2,500 to 6,000);
+    - matches scored: 1,572 of 1,572;
+    - publishes: 93; deletes 0;
+    - prepared files a cycle: at most 4,001;
+    - the row store equal to the tables at the end: yes.
+  - These figures are the same as on `569ed7ac`, but the run took twice as long on this
+    machine: 5,425 s against 2,728 s summed over its first 79 cycles. The cause is not found.
+    PR 148 changes nothing the contained run reaches (it uses fake buckets), and the
+    stand-in's TBA step was slower too (17 s against 6 s).
+- `make matchday-isolation` at 11:55 PT: **ok**.
+  - Google create on `statbotics-staging-site`: refused.
+  - The settings guard: refused production's `GCS_BUCKET`, `R2_BUCKET`, `R2_PRIVATE_BUCKET`,
+    `ROW_STORE_URL` and `SENTRY_DSN`, each before any network call (release `76234209ba19`).
+  - Every R2 opener (the site and private buckets of `site_store` and of the setup job)
+    refused `statbotics-site` and `statbotics-private`, and opened the rehearsal's own buckets.
+  - The row store at the test address: refused.
+  - The custom domain and the row store at the rehearsal address: ok.
+  - The rehearsal Worker's variables: ok.
+
+**The run**: `make matchday DAY=2026-03-21`, run `2026-03-21-20261222T2133Z`, log
+`/tmp/claude-1000/s/979085931750/scratchpad/matchday-run-1.log`.
+
+- **First launch**, 11:56 PT: stopped at `plan`: `OSError: Project was not passed and could not
+  be determined from the environment` (defect 3). Nothing had been deployed.
+- **Second launch**, 11:58 PT, with `GOOGLE_CLOUD_PROJECT=statbotics-staging` on the command
+  line. This is the same project the rig passes everywhere as `PROJECT_ID`; no code was
+  changed.
+  - Checks and isolation: ok.
+  - Every name the run creates is the rehearsal's own: the services `statbotics-matchday-tba`
+    and `statbotics-matchday`; the jobs `statbotics-matchday-run`, `-setup` and `-fill`; the
+    accounts `statbotics-matchday` and `statbotics-matchday-setup`; the buckets
+    `statbotics-matchday`, `statbotics-matchday-site` and `statbotics-matchday-private`;
+    `runs/` of the inputs bucket. Production's bucket was only read, by the setup job.
+  - Deployed from production's image `sha256:cacb03715d06`; the read-back said ok.
+- **The starting data**:
+  - setup: 11:59 to 12:01 PT;
+  - the morning: 12:01 to 12:38 PT. Its full cycle took 532 s and noted `row-store-behind`.
+    The payment after it held the pipeline lock from 12:11 to 12:23 PT (defect 1, first seen
+    here);
+  - the fill: 12:38 to 13:03 PT, every table `equal=yes`.
+- **The day**: the rehearsal clock moved from 13:33 PT.
+  - Real-pace hours: Sat 03-21 11:00 to 15:00 PDT on the rehearsal clock, Tue 12-22 15:29 to
+    19:29 PT on the wall clock. The hours before and after ran at three times the pace.
+  - The conductor ended at 21:51 PT, the comparison at 22:01 PT. The comparison said "the row
+    store equals the pipeline's tables" (121 tables, every one equal).
+  - Then `matchday: stopped at report: … ValueError: report: 2 tick finish lines for the tick
+    sent at 2026-12-23T01:35:00.000Z`, and `matchday: the stand-in scaled to zero`.
+
+**Figures**, from the observations and the rehearsal's run lines, read through the report's
+own readers:
+
+- **Rule 1 (not judged; its facts would fail it)**:
+  - Ticks in the real-pace hours: 48. Of them, 37 started a cycle and 11 answered
+    `pipeline-busy`.
+  - Cycles in those hours: 37, every one `ok`. Their length against the 300 s between ticks:
+    median 207 s, 90th percentile 296 s, longest 379 s; 4 took over 300 s.
+  - All day: 100 ticks, 69 cycles (median 205 s, 90th percentile 254 s, longest 379 s), 24
+    ticks skipped as busy.
+  - One cycle failed, at 14:00 PT: `row-store-failed` on `row_store/team_years/2026`, after
+    `POST /publish/32/rows: not answered (ConnectionError); the send's budget is spent`.
+- **Rule 2: pass**.
+  - Ordinary requests: 99th percentile 0.26 s over 2,879 answers (uncached 0.33 s, without the
+    score watches 0.30 s).
+  - Pages of 1,000 rows: 99th percentile 0.74 s over 745 answers (uncached 0.78 s).
+  - Refused (429): 0. Answered 5xx: 0.
+  - Requests no answer came to: 45 all day, none inside a send window the rule judges.
+  - By kind of hour: calm pass; slow pass; clump short of evidence (42 pages of 1,000 rows,
+    200 needed).
+- **Rule 3: fail**.
+  - As written (within six minutes of the score appearing at the stand-in): 720 scores, 332
+    late; median 5 min 45 s, 90th percentile 13 min 00 s, 99th percentile 19 min 01 s, longest
+    27 min 45 s.
+  - By kind of hour (90th percentile, longest): calm 8 min 00 s, 9 min 15 s; clump 19 min 01 s,
+    27 min 45 s; slow 12 min 15 s, 16 min 00 s.
+  - Printed beside, not chosen and not counted:
+    - within 11 minutes: 589 of 684;
+    - behind the publish that should carry it by at most 30 s and the cached minute: 649 of
+      684.
+  - Spread of score-to-API times, by whole minute: 2-3:4 3-4:35 4-5:171 5-6:142 6-7:66
+    7-8:89 8-9:51 9-10:16 10-11:15 11-12:15 12-13:11 13-14:10 14-15:3 15-16:1 16-17:1
+    18-19:11 19-20:40 24-25:1 25-26:1 27-28:1.
+  - All day: 1,587 scores watched; 1,439 became visible (median 6 min 15 s, 90th percentile
+    18 min 30 s, longest 29 min 45 s); 148 watches ended at 30 minutes unseen.
+- **Rule 4: pass**: 121 tables, 121 equal.
+- **Owed rows**:
+  - The report's figure printed 0, which is wrong (defect 2).
+  - Read from the cycles' finish lines, 3 publishes left owed rows, in the cycles started at
+    about 14:00, 16:25 and 20:10 PT. The largest debt was 4,890 rows.
+  - No tick paid them. Each of the three tick runs that tried read for about half an hour
+    and then sent nothing: 14:03 PT for 1,923 s, 16:29 PT for 1,760 s, 20:14 PT for 1,681 s.
+    Each ended `row-store-owed` with 4,890, 4,782 and 2,016 rows owed (defect 1).
+  - The scores late because of these debts were not measured separately; they are among
+    rule 3's late scores.
+- **The send**, against its 30 s budget:
+  - all day: median 14 s, 90th percentile 24 s, longest 32 s; 2 sends at the budget;
+  - in the real-pace hours: median 13 s, longest 26 s.
+- **Rows a publish** (the 69 cycles): median 4,828 upserts, most 12,822; 335,145 upserts and
+  337,562 rows written in all. Batches a publish: median 13, most 29. Prepared files a cycle:
+  median 3,396, most 4,091.
+- **The load kept its schedule**: 207,738 requests (recorded 78,629, written 62,109, score
+  watches 66,208, bursts 792). How late each was sent: median 0.0003 s, 99th percentile
+  0.009 s, longest 0.34 s; none over 1 s. 787 recorded requests that named a season after
+  2026 were left out.
+- **Cost**, at list prices; not read from the bill:
+  - the conductor's job (2 vCPU, 2 GiB, about 9.4 h): about $1.80;
+  - the stand-in (one instance, about 9.9 h): about $1.00;
+  - the pipeline (2 vCPU, 8 GiB, billed while answering, about 4.3 h): about $1.05;
+  - the fill and comparison jobs: about $0.15;
+  - R2 writes (about 225,000 files): about $1.00 past the free tier;
+  - rows written to the row store (about 0.34 million in the day, plus the fill): inside the
+    50 million a month the Workers plan includes.
+  - So about $5 in all, at the low end of the design's estimate of $5 to $13.
+
+**Production during the run**: checked about every 30 minutes from 09:45 to 22:19 PT; it
+stayed healthy.
+
+- `make failure-check` was `ok` at every check.
+- Every tick was `ok`. `row-store-owed` was 0 at both bounds.
+- Public API 5xx: 0.0% at the server (13,605 requests over 12 h) and at the API Worker (9,311).
+- `make sentry-open`: nothing open.
+- One `Network connection lost.` log line, at 16:48 PT, from Cloudflare's export of a
+  Worker's exceptions; the only one in three days. It made no 5xx and no issue, and which
+  Worker raised it is not known.
+
+**Defects found** (none fixed here: each is a code change for its own pull request):
+
+1. **The payment after a cycle runs with no processor.** `_pay_live_debts_after_cycles` runs
+   as a background task after the tick has answered. Cloud Run allots CPU only while a request
+   is open (production's flags, copied: CPU throttled). So a payment's read of the 2026 tables
+   took about half an hour; it then found its 30 s budget spent and sent nothing, while holding
+   the pipeline lock. This explains the 11 busy ticks of the real-pace hours, the three
+   failed tick runs, and much of rule 3's lateness. Production's server today answers API
+   requests, which give it CPU; after the cutover it answers none, as the rehearsal pipeline
+   answers none. PR 149 is built for this.
+2. **The report crashes on the payment's tick runs, and its cycle filter matches nothing.**
+   - `matchday/report.py` `_tick_lines` raises when two tick finish lines fall in one tick's
+     window. A payment run after a cycle is a `tick` run of its own, and it can end in the
+     second the next tick starts (01:35:00Z: one run ended at 01:34:59, another started at
+     01:35:00).
+   - The cycles' finish lines carry no `season` tag (69 of 69 have none). So rule 1's cycle
+     test and the owed-rows figure (both filter `season == 2026`) count no cycle, and the
+     figure printed 0 owed rows where 3 publishes left some.
+   - Proposed fix: match only the tick run each tick started (by its trigger, or the
+     earliest start in the window), and select the cycles by source alone, or carry the
+     season on the cycle's finish line.
+3. **The plan step names no Google project.** `matchday_command.Command.backend` runs
+   `matchday.plan`, and `matchday/recording.py` makes `storage.Client()` with no project. This
+   is the defect PR 146 met in `fetch.py`. The report step (`matchday.report`) is the same.
+   Proposed fix: the command passes `GOOGLE_CLOUD_PROJECT` (its `--project`) to every backend
+   call it runs, as the rig's other local Google targets do.
+4. **The command's output is held until it ends.** When its output is a file, Python holds
+   `print` in a buffer, so the log stayed empty for the whole run. Proposed fix: `flush=True`
+   in `say`, or `-u`.
+
+**What the run did not show**: a verdict on rule 1; whether the slower contained run on this
+machine has a cause in code; anything about the hours after a fixed payment. A second run after
+PR 149 and the fixes of defects 2 and 3 is the one that can pass.
+
+**Left in place**: the rehearsal's services and jobs (the stand-in scaled to zero; the pipeline
+scales to zero by itself); the run's observations in `runs/2026-03-21-20261222T2133Z/`; the
+held records in `~/.cache/statbotics-matchday/2026-03-21`.
+
+## The ship of PR 148
+
+**The fourteenth ship of the build**, Tue 2026-12-22. PR #148 (`soc/matchday-nokey`) makes the
+rehearsal run with the account's R2 key, held under the rehearsal's own secret names. Two guards
+in code keep it out of production's buckets:
+
+- a process given a rehearsal setting refuses to start unless its buckets, row store and
+  Sentry project are the rehearsal's own;
+- `site_store.R2Mirror`, the one R2 client, refuses every bucket but its own, by a botocore
+  handler on every request.
+
+`ship.env` unchanged.
+
+**Pre-deploy checklist** (DEPLOY.md §2):
+
+- `origin/cph-staging` was already in the branch (head `fcc368c9`); `frontend/node_modules`
+  and `api-worker/node_modules` installed from their lockfiles.
+- Suites: `make test` on `fcc368c9`, 09:24 to 09:30 PT, **389 s in all**:
+  - `test-backend`: 1,961 passed (114 s);
+  - `test-frontend`: passed (6 s);
+  - `test-deploy`: 562 + 6 + 3 OK (41 s);
+  - `test-api-worker`: 46 files, 395 tests passed (33 s);
+  - `test-pages`: 100 tests, 100 pass (195 s).
+  - Slowest: the team page's robot photo tests at 390, 1,024 and 1,280 px, 20.4 s each.
+- Route on the static site: `statbotics.popcornpenguins.com/* -> statbotics-site`.
+- `make sentry-usage`: the mirror 82 of 5,000; `statbotics-matchday` 79; the organisation 177.
+- `make sentry-open` before the ship: nothing open.
+- Merged: base `cph-staging`, merge commit `76234209` at 09:30 PT, branch deleted; the primary
+  checkout pulled.
+
+**The ship**: `make ship` from the primary checkout, Tue 2026-12-22 09:30:55 to 09:43 PT, log
+`ship-logs/20261222T173055Z-76234209ba19.log`:
+
+- `api-routes: … names statbotics-proxy (unchanged)`;
+- `files-check: ok`;
+- `ship: live in 521 s`, with `ship: finding: over 5 minutes to live`;
+- `api-worker-check: ok` (the test address serves `76234209ba19` after 0 s);
+- `commit: 76234209ba19 on the server after 3 s and the pages after 0 s`;
+- `check-prepared: ok (10499 files)` (1,423 reads in 29 s, none retried);
+- `failure-check: ok`;
+- `deploy-matchday-worker` uploaded `statbotics-api-worker-matchday`;
+- last line `ship: ok`.
+
+**In production**, 09:43 to 09:50 PT:
+
+- `make smoke`: `OK: 10/10 checks passed`.
+- `make verify-web`: the site and both API addresses 200; the legacy site 301 to the primary.
+- `/info`: `RELEASE_COMMIT` `76234209ba19…`.
+- `make copy-differences HOURS=1`: legacy 401 copies, primary 231, all equal; no
+  `copy-difference` line.
+- `make api-latency HOURS=1`: public API 5xx 0.0% at the server (991 requests) and at the API
+  Worker (643). The server's longest answer, 25.7 s, was behind a 25 s stall at 09:37 to
+  09:38 PT, during the roll.
+- `make failure-check`: ok.
+- `make sentry-open`: nothing open.
+- `make runs`: ticks all `ok`; `row-store-owed` 0 at both bounds.
+- No new error from the R2 guard. Production's runs that write its prepared files and private
+  bucket ran on the new release and were `ok`: the ticks, `job-blob-collection` at 20:30 PT,
+  `job-tba-sweep` at 21:37 PT and `cycle-current` at 21:40 PT. The failure check, which reads
+  the private bucket, stayed `ok` throughout.
+
+**Removed**: PR #148's worktree and its local branch, after the merge was verified.
+
 ## The ship of PRs 146 and 147, and the whole-day local rehearsal on the live release
 
 **Shipped together**, the thirteenth ship of the build. PR #146 (`soc/matchday-fixes`):
