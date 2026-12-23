@@ -141,10 +141,17 @@ def watcher_kept(season: int) -> List[str]:
     """What a watcher run keeps in the private bucket: the copy of the past seasons the
     watcher reads (the watcher's design details, "The store" keys: every past season's team
     years in `watcher/parquet/past/`, the seasons' tables in `watcher/parquet/{year}/`), made
-    once from production's tables, as prefixes; every other `watcher/…` key and the row
-    store's records (`state/row_store/…`) go, so each run starts from the watcher's empty
-    state."""
-    return [PAST_COPY] + [f"{WATCHER_TABLES}{year}/" for year in range(FIRST_SEASON, season)]
+    once from production's tables, and the past inputs the same copy writes
+    (`src.watcher.seed_copy.copy_past_inputs`: the teams with a team event, the record
+    summaries and the All time marker, the previous season's home figures, the index
+    header), as prefixes;
+    every other `watcher/…` key and the row store's records (`state/row_store/…`) go, so
+    each run starts from the watcher's empty state."""
+    from src.watcher import seed_copy
+
+    inputs = [seed_copy.TEAM_EVENT_TEAMS_KEY, seed_copy.RECORDS_PREFIX, seed_copy.PREV_SEASON_KEY,
+              seed_copy.INDEX_HEADER_KEY]
+    return [PAST_COPY] + [f"{WATCHER_TABLES}{year}/" for year in range(FIRST_SEASON, season)] + inputs
 
 
 def empty(buckets: Buckets, keep: List[str], keep_private: Sequence[str] = (), google_only: bool = False) -> None:

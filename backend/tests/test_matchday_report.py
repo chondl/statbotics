@@ -905,6 +905,29 @@ def test_watcher_run_with_a_file_missing_has_no_verdict_naming_it():
     assert report.exit_status == 1
 
 
+def on_the_rehearsal_clock(wall_ms: int) -> int:
+    """A wall time as the watcher stamps it: on the calendar clock (`clock.now_ms`; a stamp
+    written is a calendar reading), the rehearsal clock while the plan is in force."""
+    plan = rp.Hours.of(WATCHER_INFO).plan
+    return int(rp.rehearsal_time(plan, datetime.fromtimestamp(wall_ms / 1000, timezone.utc)).timestamp() * 1000)
+
+
+def test_watcher_lines_stamped_on_the_rehearsal_clock_are_judged_at_their_wall_times():
+    """The watcher's lines carry calendar times; the report maps each to the wall time at
+    which the rehearsal clock read it, through the run's plan, before rule 1 compares it with
+    the appearances (wall times). Read as wall times, every change was never seen."""
+    bucket = FakeBucket()
+    data = watcher_good()
+    obs.write_run(bucket, WATCHER_INFO)
+    bucket.put(f"runs/{RUN}/seen.jsonl", "".join(
+        f'{{"path": "{s.path}", "seen_ms": {on_the_rehearsal_clock(s.seen_ms)}}}\n' for s in data["seen"]).encode())
+    bucket.put(f"runs/{RUN}/written.jsonl", "".join(
+        (f'{{"row": "{w.name}", "committed_ms": {on_the_rehearsal_clock(w.at_ms)}}}\n' if w.row else
+         f'{{"path": "{w.name}", "purged_ms": {on_the_rehearsal_clock(w.at_ms)}}}\n') for w in data["written"]).encode())
+    inputs = rp.read_inputs(bucket, RUN, lambda period: [])
+    assert inputs.seen == data["seen"] and inputs.written == data["written"]
+
+
 def test_report_reads_a_watcher_run_s_inputs():
     bucket = FakeBucket()
     data = watcher_good()
@@ -915,7 +938,7 @@ def test_report_reads_a_watcher_run_s_inputs():
             w.add(x)
         w.flush()
     bucket.put(f"runs/{RUN}/seen.jsonl", "".join(
-        f'{{"path": "{s.path}", "seen_ms": {s.seen_ms}}}\n' for s in data["seen"]).encode())
+        f'{{"path": "{s.path}", "seen_ms": {on_the_rehearsal_clock(s.seen_ms)}}}\n' for s in data["seen"]).encode())
 
     def no_lines(period):
         raise AssertionError("a watcher run reads no tick lines")

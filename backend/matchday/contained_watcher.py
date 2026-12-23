@@ -1,12 +1,16 @@
 """The contained rehearsal of a watcher run (the watcher plan's unit 5, "Done when"): the
 conductor, the stand-in with its posting scenario, the setup's empty start and the report,
-in one process on a clock the harness moves, judged by the watcher's rules, against a stub
-watcher that follows the interface between the watcher and the rehearsal.
+in one process on a clock the harness moves, judged by the watcher's rules: with
+`--production` (production's past seasons) the real watcher, compared with the tick's publish
+(`matchday.contained_real`); without, a stub watcher that follows the interface between the
+watcher and the rehearsal.
 
   python -m matchday.contained_watcher --day DAY [--recording DIR] [--pipeline watcher] [--out DIR]
+      [--fast] [--production DIR]
 
-`tests/test_matchday_contained_watcher.py` runs it on the slice; the joining step puts the
-real watcher (`python -m src.watcher`) where the stub stands.
+`tests/test_matchday_contained_watcher.py` runs the stub on the slice; `make matchday-local
+DAY=2026-03-21 PIPELINE=watcher` runs the real watcher over the whole day on the shortened
+plan (`--fast`), every line of the run in `run.log` beside `run.json`.
 
 The parts:
 
@@ -38,8 +42,9 @@ The parts:
   is the change watches alone, too few answers for rule 2.
 - **The comparison with the tick** (the plan's Verification, `equivalence: 16 points equal`):
   the moments are `comparison_points`, every whole hour of the day and its end; the stub
-  computes no rating, so nothing is compared at them until the joining step puts the real
-  watcher in its place.
+  computes no rating, so it is compared at none of them; the real watcher is compared at
+  each (`contained_real.Comparison`), and the record carries each comparison, the line
+  `equivalence: …`, each cycle's figures and the memory.
 
 The record (`run.json` in `--out`, or the returned dict): the report's lines and each rule's
 state, the private bucket's keys after the setup's empty start, the controls, the counts of
@@ -49,6 +54,7 @@ import argparse
 import hashlib
 import json
 import os
+import resource
 import sys
 import tempfile
 import threading
@@ -197,6 +203,11 @@ class StubWatcher:
         self.stretch = False  # inside the stopped stretch (the starter's calendar: no play)
         self.cycles = 0
 
+    def _calendar_ms(self, wall_s: float) -> int:
+        """A stamp of the watcher's lines: the calendar clock at the wall time `wall_s`, as the
+        watcher stamps them (`src.clock.now_ms`)."""
+        return int(self.rehearsal_time(self.plan, datetime.fromtimestamp(wall_s, timezone.utc)).timestamp() * 1000)
+
     # -- control
 
     def stop(self, now: float) -> None:
@@ -239,7 +250,7 @@ class StubWatcher:
             if digest != self.digests.get(path):
                 self.digests[path] = digest
                 self.held[path] = body
-                self.seen.append(json.dumps({"path": path, "seen_ms": int(now * 1000)}))
+                self.seen.append(json.dumps({"path": path, "seen_ms": self._calendar_ms(now)}))
                 changed.add(path.split("/")[1])
         wrote = self._write(sorted(changed), now)
         if wrote:
@@ -292,7 +303,7 @@ class StubWatcher:
                 self.files[f"event/{event}"] = digest
         if rows:
             self.store.publish(rows, now + SEND_S)
-            self.written += [json.dumps({"row": name, "committed_ms": int((now + SEND_S) * 1000)})
+            self.written += [json.dumps({"row": name, "committed_ms": self._calendar_ms(now + SEND_S)})
                              for name in sorted(rows)]
         if files:
             for event, body in files.items():
@@ -303,7 +314,7 @@ class StubWatcher:
                     self.site.put(f"live/event/{event}.bin", body, "public, max-age=60")
             self.site.put("manifest.bin", zjson({"schema": 2, "blobs": self.index, "team_parts": {}}),
                           "public, max-age=60")
-            self.written += [json.dumps({"path": f"event/{event}", "purged_ms": int((now + UPLOAD_S) * 1000)})
+            self.written += [json.dumps({"path": f"event/{event}", "purged_ms": self._calendar_ms(now + UPLOAD_S)})
                              for event in sorted(files)]
         return bool(rows or files)
 
@@ -365,10 +376,34 @@ class ContainedHttp:
 # --- the run -------------------------------------------------------------------------------
 
 
-def run(day: date, recording: str, pipeline: str, fast: bool) -> Dict[str, Any]:
+def plan_and_disturbances(rec: Recording, day: date, fast: bool) -> Tuple[Any, Any]:
+    """The run's plan (the day's own, or with `fast` the suite's) and its disturbances with the
+    posting scenario; the same for the same day, so the comparison's processes make them again."""
+    from matchday import contained, plan as mp
+
+    plan, dist = mp.make_plan(rec, day, START_WALL, watcher=True)
+    if fast:
+        plan = contained.fast_plan(plan)
+    real_pace = mp.real_pace_hours(plan)
+    return plan, timeline.Disturbances(dist.seed, dist.clump, dist.slow, dist.corrections,
+                                       mp.draw_postings(rec, day, dist.seed, real_pace))
+
+
+def quiet() -> Any:
+    """No clump, no slow hour, no correction, no posting (the week-1 scenario)."""
+    far = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    return timeline.Disturbances(seed=1, clump=timeline.Clump(far, far + timedelta(seconds=1), 60),
+                                 slow=timeline.Slow(far, far + timedelta(seconds=1), 1, 1, 0.0),
+                                 corrections=timeline.Corrections(0.0, 0))
+
+
+def run(day: date, recording: str, pipeline: str, fast: bool, production: Optional[str] = None,
+        log: Any = print, out: Optional[Path] = None) -> Dict[str, Any]:
     """One contained watcher run; `fast` the suite's plan (`contained.fast_plan`), else the
-    day's own."""
-    from matchday import contained, plan as mp, report as rp, setup, watcher_lines
+    day's own. With `production` (production's past seasons, `make matchday-fetch`'s folder)
+    the real watcher (`matchday.contained_real`), compared with the tick's publish at
+    `comparison_points`; without, the stub."""
+    from matchday import plan as mp, report as rp, watcher_lines
     from src.clock import wall_time
     from src.google.site_store import FakeMirror
     from tests.fake_gcs import FakeBucket
@@ -376,33 +411,34 @@ def run(day: date, recording: str, pipeline: str, fast: bool) -> Dict[str, Any]:
     started = time.monotonic()
     rec = Recording.open(recording)
     season = rec.manifest.season
-    plan, dist = mp.make_plan(rec, day, START_WALL, watcher=True)
-    if fast:
-        plan = contained.fast_plan(plan)
+    plan, dist = plan_and_disturbances(rec, day, fast)
     real_pace = mp.real_pace_hours(plan)
-    dist = timeline.Disturbances(dist.seed, dist.clump, dist.slow, dist.corrections,
-                                 mp.draw_postings(rec, day, dist.seed, real_pace))
     stopped, restart = mp.watcher_stretches(real_pace)
 
-    # The empty start: the rehearsal's buckets as an earlier watcher run leaves them, then the
-    # setup's step 1 for a watcher run.
-    site, private = FakeMirror(), FakeMirror()
-    site.bucket, private.bucket = setup.NAMES["site"], setup.NAMES["private"]
-    rehearsal = FakeBucket()
-    rehearsal.name = setup.NAMES["rehearsal"]
-    for name in (journal.part_key(season, journal.WRITTEN, 1, 1),
-                 journal.part_key(season, journal.SEEN, 1, 1), f"watcher/{season}/manifest.json",
-                 f"state/row_store/main/{season}/matches.json", "state/row_store/main/owed.json",
-                 "watcher/parquet/past/team_years.parquet", f"watcher/parquet/{season - 1}/team_years.parquet",
-                 f"watcher/parquet/{season}/matches.parquet", "failures/watcher.json"):
-        private.put(name, b"earlier run", "no-store")
-    site.put("manifest.bin", zjson({"schema": 2, "blobs": {}, "team_parts": {}}), "public, max-age=60")
-    setup.empty(setup.Buckets(rehearsal, site, private), [], setup.watcher_kept(season))
+    clock = SteppedClock(START_WALL.timestamp() - 60)
+    real_parts: Optional[Dict[str, Any]] = None
+    if production is None:
+        site, private = FakeMirror(), FakeMirror()
+        rehearsal = FakeBucket()
+        empty_start(site, private, rehearsal, season, [])
+    else:
+        if pipeline != "watcher":
+            raise ValueError("the real watcher runs as the plain process (--pipeline watcher): no starter runs here")
+        if out is None:
+            raise ValueError("the real watcher's run saves its moments for the comparison: give out")
+        real_parts = real_setup(rec, plan, dist, Path(production), clock, out / "points", log)
+        site, private = real_parts["site"], real_parts["private"]
     after_setup = [k for k, _ in private.list("")] + [k for k, _ in site.list("")]
 
-    store = StubRowStore()
-    clock = SteppedClock(START_WALL.timestamp() - 60)
-    watcher = StubWatcher(rec, dist, plan, site, private, store, starter=pipeline == "watcher-cloudflare")
+    if real_parts is None:
+        store: Any = StubRowStore()
+        watcher: Any = StubWatcher(rec, dist, plan, site, private, store, starter=pipeline == "watcher-cloudflare")
+    else:
+        from matchday import contained_real as cr
+
+        store = cr.RowView(real_parts["row_store"].stores["main"])
+        watcher = real_parts["watcher"]
+        watcher.start(clock.now_s())
     clock.every(START_WALL.timestamp() - 60, WATCHER_CYCLE_S, watcher.cycle)
     http = ContainedHttp(store, site)
     if pipeline == "watcher":
@@ -423,10 +459,16 @@ def run(day: date, recording: str, pipeline: str, fast: bool) -> Dict[str, Any]:
     # The watcher cycles a minute before the plan's start, so it is ready when the day begins.
     clock.wait(60, threading.Event())
     status = conductor.run([], timeline.appearances(rec, day, dist), left_out_later_season=0)
+    real_record: Dict[str, Any] = {}
+    if real_parts is not None:
+        real_record = real_finish(real_parts, clock, plan, status, log)
 
     copied = watcher_lines.copy(private, inputs, RUN, season)
     got = rp.read_inputs(inputs, RUN, lambda period: [])
     report = rp.judge(got, budget=False, pipeline=pipeline)
+    if real_parts is not None:
+        real_record["seen"] = len(got.seen) if isinstance(got.seen, list) else None
+        real_record["written"] = len(got.written) if isinstance(got.written, list) else None
     return {
         "day": day.isoformat(), "pipeline": pipeline, "conductor": status, "copied": copied,
         "after_setup": sorted(after_setup),
@@ -436,12 +478,177 @@ def run(day: date, recording: str, pipeline: str, fast: bool) -> Dict[str, Any]:
                      for p in timeline.posting_appearances(dist)],
         "changes": [obs_dict(c) for c in got.changes] if isinstance(got.changes, list) else None,
         "controls": [obs_dict(c) for c in got.controls] if isinstance(got.controls, list) else None,
-        "seen": len(watcher.seen), "written": len(watcher.written), "cycles": watcher.cycles,
+        "seen": len(watcher.seen) if real_parts is None else real_record["seen"],
+        "written": len(watcher.written) if real_parts is None else real_record["written"],
+        "cycles": watcher.cycles,
         "comparison_points": [iso(t.timestamp()) for t in comparison_points(plan)],
         "report": report.lines, "states": {str(r): v.state for r, v in report.verdicts.items()},
         "failed": {str(r): v.failed for r, v in report.verdicts.items()},
         "short": {str(r): v.short for r, v in report.verdicts.items()},
         "seconds": round(time.monotonic() - started, 1),
+        "watcher": "stub" if real_parts is None else "real",
+        **({} if real_parts is None else {"real": real_record}),
+    }
+
+
+def empty_start(site: Any, private: Any, rehearsal: Any, season: int, keep: List[str]) -> None:
+    """The empty start: the rehearsal's buckets as an earlier watcher run leaves them, then the
+    setup's step 1 for a watcher run (`keep`: the rehearsal bucket's copy list)."""
+    from matchday import setup
+
+    site.bucket, private.bucket = setup.NAMES["site"], setup.NAMES["private"]
+    rehearsal.name = setup.NAMES["rehearsal"]
+    for name in (journal.part_key(season, journal.WRITTEN, 1, 1),
+                 journal.part_key(season, journal.SEEN, 1, 1), f"watcher/{season}/manifest.json",
+                 f"state/row_store/main/{season}/matches.json", "state/row_store/main/owed.json",
+                 "watcher/parquet/past/team_years.parquet", f"watcher/parquet/{season - 1}/team_years.parquet",
+                 f"watcher/parquet/{season}/matches.parquet", "failures/watcher.json"):
+        private.put(name, b"earlier run", "no-store")
+    site.put("manifest.bin", zjson({"schema": 2, "blobs": {}, "team_parts": {}}), "public, max-age=60")
+    setup.empty(setup.Buckets(rehearsal, site, private), keep, setup.watcher_kept(season))
+
+
+def fakes(rec: Recording, plan: Any, dist: Any, production: Path, wall_s: Any, log: Any) -> Dict[str, Any]:
+    """The settings in force (`main` applied them before any `src` module was imported), the
+    calendar clock on `wall_s` and `plan`, the fakes mounted, and the setup job's buckets:
+    production's past seasons copied into the rehearsal bucket, which the watcher's copy of
+    them and the tick's comparison cycles read (as the rehearsal's pipeline)."""
+    from matchday import contained
+    from matchday import contained_real as cr
+    from matchday import plan as mp
+    from matchday import setup
+    from src import clock as src_clock
+    from src import failures
+    from src.failures import sentry
+    from src.google import parquet, site_store, snapshot, storage
+    from src.row_store import client as rc
+    import src.tba.main as tba_main
+
+    season = rec.manifest.season
+    # With no plan (the week-1 scenario) the calendar clock is the harness's wall clock.
+    os.environ["CLOCK_PLAN"] = "" if plan is None else mp.plan_json(plan)
+    src_clock._wall_s = wall_s
+    events: List[Dict[str, Any]] = []
+    sentry.RUN_LINE_SENDER = lambda line: None
+    sentry.SENDER = events.append
+    sentry.API_LINE_SENDER = lambda line: None
+    failures.RETRY_WAIT_S = 0
+    failures.MIN_WRITE_GAP_S = 0
+    rc._sleep = lambda s: None
+
+    files = contained.ObjectFiles(contained.objects_folder())
+    site, private = site_store.FAKE, site_store.PRIVATE_FAKE
+    # Shared with the watcher's upload process, which keeps the bucket as files in this folder.
+    cr.share_site(site, cr.FolderObjects(files.folder / "site"))
+    private.objects = contained.OnDisk(files)  # type: ignore[assignment]
+    # The setup job: the empty start, then production's past seasons into the rehearsal bucket,
+    # which the copy below and the tick's comparison cycles read (as the rehearsal's pipeline).
+    google = contained.load_production(production, files)
+    rehearsal = contained._asked_bucket(setup.NAMES["rehearsal"], files)
+    empty_start(site, private, rehearsal, season, setup.copy_list(google, setup.FIRST_SEASON, season))
+    setup.copy(google, rehearsal)
+    for module in (storage, parquet, snapshot):
+        module._bucket = lambda: rehearsal
+    tba = cr.StandInTBA(rec, dist)
+    tba_main.session.mount(tba_main.read_prefix, tba)
+    log(f"contained watcher: setup done, {len(rehearsal.objects)} objects in the rehearsal bucket,"
+        f" rss {cr.rss_mb():.0f} MB")
+    return {"site": site, "private": private, "rehearsal": rehearsal, "files": files,
+            "events": events, "tba": tba}
+
+
+def real_setup(rec: Recording, plan: Any, dist: Any, production: Path, clock: SteppedClock, folder: Path,
+               log: Any) -> Dict[str, Any]:
+    """The real watcher's parts (`matchday.contained_real`'s docstring): the fakes, the row
+    store, the reprocess job's copy of the past seasons made, the watcher's builder, the
+    comparison's saved moments in `folder`."""
+    from matchday import contained
+    from matchday import contained_real as cr
+    from src import failures
+    from src.row_store import client as rc
+    from src.watcher import seed_copy
+    from src.watcher import store as watcher_store
+    from src.watcher.__main__ import build
+    from src.watcher.config import GRANT_NONE, Settings
+    from src.watcher.uploads import Uploads
+
+    season = rec.manifest.season
+    parts = fakes(rec, plan, dist, production, clock.now_s, log)
+    rows = cr.row_store(season, lambda: iso(clock.now_s()), contained.ROW_STORE_TOKEN)
+
+    def row_store_session() -> Any:
+        import requests
+
+        s = requests.Session()
+        s.mount(contained.ROW_STORE_URL, rows.adapter())
+        return s
+
+    rc.new_session = row_store_session
+
+    # The reprocess job's copy of the past seasons, as production makes it before the day.
+    with failures.run("job-reprocess", long=True):
+        seed_copy.copy_past_seasons()
+        seed_copy.copy_past_inputs()
+
+    folder.mkdir(parents=True, exist_ok=True)
+    comparison = cr.Comparison(rows, season, [] if plan is None else comparison_points(plan), plan, folder, log)
+    figures = cr.Figures()
+    site_folder = str(parts["files"].folder / "site")
+
+    def make() -> Any:
+        """The watcher as `python -m src.watcher` builds the plain process (`build`), its
+        upload process keeping the site bucket in the folder this process reads it from."""
+        w = build(Settings(grant=GRANT_NONE), watcher_store, "contained")
+        uploads = Uploads(w.files.uploads.workers, separate=True, folder=site_folder)
+        put = uploads.put
+
+        def put_noted(jobs: Any) -> Any:
+            answer = put(jobs)
+            parts["site"].objects.noted(answer["written"])
+            return answer
+
+        uploads.put = put_noted  # type: ignore[assignment]
+        w.files.uploads = uploads
+        return w
+
+    watcher = cr.RealWatcher(make, figures, parts["tba"], comparison.due, log)
+    log(f"contained watcher: the copy made from {production}; rss {cr.rss_mb():.0f} MB")
+    return {**parts, "row_store": rows, "comparison": comparison, "figures": figures, "watcher": watcher}
+
+
+def real_finish(parts: Dict[str, Any], clock: SteppedClock, plan: Any, status: int, log: Any) -> Dict[str, Any]:
+    """The day's end: one more cycle at the plan's end, its moment saved for the comparison,
+    the watcher stopped; the record of the real watcher's figures."""
+    from matchday import contained_real as cr
+    from src.clock import rehearsal_time
+
+    watcher, comparison, figures = parts["watcher"], parts["comparison"], parts["figures"]
+    end = rehearsal_time(plan, datetime.fromtimestamp(clock.now_s(), timezone.utc))
+    if watcher.running:
+        watcher.cycle(clock.now_s())
+        if end >= plan.end:
+            comparison.save(watcher.w, comparison.points[comparison.done:], end, clock.now_s())
+    watcher.finish()
+    table = cr.cycle_table([figures.cycles[n] for n in sorted(figures.cycles)])
+    for name, values in table.items():
+        log(f"cycles {name}: {values}")
+    titles: Dict[str, int] = {}
+    for e in parts["events"]:
+        title = str(e.get("message") or e.get("title") or e.get("exception") or e)[:160]
+        titles[title] = titles.get(title, 0) + 1
+    return {
+        "equivalence": "not compared yet: run --compare", "saved": comparison.saved,
+        "points": len(comparison.points), "table": table,
+        "cycles": [figures.cycles[n] for n in sorted(figures.cycles)],
+        "rebuild_s": figures.rebuilds, "rss_after_cycles_mb": round(max(figures.rss), 1) if figures.rss else None,
+        "peak_mb": round(cr.peak_mb(), 1), "stand_in_asks": parts["tba"].asks,
+        "uploads_peak_mb": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 1),
+        "uploads_cpu_s": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
+                               + resource.getrusage(resource.RUSAGE_CHILDREN).ru_stime, 1),
+        "watcher_cpu_s": round(resource.getrusage(resource.RUSAGE_SELF).ru_utime
+                               + resource.getrusage(resource.RUSAGE_SELF).ru_stime, 1),
+        "unrecorded": sorted(set(parts["tba"].unrecorded)), "sentry": titles,
+        "objects_peak_bytes": parts["files"].peak, "ran_cycles": watcher.ran,
     }
 
 
@@ -458,17 +665,183 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--pipeline", choices=("watcher", "watcher-cloudflare"), default="watcher")
     ap.add_argument("--out", help="where run.json is written (default: a new folder)")
     ap.add_argument("--fast", action="store_true", help="the suite's plan: one real-pace hour, rate 6 elsewhere")
+    ap.add_argument("--production", help="production's past seasons (make matchday-fetch's folder): run the real"
+                    " watcher, compared with the tick's publish; without it, the stub")
+    ap.add_argument("--week1", help="the week-1 scenario at this UTC time (e.g. 2026-03-07T17:00:00Z), with --production")
+    ap.add_argument("--cycles", type=int, default=3, help="the week-1 scenario's cycles")
+    ap.add_argument("--step", type=float, default=1200.0, help="seconds between the week-1 scenario's cycles")
+    ap.add_argument("--compare", help="a real watcher's run folder: compare its saved moments with the tick's publish")
+    ap.add_argument("--point", type=int, help="with --compare, the one saved moment to compare (in this process)")
     a = ap.parse_args(argv)
     # A local run with every outside system a fake, as `matchday.contained`'s.
     os.environ["PROD"] = "False"
     out = Path(a.out) if a.out else Path(tempfile.mkdtemp(prefix=f"matchday-watcher-{a.day.isoformat()}-"))
     out.mkdir(parents=True, exist_ok=True)
-    record = run(a.day, a.recording or f"{LOCAL_ROOT / a.day.isoformat()}/recording/", a.pipeline, a.fast)
+    recording = a.recording or f"{LOCAL_ROOT / a.day.isoformat()}/recording/"
+    if a.compare is not None and a.point is None:
+        return compare_all(Path(a.compare), a.day)
+    if a.compare is not None:
+        folder = Path(a.compare)
+        record = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+        real = record.get("real", record)
+        result = run_real(real["recording"], folder, lambda log: compare_point(real, a.point, folder, log),
+                          log_name=f"compare-{a.point:02d}.log")
+        (folder / "points" / f"point-{a.point:02d}.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+        return 0
+    if a.week1 is not None:
+        if a.production is None:
+            ap.error("--week1 runs the real watcher: give --production")
+        at = datetime.fromisoformat(a.week1.replace("Z", "+00:00"))
+        record = run_real(recording, out,
+                          lambda log: run_week1(recording, a.production, at, a.cycles, a.step, out, log))
+        (out / "run.json").write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
+        print(f"matchday-contained-watcher: week 1, {len(record['saved'])} moments saved; record {out / 'run.json'};"
+              f" {record['seconds']} s; compare with --compare {out}")
+        return 0
+    if a.production is None:
+        record = run(a.day, recording, a.pipeline, a.fast)
+    else:
+        record = run_real(recording, out, lambda log: run(a.day, recording, a.pipeline, a.fast,
+                                                          production=a.production, log=log, out=out))
+        record["real"].update({"day": a.day.isoformat(), "fast": a.fast, "recording": recording,
+                               "production": a.production})
     (out / "run.json").write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
     for line in record["report"]:
         print(line)
+    if "real" in record:
+        print(record["real"]["equivalence"])
     print(f"matchday-contained-watcher: record {out / 'run.json'}; {record['seconds']} s")
     return 0
+
+
+def run_real(recording: str, out: Path, body: Any, log_name: str = "run.log") -> Dict[str, Any]:
+    """A process of the real watcher's run: the process's settings applied before any `src`
+    module that reads them is imported (`matchday.contained.apply_settings`: the season, the
+    stand-in's and the row store's addresses, R2 as the in-memory fakes), then `body(log)`,
+    every line in `log_name` in `out`, the console left quiet; the fake objects' folder and the
+    TBA cache folder removed at the end."""
+    import contextlib
+    import shutil
+
+    from matchday import contained
+
+    log_file = open(out / log_name, "w", encoding="utf-8", buffering=1)
+    cache = tempfile.mkdtemp(prefix="tba-cache-", dir=out)
+    contained.apply_settings(Recording.open(recording).manifest.season, contained.PRODUCTION_BUCKET, cache)
+    os.environ["ROW_STORE_RECORDS"] = "r2"
+
+    def log(line: str) -> None:
+        log_file.write(line + "\n")
+
+    try:
+        with log_file, contextlib.redirect_stdout(log_file), contextlib.redirect_stderr(log_file):
+            return body(log)
+    finally:
+        shutil.rmtree(cache)
+        objects = contained.OBJECTS_ROOT / str(os.getpid())
+        if objects.exists():
+            shutil.rmtree(objects)
+
+
+def run_week1(recording: str, production: str, at: datetime, cycles: int, step_s: float, out: Path,
+              log: Any) -> Dict[str, Any]:
+    """The week-1 scenario on the whole recording (the plan's Verification, "Week 1 exact"):
+    the watcher rebuilt at `at` (a day of week 1, the calendar clock at the harness's wall
+    clock, no plan, no disturbance), then `cycles` cycles `step_s` apart, each saved for the
+    comparison with the tick's whole-season publish of the same answers (`--compare`); each
+    cycle's rows sent against the design's 17,624 (every row of the season as served) and
+    39,916 (every later match held)."""
+    from matchday import contained_real as cr
+
+    started = time.monotonic()
+    rec = Recording.open(recording)
+    clock = SteppedClock(at.timestamp())
+    parts = real_setup(rec, None, quiet(), Path(production), clock, out / "points", log)
+    watcher, comparison, figures = parts["watcher"], parts["comparison"], parts["figures"]
+    watcher.compare = lambda w, now: None
+    watcher.start(clock.now_s())
+    for _ in range(cycles):
+        watcher.cycle(clock.now_s())
+        now = datetime.fromtimestamp(clock.now_s(), timezone.utc)
+        comparison.points.append(now)
+        comparison.save(watcher.w, [now], now, clock.now_s())
+        clock.now += step_s
+    watcher.finish()
+    cycles_out = [figures.cycles[n] for n in sorted(figures.cycles)]
+    for c in cycles_out:
+        log(f"week 1 cycle {c['cycle']}: changes={c.get('changes')} scores={c.get('scores_seen')}"
+            f" rows_sent={c['rows_sent']} (17,624; 39,916) files_written={c['files_written']}")
+    return {"mode": "week1", "at": at.isoformat(), "recording": recording, "production": production,
+            "equivalence": "not compared yet: run --compare", "saved": comparison.saved,
+            "points": len(comparison.points), "cycles": cycles_out,
+            "table": cr.cycle_table(cycles_out), "rebuild_s": figures.rebuilds,
+            "rss_after_cycles_mb": round(max(figures.rss), 1) if figures.rss else None,
+            "peak_mb": round(cr.peak_mb(), 1), "unrecorded": sorted(set(parts["tba"].unrecorded)),
+            "seconds": round(time.monotonic() - started, 1)}
+
+
+def compare_point(real: Dict[str, Any], k: int, out: Path, log: Any) -> Dict[str, Any]:
+    """One saved moment of a real watcher's run (`real`, its record) against the tick's
+    publish, in this process alone: the clock and the stand-in as the run had them, the setup
+    job's buckets made again from production's past seasons."""
+    from matchday import contained_real as cr
+
+    rec = Recording.open(real["recording"])
+    if real.get("mode") == "week1":
+        plan, dist = None, quiet()
+    else:
+        plan, dist = plan_and_disturbances(rec, date.fromisoformat(real["day"]), real["fast"])
+    wall = [0.0]
+    parts = fakes(rec, plan, dist, Path(real["production"]), lambda: wall[0], log)
+
+    def set_wall(s: float) -> None:
+        wall[0] = s
+
+    result = cr.compare_saved(Path(real["saved"][k]), set_wall, parts["tba"])
+    log(f"comparison {k} at {result['at']}: cycle={result['cycle']} rows={result['rows']} files={result['files']}"
+        f" equal={'yes' if result['equal'] else 'no'} differences={result['difference_count']} {result['seconds']} s")
+    for d in result["differences"]:
+        log(f"  {d}")
+    return result
+
+
+def compare_all(out: Path, day: date) -> int:
+    """Every saved moment of the run in `out`, each in a process of its own (so no comparison
+    adds its memory to another's), then the line `equivalence: …` and the record updated."""
+    import subprocess
+
+    record = json.loads((out / "run.json").read_text(encoding="utf-8"))
+    real = record.get("real", record)
+    results = []
+    for k in range(len(real["saved"])):
+        done = out / "points" / f"point-{k:02d}.json"
+        if done.exists() and done.stat().st_mtime > Path(real["saved"][k]).stat().st_mtime:
+            # Compared already, after the moment was saved (`--point k` while the run went on).
+            results.append(json.loads(done.read_text(encoding="utf-8")))
+            continue
+        subprocess.run([sys.executable, "-m", "matchday.contained_watcher", "--day", day.isoformat(),
+                        "--compare", str(out), "--point", str(k)], check=True)
+        results.append(json.loads(done.read_text(encoding="utf-8")))
+    from matchday import contained_real as cr
+
+    if real.get("mode") == "week1":
+        equal = sum(1 for r in results if r["equal"])
+        line = f"equivalence: week 1, {equal} of {len(results)} cycles equal"
+    else:
+        line = cr.equivalence_line(results, real["points"])
+    real["equivalence"], real["comparisons"] = line, results
+    (out / "run.json").write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
+    for r in results:
+        print(f"{r['at']} cycle {r['cycle']}: rows={r['rows']} files={r['files']}"
+              f" {'equal' if r['equal'] else str(r['difference_count']) + ' differences'}")
+    print(line)
+    passed = all(r["equal"] for r in results) and len(results) > 0
+    if passed:
+        # The saved moments (about 60 MB each) go once every one is equal; a difference keeps
+        # them for its investigation.
+        for saved in real["saved"]:
+            Path(saved).unlink()
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":
