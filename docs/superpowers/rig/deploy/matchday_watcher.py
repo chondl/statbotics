@@ -7,6 +7,7 @@ deploy.sh's watcher steps and by matchday_command.py. Standard library only.
     matchday_watcher.py holder --value required|none     # the rehearsal Worker's ROW_STORE_HOLDER
     matchday_watcher.py ready --bound-s S                # the grant's calendar names a ready watcher
     matchday_watcher.py address                          # the starter's address
+    matchday_watcher.py remove                           # the starter and its container application
 
 `deploy` writes the starter's configuration from watcher-starter/wrangler.toml (`starter_config`:
 the `[[containers]]` entry with the pushed image's digest, the starter's settings as variables,
@@ -298,6 +299,27 @@ def set_holder(cf, worker, value, say=print):
     say(f"holder: {worker} ROW_STORE_HOLDER={value} (was {current}; {len(after)} bindings kept)")
 
 
+def remove(cf, s, say=print):
+    """The starter and its container application removed (`deploy.sh watcher-remove`): the
+    script with its Durable Objects, so no instance is started again, then the application,
+    whose running instances stop with it. The image stays in the registry. What is absent is
+    said so."""
+    name = watcher_name(s["MATCHDAY_STARTER"])
+    try:
+        cf.call("DELETE", f"/workers/scripts/{name}?force=true")
+        say(f"watcher-remove: Worker {name} deleted")
+    except Refused as e:
+        if '"code": 10007' not in str(e):
+            raise
+        say(f"watcher-remove: Worker {name} absent")
+    apps = [a for a in cf.call("GET", "/containers/applications") if a.get("name") == name]
+    for app in apps:
+        cf.call("DELETE", f"/containers/applications/{app['id']}")
+        say(f"watcher-remove: container application {name} deleted")
+    if not apps:
+        say(f"watcher-remove: container application {name} absent")
+
+
 def starter_address(cf, s):
     sub = cf.call("GET", "/workers/subdomain")["subdomain"]
     return f"https://{watcher_name(s['MATCHDAY_STARTER'])}.{sub}.workers.dev"
@@ -322,7 +344,7 @@ def wait_ready(bucket_api, bound_s, clock=time.monotonic, sleep=time.sleep, say=
             return w
         sleep(POLL_S)
     raise Refused(f"no ready watcher in {CALENDAR_KEY} within {bound_s:g} s; last"
-                  f" watcher={json.dumps((last or {}).get('watcher'))} record={json.dumps((last or {}).get('record'))[:600]}")
+                  f" watcher={json.dumps((last or {}).get('watcher'))}; the starter's notes are in failures/starter.json")
 
 
 # ----------------------------------------------------------------------------- the deploy
@@ -383,6 +405,7 @@ def main(argv=None):
     r = sub.add_parser("ready")
     r.add_argument("--bound-s", type=float, required=True)
     sub.add_parser("address")
+    sub.add_parser("remove")
     args = ap.parse_args(argv)
     s = iso.settings()
     try:
@@ -396,6 +419,8 @@ def main(argv=None):
         elif args.command == "ready":
             bucket = r2_api.from_environment(watcher_name(s["MATCHDAY_R2_PRIVATE_BUCKET"]))
             wait_ready(bucket, args.bound_s)
+        elif args.command == "remove":
+            remove(Cloudflare.from_environment(), s)
         else:
             print(starter_address(Cloudflare.from_environment(), s))
     except Refused as e:

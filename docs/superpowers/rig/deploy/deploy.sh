@@ -120,6 +120,7 @@
 #     ./deploy.sh watcher-ready     # wait (READY_BOUND_S) until the grant's calendar names a ready watcher
 #     ./deploy.sh matchday-data-address # data-matchday-statbotics… on the rehearsal's site bucket
 #     ./deploy.sh matchday-holder   # the rehearsal Worker's ROW_STORE_HOLDER set to HOLDER
+#     ./deploy.sh watcher-remove    # the starter and its container application deleted
 #
 set -euo pipefail
 # A failed call inside $(…) stops the step too (cf_call is used that way).
@@ -1175,6 +1176,16 @@ watcher_ready() {
   python3 "$WATCHER_PY" ready --bound-s "${READY_BOUND_S:-900}"
 }
 
+# watcher_remove — the starter and its container application deleted, so no watcher runs
+# between rehearsals (its image stays in the registry).
+watcher_remove() {
+  load_matchday
+  watcher_name "$MATCHDAY_STARTER" >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN >/dev/null
+  require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID >/dev/null
+  python3 "$WATCHER_PY" remove
+}
+
 case "${1:-all}" in
   apis) step_apis ;;
   bucket) step_bucket ;;
@@ -1203,6 +1214,7 @@ case "${1:-all}" in
   watcher-image) watcher_image ;;
   watcher-deploy) watcher_deploy ;;
   watcher-ready) watcher_ready ;;
+  watcher-remove) watcher_remove ;;
   matchday-data-address) matchday_data_address ;;
   matchday-holder) matchday_holder ;;
   all)

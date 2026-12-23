@@ -2023,14 +2023,14 @@ that code. What a watcher run adds:
 - **The row store's holder** (`ROW_STORE_HOLDER` of the rehearsal Worker): `make ship` deploys
   it `none`. A run's starting data sets it `none` before the fill (which sends no holder) and
   then to its pipeline's value: `none` for the tick and for the plain process (which holds the
-  write right alone and sends no number), `required` for the containers (which send the
-  grant's number). The change goes through Cloudflare's script settings, every other binding
+  write right alone and sends no number, so `required` would refuse its every publish),
+  `required` for the containers (which send the grant's number). The change goes through Cloudflare's script settings, every other binding
   inherited and the result read back; no code is uploaded.
 - **The row store's records**: the watcher keeps them in the private bucket
   (`ROW_STORE_RECORDS=r2`); the tick, its jobs and the rehearsal pipeline in Google's storage
   (`google`, which every roll and job sets).
-- **`PIPELINE=watcher`**: the job runs from the live image (`python -m src.watcher`,
-  `WATCHER_GRANT=none`) from the step `start`; the conductor cancels and runs it through the
+- **`PIPELINE=watcher`**: the job runs from the live image (`python -m src.watcher --instance
+  statbotics-matchday-watcher`, `WATCHER_GRANT=none`) from the step `start`; the conductor cancels and runs it through the
   stretch without play and once for the restart. With no starter nothing is purged, and the
   prepared files are read at the bucket.
 - **`PIPELINE=watcher-cloudflare`**: at `deploy`, the watcher's image is built from
@@ -2039,8 +2039,11 @@ that code. What a watcher run adds:
   layers appended by `crane`, pushed with registry credentials wrangler makes for each push),
   and the data address is attached to the site bucket. At `start` the starter is deployed with
   the run's plan (`matchday_watcher.py deploy`: watcher-starter/wrangler.toml with the image's
-  digest in its `[[containers]]` entry, every setting as a variable, its workers.dev address on
-  for the conductor) and its secrets set from what the rehearsal holds: the stand-in's key
+  digest in its `[[containers]]` entry, every setting as a variable, the sizes as
+  `WATCHER_INSTANCE_TYPE` and `NIGHTLY_INSTANCE_TYPE`, `WATCHER_SETTING_NAMES` naming every
+  container setting but the three the grant sets at each start (`WATCHER_GRANT`,
+  `WATCHER_INSTANCE`, `WATCHER_DATA_URL`), its workers.dev address on for the conductor) and
+  its secrets set from what the rehearsal holds: the stand-in's key
   (`TBA_AUTH_KEY`), the deploy token (`PURGE_TOKEN`), the rehearsal token, the R2 key and the
   row store's token, each piped from Google's secret store or the environment. The running
   instance, if any, is then stopped through `POST /rehearsal/restart`, so the grant starts one

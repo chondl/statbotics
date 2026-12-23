@@ -1098,6 +1098,12 @@ class FakeCloudflare:
             return self.ok([{"id": "zone1", "name": "popcornpenguins.com"}])
         if url.path.endswith("/workers/subdomain"):
             return self.ok({"subdomain": "sub"})
+        if "/workers/scripts/" in url.path and method == "DELETE":
+            return self.ok(None)
+        if url.path.endswith("/containers/applications") and method == "GET":
+            return self.ok([{"id": "app1", "name": "statbotics-watcher-matchday"}, {"id": "app2", "name": "other"}])
+        if "/containers/applications/" in url.path and method == "DELETE":
+            return self.ok(None)
         raise AssertionError("unexpected request " + method + " " + req.full_url)
 
     @staticmethod
@@ -1296,6 +1302,14 @@ class DataAddressAndReadyTest(unittest.TestCase):
         mw.data_address(cf, settings(), say=said.append)
         self.assertEqual([r[0] for r in fake.requests], ["GET"])
         self.assertNotIn("CFTOKEN", "\n".join(said))
+
+    def test_remove_deletes_the_starter_and_its_application_only(self):
+        fake, said = FakeCloudflare(), []
+        mw.remove(mw.Cloudflare("CFTOKEN", "acct", fake, api="https://cf.invalid/client/v4"), settings(), said.append)
+        deletes = [r[1] for r in fake.requests if r[0] == "DELETE"]
+        self.assertEqual(deletes, ["/client/v4/accounts/acct/workers/scripts/statbotics-watcher-matchday",
+                                   "/client/v4/accounts/acct/containers/applications/app1"])
+        self.assertEqual(said[0], "watcher-remove: Worker statbotics-watcher-matchday deleted")
 
     def test_ready_is_the_grant_s_calendar_naming_a_ready_watcher(self):
         class Bucket:
