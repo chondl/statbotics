@@ -1,0 +1,410 @@
+{
+ "label": "1vcpu-8gib",
+ "vcpu": 1,
+ "memory_mib": 8192,
+ "name": "1vcpu-8gib-restart-1798015103",
+ "first": {
+  "start": [
+   200,
+   {
+    "startCallMs": 0,
+    "firstAnswerMs": 2549,
+    "status": {
+     "instance": "1vcpu-8gib",
+     "cpus_seen": 1,
+     "cgroup_cpu_max": "max 100000",
+     "cgroup_memory_max_mb": 8192,
+     "phases": [],
+     "figures": {},
+     "state": "rebuilding",
+     "phase": "import",
+     "since_start_s": 1.299,
+     "rss_mb": 42.5,
+     "rss_hwm_mb": 42.5,
+     "cgroup_memory_peak_mb": 68.7
+    }
+   }
+  ],
+  "at_ready": {
+   "running": true,
+   "life": {
+    "startedAt": 1798015103471,
+    "startCallMs": 0,
+    "firstAnswerMs": 2549,
+    "exit": null
+   },
+   "process": {
+    "instance": "1vcpu-8gib",
+    "cpus_seen": 1,
+    "cgroup_cpu_max": "max 100000",
+    "cgroup_memory_max_mb": 8192,
+    "phases": [
+     {
+      "name": "import",
+      "s": 12.594,
+      "rss_end_mb": 223.7,
+      "rss_peak_mb": 223.7,
+      "cgroup_peak_mb": 450.5
+     },
+     {
+      "name": "open_recording",
+      "s": 1.081,
+      "rss_end_mb": 282.8,
+      "rss_peak_mb": 282.8,
+      "cgroup_peak_mb": 578.3
+     },
+     {
+      "name": "load_past_seasons",
+      "s": 5.933,
+      "rss_end_mb": 625.6,
+      "rss_peak_mb": 625.6,
+      "cgroup_peak_mb": 1264.3
+     },
+     {
+      "name": "read_seed_and_teams",
+      "s": 12.519,
+      "rss_end_mb": 1655.5,
+      "rss_peak_mb": 1655.5,
+      "cgroup_peak_mb": 2637.5
+     },
+     {
+      "name": "drop_store_copy",
+      "s": 0.358,
+      "rss_end_mb": 1344.5,
+      "rss_peak_mb": 1655.5,
+      "cgroup_peak_mb": 2637.5
+     },
+     {
+      "name": "compute_a",
+      "s": 25.449,
+      "rss_end_mb": 1647.8,
+      "rss_peak_mb": 1654.9,
+      "cgroup_peak_mb": 2649.7
+     },
+     {
+      "name": "render_all_a",
+      "s": 39.795,
+      "rss_end_mb": 2941.2,
+      "rss_peak_mb": 4075.2,
+      "cgroup_peak_mb": 5074.3
+     },
+     {
+      "name": "rows_build_whole_a",
+      "s": 31.918,
+      "rss_end_mb": 2890.4,
+      "rss_peak_mb": 2890.4,
+      "cgroup_peak_mb": 3887.3
+     }
+    ],
+    "figures": {
+     "past_objects": 163,
+     "past_bytes": 357075319,
+     "store_objects_dropped": 138,
+     "compute_a": {
+      "tba_ingest": 9.4799,
+      "avg": 0.0633,
+      "wins": 0.2684,
+      "start_season": 0.3035,
+      "order": 0.0545,
+      "loop_head": 5.857,
+      "state_copy": 3.8125,
+      "loop_tail": 1.3242,
+      "n_head": 6009,
+      "n_tail": 1745,
+      "fallback": 0.4329,
+      "playoffs": 0.3134,
+      "agg": 2.6892,
+      "metrics": 0.1977,
+      "tba_reads": 811,
+      "matches": 7754,
+      "team_years": 3758,
+      "team_events": 11951,
+      "whole_season_s": 11.5041,
+      "from_start_of_day_s": 5.2891
+     },
+     "render_all_a": {
+      "write_objs": 36.266,
+      "home": 0.087,
+      "records": 3.367,
+      "events_order": 0.07,
+      "files": 9903,
+      "bytes": 17507459
+     },
+     "rows_whole_a": 33334,
+     "ready_s": 132.328
+    },
+    "state": "ready",
+    "phase": "rows_build_whole_a",
+    "since_start_s": 133.213,
+    "rss_mb": 1975.2,
+    "rss_hwm_mb": 4075.1,
+    "cgroup_memory_peak_mb": 5074.3
+   }
+  },
+  "at_kill": {
+   "running": true,
+   "life": {
+    "startedAt": 1798015103471,
+    "startCallMs": 0,
+    "firstAnswerMs": 2549,
+    "exit": null
+   },
+   "process": {
+    "instance": "1vcpu-8gib",
+    "cpus_seen": 1,
+    "cgroup_cpu_max": "max 100000",
+    "cgroup_memory_max_mb": 8192,
+    "phases": [
+     {
+      "name": "import",
+      "s": 12.594,
+      "rss_end_mb": 223.7,
+      "rss_peak_mb": 223.7,
+      "cgroup_peak_mb": 450.5
+     },
+     {
+      "name": "open_recording",
+      "s": 1.081,
+      "rss_end_mb": 282.8,
+      "rss_peak_mb": 282.8,
+      "cgroup_peak_mb": 578.3
+     },
+     {
+      "name": "load_past_seasons",
+      "s": 5.933,
+      "rss_end_mb": 625.6,
+      "rss_peak_mb": 625.6,
+      "cgroup_peak_mb": 1264.3
+     },
+     {
+      "name": "read_seed_and_teams",
+      "s": 12.519,
+      "rss_end_mb": 1655.5,
+      "rss_peak_mb": 1655.5,
+      "cgroup_peak_mb": 2637.5
+     },
+     {
+      "name": "drop_store_copy",
+      "s": 0.358,
+      "rss_end_mb": 1344.5,
+      "rss_peak_mb": 1655.5,
+      "cgroup_peak_mb": 2637.5
+     },
+     {
+      "name": "compute_a",
+      "s": 25.449,
+      "rss_end_mb": 1647.8,
+      "rss_peak_mb": 1654.9,
+      "cgroup_peak_mb": 2649.7
+     },
+     {
+      "name": "render_all_a",
+      "s": 39.795,
+      "rss_end_mb": 2941.2,
+      "rss_peak_mb": 4075.2,
+      "cgroup_peak_mb": 5074.3
+     },
+     {
+      "name": "rows_build_whole_a",
+      "s": 31.918,
+      "rss_end_mb": 2890.4,
+      "rss_peak_mb": 2890.4,
+      "cgroup_peak_mb": 3887.3
+     }
+    ],
+    "figures": {
+     "past_objects": 163,
+     "past_bytes": 357075319,
+     "store_objects_dropped": 138,
+     "compute_a": {
+      "tba_ingest": 9.4799,
+      "avg": 0.0633,
+      "wins": 0.2684,
+      "start_season": 0.3035,
+      "order": 0.0545,
+      "loop_head": 5.857,
+      "state_copy": 3.8125,
+      "loop_tail": 1.3242,
+      "n_head": 6009,
+      "n_tail": 1745,
+      "fallback": 0.4329,
+      "playoffs": 0.3134,
+      "agg": 2.6892,
+      "metrics": 0.1977,
+      "tba_reads": 811,
+      "matches": 7754,
+      "team_years": 3758,
+      "team_events": 11951,
+      "whole_season_s": 11.5041,
+      "from_start_of_day_s": 5.2891
+     },
+     "render_all_a": {
+      "write_objs": 36.266,
+      "home": 0.087,
+      "records": 3.367,
+      "events_order": 0.07,
+      "files": 9903,
+      "bytes": 17507459
+     },
+     "rows_whole_a": 33334,
+     "ready_s": 132.328
+    },
+    "state": "measuring",
+    "phase": "rows_publish_a_whole_season",
+    "since_start_s": 143.509,
+    "rss_mb": 2178.9,
+    "rss_hwm_mb": 4075.1,
+    "cgroup_memory_peak_mb": 5074.3
+   }
+  },
+  "kill": [
+   200,
+   {
+    "stopped": true,
+    "kill": true,
+    "callMs": 3234
+   }
+  ],
+  "stopped_after_kill_s": 3.52
+ },
+ "after_kill": {
+  "start": [
+   200,
+   {
+    "startCallMs": 0,
+    "firstAnswerMs": 2917,
+    "status": {
+     "instance": "1vcpu-8gib",
+     "cpus_seen": 1,
+     "cgroup_cpu_max": "max 100000",
+     "cgroup_memory_max_mb": 8192,
+     "phases": [],
+     "figures": {},
+     "state": "rebuilding",
+     "phase": "import",
+     "since_start_s": 1.335,
+     "rss_mb": 43.1,
+     "rss_hwm_mb": 43.1,
+     "cgroup_memory_peak_mb": 69.7
+    }
+   }
+  ],
+  "at_ready": {
+   "running": true,
+   "life": {
+    "startedAt": 1798015251891,
+    "startCallMs": 0,
+    "firstAnswerMs": 2917,
+    "exit": null
+   },
+   "process": {
+    "instance": "1vcpu-8gib",
+    "cpus_seen": 1,
+    "cgroup_cpu_max": "max 100000",
+    "cgroup_memory_max_mb": 8192,
+    "phases": [
+     {
+      "name": "import",
+      "s": 9.479,
+      "rss_end_mb": 223.5,
+      "rss_peak_mb": 223.5,
+      "cgroup_peak_mb": 450.7
+     },
+     {
+      "name": "open_recording",
+      "s": 0.742,
+      "rss_end_mb": 282.8,
+      "rss_peak_mb": 282.8,
+      "cgroup_peak_mb": 578.5
+     },
+     {
+      "name": "load_past_seasons",
+      "s": 2.088,
+      "rss_end_mb": 625.9,
+      "rss_peak_mb": 625.9,
+      "cgroup_peak_mb": 1264.5
+     },
+     {
+      "name": "read_seed_and_teams",
+      "s": 10.306,
+      "rss_end_mb": 1666.3,
+      "rss_peak_mb": 1666.3,
+      "cgroup_peak_mb": 2648.5
+     },
+     {
+      "name": "drop_store_copy",
+      "s": 0.478,
+      "rss_end_mb": 1355.4,
+      "rss_peak_mb": 1666.3,
+      "cgroup_peak_mb": 2648.5
+     },
+     {
+      "name": "compute_a",
+      "s": 19.183,
+      "rss_end_mb": 1658.6,
+      "rss_peak_mb": 1665.1,
+      "cgroup_peak_mb": 2660
+     },
+     {
+      "name": "render_all_a",
+      "s": 33.808,
+      "rss_end_mb": 2928.9,
+      "rss_peak_mb": 4061.8,
+      "cgroup_peak_mb": 5061
+     },
+     {
+      "name": "rows_build_whole_a",
+      "s": 25.084,
+      "rss_end_mb": 2883.4,
+      "rss_peak_mb": 2883.4,
+      "cgroup_peak_mb": 3880.4
+     }
+    ],
+    "figures": {
+     "past_objects": 163,
+     "past_bytes": 357075319,
+     "store_objects_dropped": 138,
+     "compute_a": {
+      "tba_ingest": 7.2081,
+      "avg": 0.0597,
+      "wins": 0.2704,
+      "start_season": 0.286,
+      "order": 0.0712,
+      "loop_head": 5.5218,
+      "state_copy": 2.0647,
+      "loop_tail": 0.7818,
+      "n_head": 6009,
+      "n_tail": 1745,
+      "fallback": 0.276,
+      "playoffs": 0.1814,
+      "agg": 1.7657,
+      "metrics": 0.1571,
+      "tba_reads": 811,
+      "matches": 7754,
+      "team_years": 3758,
+      "team_events": 11951,
+      "whole_season_s": 9.3711,
+      "from_start_of_day_s": 3.4921
+     },
+     "render_all_a": {
+      "write_objs": 30.579,
+      "home": 0.089,
+      "records": 3.072,
+      "events_order": 0.066,
+      "files": 9903,
+      "bytes": 17507459
+     },
+     "rows_whole_a": 33334,
+     "ready_s": 103.42
+    },
+    "state": "ready",
+    "phase": "rows_build_whole_a",
+    "since_start_s": 103.75,
+    "rss_mb": 2028.8,
+    "rss_hwm_mb": 4061.8,
+    "cgroup_memory_peak_mb": 5061
+   }
+  },
+  "ready_seen_s": 105.5
+ }
+}
