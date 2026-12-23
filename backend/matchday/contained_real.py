@@ -328,6 +328,7 @@ class RealWatcher:
         w.rows.changed = f.timed("rows_build_s", w.rows.changed)
         w.rows_writer._write = f.writer("rows", w.rows_writer._write)
         w.files_writer._write = f.writer("files", w.files_writer._write)
+        w.start()  # the right's renewal and the upload process, as `src.watcher.__main__.loop`
         self.stack = ExitStack()
         w.run = self.stack.enter_context(failures.run("watcher", long=True))
         started, before = time.monotonic(), rss_mb()
@@ -340,8 +341,12 @@ class RealWatcher:
 
     def _stop(self) -> None:
         w = self.w
+        # As `src.watcher.__main__.loop` ends: the writes drained inside the run, the right
+        # given up, the upload process stopped.
         w.stop()
         w.drain()
+        w.keeper.stop()
+        w.grant.release()
         assert self.stack is not None
         self.stack.close()
         w.close()
