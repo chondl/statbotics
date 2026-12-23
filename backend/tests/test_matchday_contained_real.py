@@ -85,6 +85,25 @@ def test_comparison_names_each_difference_with_its_fields():
     ]
 
 
+def test_the_site_bucket_shared_with_the_upload_process(tmp_path):
+    """What the upload process writes (as `FolderMirror` names it) is read here, and listed
+    once its batch's answer notes it; what this process writes is listed at once."""
+    from src.google.site_store import FakeMirror
+    from src.watcher.uploads import FolderMirror
+
+    site = FakeMirror()
+    objects = cr.FolderObjects(tmp_path / "site")
+    cr.share_site(site, objects)
+    FolderMirror(str(tmp_path / "site")).put("v2/event/2026a.abc.bin", b"x", "immutable")
+    assert site.get("v2/event/2026a.abc.bin") == b"x"
+    objects.noted(["v2/event/2026a.abc.bin"])
+    site.put("live/event/2026a.bin", b"y", "public, max-age=60")
+    assert [k for k, _ in site.list("")] == ["live/event/2026a.bin", "v2/event/2026a.abc.bin"]
+    assert [k for k, _ in site.list("live/")] == ["live/event/2026a.bin"]
+    site.delete(["live/event/2026a.bin"])
+    assert [k for k, _ in site.list("")] == ["v2/event/2026a.abc.bin"]
+
+
 def test_equivalence_line_counts_points_not_comparisons():
     one = {"points": ["13:00"], "equal": True}
     two = {"points": ["14:00", "15:00"], "equal": True}

@@ -78,11 +78,26 @@ def peak_mb() -> float:
 class FolderObjects(MutableMapping):
     """The site bucket's objects as files in a folder, named as the upload process's
     `src.watcher.uploads.FolderMirror` names them, so the watcher's process (its index, live
-    copies and reads) and its upload process (its puts) share one bucket."""
+    copies and reads) and its upload process (its puts) share one bucket.
+
+    The keys are held in memory (`names`): those this process writes, and those the upload
+    process reports written (`noted`, from each batch's answer). A whole day leaves about half
+    a million files in the folder; listing it at each read of the bucket's keys took a cycle
+    from tens of seconds to minutes."""
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         folder.mkdir(parents=True, exist_ok=True)
+        self.names = {unquote(p.name) for p in folder.iterdir() if not p.name.startswith(".part-")}
+        self.lock = threading.Lock()
+
+    def noted(self, keys: List[str]) -> None:
+        with self.lock:
+            self.names.update(keys)
+
+    def with_prefix(self, prefix: str) -> List[str]:
+        with self.lock:
+            return sorted(k for k in self.names if k.startswith(prefix))
 
     def _path(self, key: Any) -> Path:
         return self.folder / quote(key, safe="")
@@ -91,6 +106,8 @@ class FolderObjects(MutableMapping):
         part = self.folder / f".part-{threading.get_ident()}"
         part.write_bytes(bytes(data))
         part.replace(self._path(key))
+        with self.lock:
+            self.names.add(key)
 
     def __getitem__(self, key: Any) -> bytes:
         path = self._path(key)
@@ -103,15 +120,26 @@ class FolderObjects(MutableMapping):
         if not path.exists():
             raise KeyError(key)
         path.unlink()
+        with self.lock:
+            self.names.discard(key)
 
     def __contains__(self, key: object) -> bool:
-        return isinstance(key, str) and self._path(key).exists()
+        with self.lock:
+            return key in self.names
 
     def __iter__(self) -> Iterator[Any]:
-        return iter(sorted(unquote(p.name) for p in self.folder.iterdir() if not p.name.startswith(".part-")))
+        with self.lock:
+            return iter(sorted(self.names))
 
     def __len__(self) -> int:
-        return sum(1 for _ in self)
+        with self.lock:
+            return len(self.names)
+
+
+def share_site(site: Any, objects: FolderObjects) -> None:
+    """`site` (a `FakeMirror`) on `objects`, its listing by prefix from the held keys."""
+    site.objects = objects
+    site.list = lambda prefix: [(k, site.created.get(k)) for k in objects.with_prefix(prefix)]
 
 
 # --- TBA -------------------------------------------------------------------------------------

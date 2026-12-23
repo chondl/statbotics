@@ -539,7 +539,7 @@ def fakes(rec: Recording, plan: Any, dist: Any, production: Path, wall_s: Any, l
     files = contained.ObjectFiles(contained.objects_folder())
     site, private = site_store.FAKE, site_store.PRIVATE_FAKE
     # Shared with the watcher's upload process, which keeps the bucket as files in this folder.
-    site.objects = cr.FolderObjects(files.folder / "site")  # type: ignore[assignment]
+    cr.share_site(site, cr.FolderObjects(files.folder / "site"))
     private.objects = contained.OnDisk(files)  # type: ignore[assignment]
     # The setup job: the empty start, then production's past seasons into the rehearsal bucket,
     # which the copy below and the tick's comparison cycles read (as the rehearsal's pipeline).
@@ -599,7 +599,16 @@ def real_setup(rec: Recording, plan: Any, dist: Any, production: Path, clock: St
         """The watcher as `python -m src.watcher` builds the plain process (`build`), its
         upload process keeping the site bucket in the folder this process reads it from."""
         w = build(Settings(grant=GRANT_NONE), watcher_store, "contained")
-        w.files.uploads = Uploads(w.files.uploads.workers, separate=True, folder=site_folder)
+        uploads = Uploads(w.files.uploads.workers, separate=True, folder=site_folder)
+        put = uploads.put
+
+        def put_noted(jobs: Any) -> Any:
+            answer = put(jobs)
+            parts["site"].objects.noted(answer["written"])
+            return answer
+
+        uploads.put = put_noted  # type: ignore[assignment]
+        w.files.uploads = uploads
         return w
 
     watcher = cr.RealWatcher(make, figures, parts["tba"], comparison.due, log)
