@@ -159,6 +159,34 @@ def test_empty_deletes_all_but_the_copy_list():
     assert buckets.site.objects == {} and buckets.private.objects == {}
 
 
+def test_empty_deletes_the_google_buckets_objects_in_parallel():
+    """Google deletes one object per request; deleted one after another, a whole day's run
+    left more than the job's hour of deletes (Wed 2026-12-23). Each delete here waits at a
+    barrier for a second delete in flight, so deletes sent one after another break it."""
+    import threading
+
+    barrier = threading.Barrier(2, timeout=10)
+    deleted = []
+
+    class Blob:
+        def __init__(self, name):
+            self.name = name
+
+        def delete(self):
+            barrier.wait()
+            deleted.append(self.name)
+
+    class Bucket:
+        name = REHEARSAL
+
+        def list_blobs(self):
+            return [Blob(f"v2/events/2026.{i:012d}") for i in range(4)]
+
+    buckets = setup.Buckets(rehearsal=Bucket(), site=r2(SITE), private=r2(PRIVATE))
+    setup.empty(buckets, [])
+    assert sorted(deleted) == [f"v2/events/2026.{i:012d}" for i in range(4)]
+
+
 def test_a_watcher_run_keeps_every_key_of_the_past_seasons_copy():
     """Everything the reprocess job's copy writes for the watcher (`src.watcher.seed_copy`:
     the team years, the past events, the teams with a team event, the record summaries, the
