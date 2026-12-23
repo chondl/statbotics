@@ -645,9 +645,11 @@ def prepare_cloudflare(cmd, commit):
     address on the site bucket, and the starter's address and zone; the starter itself is
     deployed at `start`, with the run's plan."""
     out = cmd.deploy_sh("watcher-image", COMMIT=commit)
-    ref = out.strip().splitlines()[-1] if out.strip() else ""
-    if "@sha256:" not in ref:
-        raise Stop(f"deploy.sh watcher-image printed no image digest: {ref!r}")
+    # The reference is the build's last line; deploy.sh's `OK: watcher-image` follows it.
+    refs = [line for line in out.splitlines() if line.startswith("registry.cloudflare.com/") and "@sha256:" in line]
+    if len(refs) != 1:
+        raise Stop(f"deploy.sh watcher-image printed no single image digest: {out.strip()[-300:]!r}")
+    ref = refs[0]
     cmd.cfg["watcher_image"] = ref
     cmd.deploy_sh("matchday-data-address")
     cf = cmd.cloudflare()

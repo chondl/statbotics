@@ -59,13 +59,14 @@ POLL_S = 10.0
 # ("Running beside production until the cutover").
 WATCHER_NAMES = ("statbotics-watcher-matchday", "data-matchday-statbotics.popcornpenguins.com")
 
-# The rehearsal Worker's ROW_STORE_HOLDER for each pipeline of `make matchday`.
+# The rehearsal Worker's ROW_STORE_HOLDER for each pipeline of `make matchday`: the plain
+# process sends no holder (the watcher's design details, "The row store"), so `required`
+# would refuse every publish it opens (400 bad field: holder).
 HOLDER = {"google": "none", "watcher": "none", "watcher-cloudflare": "required"}
 
-# The watcher's own settings (backend/src/watcher/config.py): WATCHER_GRANT, `none` for the
-# plain process, `starter` in a container; WATCHER_DATA_URL, the data address the purges name;
-# WATCHER_INSTANCE, the instance's id.
-GRANT = {"watcher": "none", "watcher-cloudflare": "starter"}
+# The plain process's WATCHER_GRANT (backend/src/watcher/config.py); in a container the grant
+# sets it, with WATCHER_INSTANCE and WATCHER_DATA_URL, itself.
+GRANT = {"watcher": "none"}
 
 # The starter's own settings (watcher-starter/src/settings.ts), set as variables, and its
 # secrets; the container's settings are also the starter's, listed in WATCHER_SETTING_NAMES.
@@ -73,6 +74,8 @@ STARTER_SECRETS = ("TBA_AUTH_KEY", "PURGE_TOKEN", "STARTER_REHEARSAL_TOKEN", "R2
                    "R2_SECRET_ACCESS_KEY", "ROW_STORE_TOKEN")
 # What the starter holds that no container is given (settings.ts refuses them in the list).
 STARTER_ONLY = ("PURGE_TOKEN", "STARTER_REHEARSAL_TOKEN")
+# What the grant sets in a container itself at each start (settings.ts's GRANT_SET).
+GRANT_SET = ("WATCHER_GRANT", "WATCHER_INSTANCE", "WATCHER_DATA_URL")
 
 
 class Refused(Exception):
@@ -95,7 +98,7 @@ def parse_size(text):
 
 
 def starter_instance(text):
-    """The starter's WATCHER_INSTANCE or NIGHTLY_INSTANCE: {"vcpu", "memoryMib", "diskMb"}."""
+    """The starter's WATCHER_INSTANCE_TYPE or NIGHTLY_INSTANCE_TYPE: {"vcpu", "memoryMib", "diskMb"}."""
     vcpu, mib, disk = parse_size(text)
     return json.dumps({"vcpu": vcpu, "memoryMib": mib, "diskMb": disk}, separators=(",", ":"))
 
@@ -134,13 +137,12 @@ def watcher_settings(s, cfg, pipeline):
         "CURRENT_SEASON": str(cfg["season"]),
         "CLOCK_PLAN": cfg["plan_text"],
         "TBA_URL": cfg["stand_in_url"] + "/api/v3/",
-        "WATCHER_GRANT": GRANT[pipeline],
     }
-    if pipeline == "watcher-cloudflare":
-        env["WATCHER_DATA_URL"] = "https://" + s["MATCHDAY_DATA_ADDRESS"]
-    else:
-        # The plain process is one instance, named by its job.
-        env["WATCHER_INSTANCE"] = s["MATCHDAY_WATCHER_JOB"]
+    if pipeline == "watcher":
+        # In a container the grant sets WATCHER_GRANT, WATCHER_INSTANCE and WATCHER_DATA_URL
+        # itself at each start (watcher-starter/src/settings.ts, GRANT_SET); the plain process
+        # takes WATCHER_GRANT alone, and its instance's name as an argument (`job_spec`).
+        env["WATCHER_GRANT"] = GRANT[pipeline]
     env.update({n: b.TUNABLE_DEFAULTS[n] for n in b.WATCHER_TUNABLES})
     secrets = {"TBA_AUTH_KEY": s["MATCHDAY_TBA_KEY_SECRET"], "R2_ACCESS_KEY_ID": s["MATCHDAY_R2_KEY_ID_SECRET"],
                "R2_SECRET_ACCESS_KEY": s["MATCHDAY_R2_SECRET_SECRET"],
@@ -160,7 +162,7 @@ def job_spec(s, cfg, account):
             "secrets": {k: v + ":latest" for k, v in secrets.items()},
             "flags": job_resources(s["MATCHDAY_WATCHER_SIZE"]) + [
                 "--task-timeout=86400s", "--max-retries=0", f"--service-account={account}",
-                "--command=python,-m,src.watcher"]}
+                "--command=python,-m,src.watcher", f"--args=--instance,{s['MATCHDAY_WATCHER_JOB']}"]}
 
 
 def starter_vars(s, cfg):
@@ -172,14 +174,14 @@ def starter_vars(s, cfg):
     out.update({
         "DATA_ADDRESS": watcher_name(s["MATCHDAY_DATA_ADDRESS"]),
         "ZONE_ID": cfg["zone_id"],
-        "WATCHER_INSTANCE": starter_instance(s["MATCHDAY_WATCHER_SIZE"]),
-        "NIGHTLY_INSTANCE": starter_instance(s["MATCHDAY_NIGHTLY_SIZE"]),
+        "WATCHER_INSTANCE_TYPE": starter_instance(s["MATCHDAY_WATCHER_SIZE"]),
+        "NIGHTLY_INSTANCE_TYPE": starter_instance(s["MATCHDAY_NIGHTLY_SIZE"]),
         "WITHOUT_PLAY": cfg["without_play"],
         "WATCHER_SETTING_NAMES": ",".join(sorted(set(env) | set(secrets))),
     })
-    for name in STARTER_ONLY:
+    for name in STARTER_ONLY + GRANT_SET:
         if name in out["WATCHER_SETTING_NAMES"].split(","):
-            raise Refused(f"{name} is the starter's alone")
+            raise Refused(f"{name} is not passed from the starter's settings")
     return out
 
 
