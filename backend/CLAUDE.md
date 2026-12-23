@@ -1233,6 +1233,14 @@ the tick imports it (`tests/test_watcher_isolation.py`).
   `post_process` and the prune make them, every cycle (`season.published_teams`). Past
   seasons' inputs come from the reprocess job's copy (`seed_copy.copy_past_inputs`). The
   slice tests compare all of it, and every table, with the tick's own `_update_curr_year_held`.
+- **The past seasons' team years are held compactly** (`past.PastTeamYear`): only the
+  columns the team files, the EPA seed and `post_process` read, read straight from the
+  copy at the rebuild and the nightly pass. Every past season as `TeamYear` objects held
+  2,346 MB (52,351 team years, production's 2002 to 2025); as `PastTeamYear`, 55 MB. Do
+  not hand the watcher's state any reader that makes every season into objects
+  (`read_tables("team", …)`, `get_team_years`); `test_watcher_volume.py` "render does not
+  read past seasons" fails on one, and `test_watcher_publish.py` "held past seasons render
+  identical bytes" holds the two forms' files equal.
 - **The rebuild asks every path the ingest reads** (each event's four paths, the districts),
   so a cycle's ingest asks TBA nothing; the nightly pass re-asks them with TBA's team list
   and hands changes over.

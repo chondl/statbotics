@@ -1,6 +1,7 @@
 """Each step of the measurement, with the pipeline's own code: the season's steps of
 `process_year` (TBA ingest through metrics), the full render of every current-season prepared
-file (`storage.write_objs` with no baseline, then the home, record and Events order files),
+file as the watcher renders it (`src.watcher.files.render_whole`, the past seasons as the
+watcher holds them, `src.watcher.past.Past`),
 the row store's rows, the publish step `send.publish_rows`, and writes to and reads from R2
 through `site_store.R2Mirror`.
 
@@ -223,15 +224,31 @@ class Pipeline:
         site_store.get_fixed = lambda key: self.fixed.get(key)
 
     def seed(self) -> None:
-        """The EPA seed (the prior four seasons' team years) and the teams, read by the
-        pipeline's own reader; its first read copies every table to local disk (DuckDB)."""
-        from src.data import main as data_main
+        """The past seasons as the watcher holds them (`src.watcher.past.Past`, read from the
+        private bucket's copy, which the reprocess job's `seed_copy` makes here from
+        production's tables), the EPA seed taken from them as the watcher takes it, and the
+        teams; the copy's first read of the tables copies every table to local disk
+        (DuckDB)."""
+        from src import failures
         from src.data.tba import load_teams
+        from src.watcher import seed_copy, store
+        from src.watcher.past import Past
 
         with self.fig.phase("read_seed_and_teams"):
             self.set_clock(ms.TBA_A)
             STATE["tba_at"] = ms.TBA_A
-            self.all_team_years = data_main._read_epa_seed(ms.SEASON)
+            with redirect_stdout(sys.stderr), failures.run("job-reprocess", long=True):
+                seed_copy.copy_past_seasons()
+                seed_copy.copy_past_inputs()
+            t = time.perf_counter()
+            self.past = Past.read(store)
+            self.past_by_team = self.past.by_team([ms.SEASON])
+            self.fig.put("read_past_held", {
+                "read_s": round(time.perf_counter() - t, 3),
+                "team_years": sum(len(v) for v in self.past.by_year.values()),
+                "seasons": len(self.past.by_year),
+            })
+            self.all_team_years = self.past.seed(ms.SEASON, {})
             self.teams0 = load_teams(cache=False)
         with self.fig.phase("drop_store_copy"):
             # The tables are on local disk now; the in-memory bucket's copies of the Parquet
@@ -378,17 +395,17 @@ class Pipeline:
     # --- rendering -----------------------------------------------------------------------
 
     def render(self, objs: Any, teams: Any, label: str) -> Tuple[Dict[str, bytes], Dict[str, float]]:
-        """Every current-season prepared file of a full cycle, captured, never uploaded, with
-        each file's share of its renderer's time (`Rendered.many` times a batch of paths)."""
+        """Every current-season prepared file of a full cycle as the watcher renders it
+        (`files.render_whole`: the index's files with the team files' earlier years from the
+        past seasons as held, `events/all`, the home, record and Events order files), from
+        the teams as the watcher publishes them (`season.published_teams`), captured, never
+        uploaded, with each file's share of its renderer's time (`Rendered.many` times a
+        batch of paths). A file that failed to build is counted (`render_failed`)."""
         from src import failures
         from src.google import storage
-        from src.site.events_order_publish import publish_events_order
-        from src.site.home import publish_home
-        from src.site.records_publish import publish_records
+        from src.watcher import files as files_mod, season
 
-        captured: Dict[str, bytes] = {}
         per_path: Dict[str, float] = {}
-        held = (storage._read_prev_manifest, storage.plan_uploads, storage._publish, storage.Rendered.many)
         many = storage.Rendered.many
 
         def timed_many(rendered, paths, build):
@@ -398,34 +415,24 @@ class Pipeline:
             for p in paths:
                 per_path[p] = dt / max(1, len(paths))
 
-        def plan(files, prev, cycle):
-            captured.update(files)
-            return held[1](files, None, cycle)
-
-        storage._read_prev_manifest = lambda: None
-        storage.plan_uploads = plan
-        storage._publish = lambda plan, mutate=None: None
         storage.Rendered.many = timed_many
-        self.fixed.clear()
-        parts: Dict[str, float] = {}
+        parts: Dict[str, Any] = {}
         try:
             with self.fig.phase(f"render_all_{label}"), failures.run("cycle-current"):
                 t = time.perf_counter()
-                storage.write_objs(objs, None, teams, None, None)
-                parts["write_objs"] = time.perf_counter() - t
+                published = season.published_teams(teams, {ms.SEASON: objs}, self.past)
+                parts["published_teams"] = time.perf_counter() - t
                 t = time.perf_counter()
-                publish_home(objs, teams, run=failures.current())
-                parts["home"] = time.perf_counter() - t
-                t = time.perf_counter()
-                publish_records(objs, teams, live=True, earlier_seasons=self.all_team_years)
-                parts["records"] = time.perf_counter() - t
-                t = time.perf_counter()
-                publish_events_order(objs, live=True)
-                parts["events_order"] = time.perf_counter() - t
+                inputs = files_mod.Inputs(
+                    teams=published, prev_teams=None, past=self.past, past_by_team=self.past_by_team,
+                    live={ms.SEASON: objs}, seeds={ms.SEASON: self.all_team_years},
+                )
+                out = files_mod.render_whole(ms.SEASON, inputs, {})
+                parts["render_whole"] = time.perf_counter() - t
         finally:
-            storage._read_prev_manifest, storage.plan_uploads, storage._publish, storage.Rendered.many = held
-        for k, v in self.fixed.items():
-            captured["fixed:" + k] = v
+            storage.Rendered.many = many
+        captured: Dict[str, bytes] = dict(out.files)
+        parts["render_failed"] = len(out.failed)
         parts["files"] = len(captured)
         parts["bytes"] = sum(len(v) for v in captured.values())
         self.fig.put(f"render_all_{label}", {k: round(v, 3) for k, v in parts.items()})
