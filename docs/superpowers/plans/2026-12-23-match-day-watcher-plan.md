@@ -58,6 +58,11 @@ whose peak leaves a quarter free); the design's figures are corrected in the sam
 request. If the cycle is over 66 s, the report says so with the figures, and the second
 process for files (the details, "Where it runs") becomes part of unit 4.
 
+**Done** Wed 2026-12-23 ([the measurements](../research/2026-12-23-match-day-watcher/measurements.md)):
+as built the watcher needs 1 vCPU with 8 GiB; on slow hosts with slow R2 writes a page
+within a visit would be 339 s. What that requires before the real rehearsal is listed under
+[Before the real rehearsal](#before-the-real-rehearsal).
+
 ### Unit 2: left the build
 
 The saved point is a later improvement (the details, "Computing"). The work begun on it
@@ -216,6 +221,45 @@ Owned by the coordinator, after the units merge:
   `test-watcher-starter` in `make test`.
 - The fallback guards' `PINNED` counts.
 - The whole-day contained run, then the two real runs, and their figures into the design.
+
+## Before the real rehearsal
+
+What the container measurements show must be built or tuned before the real rehearsal, each
+small and each with its test. Each changes the watcher's own path; the tick's path stays as
+built.
+
+1. **The past seasons' team years held once, compactly.** The watcher reads them once (from
+   the private bucket's copy) into the columns the team pages use and hands them to the
+   renderer; `storage.write_objs`'s team render takes them as an argument and reads every
+   season itself only when given none (the tick). Owner: unit 4, with the seam in
+   `backend/src/google/storage.py`. Test: `test_watcher_publish.py::test_held_past_seasons_render_identical_bytes`
+   (every team file byte for byte against the render that reads them itself) and
+   `test_watcher_volume.py::test_render_does_not_read_past_seasons` (the reader is not called
+   in a cycle). Then `make watcher-measure` on 2 vCPU with 4 and 6 GiB for the peak and the
+   render time; the smallest with a quarter free is the size.
+2. **Uploads in a process of their own, their parallelism a setting.** `WATCHER_UPLOAD_WORKERS`
+   (128 to start) in the watcher's settings; the files writer hands each batch to an
+   upload process that holds its own `R2Mirror` (through the same guard). Owner: unit 4,
+   with unit 3 for the setting. Test: `test_watcher_publish.py::test_uploads_in_own_process`
+   (the batch reaches the fake bucket from the child, a failed put is `write-failed` naming
+   the path, the index waits for the batch) and `test_settings.py` for the setting. Then
+   `make watcher-measure` reports uploads of 3,674 objects at 32, 64 and 128 and the next
+   computation's time beside them.
+3. **The rows' batching tuned for the watcher.** `WATCHER_ROW_BATCH_ROWS` and
+   `WATCHER_ROW_PAUSE_S` as the watcher's own settings (the tick keeps
+   `ROW_STORE_BATCH_ROWS`, `ROW_STORE_PAUSE_S`), and the score's own rows ahead of waiting
+   season-wide batches. Owner: unit 4. Test: `test_watcher_publish.py::test_own_rows_ahead_of_waiting_batches`
+   and the existing holder and batch tests. Then a timed send of 17,624 rows to the
+   rehearsal's row store at 500, 1,000 and 2,000 rows a batch (the row store's statement
+   limits bound it), recorded in the measurements.
+4. **The starter's instance types.** `WATCHER_INSTANCE_TYPE` and `NIGHTLY_INSTANCE_TYPE` set
+   from items 1 and 2's measurements (2 vCPU, 4 or 6 GiB; the nightly pass 6 GiB until item 1
+   is measured). Owner: unit 7. Test: `watcher-starter/test/settings.test.ts` for the values
+   it accepts.
+5. **The measurement's missing parts in the rehearsal's first container run**: the index,
+   live copies and purge (about 67 objects and one request), and the rows sent to the real
+   row store in week 1. Owner: unit 5, as lines of the report. Test:
+   `test_matchday_report.py` cases that read them.
 
 ## Verification
 
