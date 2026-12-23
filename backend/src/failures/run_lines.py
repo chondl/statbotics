@@ -30,6 +30,11 @@ JOB_LIMIT_S: Dict[str, int] = {
     "job-reprocess": REPROCESS_LIMIT_S,
     "job-row-store-fill": 3600,
     "job-replay": 21600,
+    # The watcher's run is a day of cycles; the nightly pass's container is given 30
+    # minutes (about 10 believed); the starter's record holds no run of the backend's.
+    "watcher": 86400,
+    "watcher-nightly": 1800,
+    "starter": 60,
 }
 
 # A run that used this share of its limit records the note ``run-slow``.
@@ -183,6 +188,11 @@ _PHRASES = {
     "row-store-differs": "the row store differs for {s}",
     "row-store-owed": "the row store has been owed {s} for over {bound}",
     "run-failed": "run failed{for_s}",
+    "watcher-behind": "{s} was written late",
+    "watcher-differs": "{s} differs from the whole season",
+    "watcher-blind": "no answer about {s}",
+    "watcher-lease-lost": "another writer wrote {s}",
+    "purge-failed": "the purge of {s} was not taken",
 }
 
 # The bound a row-store-owed failure was judged by, from its subject (send.overdue): a

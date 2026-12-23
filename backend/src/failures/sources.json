@@ -21,5 +21,10 @@
   {"name": "job-reprocess", "job": null, "late": {"rule": "never"}, "visible": {"counted": false}},
   {"name": "job-row-store-fill", "job": null, "late": {"rule": "never"}, "visible": {"counted": false}},
   {"name": "job-replay", "job": null, "late": {"rule": "never"}, "visible": {"counted": false}},
-  {"name": "api", "job": null, "late": {"rule": "never"}, "visible": {"counted": false}}
+  {"name": "api", "job": null, "late": {"rule": "never"}, "visible": {"counted": false}},
+  {"name": "watcher", "job": null,
+   "late": {"rule": "watch-day", "seconds": 145, "minutes": 1560}, "visible": {"minutes": 15}},
+  {"name": "watcher-nightly", "job": null,
+   "late": {"rule": "no-finish", "minutes": 1560}, "visible": {"minutes": 1560}},
+  {"name": "starter", "job": null, "late": {"rule": "never"}, "visible": {"minutes": 60}}
 ]}
