@@ -136,6 +136,40 @@ def test_production_judges_no_watcher_source(monkeypatch, private):
     assert failures.verdict(now).ok  # the plain process runs no nightly pass and no starter
 
 
+def test_writes_finish_inside_their_day(monkeypatch):
+    """At UTC midnight the day's run ends only after its writes finished, so what they
+    record is in the run they were handed over in."""
+    from src.watcher import __main__ as main_mod
+    from src.watcher.server import Calls
+
+    clock = wf.Clock(monkeypatch, datetime(2026, 3, 21, 23, 59, 0, tzinfo=timezone.utc).timestamp())
+    w, tba = wf.world(monkeypatch, wf.two_events())
+    events = []
+    open_run = failures.run
+    from contextlib import contextmanager
+
+    @contextmanager
+    def recorded(source, **kw):
+        with open_run(source, **kw) as run:
+            events.append("open")
+            yield run
+        events.append("close")
+
+    monkeypatch.setattr(failures, "run", recorded)
+    real_drain = w.drain
+    monkeypatch.setattr(w, "drain", lambda: (events.append("drain"), real_drain())[1])
+    cycles = []
+
+    def wait(seconds):
+        cycles.append(clock.t)
+        clock.move(30)
+        if len(cycles) == 4:
+            w.stop()
+
+    main_mod.loop(w, Calls(), w.s, wait, monotonic=lambda: clock.t)
+    assert events == ["open", "drain", "close", "open", "drain", "close"]
+
+
 def test_cycle_lines_have_their_own_ceiling(monkeypatch, run_lines):
     """Each cycle is one line of source ``watcher``, event ``cycle``, with the interface's
     figures, under ``WATCHER_CYCLE_LINES_PER_DAY`` and outside the run lines' ceiling;

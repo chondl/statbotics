@@ -76,8 +76,9 @@ def loop(w: Watcher, calls: Calls, s: Settings, wait: Any, monotonic: Any = time
                 if w.lost() or (s.grant != GRANT_NONE and w.done(watch_day(w))):
                     w.stop()
                 wait(max(0.0, s.cycle_s - (monotonic() - began)))
+            # The day's writes finish inside the day's run, which records what they did.
+            w.drain()
             if w.stopping:
-                w.drain()
                 calls.run_waiting()
                 w.keeper.stop()
                 w.grant.release()

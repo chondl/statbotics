@@ -295,10 +295,11 @@ def write_r2(key: str, body: bytes, if_match: Optional[str], content_type: str) 
     except Exception as e:
         raise _failed("write-failed", key, f"{key}: could not be written ({type(e).__name__})") from e
     etag = etag_of(body)
-    replaced = _replaced_r2.setdefault(key, set())
-    replaced.discard(etag)
+    if key in _replaced_r2:
+        _replaced_r2[key].discard(etag)
     if if_match is not None and if_match != etag:
-        replaced.add(if_match)
+        # Only a key written over holds an entry (a key written once, a journal part, none).
+        _replaced_r2.setdefault(key, set()).add(if_match)
     return etag
 
 

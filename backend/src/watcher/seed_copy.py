@@ -10,8 +10,9 @@ The watcher reads two things from it:
   (``src/data/main.py`` ``_read_epa_seed`` reads the four seasons before it);
 - ``watcher/parquet/past/team_years.parquet``: every past season's team years in one table,
   each season's columns unified by name as the API's cross-season read does
-  (``db_duckdb``'s ``union_by_name``), for the team files, which embed every season. Its
-  ETag is how the watcher sees the past seasons change (it computes whole when it differs).
+  (``db_duckdb``'s ``union_by_name``), for the team files, which embed every season. The
+  watcher reads it at its start (the rebuild) and the nightly pass each night; a change
+  reaches a running watcher at its next start.
 
 A past season is every season before the current one that is not live (the trailing season
 is live while its window is open, and the watcher computes it). The tables are read from one
