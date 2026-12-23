@@ -79,6 +79,7 @@ from matchday.load.bursts import PAGES as BURST_PAGES
 from matchday.load.watch import LIMIT_S as WATCH_LIMIT_S
 from matchday.load.watch import Watch
 from matchday.load.watch import path as watch_path
+from matchday.control import EDGE_MARGIN_S
 from matchday.load.changes import ChangeWatch, FileReader
 from matchday.stand_in.timeline import Appearance, PostingAppearance
 from src.clock import Plan, rehearsal_time, wall_time
@@ -610,8 +611,11 @@ class Conductor:
         for p in w.postings:
             self.watch_change(ChangeWatch(p.kind, p.event, p.event, self.wall_s(p.at), iso(p.at.timestamp()),
                                           p.stopped, "index", w.files.at))
-        for action, at in (("stop", w.stopped[0]), ("start", w.stopped[1]), ("restart", w.restart_at)):
-            self.at(self.wall_s(at), lambda action=action: self.control(action))
+        # `stop` and `start` a margin after the stretch's edges, so a starter whose clock is a
+        # little behind this one is already past them (`matchday.control.EDGE_MARGIN_S`).
+        for action, at, after in (("stop", w.stopped[0], EDGE_MARGIN_S), ("start", w.stopped[1], EDGE_MARGIN_S),
+                                  ("restart", w.restart_at, 0.0)):
+            self.at(self.wall_s(at) + after, lambda action=action: self.control(action))
 
     def watch_change(self, w: ChangeWatch) -> None:
         self.watches.append(w)  # type: ignore[arg-type]
@@ -892,7 +896,8 @@ def watcher_run(a: argparse.Namespace, dist: Any, real_pace: Tuple[datetime, dat
             if not getattr(a, name):
                 sys.exit(f"conductor: --pipeline watcher-cloudflare needs --{name.replace('_', '-')}")
         files = FileReader(edge_get(http, a.data_address, agent, LOAD_TIMEOUT_S), "edge")
-        control = StarterControl(a.starter, setting("STARTER_REHEARSAL_TOKEN"), http, agent)
+        control = StarterControl(a.starter, setting("STARTER_REHEARSAL_TOKEN"), http, agent,
+                                 edges={"stop": stopped[0], "start": stopped[1]})
     return WatcherRun(tuple(timeline.posting_appearances(dist)), stopped, restart, files, control)
 
 

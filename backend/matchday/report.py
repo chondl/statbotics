@@ -827,9 +827,10 @@ def watcher_files(changes: List[obs.Change], hours: Hours, kinds: Tuple[str, ...
 def stopped_unproven(controls: Union[List[obs.Control], Missing]) -> List[str]:
     """Why rule 6 cannot be judged: it measures postings with the watcher stopped, so it needs
     evidence that the watcher was stopped through the stretch, a `stop` control and a `start`
-    control each answered 200 (the job's executions cancelled and run again). A control made
-    with no call (the starter's calendar, `matchday.control.StarterControl`) is no evidence:
-    the rule then has no verdict, never a pass (review H2)."""
+    control each answered 200 (the job's executions cancelled and run again; the starter's
+    `POST /rehearsal/stop` and `/rehearsal/start` acted on). Anything else (no answer, a 409
+    the control's tries did not get past, a refusal) is no evidence: the rule then has no
+    verdict, never a pass (review H2)."""
     if isinstance(controls, Missing):
         return _missing(controls=controls)
     shown = {c.action: c.status for c in controls if c.action in ("stop", "start")}

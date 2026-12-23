@@ -2036,8 +2036,10 @@ that code. What a watcher run adds:
   stretch without play and once for the restart. With no starter nothing is purged, and the
   prepared files are read at the bucket. Rule 6 (postings with the watcher stopped) is judged
   only with evidence that the watcher was stopped: the stretch's `stop` and `start` controls
-  each answered 200. In `watcher-cloudflare` the stretch is the starter's calendar, which the
-  conductor does not call, so rule 6 there has no verdict until that evidence exists.
+  each answered 200. In `watcher-cloudflare` they are the starter's `POST /rehearsal/stop` and
+  `/rehearsal/start`, sent 5 s after the stretch's edges by the conductor's clock; a 409 naming
+  the starter's calendar time is asked again once that calendar has passed the edge, four
+  tries in all, then the conductor stops (`matchday.control`).
 - **`PIPELINE=watcher-cloudflare`**: at `deploy`, the watcher's image is built from
   `backend/Dockerfile.watcher` at the release live in production, with no Docker daemon
   (`watcher_image.py`: the commit's `backend/` from git, the packages for linux/amd64 by `uv`,

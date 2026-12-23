@@ -142,6 +142,42 @@ def test_the_starter_control_calls_the_starter_for_each_action():
     assert all(h["authorization"] == "Bearer tok" for _, _, h in http.calls)
 
 
+def test_a_control_sent_before_the_starter_s_calendar_passed_the_edge_is_sent_again_after_it():
+    """The conductor's clock a little ahead of Cloudflare's: the starter answers 409 naming its
+    calendar's time; the control waits until that calendar has certainly passed the edge and
+    asks again, a bounded number of times, then raises. The test moves the clock."""
+    from datetime import datetime, timedelta, timezone
+
+    import matchday.control as ctl
+
+    edge = datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc)
+    lag = [7.0]  # how far the starter's calendar is behind the edge, in seconds
+    waits: List[float] = []
+
+    def http(method: str, url: str, headers: Any, timeout: float) -> Answer:
+        if lag[0] > 0:
+            when = (edge - timedelta(seconds=lag[0])).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            return Answer(409, {}, json.dumps({"detail": f"the calendar ({when}) is not a watch day"}).encode(), 0.1)
+        return ok({"started": "w2"})
+
+    def sleep(s: float) -> None:
+        waits.append(s)
+        lag[0] -= s
+
+    control = StarterControl("https://starter.example", "tok", http, "agent",
+                             edges={"stop": edge - timedelta(hours=1), "start": edge}, sleep=sleep)
+    assert control("start") == (200, StarterControl.SAID["start"])
+    assert waits == [7.0 + ctl.EDGE_MARGIN_S]
+    # A calendar that never passes: refused after the last try, naming the calendar's time.
+    lag[0], waits[:] = 10_000.0, []
+    with pytest.raises(ctl.ControlRefused, match="409 at every one of 4 tries"):
+        StarterControl("https://starter.example", "tok", lambda *a: http(*a), "agent",
+                       edges={"stop": edge, "start": edge}, sleep=lambda s: waits.append(s))("start")
+    assert len(waits) == ctl.TRIES - 1
+    # The conductor sends stop and start a margin after the edges, by its own clock.
+    assert ctl.EDGE_MARGIN_S > 0
+
+
 # -- the watcher's lines ----------------------------------------------------------------------
 
 
