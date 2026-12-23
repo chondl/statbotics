@@ -48,8 +48,68 @@ class SandboxCounts(Dict[int, int]):
         return self._seed
 
 
+class InitRating:
+    """The rating of a team the season did not seed: one rating shared by every team
+    that takes it, as ``defaultdict(lambda: init_rating)`` gave. A named class so the
+    model's state pickles (a saved point, ``src/watcher/engine.py``)."""
+
+    def __init__(self, rating: EPARating):
+        self.rating = rating
+
+    def __call__(self) -> EPARating:
+        return self.rating
+
+
+# The fields of a match and of a team event or team year that rating a season writes
+# (``record_match``, ``Model.process_match``, ``post_record_team``, ``start_season``).
+_TEAM_FIELDS_2016 = (
+    "auto_epa",
+    "teleop_epa",
+    "endgame_epa",
+    "rp_1_epa",
+    "rp_2_epa",
+    "rp_3_epa",
+    "tiebreaker_epa",
+) + tuple(f"comp_{i}_epa" for i in range(10))
+
+
 class EPA(Model):
     k: float
+
+    @staticmethod
+    def written_fields(
+        year_num: int,
+    ) -> Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]]:
+        """The fields rating a season of ``year_num`` writes: of a rated match, of a
+        team event, of a team year. A saved point keeps these of the objects before
+        it and nothing else (``src/watcher/engine.py``); kept beside the writers below
+        so a new field written is a new field kept."""
+        match = ["pre_epas", "epas", "epa_win_prob", "epa_winner"]
+        match += ["epa_red_score_pred", "epa_blue_score_pred"]
+        team = ["epa"]
+        if year_num >= 2016:
+            match += ["epa_red_rp_1_pred", "epa_blue_rp_1_pred"]
+            match += ["epa_red_rp_2_pred", "epa_blue_rp_2_pred"]
+            if year_num >= 2025:
+                match += ["epa_red_rp_3_pred", "epa_blue_rp_3_pred"]
+            team += list(_TEAM_FIELDS_2016)
+        return tuple(match), tuple(team), ("epa_start", *team)
+
+    def saved_state(self) -> Any:
+        """The ratings, counts and sandboxes between two matches, in one object so a
+        pickle keeps what they share (a sandbox forks from the real ratings; unseeded
+        teams share one rating)."""
+        if self._real_state is not None:
+            raise RuntimeError("the model's state is saved between matches, never inside a sandbox")
+        return (self.epas, self.counts, self._sandboxes)
+
+    def resume_season(self, year: Year, state: Any) -> None:
+        """Rate on from ``saved_state``'s object, as ``start_season`` and every match
+        before it left the model."""
+        super().resume_season(year, state)
+        self.k = EPA.k_func(self.year_num)
+        self.epas, self.counts, self._sandboxes = state
+        self._real_state = None
 
     def __init__(self):
         super().__init__()
@@ -99,7 +159,7 @@ class EPA(Model):
         self.k = EPA.k_func(self.year_num)
 
         init_rating = get_init_epa(year, None, None, MEAN_REVERSION)
-        self.epas: Dict[int, EPARating] = defaultdict(lambda: init_rating)
+        self.epas: Dict[int, EPARating] = defaultdict(InitRating(init_rating))
         self.counts: Dict[int, int] = defaultdict(int)
         self._sandboxes = {}
         self._real_state = None
