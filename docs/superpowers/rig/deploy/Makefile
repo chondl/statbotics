@@ -252,13 +252,14 @@ API_WORKER_DEPS_CMD = yarn --cwd $(API_WORKER_DIR) install --frozen-lockfile --n
   --cache-folder $(SHIP_YARN_CACHE)
 # Phase 2 adds the limits' switch (LIMITS_ACT of ship.env) and the server's own run.app
 # address (SERVER_ORIGIN, read from the service here), which the API Worker asks again when
-# a copy's answer differs from the server's.
+# a copy's answer differs from the server's. The match-day watcher adds the row store's holder
+# check, ROW_STORE_HOLDER, `none` (the tick sends no holder) until the watcher's cutover.
 DEPLOY_API_WORKER_CMD = origin=$$($(GC) run services describe $(API_SERVICE) --region $(REGION) \
   --format="value(status.url)") && { test -n "$$origin" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; \
   exit 1; }; } && $(PRIMARY_CF) $(API_WORKER_WRANGLER) deploy --compatibility-date $(WORKER_COMPATIBILITY_DATE) \
   --var RELEASE_COMMIT:$(RELEASE) \
   --var SENTRY_DSN:$(SENTRY_DSN_SERVER) --var LIMITS_ACT:$(LIMITS_ACT) --var SERVER_ORIGIN:$$origin \
-  --var TEST_ADDRESS:$(TEST_ADDRESS) --var WORKER_NAME:$(API_WORKER)
+  --var TEST_ADDRESS:$(TEST_ADDRESS) --var WORKER_NAME:$(API_WORKER) --var ROW_STORE_HOLDER:none
 # The match-day rehearsal's Worker (MATCHDAY_WORKER at MATCHDAY_ADDRESS, ship.env), from the
 # same source at the same commit, with the configuration matchday_worker.py writes from
 # api-worker/wrangler.toml (its own Durable Object namespaces, so its own row store; its own
@@ -1131,6 +1132,17 @@ test-pages: ## Contained browser suite of the site's pages (builds a test export
 
 test-api-worker: ## The API Worker's suite (vitest in Cloudflare's local runtime)
 	@$(call timed,test-api-worker,$(TEST_API_WORKER))
+
+# The match-day watcher's starter (watcher-starter/): its type check and its vitest suite in
+# Cloudflare's local runtime. It installs no packages of its own: the API Worker's, the same
+# tools at the same versions, are installed there and linked.
+TEST_WATCHER_STARTER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen-lockfile --non-interactive \
+  && ln -sfn ../api-worker/node_modules $(MAIN_DIR)/watcher-starter/node_modules \
+  && cd $(MAIN_DIR)/watcher-starter && ../api-worker/node_modules/.bin/tsc --noEmit \
+  && ../api-worker/node_modules/.bin/vitest run
+.PHONY: test-watcher-starter
+test-watcher-starter: ## The match-day watcher's starter suite (vitest in Cloudflare's local runtime)
+	@$(call timed,test-watcher-starter,$(TEST_WATCHER_STARTER))
 
 test: ## All five suites; prints each one's time and the total
 	@t0=$$(date +%s); fail=0; \

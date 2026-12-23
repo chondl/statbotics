@@ -1,0 +1,60 @@
+// The write right (details, "The write right"). Pure: the grant keeps the state and its
+// clock.
+//
+// One watcher instance holds the right at a time, with a number that only grows. The grant
+// gives it only to the instance it has chosen to write (`designated`), and only while no
+// other instance holds it: the holder keeps it until its time runs out (WATCHER_LEASE_S
+// after its last renewal) or its container ends (the grant then clears it). A renewal by
+// anyone but the holder, or after the time ran out, is refused: that holder writes nothing
+// more and must ask again, for a higher number.
+
+export type Right = { holder: number; instance: string; until_ms: number };
+export type LeaseState = { right: Right | null; highest: number; designated: string | null };
+
+export type LeaseAnswer =
+  | { status: 200; body: { holder: number; until_ms: number } }
+  | { status: 409; body: { detail: string; holder: number | null } };
+
+function held(state: LeaseState, nowMs: number): Right | null {
+  return state.right !== null && state.right.until_ms > nowMs ? state.right : null;
+}
+
+export function lease(state: LeaseState, instance: string, nowMs: number, leaseMs: number): LeaseAnswer {
+  const right = held(state, nowMs);
+  if (instance !== state.designated) {
+    return {
+      status: 409,
+      body: { detail: `instance ${instance} is not the one the grant has chosen to write`, holder: right?.holder ?? null },
+    };
+  }
+  if (right !== null && right.instance !== instance) {
+    return {
+      status: 409,
+      body: { detail: `holder ${right.holder} (instance ${right.instance}) holds the write right`, holder: right.holder },
+    };
+  }
+  const holder = right !== null ? right.holder : state.highest + 1;
+  state.highest = holder;
+  state.right = { holder, instance, until_ms: nowMs + leaseMs };
+  return { status: 200, body: { holder, until_ms: state.right.until_ms } };
+}
+
+export function renew(state: LeaseState, instance: string, nowMs: number, leaseMs: number): LeaseAnswer {
+  const right = held(state, nowMs);
+  if (right === null || right.instance !== instance) {
+    return {
+      status: 409,
+      body: {
+        detail: right === null ? `instance ${instance} holds no write right` : `holder ${right.holder} (instance ${right.instance}) holds the write right`,
+        holder: right?.holder ?? null,
+      },
+    };
+  }
+  right.until_ms = nowMs + leaseMs;
+  return { status: 200, body: { holder: right.holder, until_ms: right.until_ms } };
+}
+
+// The instance ended: the right it held is free at once.
+export function ended(state: LeaseState, instance: string): void {
+  if (state.right?.instance === instance) state.right = null;
+}

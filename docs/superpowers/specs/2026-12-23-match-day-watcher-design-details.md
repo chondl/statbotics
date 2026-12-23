@@ -354,8 +354,34 @@ records again and write every difference) and `POST /changed` (`{"paths": {path:
 container at the intercepted host `starter.internal`: `POST /lease {"instance": id}` gives
 `{"holder": n, "until_ms": t}` or 409 naming the holder; `POST /lease/renew` the new
 `until_ms` or 409; `POST /purge {"urls": [...]}` 200 when Cloudflare accepted it, else the
-failure. Settings the grant passes at each start: every setting
-`python3 -m src.settings --check watcher` names.
+failure. A request's `instance` must be the container's own (the intercept fixes it), else
+403. From the nightly pass only, `POST /changed {"paths": {path: sha256}}` and `POST /resync`,
+which the grant hands to the watcher at its next cycle, starting it if stopped. A path is
+TBA's, relative to `TBA_URL` (`event/2027casj/matches`), and its digest the SHA-256 of the
+answer's body, in hex. Settings the grant passes at each start: every setting
+`python3 -m src.settings --check watcher` names, listed in the starter's setting
+`WATCHER_SETTING_NAMES`.
+
+**The calendar** (unit 6, read by unit 4's failure check): `watcher/calendar.json`, written
+at each of the grant's cycles: `written_ms`, `calendar_ms` (the calendar clock, the rehearsal
+clock under `CLOCK_PLAN`), `release`, `cycle_s`, `live_seasons`, `watch_day`, `events` (a count
+per season), `undated` (events without two valid dates, asked every cycle), `watcher`
+(`instance`, `release`, `ready`, or null), `handing_over_from`, `holder`, `pending_paths`,
+`pending_resync`, `nightly` (`date`, `name`, `frozen`) and `record`, the source `starter`'s
+notes (`kind`, `subject`, `first_ms`, `last_ms`, `detail`): `purge-failed`, `tba-limited`,
+`tba-unavailable`, `tba-status`, `instance-ended`, and a refused `/stop`, `/freeze`,
+`/changed` or `/resync` (`stop-refused`, …).
+
+**The starter and the rehearsal** (units 5, 6 and 7): two settings only the rehearsal's
+starter holds, required there and refused on any other (a rehearsal starter is one with a
+`CLOCK_PLAN` or a `TBA_URL` that is not TBA's own): `WITHOUT_PLAY`, the stopped stretch as
+JSON `[["from", "to"]]` in UTC rehearsal-clock times, in which no day is a watch day, so the
+grant asks the stand-in and starts the watcher on a change; and the secret
+`STARTER_REHEARSAL_TOKEN`, made by the rig like the row store's token, the bearer token of
+`POST /rehearsal/restart`, which stops the running watcher's container at once (200
+`{"stopped": instance}`, 409 with none running, 401 without the token) so that the grant
+starts a new one at its next cycle, as after a host restart. A production starter answers
+that path 404.
 
 **The row store** (unit 6, `api-worker/src/row_store/`): `POST /publish` takes `"holder": n`
 when `ROW_STORE_HOLDER` is `required`, and answers 409 `{"detail": "holder n is older than

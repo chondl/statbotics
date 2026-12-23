@@ -501,7 +501,7 @@ class Ship(MakeCase):
         self.assertEqual(given, [f"RELEASE_COMMIT:{COMMIT}", f"SENTRY_DSN:{self.services.dsn('1')}",
                                  "LIMITS_ACT:1", f"SERVER_ORIGIN:{RUN_APP}",
                                  "TEST_ADDRESS:api-test-statbotics.popcornpenguins.com",
-                                 "WORKER_NAME:statbotics-api-worker"])
+                                 "WORKER_NAME:statbotics-api-worker", "ROW_STORE_HOLDER:none"])
         self.assertNotIn(CF_TOKEN, json.dumps(args))
 
     def test_deploy_api_worker_fails_when_the_server_s_own_address_cannot_be_read(self):
