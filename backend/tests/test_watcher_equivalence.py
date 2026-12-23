@@ -16,20 +16,21 @@ from src import failures
 from src.db.models import Year
 from src.models.epa.init import get_constants
 from src.watcher import nightly
+from src.watcher.answers import body_sha
 from tests.watcher_harness import SEASON, Slice, differences, with_corrections
 
 
-def assert_equal(sl: Slice, w) -> None:
+def assert_equal(sl: Slice, w, season: int = SEASON) -> None:
     w.drain()
     mine_rows, mine_files = sl.published()
     theirs_rows, theirs_files = sl.tick_publish(w.answers, w.past)
     # Every family of the tick's publish is in the comparison: a file the watcher never
     # writes would be a difference, not something unseen.
     families = {
-        "teams/all", "events/all", f"events/{SEASON}", "team_to_events", f"team_years/{SEASON}",
-        f"noteworthy_matches/{SEASON}", "home/listing", "home/live", f"records/{SEASON}/holders",
-        f"team_to_events/{SEASON}", f"event_places/{SEASON}", "event/2026arli",
-        "upcoming_matches.limit=20.metric=predicted_time",
+        "teams/all", "events/all", f"events/{season}", "team_to_events", f"team_years/{season}",
+        f"noteworthy_matches/{season}", "home/listing", "home/live", f"records/{season}/holders",
+        f"team_to_events/{season}", f"event_places/{season}", "event/2026arli", f"events/{SEASON}",
+        f"records/{SEASON}/holders", "upcoming_matches.limit=20.metric=predicted_time",
     }
     assert families <= set(theirs_files)
     assert any(p.startswith("live/") for p in theirs_files) and any(p.startswith("team/") for p in theirs_files)
@@ -82,6 +83,45 @@ def test_across_a_night(monkeypatch, tmp_path, row_store, failures_seen):
             assert_equal(sl, w)
             sl.move(600)
     assert [f for f in failures_seen if f[2] == "watcher-differs"] == []
+
+
+def test_live_trailing_season_every_cycle(monkeypatch, tmp_path, row_store):
+    """The design's live seasons in December: the current season 2027 (no events yet)
+    and 2026, the slice's season, trailing while its window is open (before Mon 2026-12-28
+    00:00 PT). The slice's answers serve 2026; a correction to one of its events, handed
+    to the watcher as the nightly pass hands a change, reaches the next cycle. Every cycle
+    equals the tick's trailing full cycle followed by its current full cycle: both
+    seasons' rows, every prepared file, the index (its trailing season and windows) and
+    the live copies."""
+    import json
+
+    from src.data import trailing
+
+    # The window by its own rule on the calendar clock (the suite pins it closed).
+    monkeypatch.setattr(trailing, "trailing_window_open", lambda now=None: trailing._window_open_at(trailing._now(now)))
+    sl = Slice(monkeypatch, tmp_path, row_store, season=SEASON + 1)
+    start, _ = sl.day_window()
+    recorded = start + timedelta(hours=3)
+    december = datetime(2026, 12, 20, 18, 0, tzinfo=timezone.utc)
+    sl.at(december)
+    sl.shift_by = december - recorded
+    for path in (f"events/{SEASON + 1}", f"districts/{SEASON + 1}"):
+        sl.stand_in.posted[path] = b"[]"
+    w = sl.watcher()
+    with sl.running(w):
+        w.rebuild()
+        assert w.years() == [SEASON, SEASON + 1]
+        w.cycle()
+        assert_equal(sl, w, SEASON + 1)
+        path = "event/2026arli/matches"
+        matches = json.loads(w.answers.held[path].raw)
+        scored = next(m for m in matches if (m["alliances"]["red"]["score"] or -1) >= 0)
+        scored["alliances"]["red"]["score"] += 1  # corrected at TBA since
+        sl.stand_in.posted[path] = json.dumps(matches).encode()
+        w.changed_paths({path: body_sha(sl.stand_in.posted[path])})
+        sl.move(300)
+        assert w.cycle()["changes"] >= 1
+        assert_equal(sl, w, SEASON + 1)
 
 
 def test_week1_scenario_every_cycle(monkeypatch, tmp_path, row_store):
