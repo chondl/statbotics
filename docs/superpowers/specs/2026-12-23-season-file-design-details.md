@@ -109,8 +109,10 @@ around the close, it does to the season figures file, which resolves by the same
 
 ### The pages
 
-- **Event and match** (`readEventFile` in `frontend/src/api/core/pageReads.ts`, which intent
-  reads call too): the season figures file is read at its live copy when the event is
+- **Event and match** (`readEventFile` in `frontend/src/api/core/seasonFiguresReads.ts`,
+  which intent reads call too; these readers, the store's companion reads and `normEpa` load
+  only with the pages that read the new files, never in the scripts every page loads): the
+  season figures file is read at its live copy when the event is
   (unsettled, or `knownFresh` says so), through the index beside the versioned or epoch file
   when the event is read through the index, and in the probe at its live copy at once and
   through the index once the index arrives, the first 200 taken (as the probe treats the
@@ -427,8 +429,10 @@ addresses a cycle to about 20.
   tests named above.
 - **Rig**: `docs/superpowers/rig/deploy/check_prepared.py`, the Makefile, DEPLOY.md (ship 1's
   fill), the rehearsal's rule 5.
-- **Frontend**: `src/api/core/seasonFigures.ts` (new), `src/api/core/pageReads.ts`,
-  `src/api/core/store.ts`, `src/api/core/teamYear.ts`, `src/api/core/paths.ts`,
+- **Frontend**: `src/api/core/seasonFigures.ts`, `src/api/core/seasonFiguresReads.ts`,
+  `src/api/core/companions.ts`, `src/api/core/teamFigures.ts` and
+  `src/api/seasonFiguresReads.ts` (new), `src/api/core/pageReads.ts`,
+  `src/api/core/store.ts`, `src/api/storage.tsx`, `src/api/core/paths.ts`,
   `src/api/earlyReads.ts`, `src/api/event.tsx`, `src/api/match.tsx`, `src/api/team.tsx`,
   `src/pagesContent/team/summaryTabs.tsx`, `src/pagesContent/compare/multiYear.tsx`,
   `src/types/`, `src/api/yearFromPath.ts`.

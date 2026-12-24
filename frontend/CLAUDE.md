@@ -411,8 +411,11 @@ Tab or a link merely in view; a scroll ends a dwell only by taking the link from
 pointer), the destination page's first reads start
 (`src/api/core/intent.ts`, listeners in `src/api/intentReads.ts` installed by `_app.tsx`).
 What a page reads first for an address is one function per page kind in
-`src/api/core/pageReads.ts` (`destinationOf`, `readTeamPage`, `readEventFile`,
-`readPageFirst`): `getTeamYear` and `getEvent` call them and so do intent reads, so a
+`src/api/core/pageReads.ts` (`destinationOf`, `readTeamPage`, `readPageFirst`), and for the
+event and match pages `readEventFile` in `src/api/core/seasonFiguresReads.ts` (kept apart
+so that only the pages reading event files load it; an intent read toward a team, event or
+match page loads it first and hands it to `readPageFirst`): `getTeamYear` and `getEvent`
+call them and so do intent reads, so a
 change to a page's first reads goes there and nowhere else (`tests/intentReads.test.mjs`
 fails on a fetcher that decides its reads elsewhere). Intent reads go through
 `readFreshOrSettled` with the page's own freshness and `{ intent: true }`, so the page then
@@ -474,8 +477,8 @@ the backend's side in [backend/CLAUDE.md](../backend/CLAUDE.md), "Publishing to 
 Season-wide figures (the season object `year`, normalised EPAs, ranks and percentiles) are
 read from two families of files beside the files they complete, and no component changes:
 
-- **Event and match pages** (`readEventFile` in `core/pageReads.ts`, which intent reads call
-  too) read the event's season figures file `season_figures/{year}` with its event file and
+- **Event and match pages** (`readEventFile` in `core/seasonFiguresReads.ts`, which intent
+  reads call too) read the event's season figures file `season_figures/{year}` with its event file and
   join them (`joinSeasonFigures` in the import-free `src/api/core/seasonFigures.ts`): the
   file's `year` goes into the event's data, and each team event's `epa.norm` is computed
   from the file's normalised-EPA table by `normEpa`, a copy of the pipeline's
@@ -490,12 +493,14 @@ read from two families of files beside the files they complete, and no component
   past seasons' always and live seasons' until ship 3, and every copy a browser stored
   before ship 2) is drawn from its own fields as soon as it is in hand: the same values, from
   the same publish, the file's own data and not a second address. A stored copy of such a
-  file reads no season figures file (`carries` on `eventFreshness`), and the one a network
+  file reads no season figures file (the companion rule's `carries`), and the one a network
   read asked for in its stage is not waited for. No page reads those fields from any other
   file (`tests/guards.test.mjs`); they leave live seasons' event files at ship 3 (DEPLOY.md
   §1, "The season-file ships"), after which every live season's event page joins.
 - **Its address and freshness follow the event file's.** The season figures file is the
-  event file's companion (`eventFreshness.companion`; `seasonFiguresFreshness`, kind `of`):
+  event file's companion (`companion` on `eventFreshness`; `seasonFiguresFreshness`, kind
+  `of`; the store's companion reads in `core/companions.ts`, see "Code only some pages
+  need"):
   read at its live copy when the event file is (unsettled, or `knownFresh`), through the
   index beside the event's versioned or epoch file when the event file is read through the
   index, and in the probe both ways at once, the first 200 taken. It is judged by its event's
@@ -512,7 +517,7 @@ read from two families of files beside the files they complete, and no component
   under the event it was read for (`rehint`). The head script's live-year branch of the event
   and match routes asks for its live copy wherever it asks for the event's.
 - **The current-season team page** reads its team's team figures part
-  `team_figures/{year}.part={start}` (`teamFiguresPartPath` in `core/teamYear.ts`) once its
+  `team_figures/{year}.part={start}` (`teamFiguresPartPath` in `core/teamFigures.ts`) once its
   content is drawn (`whenContentDrawn`), under its season part's windows, so its content
   waits for none of it; the event files it reads bring their season figures file with them,
   not awaited. **The Summary view and the Compare chart** take the current season's row from
@@ -525,6 +530,25 @@ read from two families of files beside the files they complete, and no component
   seasons under both values of the backend's `SEASON_WIDE_FIELDS` (`A` and `A.left_out`,
   `stateName` in `tests/pages/makeFixtures.mjs`); the contained page-load measurement
   (`make page-load-contained`, DEPLOY.md §1) times them against the earlier build.
+
+**Code only some pages need stays out of the shared scripts.** The scripts every page's
+HTML names (`pages/_app` with the store, intent reads and the idle set, webpack's runtime,
+Next's own) are loaded and run by every page, so code there costs every page: 5 KB of
+season-file readers in `_app` made the Events, Records and home pages 10 to 25 ms slower
+on the `phone` profile. A reader of files only some pages read lives in modules those
+pages' fetchers import (`api/seasonFiguresReads.ts`, `core/teamFigures.ts`), and `_app`
+reaches it only through a dynamic `import()` when it needs it (intent reads toward a team,
+event or match page). The store keeps only hooks for such readers: an event file's
+companion reads (`core/companions.ts`) are installed into the store
+(`installCompanions`) by the fetchers that read event files (`installSeasonFigures` in
+`getEvent` and `getTeamYear`), and a read of a file with a companion before that throws.
+A lightweight module the shared core imports must not import such a reader either (the
+Teams page's list fetcher, `teams.tsx`, does not import `team.tsx`).
+`tests/pages/sharedScripts.test.mjs` holds the export's shared scripts to the bytes of a
+recorded build (`tests/pages/sharedScripts.json`) within a stated allowance, and the
+family names `season_figures` and `team_figures` to their count there (the path grammar
+only). A change that adds shared code on purpose fails it, and records the new figures
+there in the same commit.
 
 The reader keeps the index in memory for 60 seconds. All files are JSON compressed with
 zlib (pako-compatible), stored as `application/octet-stream` with no `Content-Encoding`;
