@@ -1,0 +1,38 @@
+         3098667 function calls (3086747 primitive calls) in 2.829 seconds
+
+   Ordered by: cumulative time
+   List reduced from 121 to 30 due to restriction <30>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.048    0.048    2.829    2.829 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/row_store/send.py:804(plan_publish)
+        1    0.000    0.000    2.752    2.752 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/row_store/send.py:770(season_inputs)
+        1    0.006    0.006    2.685    2.685 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/row_store/send.py:794(<dictcomp>)
+        6    0.068    0.011    2.668    0.445 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/row_store/rows.py:392(input_digests)
+        6    0.068    0.011    2.079    0.346 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/google/parquet.py:41(arrow_table)
+        6    0.031    0.005    1.767    0.295 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/google/parquet.py:45(<listcomp>)
+    27616    0.755    0.000    1.736    0.000 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/db_duckdb/schema.py:54(to_row)
+     7363    0.008    0.000    0.544    0.000 /home/agent/.local/share/uv/python/cpython-3.11.13-linux-aarch64-gnu/lib/python3.11/json/__init__.py:183(dumps)
+     7363    0.021    0.000    0.536    0.000 /home/agent/.local/share/uv/python/cpython-3.11.13-linux-aarch64-gnu/lib/python3.11/json/encoder.py:183(encode)
+     7363    0.508    0.000    0.508    0.000 /home/agent/.local/share/uv/python/cpython-3.11.13-linux-aarch64-gnu/lib/python3.11/json/encoder.py:205(iterencode)
+        6    0.064    0.011    0.393    0.065 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/row_store/rows.py:341(table_digests)
+  1227982    0.264    0.000    0.264    0.000 {built-in method builtins.getattr}
+        6    0.202    0.034    0.206    0.034 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/google/parquet.py:47(<listcomp>)
+       12    0.000    0.000    0.181    0.015 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/row_store/rows.py:294(table_keys)
+      371    0.005    0.000    0.138    0.000 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/row_store/rows.py:331(_same_values)
+  1250881    0.125    0.000    0.125    0.000 {method 'append' of 'list' objects}
+     1484    0.104    0.000    0.105    0.000 /home/agent/.cache/uv/archive-v0/vZVbvPOAqiE4Vjc4TTigh/lib/python3.11/site-packages/pyarrow/compute.py:244(wrapper)
+       12    0.102    0.008    0.102    0.008 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/row_store/rows.py:296(<listcomp>)
+        6    0.005    0.001    0.093    0.015 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/row_store/rows.py:351(<dictcomp>)
+      371    0.088    0.000    0.088    0.000 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/row_store/rows.py:322(_comparable)
+       12    0.024    0.002    0.079    0.007 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/row_store/rows.py:297(<listcomp>)
+    62595    0.031    0.000    0.056    0.000 {method 'join' of 'str' objects}
+    33085    0.033    0.000    0.042    0.000 /home/agent/.local/share/uv/python/cpython-3.11.13-linux-aarch64-gnu/lib/python3.11/enum.py:193(__get__)
+       88    0.013    0.000    0.036    0.000 {built-in method builtins.sorted}
+        5    0.000    0.000    0.033    0.007 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/row_store/rows.py:278(season_index)
+        1    0.000    0.000    0.032    0.032 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/row_store/rows.py:386(board_list)
+        1    0.004    0.004    0.032    0.032 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/row_store/rows.py:389(<listcomp>)
+   141872    0.025    0.000    0.025    0.000 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/row_store/rows.py:297(<genexpr>)
+    91578    0.023    0.000    0.023    0.000 {built-in method builtins.isinstance}
+    27616    0.007    0.000    0.023    0.000 /repos/popcornpenguins/statbotics/.worktrees/watcher-join/backend/src/google/parquet.py:45(<lambda>)
+
+

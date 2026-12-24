@@ -9,9 +9,10 @@ answers 200.
 **A cycle** (`cycle`): take what the writers finished (recording what they wrote and
 judging lateness); keep the write right; ask TBA by the tiers, then the rankings and
 alliances that follow; compute each live season whose answers changed, whole
-(`season.compute_season`); then, holding the right, hand the writers, in order, the
-score's own rows, its own files, the season-wide rows and the season-wide files (in week
-1 the season-wide files before the season-wide rows). The cycle never waits for a write.
+(`season.compute_season`); then, holding the right, hand the writers their work in
+`handover.order`: the score's own rows, the playing rows and the start-only rows, each
+built and handed over as its own batch before the file render starts, then each season's
+own files and its season-wide files. The cycle never waits for a write.
 It ends with its line, the events gone blind, and a checkpoint of the run's record.
 
 **The calls** (`server.py`): ``ready``, ``stop`` (start no new cycle, finish the writes,
@@ -36,13 +37,14 @@ from src.data.utils import objs_type
 from src.db.models import Team
 from src.google import storage
 from src.google.year_path import year_from_path
-from src.watcher import asking, files as files_mod, journal
+from src.site.season_figures import season_figures_path
+from src.watcher import asking, files as files_mod, handover, journal
 from src.watcher.answers import Answers
 from src.watcher.asking import Ask
 from src.watcher.config import Settings
 from src.watcher.grant import Keeper
 from src.watcher.lines import CycleLines
-from src.watcher.writers import OWN, SEASON, Batch, Outcome, Writer
+from src.watcher.writers import OWN, Batch, Outcome, Writer
 
 
 def frozen_key(year: int) -> str:
@@ -159,10 +161,13 @@ class Watcher:
         self.pending: Dict[str, Pending] = {}
         self._seen: Dict[int, List[Dict[str, Any]]] = {}
         self._written: Dict[int, List[Dict[str, Any]]] = {}
+        self._parts = 0  # the record's parts this process has flushed (`_flush_jsonl`)
         self._frozen_etags: Dict[str, Optional[str]] = {}
         self._lost_own = False
         self._lock = threading.Lock()
-        self.rows_writer: Writer = Writer("rows", rows.write, self._the_run)
+        # A newer row takes a waiting one's place (in-place coalescing); a newer file is
+        # written with its newer batch, so an index follows its files.
+        self.rows_writer: Writer = Writer("rows", rows.write, self._the_run, in_place=True)
         self.files_writer: Writer = Writer("files", files.write, self._the_run)
         # A season-wide publish gives way to a score's own rows waiting behind it.
         rows.own_waiting = self.rows_writer.own_waiting
@@ -466,41 +471,49 @@ class Watcher:
             for y in self.years()
             if y != constants.CURR_YEAR
         )
-        for year in self.years():
-            objs = self.objs[year]
-            teams = self.teams if year == constants.CURR_YEAR else None
-            rows = self.rows.changed(year, objs, teams)
-            inputs = files_mod.Inputs(
-                teams=self.teams if year == constants.CURR_YEAR else self.season_teams[year],
-                prev_teams=self.rendered_teams,
-                past=self.past,
-                past_by_team=self._past_by_team(),
-                live={y: self.objs[y] for y in self.years() if y in self.objs},
-                seeds=self.seeds,
-            )
-            whole = trailing_changed and year == constants.CURR_YEAR
-            files = self.files.render(year, None if whole else self.rendered_from.get(year), inputs)
-            self.rendered_from[year] = objs
-            own_rows, own_files = own_keys(year, objs, own_events)
-            appeared = {
-                key: p.appeared_ms for key, p in self.pending.items() if p.year == year and key in scores
-            }
-            row_appeared = {(year, "matches", k): t for k, t in appeared.items()}
-            file_appeared = {f"event/{self.pending[k].event}": t for k, t in appeared.items()}
-            rows_own = {k: v for k, v in rows.items() if k in own_rows}
-            rows_rest = {k: v for k, v in rows.items() if k not in own_rows}
-            files_own = {k: v for k, v in files.items() if k in own_files}
-            files_rest = {k: v for k, v in files.items() if k not in own_files}
-            week1 = any(objs[2][e].week == 1 for e in own_events if e in objs[2])
-            n = self.cycle_n
-            self.rows_writer.submit(Batch(OWN, n, rows_own, {k: t for k, t in row_appeared.items() if k in rows_own}))
-            self.files_writer.submit(Batch(OWN, n, files_own, {k: t for k, t in file_appeared.items() if k in files_own}))
-            if week1:
-                self.files_writer.submit(Batch(SEASON, n, files_rest, {k: t for k, t in file_appeared.items() if k in files_rest}))
-                self.rows_writer.submit(Batch(SEASON, n, rows_rest, {k: t for k, t in row_appeared.items() if k in rows_rest}))
-            else:
-                self.rows_writer.submit(Batch(SEASON, n, rows_rest, {k: t for k, t in row_appeared.items() if k in rows_rest}))
-                self.files_writer.submit(Batch(SEASON, n, files_rest, {k: t for k, t in file_appeared.items() if k in files_rest}))
+        appeared = {key: p for key, p in self.pending.items() if key in scores}
+        row_appeared = {(p.year, "matches", k): p.appeared_ms for k, p in appeared.items()}
+        file_appeared = {f"event/{p.event}": p.appeared_ms for p in appeared.values()}
+        n = self.cycle_n
+        plans: Dict[int, Any] = {}
+        own: Dict[int, Tuple[Set[Any], Set[str]]] = {}
+        grouped: Dict[int, Dict[str, Set[Any]]] = {}
+        built: Dict[str, Dict[Any, Any]] = {}
+        rendered: Dict[int, Dict[str, Any]] = {}
+        # The order is `handover.order`'s: every row handed over before the render starts.
+        for step in handover.order(self.years()):
+            year = step.year
+            if step.kind == handover.PLAN:
+                objs = self.objs[year]
+                plans[year] = self.rows.plan(year, objs, self.teams if year == constants.CURR_YEAR else None)
+                own[year] = own_keys(year, objs, own_events)
+                grouped[year] = handover.groups(plans[year].keys, objs, own[year][0])
+            elif step.kind == handover.BUILD:
+                (group,) = step.groups
+                built.setdefault(group, {}).update(self.rows.build(plans[year], grouped[year][group]))
+            elif step.kind == handover.HAND_ROWS:
+                items: Dict[Any, Any] = {}
+                for group in step.groups:
+                    items.update(built.pop(group, {}))
+                appeared_ms = {k: t for k, t in row_appeared.items() if k in items}
+                self.rows_writer.submit(Batch(handover.batch_step(step.groups), n, items, appeared_ms))
+            elif step.kind == handover.RENDER:
+                inputs = files_mod.Inputs(
+                    teams=self.teams if year == constants.CURR_YEAR else self.season_teams[year],
+                    prev_teams=self.rendered_teams,
+                    past=self.past,
+                    past_by_team=self._past_by_team(),
+                    live={y: self.objs[y] for y in self.years() if y in self.objs},
+                    seeds=self.seeds,
+                )
+                whole = trailing_changed and year == constants.CURR_YEAR
+                rendered[year] = self.files.render(year, None if whole else self.rendered_from.get(year), inputs)
+                self.rendered_from[year] = self.objs[year]
+            elif step.kind == handover.HAND_FILES:
+                (which,) = step.groups
+                own_files = own[year][1]
+                files = {k: v for k, v in rendered[year].items() if (k in own_files) == (which == OWN)}
+                self.files_writer.submit(Batch(which, n, files, {k: t for k, t in file_appeared.items() if k in files}))
         self.rendered_teams = list(self.teams)
 
     # --- what the writers finished ---------------------------------------------------
@@ -582,14 +595,17 @@ class Watcher:
 
     def _flush_jsonl(self) -> None:
         """This cycle's lines of ``seen`` and ``written``, each a part of its own
-        (``journal``): the cost of a cycle does not grow with the day."""
+        (``journal``): the cost of a cycle does not grow with the day. Each flush is a part
+        number of its own, so a drain's flush at the moment of a cycle's (the stop after a
+        cycle) writes a new part, not the cycle's again."""
         at_ms = clock.now_ms()
+        self._parts += 1
         for lines, name in ((self._seen, journal.SEEN), (self._written, journal.WRITTEN)):
             for year in sorted(lines):
                 if not lines[year]:
                     continue
                 body = b"".join(json.dumps(line, sort_keys=True).encode("utf-8") + b"\n" for line in lines[year])
-                key = journal.part_key(year, name, at_ms, self.cycle_n)
+                key = journal.part_key(year, name, at_ms, self._parts)
                 if self._write_own(key, body, None, f"watcher/{name}") is None:
                     return
                 lines[year] = []
@@ -630,7 +646,16 @@ class Watcher:
 def own_keys(year: int, objs: objs_type, own_events: Set[str]) -> Tuple[Set[Any], Set[str]]:
     """The rows and files a cycle's own changes change directly (the design's "a score's
     own changes"): the events' rows, matches and team events, their teams' team years;
-    the events' files, their teams' files, the season's lists and Upcoming files."""
+    the events' files, their teams' files, the season's lists, parts and team figures parts,
+    its season figures file, and the Upcoming files.
+
+    The season figures file is an own file of every live season: a score moves its season
+    object `year`, and the score's own event page draws from it beside the event file (its
+    `year` and each team event's normalised EPA under ``left_out``), so it is written in the
+    same batch, and so the same index write, as the event file. Left in the season-wide
+    batch, it would wait behind every other event and team file a score rewrites under
+    ``embedded`` (about 2,000), and the score's event page would join its new event file with
+    an older season figures file for that long."""
     teams = {te.team for te in objs[3].values() if te.event in own_events}
     rows: Set[Any] = set()
     rows |= {(year, "events", e) for e in own_events if e in objs[2]}
@@ -639,6 +664,7 @@ def own_keys(year: int, objs: objs_type, own_events: Set[str]) -> Tuple[Set[Any]
     rows |= {(year, "team_years", ty.pk()) for ty in objs[1].values() if ty.team in teams}
     paths: Set[str] = {f"event/{e}" for e in own_events}
     paths |= {f"team/{n}" for n in teams}
+    paths.add(season_figures_path(year))
     if year == constants.CURR_YEAR:
         paths |= {f"events/{year}", "team_to_events", f"noteworthy_matches/{year}"}
         paths |= set(files_mod.season_paths(year)) | set(storage.UPCOMING_PATHS.values())

@@ -1052,7 +1052,10 @@ it, while the server keeps the pipeline and this step.
   `ROW_STORE_BATCH_ROWS` with a pause of `ROW_STORE_PAUSE_S` after each, table by table
   (`year`, `events`, `team_years`, `team_events`, `matches`, `teams`), then commits. A
   row's `body` is `answer.answer_json`, the route's own bytes, which
-  `tests/test_row_store_answer.py` holds to the server's app.
+  `tests/test_row_store_answer.py` holds to the server's app. Every JSON a row holds (body,
+  board rows, the hash's columns) is written by `answer.dumps` (orjson), byte for byte what
+  `json.dumps` wrote, a number that is not finite refused (`tests/test_row_store_encoding.py`
+  against `tests/reference_encoders.py`; whole seasons by `make row-encoding-check`).
 - **Only the rows that changed are built.** The record keeps beside each row's hash
   `"d:v:g"`: the digest `d` of what the row was built from (`rows.input_digests`: the
   object's field values, pickled with no memo so the bytes depend on the values alone;
@@ -1340,6 +1343,16 @@ watcher source, and every roll and job sets `ROW_STORE_RECORDS=google`.
   (`send.send_plan(give_way=…)`, committed; the rest waits again behind the own rows). The
   watcher's row batches are `WATCHER_ROW_BATCH_ROWS` (at most the row store's 1,000) and
   `WATCHER_ROW_PAUSE_S`.
+- **No row waits behind the render** (`src/watcher/handover.py`, `order`): the changed rows
+  are found once (`Rows.plan`), then built and handed over one priority group at a time
+  (`Rows.build`): the score's own rows, the playing rows (teams that have played, every
+  match, event and the year), the start-only rows (teams with no match yet, most of week
+  1's rows); each group its own publish and commit, all before the files are rendered, then
+  each season's own files (`watcher.own_keys`: the season figures file among them, since the
+  score's event page draws from it beside the event file) and its other files. The
+  rows writer coalesces in place (`writers.Queue`): a newer value takes a waiting one's
+  place. `watcher_measure/week1_sim.py` simulates the recorded first Saturday with the same
+  order and queue (`tests/test_watcher_week1_sim.py` holds its figures).
 - `seen` and `written` are written a part per cycle (`src/watcher/journal.py`);
   `matchday/watcher_lines.py` joins the parts.
 

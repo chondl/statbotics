@@ -1,0 +1,181 @@
+{
+ "load_seed_s": 41.76,
+ "moments": {
+  "day_start": "2026-03-07 05:39:57+00:00",
+  "tba_a": "2026-03-07 20:37:39+00:00",
+  "tba_b": "2026-03-07 20:37:41+00:00",
+  "changed": "['2026miche']",
+  "playing": 27
+ },
+ "figures": {
+  "past_objects": 163,
+  "past_bytes": 357075319,
+  "read_past_held": {
+   "read_s": 3.41,
+   "team_years": 52351,
+   "seasons": 23
+  },
+  "store_objects_dropped": 138,
+  "compute_w1a": {
+   "tba_ingest": 2.6879,
+   "avg": 0.0259,
+   "wins": 0.0948,
+   "start_season": 0.2865,
+   "order": 0.0131,
+   "loop_head": 0.4405,
+   "state_copy": 0.1504,
+   "loop_tail": 0.8434,
+   "n_head": 593,
+   "n_tail": 1448,
+   "fallback": 0.4435,
+   "playoffs": 0.0621,
+   "agg": 1.0551,
+   "metrics": 0.0497,
+   "tba_reads": 737,
+   "matches": 2041,
+   "team_years": 3758,
+   "team_events": 11946,
+   "whole_season_s": 3.3146,
+   "from_start_of_day_s": 2.5746
+  },
+  "compute_w1b": {
+   "tba_ingest": 1.0376,
+   "avg": 0.0167,
+   "wins": 0.0875,
+   "start_season": 0.2403,
+   "order": 0.0102,
+   "loop_head": 0.4753,
+   "state_copy": 0.1792,
+   "loop_tail": 0.8277,
+   "n_head": 593,
+   "n_tail": 1448,
+   "fallback": 0.5102,
+   "playoffs": 0.102,
+   "agg": 2.9346,
+   "metrics": 0.0613,
+   "tba_reads": 365,
+   "matches": 2041,
+   "team_years": 3758,
+   "team_events": 11946,
+   "whole_season_s": 5.2656,
+   "from_start_of_day_s": 4.5398
+  },
+  "compute_w1b2": {
+   "tba_ingest": 1.2972,
+   "avg": 0.0168,
+   "wins": 0.1122,
+   "start_season": 0.4416,
+   "order": 0.0087,
+   "loop_head": 0.6055,
+   "state_copy": 0.2492,
+   "loop_tail": 0.9273,
+   "n_head": 593,
+   "n_tail": 1448,
+   "fallback": 0.5933,
+   "playoffs": 0.1014,
+   "agg": 1.3038,
+   "metrics": 0.055,
+   "tba_reads": 365,
+   "matches": 2041,
+   "team_years": 3758,
+   "team_events": 11946,
+   "whole_season_s": 4.1656,
+   "from_start_of_day_s": 3.1097
+  }
+ },
+ "rebuild_all_rows": {
+  "rows": 27616,
+  "s": 13.77
+ },
+ "send_all_rows_fake_1000": {
+  "written": 27616,
+  "s": 2.92
+ },
+ "week1_plan_s": 2.213,
+ "week1_build": {
+  "year": {
+   "candidates": 1,
+   "s": 0.003
+  },
+  "events": {
+   "candidates": 343,
+   "s": 0.055
+  },
+  "team_years": {
+   "candidates": 3744,
+   "s": 0.964
+  },
+  "team_events": {
+   "candidates": 11495,
+   "s": 7.184
+  },
+  "matches": {
+   "candidates": 2041,
+   "s": 4.086
+  },
+  "teams": {
+   "candidates": 0,
+   "s": 0.0
+  }
+ },
+ "week1_changed": {
+  "year": 1,
+  "events": 343,
+  "team_years": 3744,
+  "team_events": 11495,
+  "matches": 2041,
+  "teams": 0
+ },
+ "week1_changed_total": 17624,
+ "batch_sizes": {
+  "year": {
+   "rows": 1,
+   "bytes": 6277,
+   "gzip6": 1638,
+   "gzip_s": 0.001,
+   "per_row_bytes": 6277,
+   "zlib1": 1888
+  },
+  "events": {
+   "rows": 343,
+   "bytes": 752763,
+   "gzip6": 83974,
+   "gzip_s": 0.021,
+   "per_row_bytes": 2194,
+   "zlib1": 117242
+  },
+  "team_years": {
+   "rows": 1000,
+   "bytes": 4391001,
+   "gzip6": 510231,
+   "gzip_s": 0.152,
+   "per_row_bytes": 4391,
+   "zlib1": 761070
+  },
+  "team_events": {
+   "rows": 1000,
+   "bytes": 2273864,
+   "gzip6": 169629,
+   "gzip_s": 0.062,
+   "per_row_bytes": 2273,
+   "zlib1": 260392
+  },
+  "matches": {
+   "rows": 1000,
+   "bytes": 13775860,
+   "gzip6": 1629833,
+   "gzip_s": 0.493,
+   "per_row_bytes": 13775,
+   "zlib1": 2514415
+  }
+ },
+ "send_week1_fake_1000_nopause": {
+  "written": 17624,
+  "s": 2.96
+ },
+ "load_end": [
+  6.9521484375,
+  7.326171875,
+  9.86767578125
+ ]
+}

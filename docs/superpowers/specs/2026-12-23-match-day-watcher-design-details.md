@@ -153,18 +153,43 @@ that improvement.
 
 ### Writing
 
-**The cycle**: ask; compute from the newest answers; then, on the processor, in order:
-build the score's own rows, render its own files; build the season-wide rows; render the
-season-wide files. Sends and uploads run in background threads, each starting as soon as
-its step's output is ready, so they overlap the steps after them; they release the
-interpreter's lock while waiting on the network. The next cycle starts when the
-processor's steps end (or 30 s after the cycle began, if later), without waiting for
-uploads to finish. In week 1 the two file steps go before the two row steps.
+**The cycle** (`backend/src/watcher/handover.py`, `order`): ask; compute from the newest
+answers; then, on the processor, in order: find each live season's changed rows once (the
+digests); build and hand over the score's own rows (its matches, its events, its teams'
+team years and team events); build and hand over the playing rows (every other changed row
+of teams that have played this season, with every match, event and the year, and every
+deleted row); build and hand over the start-only rows (the team years and team events of
+teams with no match yet, which move only with the season's averages: most rows in week
+1); then render each season's files and hand over its own files, then its other files.
+Each row group is one batch, so one publish and one commit: three a cycle at most. No row
+waits behind the render, in week 1 or after it.
 
-**Coalescing**: each writer (rows, files) keeps one queue of pending items by key. A newer
-cycle replaces a pending item of the same key; an item already in flight finishes, and
-the newer one follows it. So a writer never sends an older value after a newer one, and no
-cycle waits for another's writes.
+**Which files are a score's own**: its events' files, its teams' `team/{n}` (and, for the
+trailing season, `team/{n}/{year}`), and for the current season `events/{year}`,
+`team_to_events`, `noteworthy_matches/{year}`, the season lists and season parts, the team
+figures parts, home and the Upcoming files; and the season figures file of the score's
+season. The season figures file is an own file because a score moves the season object
+`year` it holds, and the score's event page draws `year` and each team event's normalised
+EPA from it beside the event file: handed over with the event file, it reaches the same
+index write. In the batch of other files it would wait behind every other event and team
+file a score rewrites while the event files embed the season figures (about 2,000), and
+the score's event page would join its new event file with an older season figures file for
+that long. Under `SEASON_WIDE_FIELDS=left_out` the batch of other files is nearly empty: a
+season-wide change alone renders no event or team file.
+
+Sends and uploads run in background threads, each starting as soon as its batch is handed
+over, so they overlap the steps after them; they release the interpreter's lock while
+waiting on the network. The next cycle starts when the processor's steps end (or 30 s after
+the cycle began, if later), without waiting for uploads to finish.
+
+**Coalescing** (`backend/src/watcher/writers.py`, `Queue`): an item already in flight
+finishes before a newer value of it follows. A newer value of a row still waiting takes the
+waiting value's place, keeping the earlier appearance, so a row waiting is written within
+one drain of what waited with it however often newer values come. A newer value of a file
+still waiting is taken out of its batch and written with the newer batch, so a batch's
+index still follows its files. A waiting item in a batch behind an own batch's place
+always moves to the own batch. So a writer never sends an older value after a newer one,
+and no cycle waits for another's writes.
 
 **Rows**: `send.plan_publish` and `send.send_plan` as built (`backend/src/row_store/send.py`):
 rows built only where the input digest changed, sent only where the answer's hash changed,

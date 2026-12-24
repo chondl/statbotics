@@ -7,9 +7,10 @@ between the units", the watcher and the rehearsal).
   "purged_ms": <ms>}`` (when the purge naming it was accepted; with no starter to purge,
   when its fixed address was written). Only each change's own rows and files are listed.
 
-Each cycle that has lines writes them as one part of its own,
-``watcher/{year}/{name}/{at_ms:013d}-{cycle:06d}.jsonl``, written once and never again
-(conditional on the key being absent), so a cycle's cost does not grow with the day. A
+Each cycle that has lines, and the drain at a stop or freeze, writes them as one part of
+its own, ``watcher/{year}/{name}/{at_ms:013d}-{part:06d}.jsonl`` (``part``: the writer's
+count of flushes, so two flushes at one moment name two parts), written once and never
+again (conditional on the key being absent), so a cycle's cost does not grow with the day. A
 reader lists the parts and joins them in key order (``read``), which is the order they were
 written in.
 """
@@ -25,8 +26,8 @@ def prefix(year: int, name: str) -> str:
     return f"watcher/{year}/{name}/"
 
 
-def part_key(year: int, name: str, at_ms: int, cycle: int) -> str:
-    return f"{prefix(year, name)}{at_ms:013d}-{cycle:06d}.jsonl"
+def part_key(year: int, name: str, at_ms: int, part: int) -> str:
+    return f"{prefix(year, name)}{at_ms:013d}-{part:06d}.jsonl"
 
 
 def read(bucket: Any, year: int, name: str) -> List[bytes]:
