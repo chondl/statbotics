@@ -536,7 +536,9 @@ read from two families of files beside the files they complete, and no component
   seasons under both values of the backend's `SEASON_WIDE_FIELDS` (`A` and `A.left_out`,
   `stateName` in `tests/pages/makeFixtures.mjs`); the contained page-load measurement
   (`make page-load-contained`, DEPLOY.md §1) times the new build over both file states
-  against the earlier build, run by run. A source guard (`tests/guards.test.mjs`) keeps every
+  against the earlier build, run by run, both builds' scripts served compressed as the real
+  site serves them (the fake site's `compress`; uncompressed, a script's added bytes cost
+  the `phone` profile several times what they cost a visitor). A source guard (`tests/guards.test.mjs`) keeps every
   read of an event file behind an entry point that calls `installSeasonFigures` first.
 - A page test that types into a select finds it by place, never by its id alone: the
   header holds two search boxes (wide and narrow windows) with the id

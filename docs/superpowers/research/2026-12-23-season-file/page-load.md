@@ -119,6 +119,21 @@ node docs/superpowers/research/2026-12-11-page-load-performance/harness/containe
   Chromium holds each request's first byte to at least the profile's latency and adds
   nothing to connection setup. The open case's 150 ms hold therefore overlaps the profile's
   40 or 150 ms rather than adding to it.
+- **Scripts are served compressed, as the real site serves them.** The real site answers
+  scripts, pages, stylesheets and JSON with zstd to a browser that offers it (Chromium does,
+  on `127.0.0.1` too), br or gzip to one that offers only those, and fonts and images as
+  they are (seen Thu 2026-12-24). The fake site does the same for the measurement
+  ([siteOptions.mjs](../2026-12-11-page-load-performance/harness/siteOptions.mjs), the
+  option `compress` of `frontend/tests/pages/fakeSite.mjs`), at the levels whose sizes
+  matched the real site's bytes, from bodies compressed before the first request. Served
+  uncompressed, as before Thu 2026-12-24 14:00 PT, a script's added bytes cost the `phone`
+  profile several times what they cost a visitor: a cold load on `phone` took about 1,450 ms
+  for the match page uncompressed and about 870 ms compressed.
+- **The paired-run rule flags identical builds.** The earlier build timed against itself
+  (Thu 2026-12-24, 16:31 to 16:41 PT, 7 runs, 38 cells, compressed) had two cells flagged as
+  a consistent cost (`event-past` cold phone +26 ms, `ev-match` move phone +15 ms) and two
+  failing the pass rule. A cell flagged in one run and not in the next is that noise; a real
+  cost shows in both runs and in a longer run of the cell.
 - **No edge location.** The fakes answer at once from memory; the live harness's traps of
   edge location and edge copies (the same assessment) do not arise here, and neither does an
   edge miss except the one the open case models.
@@ -150,6 +165,22 @@ later (4.9 KB more script on the page, 1.4 KB in `_app`, 3.6 KB in the match pag
 the fake site's uncompressed bytes; 2.2 KB gzipped) and the page's own work before its read
 takes about 10 ms more; the season figures file (2 KB) arrives inside the event file's
 transfer and is not on the path.
+
+**Ship 2's build served compressed** (`aa652b01` against `a50831e6`, Thu 2026-12-24, load
+average 0.8 to 1.2 on 8 processors). Two runs of 7 (15:57 to 16:12 and 16:12 to 16:27 PT)
+of the match cells and the cells nearest their bounds: the match page's loads that were
+consistently slower uncompressed are not (`match-past` cold phone +1 and -1 ms embedded, -1
+and -5 left_out; `match-live` inside phone -9 and +29 embedded, -15 and +15 left_out).
+Cells flagged in both runs: `event-live` cold phone embedded (+12, +23), `team-254-2024`
+cold phone embedded (+20, +19) and `match-ev` move phone left_out (+45, +26); others in one
+run only, as in the earlier build timed against itself. Those cells and the match page's,
+21 runs on `phone` (16:41 to 16:58 PT): no cell slower in 18 of 21 runs, all pass the rule;
+the median differences +3 to +13 ms embedded and 0 to +22 ms left_out, the new build slower
+in 10 to 16 of 21. Profiled (10 runs a series) the costs have no single place: the second
+request of the event file's stage (the season figures file, which the event file shares
+the profile's bandwidth with) ends the event file's transfer 1 to 4 ms later, and the match
+page's added script is 1.4 KB compressed (0.5 KB in `_app`); the match-to-event move's CPU
+time before content drawn is the same in both builds.
 
 **Before the readers.** The earlier build (`341cbe3a`)
 alone, one run on `broadband`, Wed 12-23 15:20 PT, under a load average of 34 in a
