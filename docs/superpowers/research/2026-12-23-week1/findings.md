@@ -45,7 +45,7 @@ The fast host's week-1 cycle agrees with this: build, render (18.7 s) and next c
 
 **The garbage collector is not a factor.** In a process holding what the watcher holds (767,184 tracked objects, **M**), a week-1 build ran no full collection, and `gc.freeze` changed nothing ([gc_watcher.json](week1/gc_watcher.json)).
 
-**Where a row's time goes** (cProfile of building every changed row, 14.2 s profiled, [profile_build.txt](week1/profile_build.txt), **M**):
+**Where a row's time goes** (cProfile of building every changed row, 14.2 s profiled, by `week1/anatomy.py`; the profile's output is summarised in this table and not kept, **M**):
 
 | Part | Share | Language or algorithm |
 |---|---|---|
@@ -57,7 +57,7 @@ The fast host's week-1 cycle agrees with this: build, render (18.7 s) and next c
 
 Per row on this machine at a quiet moment (**M**): 0.10 ms for team years and team events, 0.05 ms for events, and **0.68 ms for matches** (board columns and a 13.8 KB request row). Matches are 12% of the rows and about half the build time.
 
-**Finding changed rows** (`plan_publish`, [profile_plan.txt](week1/profile_plan.txt)) spends 1.7 s of 2.8 s rebuilding an Arrow table from the objects (`parquet.arrow_table` → `to_row`), because the watcher has no Parquet tables to hand it. That cost is the language.
+**Finding changed rows** (`plan_publish`, profiled by `week1/anatomy.py`, output not kept) spends 1.7 s of 2.8 s rebuilding an Arrow table from the objects (`parquet.arrow_table` → `to_row`), because the watcher has no Parquet tables to hand it. That cost is the language.
 
 **Sending.**
 - **Request size per row** (**M**): 4.4 KB for team years, 2.3 KB for team events, 13.8 KB for matches, 2.2 KB for events.
@@ -189,7 +189,7 @@ These runs keep the as-built build of 0.58 ms a row. Adding orjson takes about 1
 - **The remedy:**
   - build the own rows first (75 rows, about 0.05 s) and hand them over at once;
   - build the rest and hand them over before the render, sent in priority groups. First the playing rows (6,323: team years and team events of teams that have played, matches, events), then the start-only rows (11,301);
-  - commit after each group (3 commits a cycle).
+  - commit after each group (one commit per priority group and live season: 3 a cycle with one live season, up to 6 while the trailing season is live too).
 - **Why not commit every batch.** The API Worker's cache key holds the publish number (`cache.ts` `cacheKey`). Committing every batch (35 a cycle) would empty the cache about once a second all week-1 day.
 - **What a client sees, ordinary case on a slow host, with (a):**
 
@@ -281,7 +281,7 @@ Sending faster ((c): gzip and parallel requests) is the next step only if the re
 
 All under `week1/` beside this file (each run from `backend/`):
 - **Scripts:** [anatomy.py](week1/anatomy.py), [diff_rows.py](week1/diff_rows.py), [derivable.py](week1/derivable.py), [fast_build.py](week1/fast_build.py), [gc_check.py](week1/gc_check.py), [gc_watcher.py](week1/gc_watcher.py), [sqlite_proxy.py](week1/sqlite_proxy.py), [appearances.py](week1/appearances.py), [sim.py](week1/sim.py), [drift.py](week1/drift.py).
-- **Outputs:** the `.json`, `.log` and `profile_*.txt` files beside them, and `data/week1_appearances.json` (the scores of 03-05 to 03-08 from the recording).
+- **Outputs:** the `.json` and `.log` files beside them (the three cProfile outputs, `profile_*.txt`, held local file paths and are not kept: their figures are in the tables above, and `anatomy.py` writes them again with the paths stripped), and `data/week1_appearances.json` (the scores of 03-05 to 03-08 from the recording).
 - **Removed after use:** the 159 MB of pickled season state and rows, and the TBA reader's temporary cache.
 - **Built from these findings:** the hand-over order, orjson and in-place coalescing (`backend/src/watcher/handover.py`, `backend/src/row_store/answer.py`, `backend/src/watcher/writers.py`); the simulation now follows the watcher's own order and queue (`backend/watcher_measure/week1_sim.py`, held by `backend/tests/test_watcher_week1_sim.py`), and the byte-for-byte proof over whole seasons is `make row-encoding-check`.
 - **Measured once built** (Wed 12-23, on the same machine, load 23 to 31): `make row-encoding-check DAY=2026-03-21` found all 687,113 rows equal (every table of production's 23 past seasons, 2002 to 2025, and of 2026 at the recorded Saturday's start, after 2026miche_qm25 and at the Saturday's end). What it did not cover: 2027 (a season with no match yet), 2026 at its end, and the teams table of 2027, the rows production publishes now; it ran once, outside `make test` and `make ship`. Those rows are covered instead by the encoder's own proof: the only places where orjson writes otherwise than the encodings it replaced are the three the encoder settles (a number that is not finite, a float outside Python's fixed notation, an integer past 64 bits), and `backend/tests/test_row_store_encoding.py` plants a NaN and both infinities in every JSON column and every float column of every table and builds the row both ways (the answer writes `null` inside a JSON column, as the route's pydantic step does; a float column's row is refused by the hash, as before), beside every row of the API fixture (2002, 2019, 2026 and 2027, every table) and every row the tick builds at each cycle of the recorded slice. The build with the guarded orjson took 0.402 ms a row against 0.544 ms (CPU, same process, the encoders alternating first slice by slice) at the week-1 moment, 1.35 times faster, and 1.4 to 2.2 times on 2025's rows; less than the 2.4 times above, which left out the check for numbers orjson writes otherwise (about 0.01 to 0.02 ms a row) and the table JSON columns `to_row` still writes with Python's own encoder. At 0.43 ms a row the simulation gives own rows 157 s, playing rows 167 s and start-only rows 182 s.

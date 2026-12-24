@@ -190,8 +190,9 @@ Branch `feature/watcher-week1` from `cph-staging`, its own pull request.
   covers 17,624 week-1 rows of one season.
 - **Builds** (1) **hand-over order**: the own rows built and handed to the rows writer at
   once, then the playing and start-only rows handed over before the file render starts,
-  with `send.send_plan` committing after each priority group (three commits a cycle, never
-  one a batch: the API Worker's cache key holds the publish number); the order is one pure
+  with `send.send_plan` committing after each priority group (one commit per priority group and live
+  season, so three a cycle with one live season and up to six while the trailing season is
+  live too, never one a batch: the API Worker's cache key holds the publish number); the order is one pure
   function, `watcher/handover.py` `order(...)`, used by `_hand_over` and by the simulation.
   (2) **orjson** for the answer body (`orjson.dumps(model.to_dict(), option=OPT_NON_STR_KEYS)`),
   the board rows (for `jsonable_encoder`) and the row hash's sorted columns
