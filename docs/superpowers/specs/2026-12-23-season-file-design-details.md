@@ -242,7 +242,9 @@ page's notice gives the older copy's time.
 - **The fill's check**, run without writing over production's stored tables as copied Mon
   2026-12-21 (`fillcheck.py`, measured): for each of 2002 to 2025 without 2021, the table
   rebuilt from the season teams' stored EPAs reproduced every stored team-year and team-event
-  value: 154,357 of 154,357. The fill runs the same check before writing each season.
+  value: 154,357 of 154,357. The fill runs the same check before writing each season, and
+  then requires the file's `year` to equal the `year` the season's event files under its
+  epoch embed (one season event's file read), since a page joins the two.
 - **The ship's check**: every season's season figures file and each live season's 11 team
   figures parts are present and decode; for sampled past seasons the table reproduces sampled
   event files' values and `year` equals theirs (past files keep the old fields, so this check

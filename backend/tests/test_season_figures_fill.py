@@ -98,12 +98,21 @@ def seed_manifest(bucket, **kw):
     bucket.objects["manifest.json"] = Manifest(**kw).to_json().encode()
 
 
+def stored(bucket, tables, o, epoch=1, year=None):  # noqa: F811
+    """The season's tables, and the event file under its epoch that the fill compares the
+    file's ``year`` with, embedding ``year`` (the season's own by default)."""
+    _write_tables(tables, o)
+    key = f"hist/{epoch}/event/{fill.beside_event_key(o)}"
+    bucket.objects[key] = storage.compress({"year": o[0].to_dict() if year is None else year, "team_events": []})
+    return key
+
+
 def test_a_passing_season_is_written_once_under_its_epoch_and_moves_nothing(
     bucket, mirror, tables, capsys  # noqa: F811
 ):
     seed_manifest(bucket, hist_epoch=2, hist_epochs={str(PAST): 4})
     o = season(PAST)
-    _write_tables(tables, o)
+    stored(bucket, tables, o, epoch=4)
     before = dict(bucket.objects)
 
     assert fill.main(["--year", str(PAST)]) == 0
@@ -134,7 +143,7 @@ def test_a_season_never_under_an_epoch_is_written_under_the_code_s_epoch(
     as ``year_epoch.publish_past_year`` probes it."""
     monkeypatch.setattr(fill, "HIST_EPOCH", 3)
     seed_manifest(bucket, hist_epoch=1)
-    _write_tables(tables, season(PAST))
+    stored(bucket, tables, season(PAST), epoch=3)
     fill.main(["--year", str(PAST)])
     assert path(3, PAST) in bucket.objects
 
@@ -147,7 +156,7 @@ def test_a_failing_season_is_named_left_unwritten_and_fails_the_job(
     off_by_one = next(x for x in bad[3].values() if x.team == 7)
     off_by_one.norm_epa += 1
     for o in (good, bad):
-        _write_tables(tables, o)
+        stored(bucket, tables, o)
 
     with pytest.raises(fill.SeasonsNotReproduced, match=str(PAST)):
         fill.fill([OLD, PAST], check_only=False)
@@ -174,7 +183,7 @@ def test_the_job_fails_in_its_run(bucket, mirror, tables, failures_seen):  # noq
 
 def test_check_only_writes_nothing(bucket, mirror, tables, capsys):  # noqa: F811
     seed_manifest(bucket, hist_epoch=1)
-    _write_tables(tables, season(PAST))
+    stored(bucket, tables, season(PAST))
     before = dict(bucket.objects)
     assert fill.main(["--year", str(PAST), "--check-only"]) == 0
     assert bucket.objects == before
@@ -186,12 +195,42 @@ def test_a_present_file_that_differs_is_named_and_left(bucket, mirror, tables, c
     """``hist/`` is never rewritten: a file already there that the tables do not give again
     stays, and the season fails, named."""
     seed_manifest(bucket, hist_epoch=1)
-    _write_tables(tables, season(PAST))
+    stored(bucket, tables, season(PAST))
     bucket.objects[path(1, PAST)] = storage.compress({"year": {}, "norm_epa": None})
     with pytest.raises(fill.SeasonsNotReproduced):
         fill.fill([PAST], check_only=False)
     assert body(bucket.objects[path(1, PAST)]) == {"year": {}, "norm_epa": None}
     assert f"season-figures-fill {PAST} present {path(1, PAST)} differs" in capsys.readouterr().out
+
+
+def test_a_season_whose_event_files_embed_another_year_is_named_and_left_unwritten(
+    bucket, mirror, tables, capsys  # noqa: F811
+):
+    """A page joins the file with the season's event files under the epoch: a ``year`` row
+    that differs from the one they embed (event files rendered from older tables), or no
+    event file there, leaves the season unwritten and the job failing, named, in a dry run
+    too."""
+    seed_manifest(bucket, hist_epoch=1)
+    o = season(PAST)
+    older = {**o[0].to_dict(), "score_mean": 1.0}
+    key = stored(bucket, tables, o, year=older)
+    for check_only in (True, False):
+        with pytest.raises(fill.SeasonsNotReproduced, match=str(PAST)):
+            fill.fill([PAST], check_only=check_only)
+    assert path(1, PAST) not in bucket.objects and mirror.objects == {}
+    out = capsys.readouterr().out
+    assert f"season-figures-fill {PAST} not written: year differs from {key}'s in score_mean" in out
+
+    del bucket.objects[key]
+    with pytest.raises(fill.SeasonsNotReproduced, match=str(PAST)):
+        fill.fill([PAST], check_only=False)
+    assert path(1, PAST) not in bucket.objects
+    assert f"no event file {key} under the season's epoch" in capsys.readouterr().out
+
+
+def test_the_year_is_compared_with_a_season_event_s_file():
+    o = season(PAST)
+    assert fill.beside_event_key(o) == f"{PAST}casj"
 
 
 def test_a_season_with_no_season_team_has_no_table_and_no_values(bucket, mirror, tables):  # noqa: F811
@@ -204,7 +243,7 @@ def test_a_season_with_no_season_team_has_no_table_and_no_values(bucket, mirror,
         type=EventType.OFFSEASON, week=9, status=EventStatus.COMPLETED, first_event=False,
         epa=10.0, norm_epa=None,
     )
-    _write_tables(tables, o)
+    stored(bucket, tables, o)
     fill.fill([PAST], check_only=False)
     assert body(bucket.objects[path(1, PAST)])["norm_epa"] is None
 
@@ -228,7 +267,7 @@ def test_a_whole_fill_writes_its_marker_once_every_season_s_file_is_there(
     ship's check requires every season's file."""
     seed_manifest(bucket, hist_epoch=1, blobs=live_blobs())
     for y in (OLD, PAST):
-        _write_tables(tables, season(y))
+        stored(bucket, tables, season(y))
     monkeypatch.setattr(fill, "seasons", lambda: [OLD, PAST])
     assert fill.main([]) == 0
     assert body(mirror.objects[MARKER_KEY])["seasons"] == [OLD, PAST]
@@ -243,7 +282,7 @@ def test_no_marker_from_one_season_a_dry_run_or_a_failing_season(
     good, bad = season(OLD), season(PAST)
     next(x for x in bad[3].values() if x.team == 7).norm_epa += 1
     for o in (good, bad):
-        _write_tables(tables, o)
+        stored(bucket, tables, o)
     monkeypatch.setattr(fill, "seasons", lambda: [OLD, PAST])
     fill.main(["--year", str(OLD)])
     fill.main(["--check-only", "--year", str(OLD)])
@@ -262,7 +301,7 @@ def test_no_marker_while_a_live_season_has_not_published_its_files(
     blobs = live_blobs()
     del blobs["team_figures/2026.part=3000"]
     seed_manifest(bucket, hist_epoch=1, blobs=blobs)
-    _write_tables(tables, season(PAST))
+    stored(bucket, tables, season(PAST))
     monkeypatch.setattr(fill, "seasons", lambda: [PAST])
     with pytest.raises(fill.LiveSeasonsNotPublished, match="2026"):
         fill.main(["--check-only"])

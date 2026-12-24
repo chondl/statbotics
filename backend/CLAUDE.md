@@ -138,7 +138,9 @@ Never add a `/v3/site` route for a page to read.
     once: each past season with matches (2002 to 2025 without 2021, and 2026 once its trailing
     window has closed), from its stored tables, without recomputing it. Per season it first
     checks that the table rebuilt from the season teams' stored EPAs reproduces every stored
-    team-year and team-event `norm_epa`, then writes `hist/{epoch}/season_figures/{year}`
+    team-year and team-event `norm_epa`, and that the file's `year` equals the `year` the
+    season's event files under its epoch embed (one of them read: the first season event by
+    key), then writes `hist/{epoch}/season_figures/{year}`
     under the season's current year epoch only where absent (R2 first, then Google's
     storage): a name no page has read, so no epoch moves and the index is not written. A
     season that fails the check, or whose file under the epoch holds other bytes, is named
