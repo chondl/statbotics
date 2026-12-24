@@ -1,10 +1,11 @@
 // The contained page-load measurement measures what it says
 // (docs/superpowers/research/2026-12-11-page-load-performance/harness/contained.mjs): the
 // runner's addresses come from one setting, its statistics and pass rule are the plan's, every
-// entry path of the design's table is a cell, and each cell, run in a real browser over the
-// fakes, sends the requests the design's table gives for the build the export is. Only the
-// last needs the export and the browser: it shows the harness's addresses, fixture states,
-// clock and moves reach the pages it names, which no unit test of the harness can.
+// entry path of the design's table is a cell, and representative cells, run in a real
+// browser over the fakes, send the requests the design's table gives for the build the
+// export is. Only the last needs the export and the browser: it shows the harness's
+// addresses, fixture states, clock and moves reach the pages it names, which no unit test of
+// the harness can.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -91,15 +92,29 @@ function assertAsDesigned(r, spec, raced = null) {
   }
 }
 
-// Each cell cold; the reload modes (the harness's clock across documents) on the unsettled
-// event and the team page. The measurement's report checks every mode of every run 1.
-const ALL_MODES = ["event-live", "team-254"];
-for (const sc of CONTAINED) {
+// The cells that show the harness measures what it says: a cold load and a warm one (the
+// reload past the minute, the harness's clock across documents) of the unsettled event, and
+// a cold load of each other page kind that gains a request (match, current-season team page);
+// the move below is Compare's, the fourth such kind. Every cell and mode is checked against
+// the design's table by the measurement's own run (`contained.mjs`, each cell's first run),
+// so this file keeps the suite's share small.
+const CELLS = { "event-live": ["cold", "after"], "match-live": ["cold"], "team-254": ["cold"] };
+const MOVES = ["compare"];
+test("the representative cells are cells of the measurement", () => {
+  for (const [id, modes] of Object.entries(CELLS)) {
+    const sc = CONTAINED.find((s) => s.id === id);
+    assert.ok(sc, `no cell ${id}`);
+    for (const m of modes) assert.ok(sc.modes[m], `${id} has no mode ${m}`);
+  }
+  for (const id of MOVES) assert.ok(CONTAINED_MOVES.some((m) => m.id === id), `no move ${id}`);
+});
+
+for (const sc of CONTAINED.filter((s) => s.id in CELLS)) {
   test(`cell ${sc.id}: the design's requests (${BUILD} build)`, async () => {
     RUN.setTarget({ site: SITE_ORIGIN, data: DATA_ORIGIN });
     S.data.use(STATE);
     try {
-      const modes = ALL_MODES.includes(sc.id) ? Object.keys(sc.modes) : ["cold"];
+      const modes = CELLS[sc.id];
       const rs = await C.runLoad(ENV, sc, { profile: "direct", build: BUILD, run: 1, modes });
       for (const r of rs) {
         assert.ok(r.ok, `${sc.id} ${r.mode}: content not drawn`);
@@ -111,7 +126,7 @@ for (const sc of CONTAINED) {
   });
 }
 
-for (const mv of CONTAINED_MOVES) {
+for (const mv of CONTAINED_MOVES.filter((m) => MOVES.includes(m.id))) {
   test(`move ${mv.id}: the design's requests (${BUILD} build)`, async () => {
     RUN.setTarget({ site: SITE_ORIGIN, data: DATA_ORIGIN });
     S.data.use(STATE);

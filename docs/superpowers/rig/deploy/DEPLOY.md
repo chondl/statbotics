@@ -363,6 +363,78 @@ be corrupt on a machine shared with other work. Set it on the command line
 `api-worker-deps` step installs the API Worker's packages the same way, with the
 same cache folder.
 
+### The season-file ships
+
+The season figures file `season_figures/{year}` and the team figures parts
+`team_figures/{year}.part={start}` ([the season-file design](../../specs/2026-12-23-season-file-design.md);
+[backend/CLAUDE.md](../../../../backend/CLAUDE.md), "Publishing to R2") reach production in
+three ships, by the rule that prepared files change only by adding (the root
+[CLAUDE.md](../../../../CLAUDE.md#prepared-files-change-only-by-adding)). Each is an ordinary
+`make ship`; what differs is what must be true before it and what follows it.
+
+| Ship | Contains | Must be true before |
+|---|---|---|
+| 1, writers | both families written by the tick, the watcher and its nightly pass; the old fields still written; the declared list, path grammar, live set and the ship's check with them; the fill | `make test`; the contained day under `embedded` prints every publish equal |
+| 2, pages | the event, match, Summary view and Compare reads of the new files; the head script's season figures read | ship 1 shipped, the fill run and `make check-prepared` passing on production; `make page-load-contained` passing |
+| 3, the old fields leave | `_read_event`, `_read_team` and the render gate as under `SEASON_WIDE_FIELDS=left_out`; the setting, its guard and `matchday.env`'s line removed | 7 days from ship 2's `shipped` line with no ship of pages reading the old fields since |
+
+**Ship 1.** Before it: `make test`, and the contained whole day under `embedded`, `make
+matchday-local DAY=2026-03-21 PIPELINE=watcher SEASON_WIDE_FIELDS=embedded`, printing
+`season-figures: <n> publishes equal` (the values computed from the new files equal the
+same publish's old fields at every publish). The ship's own `check-prepared` then names
+each past season's season figures file as missing, and each live season's season figures
+file and team figures parts until that season publishes with the new code: these misses
+and no others are expected, and the ship ends `ship: failed (check-prepared)` with
+`shipped` passed. Then, in order:
+
+1. The live seasons' files: `make reprocess-curr-year`, and, while the trailing window is
+   open (until Dec 28 00:00 PT), `make reprocess-year YEAR=<trailing season>`; or wait for
+   each season's next cycle.
+2. **The fill's dry run**, a precondition of the fill: `make fill-season-figures
+   CHECK_ONLY=1` checks every past season and writes nothing; its log names each season
+   whose stored `norm_epa` values the season's table does not reproduce. Measured on
+   production's stored tables as copied Mon 2026-12-21: 154,357 of 154,357 values
+   reproduced, none failing. A season that fails is not filled: `make reprocess-year
+   YEAR=<season>` advances its year epoch and writes its season figures file with every
+   other file of the season (for 2025, 3,803 team-year files besides its event files and
+   lists), and its pages then show the values as today's rule computes them.
+3. **The fill**: `make fill-season-figures` (one season: `YEAR=<season>`). A one-off Cloud
+   Run job (`statbotics-season-figures-fill`, the release's image, the job settings,
+   `RELEASE_COMMIT`, one-hour limit; source `job-season-figures-fill`) writes
+   `hist/{epoch}/season_figures/{year}` for each past season with matches (2002 to 2025
+   without 2021, and 2026 when run after Mon 2026-12-28 00:00 PT; before then window close
+   writes 2026's) under the season's current year epoch, only where absent, R2 first: a
+   name no page has read, so no epoch moves and no index is written. It pauses no scheduled
+   job (no pipeline lock, no index write). The make command returns when the job has ended
+   and fails when it failed, naming each season not written.
+4. `make check-prepared` finds every season's season figures file and each live season's
+   11 team figures parts, and `make failure-check` passes.
+
+**Ship 2.** Before it: ship 1's steps above done, `make check-prepared` passing on
+production, and the contained page-load measurement passing:
+`make page-load-contained EARLIER=<ship 1's commit> NEW=<ship 2's commit>` (or `NEW_OUT=<a
+test export's folder>`) builds each commit's test export once into
+`.git/page-load-exports/<commit>/out`, runs both builds over the page suite's fakes on the
+`broadband` and `phone` profiles, 7 runs a cell, and prints each cell's verdict, the open
+case (not judged) and the compatibility pass (the earlier build over the `embedded` files
+draws every page as it does today). A cell passes when the new build's median is at most
+the earlier build's median plus the larger of the two builds' interquartile ranges in that
+cell, and the page suite shows no added stage. It needs an otherwise idle processor; a
+failing cell is run again on one, and if it still fails, ship 2 waits for its cause to be
+fixed. Method and traps: [the page-load measurement](../../research/2026-12-23-season-file/page-load.md).
+Record ship 2's `site_static: build … shipped` line: ship 3's date counts from it.
+
+**Ship 3** ships 7 days after ship 2's `shipped` line, provided no ship since has carried
+pages that read the old fields (a ship going back to such pages restarts the 7 days). Its
+date is ship 2's day plus 7, written here when ship 2 has shipped.
+
+**The rehearsal runs the old fields left out from ship 1 on.** `backend/matchday/matchday.env`
+sets `MATCHDAY_SEASON_WIDE_FIELDS=left_out`, which the rig gives the rehearsal pipeline, its
+fill job (the reference publish) and its watcher as `SEASON_WIDE_FIELDS`, so the rehearsal
+writes as production will after ship 3 (§12, "The rehearsal's watcher"). Production never
+holds it: the settings guard refuses `left_out` in any process that is not a rehearsal
+process, and no roll or job of production is given it.
+
 ## 2. MANDATORY pre-deploy checklist
 
 Before every deploy, create this as a todo list and work through it — do not
@@ -598,6 +670,7 @@ Deploying code does **not** re-ingest data. Choose the smallest rebuild:
 | The **trailing year** (`CURR_YEAR − 1`) while the trailing window is open (until Dec 28 00:00 PT) | Nothing — the gate runs trailing cycles and window close | The five-minute tick refreshes it like the current year ([DATA-REFRESH.md §3](../DATA-REFRESH.md#c-the-trailing-year--trailing-cycles)). `make reprocess-year` of it runs a full trailing cycle instead of the past-year path. `make verify-trailing YEAR= EVENT=` checks one event's file at the data address against the API. |
 | Past seasons' **record files** absent (once, after the deploy that first writes them) | `make fill-records YEAR=2019`, then `make fill-records YEAR=all` | Cloud Run job writing the record files from the stored Parquet, recomputing nothing ("Filling the record files" below). |
 | Past seasons' **Events order files** absent (once, after the deploy that first writes them) | `make fill-events-order YEAR=2019`, then `make fill-events-order YEAR=all` | Cloud Run job writing `team_to_events/<season>` and `event_places/<season>` from the stored Parquet, recomputing nothing ("Filling the Events order files" below). |
+| Past seasons' **season figures files** absent (once, after the deploy that first writes them) | `make fill-season-figures CHECK_ONLY=1`, then `make fill-season-figures` | Cloud Run job checking each past season's stored values against its table, then writing `hist/{epoch}/season_figures/<season>` where absent, recomputing nothing (§1, "The season-file ships"). |
 | Full history from scratch | [historical-backfill.md](../../deliverables/historical-backfill.md) | Db-less `reset_all_years`: one pass emits every year's Parquet + site blobs under its year epoch + the current-year publish. No DB build/reseed. |
 
 The hourly cron **does** pick up genuinely new TBA events on its own (the
@@ -1997,7 +2070,7 @@ recording, the deployment, the read-back, the starting data, the day, the row st
 comparison and the report. The comparison writes its lines to the run's
 `comparison.txt`; a table not equal goes on to the report, which fails rule 4 naming it.
 Once deployed, the stand-in is scaled to zero whatever the outcome. `make matchday-report RUN=<run>` prints a finished run's verdicts again.
-Every rehearsal target that reaches Google (each but `matchday-local`), and each backend module
+Every rehearsal target that reaches Google (each but `matchday-local` and `season-file-volume`), and each backend module
 `make matchday` runs on the rig's machine (the plan, the report), is given the rig's
 `PROJECT_ID` as `--project` and stops naming `PROJECT_ID` when it is empty; none leaves Google's
 client to find a project in the machine's environment (`test_matchday_rig.py`,
@@ -2046,8 +2119,9 @@ send no holder number, are taken as before. What a watcher run adds:
   (`WATCHER_LEASE_S`, `WATCHER_RENEW_S`), an event's blindness (`WATCHER_BLIND_S`), the cycle
   lines' ceiling (`WATCHER_CYCLE_LINES_PER_DAY`), the uploads' parallelism
   (`WATCHER_UPLOAD_WORKERS`) and the row batches (`WATCHER_ROW_BATCH_ROWS`,
-  `WATCHER_ROW_PAUSE_S`). `--list watcher` prints both lists: what the grant passes at each
-  start. The rehearsal server's `WATCHER_RUNS` is set by its pipeline (`none`, `plain`,
+  `WATCHER_ROW_PAUSE_S`). `WATCHER_PASSED`, both lists and `SEASON_WIDE_FIELDS`, is what the
+  grant passes at each start: `--list watcher` prints it, and the rig reads the same tuple
+  (`matchday_watcher.watcher_settings`) and refuses a watcher's settings lacking any of it. The rehearsal server's `WATCHER_RUNS` is set by its pipeline (`none`, `plain`,
   `starter`; `matchday_command.WATCHER_RUNS`); production sets none.
 - **`PIPELINE=watcher`**: the job runs from the live image (`python -m src.watcher --instance
   statbotics-matchday-watcher`, `WATCHER_GRANT=none`) from the step `start`; the conductor cancels and runs it through the
@@ -2088,6 +2162,22 @@ send no holder number, are taken as before. What a watcher run adds:
   many writes to the rehearsal's Google bucket).
 - After the comparison, `watcher lines` copies the watcher's `seen.jsonl` and `written.jsonl`
   into the run (`python -m matchday.watcher_lines`, as the fill job).
+- **The old fields left out** (`SEASON_WIDE_FIELDS=left_out`, from `matchday.env`'s
+  `MATCHDAY_SEASON_WIDE_FIELDS`; §1, "The season-file ships"): the watcher, the rehearsal
+  pipeline and the fill job's reference publish all write as production will after ship 3,
+  so rule 4 compares files written alike, and a score writes its forced set alone (45 files
+  and 64 writes for one qualification score of the recorded season, 388 and 437 for a week-1
+  score).
+- **On this machine, before a real run**: `make matchday-local DAY=2026-03-21 PIPELINE=watcher
+  SEASON_WIDE_FIELDS=left_out` (and `=embedded`) runs the real watcher over the whole day,
+  compares it with the tick's publish written under the same value and prints
+  `season-figures: <n> publishes equal` and a `season-file:` line (render and upload seconds,
+  files and rows a cycle and a score; `SEASON_WIDE_FIELDS` is refused without
+  `PIPELINE=watcher`). `make season-file-volume DAY=2026-03-21` runs the real watcher under
+  `left_out` at the design's four cases (one qualification score, a busy 30 s cycle, a busy
+  five minutes, one week-1 score), a process each, and prints each case's files and writes
+  against the design's (45 and 64, 91 and 117, 337 and 384, 388 and 437), failing when one is
+  above. Both read `make matchday-fetch`'s folder and reach nothing outside the machine.
 - **Nothing keeps running.** From the step `start` on, the command's end stops what it started,
   whether the run ends, fails or is interrupted (SIGINT, SIGTERM): the plain process's running
   executions cancelled (`deploy.sh matchday-watcher-stop`), or the starter and its container

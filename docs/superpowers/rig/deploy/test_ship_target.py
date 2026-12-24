@@ -1133,6 +1133,45 @@ class RowStoreTargets(MakeCase):
         self.assertRegex(out, r"(?m)^test-watcher-starter: \d+ s \(FAILED\)$")
         self.assertRegex(out, r"(?m)^test: \d+ s in all, FAILED$")
 
+    def test_test_season_file_runs_the_build_s_three_parts_each_timed(self):
+        fakes.fake_bin(self.bin, "uv")
+        fakes.fake_bin(self.bin, "node")
+        rc, out, err = self.make("test-season-file")
+        self.assertEqual(rc, 0, out + err)
+        self.assertRegex(out, r"(?m)^test-season-file-backend: \d+ s\ntest-season-file-frontend: \d+ s\n"
+                              r"test-season-file-pages: \d+ s$")
+        [call] = self.calls("uv")
+        files = [a for a in call["args"] if a.startswith("tests/")]
+        self.assertIn("tests/test_season_figures.py", files)
+        self.assertIn("tests/test_season_file_writers.py", files)
+        for f in files:  # every file named exists in this checkout's backend
+            self.assertTrue(os.path.exists(os.path.join(REPO, "backend", f)), f)
+        unit, pages = [c["args"] for c in self.calls("node")]
+        self.assertEqual(unit[:2], ["--test", "--test-reporter=dot"])
+        self.assertIn("tests/seasonFigures.test.mjs", unit)
+        # The page suite's two files alone, over the runner's own test export.
+        self.assertEqual(pages, ["tests/pages/run.mjs", "tests/pages/seasonFigures.test.mjs",
+                                 "tests/pages/teamFigures.test.mjs"])
+        for f in unit[2:] + pages:
+            self.assertTrue(os.path.exists(os.path.join(REPO, "frontend", f)), f)
+        rc, out, _ = self.make("test-season-file", "TEST_SEASON_FILE_FRONTEND=false")
+        self.assertNotEqual(rc, 0)
+        self.assertRegex(out, r"test-season-file-frontend: \d+ s \(FAILED\)")
+        self.assertRegex(out, r"(?m)^test-season-file-pages: \d+ s$")
+
+    def test_page_load_contained_hands_the_harness_its_commits_and_folder(self):
+        fakes.fake_bin(self.bin, "node")
+        rc, out, err = self.make("page-load-contained", "EARLIER=" + "a" * 40, "NEW=" + "b" * 40)
+        self.assertEqual(rc, 0, out + err)
+        args = self.calls("node")[-1]["args"]
+        self.assertEqual(args[0], os.path.join(REPO, "docs/superpowers/research/2026-12-11-page-load-performance"
+                                                     "/harness/contained.mjs"))
+        self.assertTrue(os.path.exists(args[0]), args[0])
+        self.assertEqual(args[1:], ["--earlier", "a" * 40, "--new", "b" * 40])
+        rc, out, err = self.make("page-load-contained", "NEW_OUT=/tmp/out")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.calls("node")[-1]["args"][1:], ["--new-out", "/tmp/out"])
+
     def test_test_watcher_runs_the_watcher_s_backend_tests_then_the_starter_s_suite(self):
         fakes.fake_bin(self.bin, "uv")
         rc, out, err = self.make("test-watcher", "TEST_WATCHER_STARTER=true")

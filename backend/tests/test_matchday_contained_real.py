@@ -104,6 +104,17 @@ def test_the_site_bucket_shared_with_the_upload_process(tmp_path):
     assert [k for k, _ in site.list("")] == ["v2/event/2026a.abc.bin"]
 
 
+def test_figures_keep_each_watcher_process_s_cycles_apart():
+    """Each start numbers its cycles from 1: cycle 1 of the second process is not added to
+    cycle 1 of the first (the whole-day run's first record joined them)."""
+    f = cr.Figures()
+    f.rebuilds.append(5.0)
+    f.add(f.key(1), "rows_sent", 100)
+    f.rebuilds.append(6.0)
+    f.add(f.key(1), "rows_sent", 7)
+    assert sorted((c["process"], c["cycle"], c["rows_sent"]) for c in f.cycles.values()) == [(1, 1, 100), (2, 1, 7)]
+
+
 def test_equivalence_line_counts_points_not_comparisons():
     one = {"points": ["13:00"], "equal": True}
     two = {"points": ["14:00", "15:00"], "equal": True}

@@ -570,6 +570,7 @@ def real_setup(rec: Recording, plan: Any, dist: Any, production: Path, clock: St
     from src.watcher import store as watcher_store
     from src.watcher.__main__ import build
     from src.watcher.config import GRANT_NONE, Settings
+    from src.google import site_store
     from src.watcher.uploads import Uploads
 
     season = rec.manifest.season
@@ -604,7 +605,8 @@ def real_setup(rec: Recording, plan: Any, dist: Any, production: Path, clock: St
 
         def put_noted(jobs: Any) -> Any:
             answer = put(jobs)
-            parts["site"].objects.noted(answer["written"])
+            # A put of `key` writes the object `site_store.r2_key(key)` (`mirror_put`).
+            parts["site"].objects.noted([site_store.r2_key(k) for k in answer["written"]])
             return answer
 
         uploads.put = put_noted  # type: ignore[assignment]

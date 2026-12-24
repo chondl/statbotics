@@ -483,8 +483,11 @@ conditional request instead of the index and then the versioned object. The
 live set is exactly: every event of a live year while it is unsettled (from 14
 hours before its start date until 84 hours after its end date, UTC midnights;
 `backend/src/site/freshness.py`), the current season's 11 season parts
-`team_years/{CURR_YEAR}.part={start}` and its top-100 file. `team/{n}` and
-settled events stay behind the index. The copy record `live/_record.bin`
+`team_years/{CURR_YEAR}.part={start}` and its top-100 file, and each live
+season's season figures file `season_figures/{year}` (at all times while its
+season is live: every unsettled event's page reads it beside the event's live
+copy; [backend/CLAUDE.md](../../../backend/CLAUDE.md), "Publishing to R2").
+`team/{n}`, the team figures parts and settled events stay behind the index. The copy record `live/_record.bin`
 says which version each live copy holds; `site_store.sync_live_copies` copies
 only the files whose version differs (server-side copy), deletes the live
 copies of files that left the set, then writes the record, conditionally on

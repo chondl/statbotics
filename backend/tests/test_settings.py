@@ -525,7 +525,9 @@ def test_check_watcher_names_what_a_watcher_must_hold():
 
 def test_list_watcher_is_what_the_grant_passes():
     # SEASON_WIDE_FIELDS last: the rehearsal's value reaches the watcher's container.
+    # One definition, which the rig reads too (matchday_watcher.watcher_settings).
     listed = _settings_cli("--list", "watcher", env={}).stdout.splitlines()
+    assert listed == list(settings.WATCHER_PASSED)
     assert listed == list(WATCHER) + list(WATCHER_TUNABLES) + ["SEASON_WIDE_FIELDS"]
 
 
