@@ -1,6 +1,6 @@
 // The scripts every page loads (the shared scripts: those every page's HTML names) stay the
-// size they were before the season figures file's readers, so a page that reads none of the
-// new files loads and runs no more script than before (measured: 5 KB more in _app made the
+// size recorded, so a page that reads none of the season-file design's files loads and runs
+// no more script than the recorded build (measured: 5 KB more in _app made the
 // Events, Records and home pages 10 to 25 ms slower on a phone). What no unit test can show:
 // which modules the bundler puts in the shared scripts. It reads the export, no browser.
 //
@@ -17,13 +17,12 @@ import { OUT_DIR } from "./suite.mjs";
 
 const RECORDED = JSON.parse(readFileSync(new URL("./sharedScripts.json", import.meta.url), "utf8"));
 
-// The bytes the shared scripts may grow by with no new figures: 1,195 are the season-file
-// build's own (measured on its export: the store's hooks for the companion reads, 851; intent
-// reads loading the event pages' reads, 265; a companion's weight in the intent reads'
-// bound, 40; an export name the team figures reads use, 36; webpack's chunk map, 24; less
-// 21 in pageReads.ts), and the rest is room for a lazily loaded chunk a change adds, whose
-// name and hash cost a few bytes in webpack's runtime and the build manifest.
-const ALLOWANCE_BYTES = 1280;
+// The bytes the shared scripts may grow by with no new figures: room for a lazily loaded
+// chunk a change adds, whose name and hash cost a few bytes in webpack's runtime and the
+// build manifest. The season-file build's own growth over the build before its readers
+// (a50831e6: 1,382 bytes, the store's hooks for the companion reads and the intent reads'
+// loading of their readers) is in the recorded figures (sharedScripts.json's `about`).
+const ALLOWANCE_BYTES = 85;
 
 // A script's name without its content hash or build id (`pages/_app`, `webpack`, `_buildManifest`).
 const nameOf = (src) =>

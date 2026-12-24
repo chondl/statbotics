@@ -426,7 +426,9 @@ with the team page). They leave out what a page does after a failed first read
 requests in flight by `maxRequests` (`core/paths.ts`), none under save-data or a 2g
 connection (only where `navigator.connection` exists), none for the page shown. The
 current-season team page's event files come with them (the second stage). A fault other
-than a failed network read is reported once with `console.warn`. Design:
+than a failed network read (a readers' chunk that is not served among them) is reported
+once a visit, to the console and through `reportCaughtError` (`guarded` in
+`core/intent.ts`). Design:
 [intent reads](../docs/superpowers/specs/2026-12-12-intent-reads-design.md).
 
 **Header links and the idle set.** Links to the header's pages (Home, Teams, Events,
@@ -519,8 +521,10 @@ read from two families of files beside the files they complete, and no component
   and match routes asks for its live copy wherever it asks for the event's.
 - **The current-season team page** reads its team's team figures part
   `team_figures/{year}.part={start}` (`teamFiguresPartPath` in `core/teamFigures.ts`) once its
-  content is drawn (`readTeamFiguresWhenDrawn` in `api/teamFigures.ts`, called by
-  `pagesContent/team/main.tsx`), under its season part's windows, so its content
+  content is drawn and painted (`readTeamFiguresWhenDrawn` in `api/teamFigures.ts`, called by
+  an effect of `pagesContent/team/main.tsx` after the draw that shows the current season, the
+  read at the paint after it: a click inside a visit too, where the visit's first paint is
+  long past), under its season part's windows, so its content
   waits for none of it; the event files it reads bring their season figures file with them,
   not awaited. **The Summary view and the Compare chart** take the current season's row from
   the part, read `SETTLED` as `team/{n}` is there, so the click from the team page to the
@@ -531,7 +535,14 @@ read from two families of files beside the files they complete, and no component
   (`tests/pages/seasonFigures.test.mjs`, `tests/pages/teamFigures.test.mjs`), over fixture
   seasons under both values of the backend's `SEASON_WIDE_FIELDS` (`A` and `A.left_out`,
   `stateName` in `tests/pages/makeFixtures.mjs`); the contained page-load measurement
-  (`make page-load-contained`, DEPLOY.md §1) times them against the earlier build.
+  (`make page-load-contained`, DEPLOY.md §1) times the new build over both file states
+  against the earlier build, run by run. A source guard (`tests/guards.test.mjs`) keeps every
+  read of an event file behind an entry point that calls `installSeasonFigures` first.
+- A page test that types into a select finds it by place, never by its id alone: the
+  header holds two search boxes (wide and narrow windows) with the id
+  `react-select-team-select-input`, which the Compare chart's select and the line charts'
+  share; the Compare chart's All Time tab loads lazily, and until it is drawn the header's
+  box is the only visible element with the id.
 
 **Code only some pages need stays out of the shared scripts.** The scripts every page's
 HTML names (`pages/_app` with the store, intent reads and the idle set, webpack's runtime,
@@ -539,7 +550,11 @@ Next's own) are loaded and run by every page, so code there costs every page: 5 
 season-file readers in `_app` made the Events, Records and home pages 10 to 25 ms slower
 on the `phone` profile. A reader of files only some pages read lives in modules those
 pages' fetchers import, and `_app` reaches it only through a dynamic `import()` when it
-needs it (intent reads toward a team, event or match page load `api/intentPageReads.ts`).
+needs it (intent reads toward a team, event or match page load `api/intentPageReads.ts`,
+`prepareIntentReads` in `storage.tsx`). That chunk is loaded ahead on every page, once its
+content is drawn and the browser is idle with no page read in flight (`intent.prepare`,
+wired in `intentReads.ts`): loaded only at the intent read, a click from the Teams page to a
+team page was 120 ms slower on the `phone` profile (the chunk's request before the reads).
 The store keeps only hooks for such readers: an event file's companion reads
 (`core/companions.ts`, with the rule in `core/seasonFiguresReads.ts`) are installed into the
 store (`installCompanions`) by the fetchers that read event files (`installSeasonFigures` in
