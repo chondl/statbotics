@@ -34,6 +34,18 @@ resolved as a page resolves them from the index `manifest.bin`:
     so this stays after the live seasons' files lose them); and each sampled `team/{n}`
     holds every field of its row of each season but the current one (the row keys of the
     shapes file, `backend/tests/data/season_file_shapes.json`).
+  * a declared entry with `until_marker` (both season-file families until ship 2): while the
+    marker (`state/season_figures_filled`, written by the fill once every season's file is
+    there; `backend/src/site/season_figures_fill.py`) answers 404 at the data address, no past
+    season's file of the entry is required (the fill, which writes them, runs on ship 1's
+    image), and a live season's is required once the index names any file of the entry for
+    that season (the season's first publish by ship 1's writers names them all; until then a
+    line says which seasons wait). From the marker on, every one is required. A marker that
+    answers neither 200 nor 404 is a miss, and the entry is then required whole.
+
+With `--only PATH` (repeatable) it checks only those declared entries, after the index and
+any marker they name: `pages-precondition`, the ship's check before anything changes that the
+files a release's pages read first are there (DEPLOY.md, "The season-file ships").
 
 It fails on what it cannot judge: an event with unreadable dates is a miss, and an index
 without `hist_epoch` is a miss (no past season's file is resolved by a guessed epoch).
@@ -180,14 +192,22 @@ def last_line(misses, judged):
 
 
 def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, workers=WORKERS, sample=SAMPLE,
-          row_keys=None):
+          row_keys=None, only=None):
     """Run every check; return (misses, the number of files judged present).
 
     `get(url, method)` answers (status, headers, body) or raises (http_reads.NoAnswer), which
     stops the check. Each miss is also printed through `say`. `row_keys`: the keys of a
-    team's row of one season (`team_row_keys()` when not given)."""
+    team's row of one season (`team_row_keys()` when not given). `only`: the declared paths
+    to check, and nothing else (no team part files unless an entry resolves through them, no
+    entity files, sample, sheets or live events); a path the list does not hold raises
+    ValueError."""
     if row_keys is None:
         row_keys = team_row_keys()
+    if only is not None:
+        unknown = sorted(set(only) - {e["path"] for e in declared["files"]})
+        if unknown:
+            raise ValueError(f"not in the declared list: {', '.join(unknown)}")
+    entries = [e for e in declared["files"] if only is None or e["path"] in only]
     misses = []
     judged = [0]
 
@@ -243,16 +263,64 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
                "past": [y for y in seasons if y not in live_index]}
 
     # Team part files: read once, each, for every team's presence.
-    part_keys = index.get("team_parts") or {}
-    part_urls = [url(part_keys[str(s)]) for s in TEAM_PART_STARTS if str(s) in part_keys]
-    for s in TEAM_PART_STARTS:
-        if str(s) not in part_keys:
-            miss(f"team part {s}", "not in the index")
     part_blobs = {}
-    for u, (st, _, b) in zip(part_urls, want(part_urls)):
-        if st == 200:
-            part = decode(b, u)
-            part_blobs[int(part["start"])] = part.get("blobs") or {}
+    if only is None or any("team_part" in e["resolve"].values() for e in entries):
+        part_keys = index.get("team_parts") or {}
+        part_urls = [url(part_keys[str(s)]) for s in TEAM_PART_STARTS if str(s) in part_keys]
+        for s in TEAM_PART_STARTS:
+            if str(s) not in part_keys:
+                miss(f"team part {s}", "not in the index")
+        for u, (st, _, b) in zip(part_urls, want(part_urls)):
+            if st == 200:
+                part = decode(b, u)
+                part_blobs[int(part["start"])] = part.get("blobs") or {}
+
+    # A family a fill completes (`until_marker`): until the fill's marker is at the data
+    # address, a past season's file is not required, and a live season's is required once
+    # the index names any file of the entry for that season (its first publish by the
+    # writers that write the family names them all). A marker that answers neither 200 nor
+    # 404 is a miss, and the entry is then required whole.
+    markers = {}  # marker key: whether it is there
+
+    def marker_there(key):
+        if key not in markers:
+            st, _, _ = get(url(key))
+            if st == 200:
+                judged[0] += 1
+            elif st != 404:
+                miss(url(key), f"{said(st)}, want 200 or 404")
+            markers[key] = st != 404
+        return markers[key]
+
+    def named_in_index(path, y):
+        concrete = path.replace("{year}", str(y))
+        if "{start}" in concrete:
+            return any(concrete.replace("{start}", str(s)) in blobs for s in TEAM_PART_STARTS)
+        return concrete in blobs
+
+    def until_the_fill(entry, season_kind, years):
+        """The seasons of `years` this entry is required of now."""
+        marker = entry.get("until_marker")
+        if marker is None or marker_there(marker):
+            return years
+        if season_kind == "past":
+            not_required.setdefault((marker, entry["path"]), set()).add("past")
+            return []
+        waiting = [y for y in years if not named_in_index(entry["path"], y)]
+        if waiting:
+            not_required.setdefault((marker, entry["path"]), set()).update(waiting)
+        return [y for y in years if y not in waiting]
+
+    def say_not_required():
+        for (marker, path), what in not_required.items():
+            if "past" in what:
+                say(f"{marker}: not written yet: {path} is not required of a past season")
+            live = sorted(y for y in what if y != "past")
+            if live:
+                say(f"{marker}: not written yet: {path} is not required of "
+                    f"{', '.join(map(str, live))}, not yet named by the index")
+
+    not_required = {}  # (marker, declared path): the seasons not required ("past" for every past one)
 
     def team_start(n):
         return max(s for s in TEAM_PART_STARTS if s <= n % 65536)
@@ -291,7 +359,7 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
     # Every file of the declared list that is not one per listed entity.
     fixed_files, windowed_files, sheet_indexes, entity_entries, figures_files = [], [], [], [], []
     windowed_year = {}  # a windowed file's URL: its season (None for a yearless file)
-    for entry in declared["files"]:
+    for entry in entries:
         path = entry["path"]
         if path == "manifest.json":
             continue  # the index, read above as manifest.bin
@@ -302,6 +370,7 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
             years = [None] if season_kind == "yearless" else by_kind[season_kind]
             # `first_season`: the file exists only from that season on (event_places, 2012).
             years = [y for y in years if y is None or y >= entry.get("first_season", first_year)]
+            years = until_the_fill(entry, season_kind, years)
             for y in years:
                 concrete = path.replace("{year}", str(y)) if y is not None else path
                 starts = TEAM_PART_STARTS if "{start}" in concrete else [None]
@@ -319,6 +388,7 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
                         windowed_year[url(key)] = y
                     elif key:
                         fixed_files.append(url(key))
+    say_not_required()
     want(fixed_files, method="HEAD")
     # Read whole, in one pass: the windowed files, then the season figures files and team
     # figures parts.
@@ -351,6 +421,8 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
             held = (content.get("year"), content.get("start"))
             if held != (y, s) or not isinstance(content.get("teams"), dict):
                 miss(u, f"holds season and range {held}, want ({y}, {s}) with its `teams`")
+    if only is not None:
+        return misses, judged[0]
 
     # Sheet indexes are read twice, each copy naming its sheet image: the copy Cloudflare
     # serves a visitor (cached up to a day, and a browser keeps it a day more) and R2's
@@ -535,7 +607,13 @@ def main(argv=None):
     ap.add_argument("--timeout", type=float, default=TIMEOUT_S, help="seconds a try waits for its answer")
     ap.add_argument("--rate", type=float, default=RATE, help="reads started a second at most (0: no pacing)")
     ap.add_argument("--workers", type=int, default=WORKERS, help="reads at once at most")
+    ap.add_argument("--only", action="append", default=None, metavar="PATH",
+                    help="check only this declared path (repeatable): the ship's check before anything changes")
     a = ap.parse_args(argv)
+    declared_paths = {e["path"] for e in load_declared(a.declared)["files"]}
+    unknown = sorted(set(a.only or []) - declared_paths)
+    if unknown:
+        ap.error(f"--only names a path the declared list does not hold: {', '.join(unknown)}")
     return run(a, http_reads.Reader(tries=a.tries, waits=[float(w) for w in a.waits.split(",") if w],
                                     timeout_s=a.timeout, rate=a.rate))
 
@@ -545,7 +623,8 @@ def run(a, reader, now=lambda: datetime.now(timezone.utc)):
     now_ms = int(now().timestamp() * 1000)
     try:
         misses, judged = check(reader, a.data_url.rstrip("/"), a.curr, now_ms,
-                               load_declared(a.declared), first_year=a.first_year, workers=a.workers)
+                               load_declared(a.declared), first_year=a.first_year, workers=a.workers,
+                               only=a.only)
     except http_reads.NoAnswer as e:
         print(reader.summary("check-prepared"))
         sys.exit(f"check-prepared: failed: {e}")

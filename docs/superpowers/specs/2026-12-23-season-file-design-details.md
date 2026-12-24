@@ -246,7 +246,12 @@ page's notice gives the older copy's time.
 - **The ship's check**: every season's season figures file and each live season's 11 team
   figures parts are present and decode; for sampled past seasons the table reproduces sampled
   event files' values and `year` equals theirs (past files keep the old fields, so this check
-  stays after ship 3).
+  stays after ship 3). Until ship 2 the declared list marks both families `until_marker`:
+  until the fill's marker `state/season_figures_filled` (written once every past season is
+  filled and the index names every live season's files) no past season's file is required,
+  and a live season's is required once the index names it, so ship 1's own check passes.
+  Ship 2's declared list drops the mark, and its step `pages-precondition` checks both
+  families before anything changes.
 
 ### The page-load measurement
 

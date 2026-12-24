@@ -1,0 +1,21 @@
+{
+ "team_years": {
+  "start_only": 2787,
+  "played": 957
+ },
+ "team_events": {
+  "start_only": 8514,
+  "team_played_elsewhere": 2037,
+  "played_here": 944
+ },
+ "start_only_team_events_whose_epa_is_not_start": 8432,
+ "start_only_team_years_whose_epa_is_not_start": 0,
+ "matches": {
+  "Completed": 1192,
+  "Upcoming": 849
+ },
+ "events": 343,
+ "start_only_rows": 11301,
+ "total_rows": 17624,
+ "rest_rows": 6323
+}

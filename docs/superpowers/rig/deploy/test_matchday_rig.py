@@ -1199,9 +1199,10 @@ class WatcherSettingsTest(unittest.TestCase):
         # The rig names it only where it builds the rehearsal's settings; the lists production's
         # roll and jobs are given from name nothing of it; ship.env, deploy.sh and the Makefile
         # do not set it. matchday.mk hands it only to the contained run on this machine
-        # (`make matchday-local ... PIPELINE=watcher SEASON_WIDE_FIELDS=`); test files aside.
+        # (`make matchday-local ... PIPELINE=watcher SEASON_WIDE_FIELDS=`); test files and
+        # DEPLOY.md, which describes the ships and sets nothing, aside.
         named = sorted(p.name for p in HERE.iterdir() if p.is_file() and not p.name.startswith("test_")
-                       and "SEASON_WIDE_FIELDS" in p.read_text(errors="replace"))
+                       and p.name != "DEPLOY.md" and "SEASON_WIDE_FIELDS" in p.read_text(errors="replace"))
         self.assertEqual(named, ["matchday.mk", "matchday_command.py", "matchday_watcher.py"])
         # It gives the variable no value of its own (no make assignment, no export).
         mk = (HERE / "matchday.mk").read_text()

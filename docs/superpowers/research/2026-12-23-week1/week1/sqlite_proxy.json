@@ -1,0 +1,37 @@
+{
+ "team_years": {
+  "rows": 3744,
+  "batches": 4,
+  "sqlite_cpu_s_per_1000": 0.0752,
+  "json_parse_cpu_s_per_1000": 0.032,
+  "columns": 60
+ },
+ "events": {
+  "rows": 343,
+  "batches": 1,
+  "sqlite_cpu_s_per_1000": 0.06,
+  "json_parse_cpu_s_per_1000": 0.0302,
+  "columns": 46
+ },
+ "team_events": {
+  "rows": 11495,
+  "batches": 12,
+  "sqlite_cpu_s_per_1000": 0.0607,
+  "json_parse_cpu_s_per_1000": 0.0252,
+  "columns": 57
+ },
+ "matches": {
+  "rows": 2041,
+  "batches": 3,
+  "sqlite_cpu_s_per_1000": 0.1387,
+  "json_parse_cpu_s_per_1000": 0.0698,
+  "columns": 94
+ },
+ "year": {
+  "rows": 1,
+  "batches": 1,
+  "sqlite_cpu_s_per_1000": 0.3595,
+  "json_parse_cpu_s_per_1000": 0.1509,
+  "columns": 5
+ }
+}

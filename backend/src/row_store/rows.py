@@ -35,7 +35,7 @@ from src.db.models.main import Model
 from src.db_duckdb import main as duck
 from src.db_duckdb.schema import SPECS, Column, columns, from_row, to_row
 from src.row_store import boards
-from src.row_store.answer import answer_json
+from src.row_store.answer import answer_json, dumps
 
 
 @dataclass(frozen=True)
@@ -77,7 +77,9 @@ def _stored(kind: str, value: Any) -> Any:
 
 
 def _dumps(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    """Sorted compact JSON, as ``json.dumps(value, sort_keys=True, separators=(",", ":"),
+    ensure_ascii=False, allow_nan=False)`` writes it (``answer.dumps``)."""
+    return dumps(value, sort_keys=True)
 
 
 def row_hash(ord: str, cols: Dict[str, Any], body: str) -> str:
@@ -235,7 +237,7 @@ def _code_digest() -> str:
     for path in sorted(root.rglob("*.py")) + [root / "row_store" / "schema.json"]:
         h.update(str(path.relative_to(root)).encode("utf-8") + b"\0" + path.read_bytes() + b"\0")
     h.update(sys.version.encode("utf-8"))
-    for dist in ("fastapi", "starlette", "pydantic", "pydantic_core", "numpy", "pyarrow"):
+    for dist in ("fastapi", "starlette", "pydantic", "pydantic_core", "numpy", "pyarrow", "orjson"):
         h.update(f"\0{dist}={metadata.version(dist)}".encode("utf-8"))
     return h.hexdigest()
 

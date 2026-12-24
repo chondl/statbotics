@@ -82,6 +82,7 @@ class MakeCase(unittest.TestCase):
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
         for name in ("gcloud", "wrangler", "git", "yarn", "site_static", "ship_check", "files_check", "check_prepared",
+                     "pages_precondition",
                      "probe", "sentry_setup", "api_worker_check", "upload_proxies", "proxy_permissions",
                      "api_routes", "proxy_secrets", "legacy_forward_check"):
             fakes.fake_bin(self.bin, name)
@@ -144,7 +145,7 @@ class MakeCase(unittest.TestCase):
                 f"CF_API={self.services.cf_api}",
                 f"API_URL={self.services.url}", "WRANGLER=wrangler", "SITE_STATIC=site_static",
                 "SHIP_CHECK_CMD=ship_check", "FILES_CHECK_CMD=files_check", "CHECK_PREPARED_CMD=check_prepared",
-                "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe",
+                "PAGES_PRECONDITION_CMD=pages_precondition", "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe",
                 "UPLOAD_PROXIES_CMD=upload_proxies", "PROXY_PERMISSIONS_CMD=proxy_permissions",
                 "API_ROUTES_CMD=api_routes", "PROXY_SECRETS_CMD=proxy_secrets",
                 "LEGACY_FORWARD_CHECK_CMD=legacy_forward_check",
@@ -622,6 +623,27 @@ class Ship(MakeCase):
                                  "--release": pairs["--release"]})
         # The release the ship deploys: the check judges only this release's answers.
         self.assertRegex(pairs["--release"], r"^[0-9a-f]{40}$")
+
+    def test_the_files_the_pages_read_first_are_checked_before_anything_changes(self):
+        """`pages-precondition`: check_prepared.py over the declared paths a release's pages
+        read first (the season-file families), after archive-check and before the build."""
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.calls("pages_precondition")), 1)
+        self.assertLess(out.index("== archive-check"), out.index("== pages-precondition"))
+        self.assertLess(out.index("== pages-precondition"), out.index("== build-api"))
+        words = self.printed("PAGES_PRECONDITION_CMD").split()
+        self.assertTrue(words[2].endswith("/check_prepared.py"), words)
+        self.assertEqual([words[i + 1] for i, w in enumerate(words) if w == "--only"],
+                         ["season_figures/{year}", "team_figures/{year}.part={start}"])
+
+    def test_a_missing_file_the_pages_read_first_stops_the_ship_before_it_builds_or_uploads(self):
+        self.answer("pages_precondition", [], "MISS https://data/hist/1/season_figures/2019.bin: answers 404\n", 1)
+        rc, out, _ = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (pages-precondition)")
+        self.assertFalse(self.calls("yarn") or self.calls("wrangler"))
+        self.assertEqual([c["args"] for c in self.calls("gcloud") if {"submit", "update"} & set(c["args"])], [])
 
     def test_both_accounts_log_export_permissions_are_proven_before_anything_is_built_or_uploaded(self):
         rc, out, err = self.passing_ship()

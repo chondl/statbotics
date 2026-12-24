@@ -84,11 +84,14 @@ flowchart TB
 - **Computing.** Every cycle computes each live season whole with the rating code the
   tick uses, unchanged, so its results are the tick's by construction: 4.2 to 9.0 s in a
   container for the recorded Saturday's season (measured).
-- **Writing.** A cycle never waits for the previous cycle's writes. It writes a score's own
-  rows and files first, then the season-wide rows, then the season-wide files (the season
-  figures file and the team figures parts); the score's own rows go ahead of any
-  season-wide rows still waiting. In week 1 of a season, when every row and every event file
-  changes, files go first. Only what changed is sent. The fixed
+- **Writing.** A cycle never waits for the previous cycle's writes. It hands its rows over
+  before it renders any file, in three batches: the score's own rows, the rows of teams
+  that have played, then the rows of teams with no match yet (most of week 1's rows). Then
+  it hands over the score's own files (its event's and teams' files, the season lists and
+  parts, the team figures parts, the season figures file, home, Upcoming), then the other
+  files. The season figures file goes with the event file because the score's event page
+  draws its season figures from it. A score's own rows go ahead of any other rows still
+  waiting. Only what changed is sent. The fixed
   addresses it changed (the index of files, the live copies, the fixed-name files) are
   purged at Cloudflare through the starter. A visitor therefore sees a score, its event and
   its teams first, and other teams' ranks and percentiles some seconds later.

@@ -129,7 +129,10 @@ Never add a `/v3/site` route for a page to read.
     `tests/data/season_file_shapes.json`. A missing one is a defect: the page's status line
     names it, and `check_prepared.py` (in `make ship`) reads every season's season figures
     file and each live season's 11 parts whole, and checks sampled past event files'
-    `year` and `epa.norm` against their season's file.
+    `year` and `epa.norm` against their season's file. Until ship 2 both entries carry
+    `until_marker`: until the fill's marker is at the data address no past season's file is
+    required, and a live season's once the index names any of it (its first publish by ship
+    1's code writes all 12).
   - **The fill** (`python -m src.site.season_figures_fill [--year YEAR] [--check-only]`,
     source `job-season-figures-fill`, `make fill-season-figures`) writes past seasons' files
     once: each past season with matches (2002 to 2025 without 2021, and 2026 once its trailing
@@ -141,7 +144,12 @@ Never add a `/v3/site` route for a page to read.
     season that fails the check, or whose file under the epoch holds other bytes, is named
     and not written; every season is done before the job fails. Its remedy is `make
     reprocess-year YEAR=<season>`, which advances the season's epoch and writes the file with
-    its other files. `--check-only` writes nothing. The ships are in DEPLOY.md §1, "The
+    its other files. `--check-only` writes nothing. A run over every season (no `--year`)
+    then writes the marker `state/season_figures_filled` to the site bucket (`no-store`,
+    read by `check_prepared.py` at the data address) once every past season passed and the
+    index names each live season's season figures file and 11 team figures parts; a live
+    season not yet named is printed with the command whose publish writes it
+    (`LiveSeasonsNotPublished`) and no marker is written. The ships are in DEPLOY.md §1, "The
     season-file ships".
 - **The setting `SEASON_WIDE_FIELDS`** (`src/settings.py`, from ship 1 of the season-file
   design to ship 3): `embedded` (the default, production) or `left_out`, read by every
@@ -1052,7 +1060,10 @@ it, while the server keeps the pipeline and this step.
   `ROW_STORE_BATCH_ROWS` with a pause of `ROW_STORE_PAUSE_S` after each, table by table
   (`year`, `events`, `team_years`, `team_events`, `matches`, `teams`), then commits. A
   row's `body` is `answer.answer_json`, the route's own bytes, which
-  `tests/test_row_store_answer.py` holds to the server's app.
+  `tests/test_row_store_answer.py` holds to the server's app. Every JSON a row holds (body,
+  board rows, the hash's columns) is written by `answer.dumps` (orjson), byte for byte what
+  `json.dumps` wrote, a number that is not finite refused (`tests/test_row_store_encoding.py`
+  against `tests/reference_encoders.py`; whole seasons by `make row-encoding-check`).
 - **Only the rows that changed are built.** The record keeps beside each row's hash
   `"d:v:g"`: the digest `d` of what the row was built from (`rows.input_digests`: the
   object's field values, pickled with no memo so the bytes depend on the values alone;
@@ -1340,6 +1351,16 @@ watcher source, and every roll and job sets `ROW_STORE_RECORDS=google`.
   (`send.send_plan(give_way=…)`, committed; the rest waits again behind the own rows). The
   watcher's row batches are `WATCHER_ROW_BATCH_ROWS` (at most the row store's 1,000) and
   `WATCHER_ROW_PAUSE_S`.
+- **No row waits behind the render** (`src/watcher/handover.py`, `order`): the changed rows
+  are found once (`Rows.plan`), then built and handed over one priority group at a time
+  (`Rows.build`): the score's own rows, the playing rows (teams that have played, every
+  match, event and the year), the start-only rows (teams with no match yet, most of week
+  1's rows); each group its own publish and commit, all before the files are rendered, then
+  each season's own files (`watcher.own_keys`: the season figures file among them, since the
+  score's event page draws from it beside the event file) and its other files. The
+  rows writer coalesces in place (`writers.Queue`): a newer value takes a waiting one's
+  place. `watcher_measure/week1_sim.py` simulates the recorded first Saturday with the same
+  order and queue (`tests/test_watcher_week1_sim.py` holds its figures).
 - `seen` and `written` are written a part per cycle (`src/watcher/journal.py`);
   `matchday/watcher_lines.py` joins the parts.
 

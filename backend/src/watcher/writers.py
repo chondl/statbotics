@@ -2,10 +2,10 @@
 
 Each writer (rows, files) runs its writes on one background thread, so a cycle never
 waits for a write. A batch is one step's output (a publish of rows, a set of files with
-the index after them). A newer batch takes an item out of every batch still waiting that
-holds the same key: a newer value replaces a pending one, and an item already in flight
-finishes before the newer one follows it. So a writer never writes an older value after a
-newer one, and no cycle waits for another's writes.
+the index after them). An item already in flight finishes before a newer value of it
+follows; a newer value of an item still waiting takes its place by the writer's rule
+(`Queue`). So a writer never writes an older value after a newer one, and no cycle waits
+for another's writes.
 
 **The score's own changes first.** Batches are written in the order the cycles hand them
 over, except that a batch of a score's own changes (``own``) goes ahead of every waiting
@@ -21,10 +21,9 @@ kept by its future and raised in the cycle's thread at the next ``collect``.
 """
 
 import threading
-from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
-from typing import Any, Callable, Deque, Dict, Generic, Hashable, List, Optional, Set, TypeVar
+from typing import Any, Callable, Dict, Generic, Hashable, List, Optional, Set, TypeVar
 
 from src import failures
 
@@ -63,13 +62,98 @@ class Outcome(Generic[K]):
     rest: Dict[Any, Any] = field(default_factory=dict)
 
 
+class Queue:
+    """The batches waiting to be written, in the order they are written, and the rule a
+    newer value follows (one definition, used by `Writer` and the week-1 simulation,
+    `watcher_measure.week1_sim`). Not locked: its holder locks it.
+
+    A newer value of a key that waits in a batch written before the place the newer batch
+    takes:
+
+    - ``in_place`` (the rows writer): replaces the waiting value at its place, keeping the
+      earlier of the two appearances, so a row waiting is written within one drain of what
+      waited with it however often newer values come;
+    - otherwise (the files writer): is taken out of the waiting batch and written with the
+      newer batch, so a batch's index still follows its files.
+
+    A key waiting in a batch behind that place (a season-wide batch, when the newer batch is
+    an own batch) always moves to the newer batch: an own change is never left behind
+    season-wide ones."""
+
+    def __init__(self, in_place: bool = False) -> None:
+        self.in_place = in_place
+        self.batches: List[Batch] = []
+
+    def season_start(self) -> int:
+        """Where the waiting season-wide batches begin (after every waiting own batch)."""
+        for i, waiting in enumerate(self.batches):
+            if waiting.step != OWN:
+                return i
+        return len(self.batches)
+
+    def put(self, batch: Batch) -> bool:
+        """Hand a batch over; whether it waits as a batch of its own (False: every item
+        took the place of a waiting value, or it had none)."""
+        at = self.season_start() if batch.step == OWN else len(self.batches)
+        for i, older in enumerate(self.batches):
+            for key in [k for k in batch.items if k in older.items]:
+                if self.in_place and i < at:
+                    older.items[key] = batch.items.pop(key)
+                    appeared = [t for t in (older.appeared_ms.get(key), batch.appeared_ms.pop(key, None)) if t is not None]
+                    if appeared:
+                        older.appeared_ms[key] = min(appeared)
+                else:
+                    older.items.pop(key)
+                    older.appeared_ms.pop(key, None)
+        batch.appeared_ms = {k: t for k, t in batch.appeared_ms.items() if k in batch.items}
+        if not batch.items:
+            return False
+        self.batches.insert(at, batch)
+        return True
+
+    def take(self) -> Optional[Batch]:
+        """The next batch to write; None when the next one waiting has nothing left."""
+        batch = self.batches.pop(0)
+        return batch if batch.items else None
+
+    def wait_again(self, batch: Batch, rest: Dict[Any, Any]) -> bool:
+        """What a write left to let an own batch go first waits again at the head of the
+        season-wide batches, less any key a waiting batch holds (that batch's value is
+        newer); whether anything waits again."""
+        for waiting in self.batches:
+            for key in waiting.items:
+                rest.pop(key, None)
+        if not rest:
+            return False
+        again = Batch(batch.step, batch.cycle, dict(rest), {k: t for k, t in batch.appeared_ms.items() if k in rest})
+        self.batches.insert(self.season_start(), again)
+        return True
+
+    def own_waiting(self) -> bool:
+        return any(b.step == OWN and b.items for b in self.batches)
+
+    def drop(self) -> None:
+        for batch in self.batches:
+            batch.items.clear()
+
+    def keys(self) -> Set[Any]:
+        out: Set[Any] = set()
+        for b in self.batches:
+            out |= set(b.items)
+        return out
+
+
 class Writer(Generic[K]):
-    def __init__(self, name: str, write: Callable[[Batch], Outcome], run: Callable[[], failures.Run]) -> None:
+    def __init__(
+        self, name: str, write: Callable[[Batch], Outcome], run: Callable[[], failures.Run], in_place: bool = False
+    ) -> None:
+        """``in_place``: a newer value takes a waiting one's place (`Queue`; the rows
+        writer)."""
         self.name = name
         self._write = write
         self._run = run
         self._lock = threading.Lock()
-        self._pending: Deque[Batch] = deque()
+        self._queue = Queue(in_place)
         self._in_flight: Optional[Batch] = None
         self._futures: List[Future] = []
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"watcher-{name}")
@@ -80,69 +164,42 @@ class Writer(Generic[K]):
         if not batch.items:
             return
         with self._lock:
-            for older in self._pending:
-                for key in batch.items:
-                    older.items.pop(key, None)
-            if batch.step == OWN:
-                self._pending.insert(self._season_start(), batch)
-            else:
-                self._pending.append(batch)
-            self._futures.append(self._pool.submit(self._next, self._run()))
-
-    def _season_start(self) -> int:
-        """Where the waiting season-wide batches begin (after every waiting own batch)."""
-        for i, waiting in enumerate(self._pending):
-            if waiting.step != OWN:
-                return i
-        return len(self._pending)
+            if self._queue.put(batch):
+                self._futures.append(self._pool.submit(self._next, self._run()))
 
     def own_waiting(self) -> bool:
         """Whether an own batch with items waits (a season-wide write may stop for it)."""
         with self._lock:
-            return any(b.step == OWN and b.items for b in self._pending)
+            return self._queue.own_waiting()
 
     def _next(self, run: failures.Run) -> Optional[Outcome]:
         with self._lock:
-            batch = self._pending.popleft()
-            if not batch.items:
+            batch = self._queue.take()
+            if batch is None:
                 return None
             self._in_flight = batch
         try:
             with failures.joined(run):
                 outcome = self._write(batch)
             if outcome.rest:
-                self._wait_again(batch, dict(outcome.rest), run)
+                with self._lock:
+                    if self._queue.wait_again(batch, dict(outcome.rest)):
+                        self._futures.append(self._pool.submit(self._next, run))
             return outcome
         finally:
             with self._lock:
                 self._in_flight = None
 
-    def _wait_again(self, batch: Batch, rest: Dict[Any, Any], run: failures.Run) -> None:
-        """What a write left to let an own batch go first waits again at the head of the
-        season-wide batches; a key a waiting batch holds is that batch's newer value."""
-        with self._lock:
-            for waiting in self._pending:
-                for key in waiting.items:
-                    rest.pop(key, None)
-            if not rest:
-                return
-            again = Batch(batch.step, batch.cycle, dict(rest), {k: t for k, t in batch.appeared_ms.items() if k in rest})
-            self._pending.insert(self._season_start(), again)
-            self._futures.append(self._pool.submit(self._next, run))
-
     def drop_pending(self) -> None:
         """Empty every batch still waiting (the write right is gone): each finishes as
         nothing to write. A batch in flight asks the right itself before each write."""
         with self._lock:
-            for batch in self._pending:
-                batch.items.clear()
+            self._queue.drop()
 
     def pending_keys(self) -> Set[Any]:
         """Keys waiting or in flight."""
         with self._lock:
-            keys: Set[Any] = set()
-            for b in self._pending:
-                keys |= set(b.items)
+            keys = self._queue.keys()
             if self._in_flight is not None:
                 keys |= set(self._in_flight.items)
             return keys

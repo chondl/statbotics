@@ -1,0 +1,12 @@
+{
+  "source": "The week-1 investigation of Wed 2026-12-23 (docs/superpowers/research/2026-12-23-week1/findings.md, section 1). Fast host: measured in a Cloudflare container (ask, compute, plan, render) and derived for the build (0.31 ms a row from the container's whole-season rebuild, scaled by the week-1 row mix). Slow host: twice the fast host, the design's rule, except the build, derived the same way (0.58 ms a row). orjson: the as-built build time divided by 2.4, the ratio measured in one process over the 17,624 rows of the recorded week-1 score. The send rate is derived by subtraction from container runs (about 0.52 s a batch of 470 rows), not measured. Rows: the 17,624 rows the recorded score 2026miche_qm25 changed (Sat 03-07 12:37 PT): 75 own, 6,248 playing (6,323 that cannot be derived from the season's averages, less the own), 11,301 start-only.",
+  "hosts": {
+    "fast": {"ask_s": 0.3, "compute_s": 2.5, "plan_s": 2.7, "render_s": 18.7, "build_ms_per_row": {"as_built": 0.31, "orjson": 0.13}},
+    "slow": {"ask_s": 0.3, "compute_s": 5.0, "plan_s": 5.4, "render_s": 37.0, "build_ms_per_row": {"as_built": 0.58, "orjson": 0.24}}
+  },
+  "rows": {"own": 75, "playing": 6248, "start-only": 11301},
+  "send": {"rows_per_s": 800, "batch_rows": 500, "min_batch_s": 0.2},
+  "tba_age_s": 61,
+  "api_cache_s": 30,
+  "interval_s": 30
+}

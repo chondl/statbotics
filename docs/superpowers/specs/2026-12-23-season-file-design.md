@@ -147,8 +147,10 @@ flowchart TB
    season-wide changes. The rehearsal has its own buckets and no pages. Guard: the settings
    check refuses `left_out` in any process not given `CLOCK_PLAN`, `CURRENT_SEASON` or
    `TBA_URL`, and such a rehearsal process cannot open production's buckets.
-3. **Ship 2, pages**, once the ship's check finds every season's season figures file and the
-   page-load measurement passes. No page reads an old field from then on.
+3. **Ship 2, pages**, once the page-load measurement passes; its own `make ship` changes
+   nothing until it finds every season's season figures file and each live season's team
+   figures parts (the fill's marker says they are all written; until then ship 1's check
+   does not require them). No page reads an old field from then on.
 4. **Wait 7 days** from ship 2's `shipped` line, with no ship of pages reading the old fields.
 5. **Ship 3, writers drop the old fields** of live seasons, and the setting with them:
    production then writes as the rehearsal does under `left_out`.
