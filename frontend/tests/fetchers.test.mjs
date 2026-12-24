@@ -23,7 +23,7 @@ import { liveKey, resolvePath } from "../src/api/core/resolve.ts";
 import { eventsOrderFiles } from "../src/api/core/pageReads.ts";
 import { EVENT_PLACES_FIRST_SEASON, TEAM_EVENTS_PATH } from "../src/api/core/teamEvents.ts";
 import { TEAM_PART_STARTS, teamPartStart } from "../src/api/core/teamParts.ts";
-import { readTeamWithFigures, teamFiguresPartPath } from "../src/api/core/teamYear.ts";
+import { readTeamWithFigures, teamFiguresPartPath } from "../src/api/core/teamFigures.ts";
 import { yearFromPath } from "../src/api/yearFromPath.ts";
 
 const declared = JSON.parse(

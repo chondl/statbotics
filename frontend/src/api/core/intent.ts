@@ -24,8 +24,9 @@ export const INTENT_FOCUS_DWELL_MS = 300;
 // and one event file, or two links' reads.
 export const INTENT_MAX_REQUESTS = 6;
 
-// Runs one file read of an intent read when there is room for its requests.
-export type Gate = <T>(path: string, run: () => Promise<T>) => Promise<T>;
+// Runs one file read of an intent read when there is room for its requests. `beside`: the
+// file a companion read is read beside (maxRequests).
+export type Gate = <T>(path: string, run: () => Promise<T>, beside?: string) => Promise<T>;
 
 export type IntentDeps = {
   currYear: number;
@@ -92,8 +93,8 @@ export function makeIntentReads(deps: IntentDeps) {
 
   // A file read runs when its requests fit under the bound (or nothing is in flight);
   // otherwise it waits, in order.
-  const gate: Gate = <T>(path: string, run: () => Promise<T>) => {
-    const weight = maxRequests(path, deps.currYear, deps.now());
+  const gate: Gate = <T>(path: string, run: () => Promise<T>, beside?: string) => {
+    const weight = maxRequests(path, deps.currYear, deps.now(), beside);
     return new Promise<T>((resolve, reject) => {
       const go = () => {
         inFlight += weight;

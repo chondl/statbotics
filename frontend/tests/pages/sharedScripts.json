@@ -1,0 +1,17 @@
+{
+  "build": "a50831e61bcd2d82f64f85ed4eba12d75b124dbd",
+  "about": "The scripts every page's HTML names, in a test export (yarn test:pages) of the build named, before the season figures file's readers: their bytes, and how often each family name of the season-file design appears in them (only in the path grammar, yearFromPath.ts). tests/pages/sharedScripts.test.mjs holds the export to these figures.",
+  "bytes": {
+    "framework": 141070,
+    "main": 115582,
+    "pages/_app": 287328,
+    "polyfills": 91460,
+    "webpack": 5703,
+    "_buildManifest": 2838,
+    "_ssgManifest": 77
+  },
+  "families": {
+    "season_figures": 2,
+    "team_figures": 2
+  }
+}

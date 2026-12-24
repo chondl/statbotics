@@ -22,7 +22,6 @@ import {
   homeFile,
   homePaths,
   lastSeasonOf,
-  readEventFile,
   readFile,
   readPageFirst,
   readTeamPage,
@@ -35,6 +34,7 @@ import {
 } from "../src/api/core/pageReads.ts";
 import { readRecordsView } from "../src/api/core/records.ts";
 import { maxRequests } from "../src/api/core/paths.ts";
+import { readEventFile, seasonFiguresCompanions } from "../src/api/core/seasonFiguresReads.ts";
 import { makeStore } from "../src/api/core/store.ts";
 
 const CURR = 2027;
@@ -226,10 +226,37 @@ test("maxRequests: the most requests a read's address can send", () => {
   assert.equal(maxRequests("event/2024casj", CURR, T0), 2);
   assert.equal(maxRequests("team/254/2024", CURR, T0), 3);
   assert.equal(maxRequests("team/254", CURR, T0), 3);
-  // A season figures file, read only beside its event, whose read asks for the index: a
-  // live season's probed (its live copy and file), a past season's (its file).
-  assert.equal(maxRequests(`season_figures/${CURR}`, CURR, T0), 2);
-  assert.equal(maxRequests("season_figures/2024", CURR, T0), 1);
+  // A season figures file, read only beside its event (a companion), whose read asks for
+  // the index: a live season's probed (its live copy and file), a past season's (its file).
+  assert.equal(maxRequests(`season_figures/${CURR}`, CURR, T0, `event/${CURR}aaa`), 2);
+  assert.equal(maxRequests("season_figures/2024", CURR, T0, "event/2024casj"), 1);
+});
+
+test("an intent read weighs a companion read beside its file", async () => {
+  const weights = [];
+  const w = world();
+  fill(w);
+  const deps = {
+    ...w.intentDeps,
+    readEventFile,
+    // The browser's gate (storage.tsx's startIntentRead) passes a companion's file.
+    read: (p, f) => {
+      weights.push([p, maxRequests(p, CURR, T0, f.kind === "of" ? f.path : undefined)]);
+      return w.intentDeps.read(p, f);
+    },
+  };
+  await readPageFirst(destinationOf("/event/2024casj", CURR), deps);
+  assert.deepEqual(weights, [
+    ["event/2024casj", 2],
+    ["season_figures/2024", 1],
+  ]);
+});
+
+test("an event page's intent read needs the event page's reads", async () => {
+  const w = world();
+  const { readEventFile: _, ...deps } = w.intentDeps;
+  await assert.rejects(readPageFirst(destinationOf("/event/2024casj", CURR), deps), /event page's reads were not given/);
+  assert.deepEqual(w.calls, []);
 });
 
 test("the bound counts requests: two past-season team links fill it, a third starts nothing", async () => {
@@ -467,12 +494,15 @@ function world() {
       throw e;
     },
   });
+  // As the event and team pages, and intent reads toward them, install them.
+  store.installCompanions(seasonFiguresCompanions);
   // The page's deps, and an intent read's: the same functions, its reads marked intent.
   const deps = {
     currYear: CURR,
     read: (p, f) => store.readFreshOrSettled(p, f),
     peek: (p) => store.peekStored(p),
     rehint: (p, f) => store.rehint(p, f),
+    readEventFile,
   };
   const intentDeps = { ...deps, read: (p, f) => store.readFreshOrSettled(p, f, { intent: true }) };
   const hold = (key) => {
@@ -703,4 +733,12 @@ test("the page's fetchers and intent reads use the one function per page kind", 
   assert.match(text("api/core/idleSet.ts"), /flatMap\(\(d\) => pageFiles\(d, ctx\)\)/);
   assert.match(text("api/intentReads.ts"), /makeIntentReads\(\{[\s\S]*read: startIntentRead/);
   assert.match(text("api/storage.tsx"), /export function startIntentRead[\s\S]*?readPageFirst\(/);
+  // An event page's first reads are one function, loaded only where event files are read:
+  // intent reads toward a team, event or match page load it and weigh its companion read
+  // beside its file.
+  assert.deepEqual(callers(/\bfunction readEventFile\(/), ["api/core/seasonFiguresReads.ts"]);
+  assert.match(
+    text("api/storage.tsx"),
+    /export function startIntentRead[\s\S]*?freshness\.kind === "of" \? freshness\.path : undefined[\s\S]*?import\("\.\/seasonFiguresReads"\)[\s\S]*?installSeasonFigures\(\);[\s\S]*?readEventFile: m\.readEventFile/
+  );
 });

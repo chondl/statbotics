@@ -8,7 +8,8 @@ import { deflateSync, inflateSync } from "node:zlib";
 import { makeReader } from "../src/api/core/reader.ts";
 import { resolvePath } from "../src/api/core/resolve.ts";
 import { eventWindow, isFresh } from "../src/api/core/freshness.ts";
-import { readEventFile, readTeamPage } from "../src/api/core/pageReads.ts";
+import { readTeamPage } from "../src/api/core/pageReads.ts";
+import { readEventFile, seasonFiguresCompanions } from "../src/api/core/seasonFiguresReads.ts";
 import {
   LIVE_LIST,
   OWN_WINDOWS,
@@ -189,8 +190,10 @@ function world({
   let timerNow = 0;
   const silent = [];
   const threw = [];
-  const make = () =>
-    makeStore({
+  // The store with the season figures file's companion reads installed, as the event and
+  // team pages install them.
+  const make = () => {
+    const s = makeStore({
       reader,
       store,
       hints: () => (noLocal ? null : hintStorage),
@@ -208,6 +211,9 @@ function world({
       readThrew: (e) => threw.push(e),
       log: (...args) => logs.push(args.map(String).join(" ")),
     });
+    s.installCompanions(seasonFiguresCompanions);
+    return s;
+  };
   const pending = () => timers.filter((t) => !t.cancelled);
   // Moves the timers' time (and the clock) on by ms, running each timer that falls due, in
   // order, with the promises it settles run after it.
@@ -1554,6 +1560,26 @@ const adjacent = (calls, a, b) => calls.indexOf(b) === calls.indexOf(a) + 1;
 const SF26 = "season_figures/2026";
 const SF24 = "season_figures/2024";
 const past = (n = 1) => eventFile("2024casj", "2024-03-22", "2024-03-24", n);
+
+test("an event file read before the companion reads are installed throws, with no request", () => {
+  const calls = [];
+  const store = makeStore({
+    reader: { readLive: async (p) => (calls.push(p), { status: "missing", path: p }) },
+    store: { get: async () => undefined, set: async () => {}, del: async () => {}, keys: async () => [] },
+    hints: () => null,
+    now: () => T0,
+    currYear: CURR,
+    idle: () => {},
+    timer: () => {},
+    storeSilent: () => {},
+    readThrew: (e) => {
+      throw e;
+    },
+  });
+  assert.throws(() => store.readFreshOrSettled(AAA, eventFreshness), /before the companion reads were installed/);
+  assert.throws(() => store.readFreshOrSettled(SF, { kind: "of", path: AAA }), /before the companion reads were installed/);
+  assert.deepEqual(calls, []);
+});
 
 test("an event the page knows nothing of: its season figures file is probed with it, in the same tick", async () => {
   const w = world();

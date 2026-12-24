@@ -2,7 +2,7 @@
 // page kind, called by the page's own fetcher, by intent reads (core/intent.ts) and, for
 // the header's pages, by the idle set (core/idleSet.ts), so they can never disagree.
 // Erasable TypeScript; it imports only other import-free modules, by their .ts path.
-import type { EventData, TeamData, TeamYearData } from "../../types/data";
+import type { TeamData, TeamYearData } from "../../types/data";
 import type { Fetched } from "./fetched";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { eventKeyOfMatch, paths, teamYearIsBuilt } from "./paths.ts";
@@ -10,10 +10,7 @@ import { eventKeyOfMatch, paths, teamYearIsBuilt } from "./paths.ts";
 import { recordsFreshness, recordsSource } from "./records.ts";
 import type { Freshness } from "./store";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { LIVE_LIST, OWN_WINDOWS, SEASON_FILE, SETTLED, eventFreshness, homeListingFreshness, seasonEventsFreshness, seasonFiguresFreshness } from "./store.ts";
-import type { SeasonFiguresFile } from "../../types/seasonFigures";
-// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { carriesSeasonFigures, joinSeasonFigures, seasonFiguresPathOf } from "./seasonFigures.ts";
+import { LIVE_LIST, OWN_WINDOWS, SEASON_FILE, SETTLED, homeListingFreshness, seasonEventsFreshness } from "./store.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { eventPlacesPath, hasEventPlaces, teamEventsFreshness, teamEventsPath } from "./teamEvents.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
@@ -133,7 +130,7 @@ const HEADER_PAGES: { [pathname: string]: (currYear: number) => HeaderDestinatio
   "/records": (currYear) => ({ kind: "records", source: recordsFirstSource(currYear) }),
 };
 
-function isHeader(d: Destination): d is HeaderDestination {
+export function isHeader(d: Destination): d is HeaderDestination {
   return d.kind !== "team" && d.kind !== "event" && d.kind !== "match";
 }
 
@@ -155,6 +152,10 @@ export type PageReadDeps = {
   followsTeam?: boolean;
   // The reader's place is known (another season's Events page then reads its places file).
   placeKnown?: boolean;
+  // An event page's and a match page's first reads: readEventFile in
+  // core/seasonFiguresReads.ts, which only the pages and intent reads that read event files
+  // load. Required for those destinations.
+  readEventFile?: (key: string, read: Read) => Promise<unknown>;
 };
 
 // The season a team page shows for its address's season part (absent on /team/{n}): -1 or
@@ -206,23 +207,6 @@ export function destinationKey(d: Destination): string {
   return paths.event(d.kind === "match" ? d.event : d.key);
 }
 
-// An event page's and a match page's data: the event file, fresh inside the event's own
-// window, joined with its season's season figures file, read with it in the same stage
-// (store.ts, "Companions") and judged by the event's window. The page draws once, when
-// both are in hand; either missing is the status line naming it. An event file that
-// carries the season figures itself (`carriesSeasonFigures`: written with the old fields
-// embedded) is drawn from its own fields as soon as it is in hand: the store reads no
-// season figures file for such a copy drawn with no request, and the one a network read
-// asked for in its stage is not waited for.
-export async function readEventFile(key: string, read: Read): Promise<Fetched<EventData>> {
-  const path = paths.event(key);
-  const event = read<EventData>(path, eventFreshness as Freshness<EventData>);
-  const figures = read<SeasonFiguresFile>(seasonFiguresPathOf(path), seasonFiguresFreshness(path) as Freshness<SeasonFiguresFile>);
-  const e = await event;
-  if (e.status === "ok" && carriesSeasonFigures(e.data)) return e;
-  return joinSeasonFigures(e, await figures);
-}
-
 // A team page's season: the current season is built from its season part, event files and
 // team/{n} (readCurrentTeamYear); any other season reads team/{n}/{year}, judged by its own
 // windows while its season is live (SEASON_FILE), and team/{n} only when that file cannot
@@ -271,7 +255,10 @@ export async function readPageFirst(d: Destination, deps: PageReadDeps): Promise
     });
     return Promise.all(files.map((f) => readFile(f, deps.read)));
   }
-  if (d.kind !== "team") return readEventFile(d.kind === "match" ? d.event : d.key, deps.read);
+  if (d.kind !== "team") {
+    if (!deps.readEventFile) throw new Error("an event page's reads were not given");
+    return deps.readEventFile(d.kind === "match" ? d.event : d.key, deps.read);
+  }
   const first = await readTeamPage(d.team, d.year, deps);
   if (first.status !== "not_found") return first;
   const team = await (
