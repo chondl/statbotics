@@ -102,6 +102,42 @@ for (const value of SEASON_WIDE_VALUES) {
   });
 }
 
+// The Compare chart's status line belongs to the team whose read failed: it goes when that
+// team is removed, and when a later choice of it reads it.
+test("Compare: the status line of a team whose read failed goes when the team is removed or read again", async () => {
+  S.data.use("A.left_out");
+  const pg = await S.open();
+  let fail = true;
+  try {
+    await pg.context.route(`${DATA_ORIGIN}/**/team_figures/**`, (route) =>
+      fail ? route.fulfill({ status: 404, contentType: "text/html", body: "Not Found" }) : route.continue()
+    );
+    await pg.setClock(T0);
+    await pg.page.goto(`${SITE_ORIGIN}/compare`, { waitUntil: "load" });
+    await pg.page.getByText("All Time", { exact: true }).click();
+    const input = pg.page.locator("#react-select-team-select-input:visible").last();
+    await input.waitFor({ timeout: LIMIT_MS });
+    const status = () => pg.page.evaluate(() => /Could not load this page's data/.test(document.body.innerText));
+    const until = (want) =>
+      pg.page.waitForFunction((w) => /Could not load this page's data/.test(document.body.innerText) === w, want, { timeout: LIMIT_MS });
+    await input.fill("254");
+    await input.press("Enter");
+    await until(true);
+    // Removed: the status line goes.
+    await input.press("Backspace");
+    await until(false);
+    // Chosen again with the part readable: read, drawn, no status line.
+    fail = false;
+    await input.fill("254");
+    await input.press("Enter");
+    await pg.page.waitForFunction(() => document.querySelector("svg path") !== null, null, { timeout: LIMIT_MS });
+    await pg.waitQuiet();
+    assert.equal(await status(), false);
+  } finally {
+    await pg.close();
+  }
+});
+
 // A part with no row for the team (one copy older than the other) is read once more from
 // the network; still without it, the status line naming the part. A part that cannot be
 // read is the status line naming it. No fallback to team/{n}'s own row.

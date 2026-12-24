@@ -23,9 +23,10 @@ const MultiYear = ({ teams }: { teams: ShortTeam[] }) => {
     label: `${team.team} | ${team.name}`,
   }));
 
-  // A team whose file or current-season row could not be read: the status line, with the
-  // read's own result (the team figures part's path when the row is what failed).
-  const [failed, setFailed] = useState<Fetched<unknown> | null>(null);
+  // Each team whose file or current-season row could not be read, with the read's own result
+  // (the team figures part's path when the row is what failed). The status line shows while
+  // such a team is selected: a later read of it that succeeds, or its removal, clears it.
+  const [failures, setFailures] = useState<{ [team: number]: Fetched<unknown> }>({});
 
   // The team's seasons, the current one's row from its team figures part.
   const fetchData = async (teamNum: number) => {
@@ -45,10 +46,15 @@ const MultiYear = ({ teams }: { teams: ShortTeam[] }) => {
       if (!allData[team]) {
         const result = await fetchData(team);
         if (result.status !== "ok") {
-          setFailed(result);
+          setFailures((prev) => ({ ...prev, [team]: result }));
         } else {
           // Two teams added before the first read answers both keep their data.
           setAllData((prev) => ({ ...prev, [team]: result.data }));
+          setFailures((prev) => {
+            const rest = { ...prev };
+            delete rest[team];
+            return rest;
+          });
         }
       }
     }
@@ -56,6 +62,10 @@ const MultiYear = ({ teams }: { teams: ShortTeam[] }) => {
   };
 
   const selectedTeamNums = selectedTeams.map((x) => x.value);
+  // The status line of the first selected team whose read failed; none while every selected
+  // team's read succeeded.
+  const failedTeam = selectedTeamNums.find((n) => failures[n] !== undefined);
+  const failed = failedTeam === undefined ? null : failures[failedTeam];
 
   let xSamples = selectedTeamNums
     .filter((teamNum) => allData[teamNum])
