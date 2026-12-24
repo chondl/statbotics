@@ -1167,6 +1167,14 @@ test: ## All six suites; prints each one's time and the total
 	$(call timed,test-pages,$(TEST_PAGES)) || fail=1; \
 	echo "test: $$(( $$(date +%s) - t0 )) s in all$$( [ $$fail = 0 ] || echo ', FAILED' )"; exit $$fail
 
+# Outside the suite: it needs matchday-fetch's folder (MATCHDAY_LOCAL, matchday.mk).
+.PHONY: row-encoding-check
+row-encoding-check: ## Every row of production's past seasons and of 2026 at three recorded moments built with the row store's encoder and the encodings before it, compared byte for byte (backend/watcher_measure/row_encoding_check.py). Usage: make row-encoding-check DAY=2026-03-21
+	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
+	@test -d "$(MATCHDAY_LOCAL)/$(DAY)/recording" || { echo "ERROR: no recording at $(MATCHDAY_LOCAL)/$(DAY); run make matchday-fetch DAY=$(DAY)" >&2; exit 1; }
+	$(MATCHDAY_PY) watcher_measure.row_encoding_check --data $(MATCHDAY_LOCAL)/$(DAY) --part past
+	$(MATCHDAY_PY) watcher_measure.row_encoding_check --data $(MATCHDAY_LOCAL)/$(DAY) --part live
+
 site-route-show: ## Show which Worker serves the site's address (read-only; decommissioning step 1)
 	$(SITE_ROUTE) show $(FRONTEND_DOMAIN)
 

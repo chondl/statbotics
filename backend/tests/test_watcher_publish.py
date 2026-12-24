@@ -59,8 +59,10 @@ def test_cycle_does_not_wait_for_uploads(monkeypatch):
 
 
 def test_own_changes_first(monkeypatch):
-    """A score's own rows, then its own files, then the season-wide rows, then the
-    season-wide files; each writer writes them in that order."""
+    """A score's own rows, then the playing rows (none here: no other team has played) and
+    the start-only rows, then its own files, then the season-wide files
+    (`tests/test_watcher_handover.py` holds the order); each writer writes them in that
+    order."""
     clock = wf.Clock(monkeypatch, T0)
     w, tba = wf.world(monkeypatch, wf.two_events())
     with wf.running(w):
@@ -73,34 +75,16 @@ def test_own_changes_first(monkeypatch):
         w.cycle()
         w.drain()
     assert [(name, step) for name, step, _ in log] == [
-        ("rows", "own"), ("files", "own"), ("rows", "season"), ("files", "season")
+        ("rows", "own"), ("rows", "season"), ("rows", "season"), ("files", "own"), ("files", "season")
     ]
-    own_rows, own_files, season_rows, season_files = (keys for _, _, keys in log)
+    own_rows, playing_rows, start_only_rows, own_files, season_files = (keys for _, _, keys in log)
     assert (2026, "matches", "2026aaa_qm1") in own_rows
     assert {(2026, "team_years", f"{t}_2026") for t in wf.A_TEAMS} <= own_rows
-    assert {(2026, "team_years", f"{t}_2026") for t in wf.B_TEAMS} <= season_rows
+    assert playing_rows == set()
+    assert {(2026, "team_years", f"{t}_2026") for t in wf.B_TEAMS} <= start_only_rows
     assert {"event/2026aaa", "team_years/2026"} <= own_files and "event/2026bbb" not in own_files
     assert {f"team/{t}" for t in wf.B_TEAMS} <= season_files
     assert [b.step for b in w.rows.batches[-2:]] == ["own", "season"]
-
-
-def test_week1_files_first(monkeypatch):
-    """A week-1 score changes every row and file: its own rows first, then the files, then
-    the season-wide rows."""
-    clock = wf.Clock(monkeypatch, T0)
-    w, tba = wf.world(monkeypatch, wf.two_events(week_a=1))
-    with wf.running(w):
-        w.rebuild()
-        w.cycle()
-        w.drain()
-        log = submissions(w)
-        scored(tba.answers, "2026aaa", 1, wf.A_TEAMS, 40)
-        clock.move(30)
-        w.cycle()
-        w.drain()
-    assert [(name, step) for name, step, _ in log] == [
-        ("rows", "own"), ("files", "own"), ("files", "season"), ("rows", "season")
-    ]
 
 
 def test_record_parts_one_per_cycle(monkeypatch):
@@ -170,6 +154,42 @@ def test_newer_value_replaces_pending():
         writer.close()
     assert written == [{"a": 1}, {"a": 3}, {"b": 1}]
     assert [o.batch.cycle for o in done] == [1, 2, 1]
+
+
+def test_newer_value_keeps_place():
+    """The rows writer (in-place coalescing): a newer value replaces a waiting one at the
+    waiting one's place, with the earlier appearance kept, so a row waiting is written within
+    one drain of what waited with it, however often newer values come; a value already in
+    flight finishes and the newer one follows; an own batch still takes its rows from the
+    season-wide batches behind it. The files writer keeps the rule above (an index follows
+    its files)."""
+    gate, started = threading.Event(), threading.Event()
+    written = []
+
+    def write(batch):
+        started.set()
+        gate.wait()
+        written.append((batch.step, dict(batch.items), dict(batch.appeared_ms)))
+        return Outcome(batch=batch, written=set(batch.items), failed=set(), done_ms=0)
+
+    with failures.run("watcher", long=True) as run:
+        writer = Writer("rows", write, lambda: run, in_place=True)
+        writer.submit(Batch("season", 1, {"a": 1, "x": 1}))  # in flight, held at the gate
+        started.wait()
+        writer.submit(Batch("season", 1, {"b": 1, "c": 1}, {"b": 100}))
+        writer.submit(Batch("season", 1, {"d": 1}))
+        writer.submit(Batch("season", 2, {"a": 2, "b": 2, "d": 2, "e": 2}, {"b": 200}))
+        writer.submit(Batch("own", 3, {"c": 3}))
+        gate.set()
+        writer.drain()
+        writer.close()
+    assert written == [
+        ("season", {"a": 1, "x": 1}, {}),
+        ("own", {"c": 3}, {}),
+        ("season", {"b": 2}, {"b": 100}),
+        ("season", {"d": 2}, {}),
+        ("season", {"a": 2, "e": 2}, {}),
+    ]
 
 
 def test_own_rows_ahead_of_waiting_batches(monkeypatch, row_store):

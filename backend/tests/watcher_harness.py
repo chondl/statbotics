@@ -21,7 +21,8 @@ the two modules that copy it at import and that the season's renders read).
 `Slice.tick_publish` is the comparison every equality test makes: the tick's own
 whole-season computation of the same answers (`src.data.main.process_year`, a full
 cycle, its publish left to the caller as the tick's full cycle does), its rows as the
-tick builds them (`rows.with_boards(build_rows(...))`) and every prepared file rendered
+tick builds them (`rows.with_boards(build_rows(...))`, each held to the rows the encodings
+before orjson build, `tests/reference_encoders.py`) and every prepared file rendered
 whole; and `Slice.published` reads what the watcher published: the fake row store's rows
 and every file the private manifest names, read from the site bucket.
 """
@@ -56,6 +57,7 @@ from src.watcher.past import Past
 from src.watcher.rows import HolderClient, Rows
 from src.watcher.uploads import Uploads
 from src.watcher.watcher import Watcher
+from tests import reference_encoders
 from tests.fake_gcs import FakeBucket
 
 SLICE = Path(__file__).parent / "data" / "matchday" / "2026-03-21"
@@ -308,6 +310,11 @@ class Slice:
         for year in sorted({s[0] for s in sent}):
             _, objs, teams = [s for s in sent if s[0] == year][-1]
             tables = rs.with_boards(year, objs, rs.build_rows(year, objs, teams))
+            # Every row the tick builds is the row the encodings before orjson built,
+            # byte for byte, at every cycle of every slice test (week 1's included).
+            with reference_encoders.reference():
+                before = rs.with_boards(year, objs, rs.build_rows(year, objs, teams))
+            assert reference_encoders.as_tuples(tables) == reference_encoders.as_tuples(before), year
             rows.update({f"{t}/{k}": r.h for t, table in tables.items() for k, r in table.items()})
         assert manifest is not None
         return rows, prepared(self.tick_mirror, manifest)
