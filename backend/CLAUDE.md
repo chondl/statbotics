@@ -1062,8 +1062,11 @@ it, while the server keeps the pipeline and this step.
   row's `body` is `answer.answer_json`, the route's own bytes, which
   `tests/test_row_store_answer.py` holds to the server's app. Every JSON a row holds (body,
   board rows, the hash's columns) is written by `answer.dumps` (orjson), byte for byte what
-  `json.dumps` wrote, a number that is not finite refused (`tests/test_row_store_encoding.py`
-  against `tests/reference_encoders.py`; whole seasons by `make row-encoding-check`).
+  `json.dumps` wrote; a number that is not finite is refused in the hash's columns and board
+  rows (`json`'s `allow_nan=False`) and written `null` in the answer, as the route writes it
+  (`tests/test_row_store_encoding.py` against `tests/reference_encoders.py`, every JSON and
+  float column of every table planted; past seasons and 2026 in March by `make
+  row-encoding-check`).
 - **Only the rows that changed are built.** The record keeps beside each row's hash
   `"d:v:g"`: the digest `d` of what the row was built from (`rows.input_digests`: the
   object's field values, pickled with no memo so the bytes depend on the values alone;

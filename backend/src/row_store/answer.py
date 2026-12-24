@@ -13,10 +13,14 @@ separators=(",", ":"), ensure_ascii=False, allow_nan=False[, sort_keys=True])`` 
 except in three places, which ``_checked`` settles before orjson sees a value that holds
 one (``_to_settle``):
 
-- a number that is not finite: ``json`` refuses it and orjson writes ``null``; here it is
-  refused with ``json``'s own ``ValueError``. The route's pydantic step wrote ``null`` for
-  it in the answer; the answer refuses it too, as the row's hash always did, so no row
-  stores ``null`` for a number;
+- a number that is not finite: ``json`` refuses it and orjson writes ``null``. In the
+  row's hash columns and its board rows it is refused with ``json``'s own ``ValueError``,
+  as before. In the answer it is written ``null``, as the route's pydantic step writes it:
+  inside a JSON column (``Year.derived_percentiles``, ``Match.pre_epas`` and ``epas``,
+  ``Event.win_event``, ``round_1_predictions``, ``alliances``, ``webcasts``,
+  ``TeamYear.team_matches``), whose stored text the hash sees, the row is sent with the
+  answer's ``null`` as before; in a float column the hash refuses the row, as it always
+  did;
 - a float outside ``[1e-4, 1e16)``: Python writes ``1e-05`` and ``1e+16``, orjson
   ``0.00001`` and ``1e16``; it is given orjson as Python's text;
 - an integer outside 64 bits, which orjson refuses: given as Python's text.
@@ -41,28 +45,30 @@ _FIXED_LOW, _FIXED_HIGH = 1e-4, 1e16
 _INT_LOW, _INT_HIGH = -(2**63), 2**64
 
 
-def _float(x: float) -> Any:
+def _float(x: float, nulls: bool) -> Any:
     if x != x or x in (float("inf"), float("-inf")):
+        if nulls:
+            return None
         raise ValueError(NOT_FINITE)
     if x == 0.0 or _FIXED_LOW <= abs(x) < _FIXED_HIGH:
         return x
     return orjson.Fragment(float.__repr__(x))
 
 
-def _checked(value: Any) -> Any:
-    """The value with every number orjson would write otherwise than ``json`` settled
-    (the module's three places); the same object when there is none."""
+def _checked(value: Any, nulls: bool) -> Any:
+    """The value with every number orjson would write otherwise than the encoding it
+    replaces settled (the module's three places); the same object when there is none."""
     t = type(value)
     if t is str or t is bool or value is None:
         return value
     if t is float:
-        return _float(value)
+        return _float(value, nulls)
     if t is int:
         return value if _INT_LOW <= value < _INT_HIGH else orjson.Fragment(int.__repr__(value))
     if isinstance(value, dict):
         out = None
         for k, v in value.items():
-            c = _checked(v)
+            c = _checked(v, nulls)
             if c is not v:
                 if out is None:
                     out = dict(value)
@@ -71,7 +77,7 @@ def _checked(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         items = None
         for i, v in enumerate(value):
-            c = _checked(v)
+            c = _checked(v, nulls)
             if c is not v:
                 if items is None:
                     items = list(value)
@@ -106,22 +112,26 @@ def _to_settle(value: Any) -> bool:
     return False
 
 
-def dumps(value: Any, sort_keys: bool = False) -> str:
+def dumps(value: Any, sort_keys: bool = False, not_finite_null: bool = False) -> str:
     """``value`` as ``json.dumps(value, separators=(",", ":"), ensure_ascii=False,
-    allow_nan=False, sort_keys=sort_keys)`` writes it. A float's subclass (numpy's
-    ``float64``) is refused by orjson with ``TypeError``, where ``json`` wrote it: none is in
-    any row (``make row-encoding-check``)."""
+    allow_nan=False, sort_keys=sort_keys)`` writes it; with ``not_finite_null``, a number
+    that is not finite written ``null`` where ``json`` refuses it (the answer's rule, the
+    route's pydantic step). A float's subclass (numpy's ``float64``) is refused by orjson
+    with ``TypeError``, where ``json`` wrote it: none is in any row (``make
+    row-encoding-check``)."""
     option = orjson.OPT_NON_STR_KEYS | (orjson.OPT_SORT_KEYS if sort_keys else 0)
     if _to_settle([value]):
-        value = _checked(value)
+        value = _checked(value, not_finite_null)
     return orjson.dumps(value, option=option).decode("utf-8")
 
 
 def answer_json(model: Model) -> str:
-    """The bytes the server's route answers for this one row, as text."""
+    """The bytes the server's route answers for this one row, as text: a number that is
+    not finite is ``null``, as the route writes it (inside a JSON column it reaches the
+    row as ``null``; in a float column the row's hash refuses the row)."""
     content = model.to_dict()
     for key in content:
         if not isinstance(key, str):
             # The route's Dict[str, Any] refuses it (pydantic's ValidationError).
             raise ValueError(f"{type(model).__name__}.to_dict() has the key {key!r}, not text")
-    return dumps(content)
+    return dumps(content, not_finite_null=True)

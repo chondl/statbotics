@@ -216,7 +216,7 @@ the model's deterministic output, not a time bound.
 | Change | Contained test | Simulated worst case |
 |---|---|---|
 | 1 | own batch handed over before other rows are built, the rest before the render, one commit per priority group (`test_watcher_handover.py`, `watcher_fakes`, moved clock) | own rows at most 160 s, other rows at most 192 s (207 and 229 s as built) |
-| 2 | columns, body and hash of every row the tick builds at every cycle of the recorded slice (its week-1 event 2026txbel included) and of every fixture row, byte for byte against the reference; non-finite refused at all three sites (`test_row_store_encoding.py`) | with 1: own rows about 155 s, playing rows about 166 s, start-only rows at most 180 s |
+| 2 | columns, body and hash of every row the tick builds at every cycle of the recorded slice (its week-1 event 2026txbel included) and of every fixture row, byte for byte against the reference; a number that is not finite planted in every JSON and float column of every table gives the reference's row (`null` in the answer) or its refusal (a float column) (`test_row_store_encoding.py`) | with 1: own rows about 155 s, playing rows about 166 s, start-only rows at most 180 s |
 | 3 | a replaced row keeps its place; every row written within one drain (`test_watcher_publish.py`) | at 800 rows a second as with 2; at 400, no row waits past one drain |
 
 Whole seasons, outside the suite because they need the recording: `make row-encoding-check
@@ -362,7 +362,7 @@ alone. No test reaches outside the container or is timed by a production interva
 | Production cannot run with the fields left out | `test_settings.py::test_left_out_refused_outside_a_rehearsal_process`, `::test_check_server_and_job_refuse_left_out` | `make test-backend` |
 | The fill writes only absent names, refuses a failing season | `test_season_figures_fill.py` | `make test-backend` |
 | Week 1: order and a commit per group | `test_watcher_handover.py`; `test_watcher_week1_sim.py::test_reorder_figure` | `make test-watcher` |
-| Week 1: bytes identical, the tick's included; non-finite refused | `test_row_store_encoding.py`; `test_row_store_answer.py` unchanged | `make test-backend`; `make row-encoding-check DAY=2026-03-21` |
+| Week 1: bytes identical, the tick's included; non-finite as the reference (null in the answer, refused in the hash and boards) | `test_row_store_encoding.py`; `test_row_store_answer.py` unchanged | `make test-backend`; `make row-encoding-check DAY=2026-03-21` |
 | Week 1: a replaced row keeps its place | `test_watcher_publish.py::test_newer_value_keeps_place`; `test_watcher_week1_sim.py::test_slow_store_figure` | `make test-watcher` |
 
 **The page-load pass rule.** A cell is a path, load mode and profile. It passes when the new
