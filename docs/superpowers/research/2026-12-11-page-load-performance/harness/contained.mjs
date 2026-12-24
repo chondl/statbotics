@@ -6,7 +6,8 @@
 // path of the design's table, `broadband` and `phone`, 7 runs a cell; then a table per file
 // state of medians and interquartile ranges with each cell's verdict under the plan's pass
 // rule and its paired runs (a consistent cost marked), the open case apart, and the
-// compatibility pass.
+// compatibility pass. Both builds' scripts and pages are served compressed, as the real site
+// serves them (siteOptions.mjs).
 //
 //   node contained.mjs [--earlier <commit>] [--new <commit> | --new-out <dir>] [--runs 7]
 //                      [--profiles broadband,phone] [--cells id,id] [--states embedded,left_out]
@@ -39,6 +40,7 @@ const { DATA_ORIGIN, startFakeData } = await import(join(PAGES, "fakeData.mjs"))
 const { SITE_ORIGIN, SITE_RELEASE, startFakeSite } = await import(join(PAGES, "fakeSite.mjs"));
 const { SENTRY_DSN, startFakeSentry } = await import(join(PAGES, "fakeSentry.mjs"));
 const { launchBrowser } = await import(join(PAGES, "browser.mjs"));
+const { SITE_OPTIONS } = await import(join(HERE, "siteOptions.mjs"));
 const { T0, makeFixtures, stateName } = await import(join(PAGES, "makeFixtures.mjs"));
 
 export const RUNS = 7;
@@ -639,7 +641,7 @@ async function main() {
   let site = null;
   const useBuild = async (build) => {
     if (site) await site.close();
-    site = await startFakeSite(outs[build]);
+    site = await startFakeSite(outs[build], SITE_OPTIONS);
   };
   const env = { browser, data };
   const records = [];
