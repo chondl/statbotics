@@ -468,8 +468,10 @@ mark still on: `frontend/tests/guards.test.mjs` ("no page reads a family the dec
 still marks until_marker") fails it in the frontend suite (`make test-frontend`).
 
 **Ship 3** ships 7 days after ship 2's `shipped` line, provided no ship since has carried
-pages that read the old fields (a ship going back to such pages restarts the 7 days). Its
-date is ship 2's day plus 7, written here when ship 2 has shipped.
+pages that read the old fields (a ship going back to such pages restarts the 7 days). Ship 2
+(release `bbcd0dc214ab`) shipped Thu 2026-12-24 15:27 PT (`site_static: build
+z_IEKvCJY4H73pYx1Xxia shipped`; `live_at` 2026-12-24T23:27:46Z), so ship 3's earliest date
+is Thu 2026-12-31 15:27 PT.
 
 **The rehearsal runs the old fields left out from ship 1 on.** `backend/matchday/matchday.env`
 sets `MATCHDAY_SEASON_WIDE_FIELDS=left_out`, which the rig gives the rehearsal pipeline, its
