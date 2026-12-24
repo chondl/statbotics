@@ -4,7 +4,9 @@ import React, { useState } from "react";
 import { createFilter } from "react-select";
 import WindowedSelect from "react-windowed-select";
 
-import { getTeam } from "../../api/team";
+import { Fetched } from "../../api/core/fetched";
+import { getTeamWithFigures } from "../../api/team";
+import DataStatus from "../../components/DataStatus";
 import LineChart from "../../components/Figures/Line";
 import { TeamSearchOption } from "../../components/TeamSearchOption";
 import { multiSelectStyles } from "../../components/multiSelect";
@@ -21,30 +23,49 @@ const MultiYear = ({ teams }: { teams: ShortTeam[] }) => {
     label: `${team.team} | ${team.name}`,
   }));
 
+  // Each team whose file or current-season row could not be read, with the read's own result
+  // (the team figures part's path when the row is what failed). The status line shows while
+  // such a team is selected: a later read of it that succeeds, or its removal, clears it.
+  const [failures, setFailures] = useState<{ [team: number]: Fetched<unknown> }>({});
+
+  // The team's seasons, the current one's row from its team figures part.
   const fetchData = async (teamNum: number) => {
-    const result = await getTeam(teamNum);
-    if (result.status !== "ok") return [];
+    const result = await getTeamWithFigures(teamNum);
+    if (result.status !== "ok") return result;
 
     const sortedData: any[] = result.data.team_years
       .filter((x) => x.year <= CURR_YEAR)
       .sort((a: any, b: any) => a.year - b.year);
 
-    return sortedData;
+    return { status: "ok" as const, data: sortedData };
   };
 
   const addTeam = async (selected) => {
     if (selected.length > selectedTeams.length) {
       const team = selected[selected.length - 1].value;
       if (!allData[team]) {
-        const newData = await fetchData(team);
-        // Two teams added before the first read answers both keep their data.
-        setAllData((prev) => ({ ...prev, [team]: newData }));
+        const result = await fetchData(team);
+        if (result.status !== "ok") {
+          setFailures((prev) => ({ ...prev, [team]: result }));
+        } else {
+          // Two teams added before the first read answers both keep their data.
+          setAllData((prev) => ({ ...prev, [team]: result.data }));
+          setFailures((prev) => {
+            const rest = { ...prev };
+            delete rest[team];
+            return rest;
+          });
+        }
       }
     }
     setSelectedTeams(selected);
   };
 
   const selectedTeamNums = selectedTeams.map((x) => x.value);
+  // The status line of the first selected team whose read failed; none while every selected
+  // team's read succeeded.
+  const failedTeam = selectedTeamNums.find((n) => failures[n] !== undefined);
+  const failed = failedTeam === undefined ? null : failures[failedTeam];
 
   let xSamples = selectedTeamNums
     .filter((teamNum) => allData[teamNum])
@@ -113,6 +134,7 @@ const MultiYear = ({ teams }: { teams: ShortTeam[] }) => {
           components={{ Option: TeamSearchOption }}
         />
       </div>
+      <DataStatus result={failed} />
       <div className="flex">
         <LineChart
           data={lineData}

@@ -382,3 +382,27 @@ test("no page reads a family the declared list still marks until_marker", () => 
   // The rule sees what it must: the event pages' paths are named the same way.
   assert.ok(named("event/").length > 0);
 });
+
+// The season-file design's old fields (an event file's `year` and its team events'
+// `epa.norm`; team/{n}'s `team.norm_epa`) leave live seasons' files at ship 3, 7 days after
+// ship 2. From ship 2 an event page draws them only from a file that carries them (written
+// with them embedded) and joins every other file with its season figures file, so the
+// pages read an event file of either shape and nothing else of the old fields.
+test("no page reads an old field but from a file that carries them: other event data reaches pages joined with its season figures file", () => {
+  const where = (re) => files.filter((f) => re.test(f.text)).map((f) => f.rel).sort();
+  // An event file is read by the event and match pages' function, which joins it, and by
+  // the current-season team page, which takes neither old field from it.
+  assert.deepEqual(where(/\bpaths\.event\(/), ["api/core/pageReads.ts", "api/core/teamYear.ts"]);
+  const pageReads = files.find((f) => f.rel === "api/core/pageReads.ts").text;
+  assert.match(
+    pageReads,
+    /export async function readEventFile[\s\S]*?if \(e\.status === "ok" && carriesSeasonFigures\(e\.data\)\) return e;\s*return joinSeasonFigures\(e, await figures\);/
+  );
+  const teamYear = files.find((f) => f.rel === "api/core/teamYear.ts").text;
+  assert.doesNotMatch(teamYear, /\.norm\b|event\.year\b|\bevents?\[[^\]]*\]\.year\b/);
+  // Every event page and match page reads through getEvent, whose data is readEventFile's.
+  assert.deepEqual(where(/\breadEventFile\(/), ["api/core/pageReads.ts", "api/event.tsx"]);
+  assert.deepEqual(where(/\bgetEvent\(/).filter((f) => f.startsWith("api/")), ["api/event.tsx", "api/match.tsx"]);
+  // team.norm_epa: read by no page.
+  assert.deepEqual(where(/\bteam\??\.norm_epa\b/), []);
+});

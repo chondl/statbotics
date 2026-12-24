@@ -157,28 +157,42 @@ const ROWS = [
     id: "event page",
     from: CASJ_HREF,
     link: "/event/2024casj",
-    intent: [k("event/2024casj")],
+    // The event file and its season figures file.
+    intent: [k("event/2024casj"), k("season_figures/2024")],
   },
   {
     // The second stage too: the season part's row names the team's events, and their
-    // files are read once it arrives (2027aaa is the page shown, held and current).
+    // files are read once it arrives (2027aaa is the page shown, held and current), the
+    // season figures file with them, at the read event's address.
     id: "current-season team page",
     from: "/event/2027aaa",
     link: "/team/254/2027",
-    intent: ["live/team_years/2027.part=0", S.fx.partKeyOf("A", 0), k("team/254"), k("event/2027bbb")],
+    intent: [
+      "live/team_years/2027.part=0",
+      S.fx.partKeyOf("A", 0),
+      k("team/254"),
+      k("event/2027bbb"),
+      k("season_figures/2027"),
+    ],
+    // Once the page has its data: its team figures part (the Summary view's), not a first
+    // read of the page.
+    click: [k("team_figures/2027.part=0")],
   },
 ];
 
 for (const row of ROWS) {
-  test(`intent requests: hover for the dwell then click, ${row.id}: the request starts at the hover, none at the click`, async () => {
+  test(`intent requests: hover for the dwell then click, ${row.id}: the request starts at the hover, no first read at the click`, async () => {
     S.data.use("A");
     const pg = await S.open();
     try {
       await pg.load(row.from, { clock: T0 });
       assert.deepEqual(await hover(pg, row.link), [...row.intent].sort(), `${row.id}: at the hover`);
       const moved = await pg.click(linkTo(pg, row.link), row.link);
-      assert.deepEqual(listed(moved.before), [], `${row.id}: at the click, before content drawn`);
-      assert.deepEqual(listed(moved.after), [], `${row.id}: at the click, after content drawn`);
+      assert.deepEqual(
+        listed([...moved.before, ...moved.after]),
+        [...(row.click ?? [])].sort(),
+        `${row.id}: at the click`
+      );
     } finally {
       await pg.close();
     }

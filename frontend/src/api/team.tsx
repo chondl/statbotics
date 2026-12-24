@@ -5,7 +5,14 @@ import { readTeamPage } from "./core/pageReads";
 import { isListedTeam, paths, unlistedIsNotFound } from "./core/paths";
 import { Freshness } from "./core/store";
 import { teamPartStart } from "./core/teamParts";
-import { SeasonPart, teamFileFreshness } from "./core/teamYear";
+import {
+  SeasonPart,
+  readTeamWithFigures,
+  teamFiguresPartPath,
+  teamFileFreshness,
+  teamFreshness,
+} from "./core/teamYear";
+import { whenContentDrawn } from "../components/ContentDrawn";
 import { readTeamsList } from "./header";
 import { peekStored, readFreshOrSettled, readNow, rehint } from "./storage";
 
@@ -32,7 +39,7 @@ export async function getTeam(team: number, year?: number): Promise<Fetched<Team
 // read beside them; other seasons read team/{n}/{year}, and team/{n} only when that file
 // cannot be read.
 export async function getTeamYear(team: number, year: number): Promise<Fetched<TeamYearData>> {
-  return readTeamPage(team, year, {
+  const result = await readTeamPage(team, year, {
     currYear: CURR_YEAR,
     read: readFreshOrSettled,
     peek: peekStored,
@@ -45,5 +52,28 @@ export async function getTeamYear(team: number, year: number): Promise<Fetched<T
       if (result.status !== "missing") return result;
       return unlistedIsNotFound(result, await readTeamsList(), isListedTeam(n));
     },
+  });
+  if (year === CURR_YEAR && result.status === "ok") readTeamFiguresWhenDrawn(team, year);
+  return result;
+}
+
+// The current-season team page reads its team's team figures part once its content is
+// drawn, not awaited and under its season part's windows (as team/{n} is read there), so a
+// click to the Summary view finds it in memory and sends no request.
+function readTeamFiguresWhenDrawn(team: number, year: number): void {
+  whenContentDrawn(async () => {
+    const part = (await peekStored<SeasonPart>(paths.seasonPart(year, teamPartStart(team))))?.data;
+    void readFreshOrSettled(teamFiguresPartPath(year, team), teamFreshness(part));
+  });
+}
+
+// team/{n} for the Summary view and the Compare chart: its current season's row from the
+// team's team figures part (readTeamWithFigures, core/teamYear.ts). Both are read settled,
+// as team/{n} is everywhere but the current-season team page.
+export function getTeamWithFigures(team: number): Promise<Fetched<TeamData>> {
+  return readTeamWithFigures(team, CURR_YEAR, {
+    read: readFreshOrSettled,
+    readTeam: (freshness) => readTeam(team, freshness),
+    readNow,
   });
 }

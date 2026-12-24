@@ -12,7 +12,8 @@ export const EARLY_SCRIPT_MAX_BYTES = 1200;
 // b: bucket, c: current season) that leave the URLs in the array u. It is
 // written once, in compact ES5, because it runs inside the head script before any of the
 // page's scripts: earlyScript embeds it and earlyRequests runs the same text.
-//   C(p): the hint of p is current (in the future); A(p, url): url unless C(p);
+//   C(p): the hint of p is current (in the future), its value left in v; A(p, url): url
+//   unless C(p); a hint is present when v is truthy (absent, unreadable: 0, NaN, null);
 //   F(p): the URL of key p; L(p): the live copy of p; M: the index.
 //   "/teams": the default view (no query parameter but year, no hash) reads the top-100
 //   file, at its live copy for the current season; any other view the index.
@@ -22,12 +23,14 @@ export const EARLY_SCRIPT_MAX_BYTES = 1200;
 //   or team-year file with an open window asks again after a minute, and one whose windows
 //   have all closed asks nothing until the next opens.
 //   "/event/{key}", "/match/{key}_…": a live year probes (absent hint: live copy and index;
-//   expired: live copy; current: none); another season the index. (The pattern also takes
+//   expired: live copy; current: none), with its season's season figures file's live copy
+//   wherever it asks for the event's (the event's hint alone decides); another season the
+//   index, the season figures file then read through it. (The pattern also takes
 //   "/match/{key}" and "/event/{key}_…", which no page links to: at worst one unused read.)
 //   Every byte counts against EARLY_SCRIPT_MAX_BYTES, hence the one-letter names.
 const ROUTES =
-  'var u=[],M=F("manifest"),P=l.pathname.replace(/\\/+$/,"")||"/",T="team_years/",x,y,k,t,v;' +
-  "function C(p){v=h(p);return v!=null&&v>n}" +
+  'var u=[],M=F("manifest"),P=l.pathname.replace(/\\/+$/,"")||"/",T="team_years/",x,y,k,t,v,s;' +
+  "function C(p){return(v=h(p))>n}" +
   'function F(p){return b+"/"+p+".bin"}' +
   'function L(p){return F("live/"+p)}' +
   "function A(p,w){C(p)||u.push(w)}" +
@@ -40,7 +43,7 @@ const ROUTES =
   'A(t,L(t));A("team/"+x[1],M)}else A("team/"+x[1]+"/"+y,M)}' +
   "else if(x=/^\\/(event|match)\\/([a-z0-9]+)(_[^\\/]*)?$/i.exec(P)){" +
   'k=x[2];t="event/"+k;y=+k.slice(0,4);' +
-  "if(y==c||y==c-1&&n<Date.UTC(y,11,28,8)){C(t);v==null?u.push(L(t),M):v>n||u.push(L(t))}" +
+  'if(y==c||y==c-1&&n<Date.UTC(y,11,28,8)){C(t);s=L("season_figures/"+y);v?v>n||u.push(L(t),s):u.push(L(t),s,M)}' +
   "else A(t,M)}";
 
 // The absolute URLs a page at loc requests early (with cache "no-cache").
@@ -108,8 +111,9 @@ export function makeEarlyHandover<R>(
 // The head script's text: an IIFE of at most EARLY_SCRIPT_MAX_BYTES that starts each
 // early read and keeps its promise in window[EARLY_GLOBAL].
 export function earlyScript(cfg: { bucket: string; currYear: number }): string {
-  // A hint's value in ms; null or undefined when absent or unreadable.
-  const hint = `function(p){try{return+localStorage.getItem(${JSON.stringify(HINT_PREFIX)}+p)||null}catch(e){}}`;
+  // A hint's value in ms; 0 (absent), NaN (unreadable) or undefined (no localStorage), all
+  // falsy and none greater than now, for every other.
+  const hint = `function(p){try{return+localStorage.getItem(${JSON.stringify(HINT_PREFIX)}+p)}catch(e){}}`;
   return (
     `(function(l,n,h,b,c){try{var g=window.${EARLY_GLOBAL}={};` +
     `${ROUTES};u.forEach(function(x){` +
