@@ -131,7 +131,9 @@ export function expectedOf(spec, build, raced = null) {
   return { before: [...e.before, ...extra, ...extra404], after: [...e.after, ...extra, ...extra404] };
 }
 
-// Which build an export is: the new build reads the season figures file.
+// Which build an export is: the new build reads the season figures file, so its code builds
+// the path `season_figures/…`. The name alone is not enough: ship 1's path grammar
+// (yearFromPath.ts) names the family in a regular expression and reads nothing.
 export function readsSeasonFigures(outDir) {
   const dir = join(outDir, "_next/static/chunks");
   const files = [];
@@ -142,7 +144,7 @@ export function readsSeasonFigures(outDir) {
     }
   };
   walk(dir);
-  return files.some((f) => readFileSync(f, "utf8").includes("season_figures"));
+  return files.some((f) => readFileSync(f, "utf8").includes("season_figures/"));
 }
 
 // The fixture states the measurement serves: the page suite's, and the earlier build's files
