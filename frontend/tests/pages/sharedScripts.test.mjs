@@ -17,11 +17,12 @@ import { OUT_DIR } from "./suite.mjs";
 
 const RECORDED = JSON.parse(readFileSync(new URL("./sharedScripts.json", import.meta.url), "utf8"));
 
-// The bytes the shared scripts may grow by with no new figures: 1,203 are the season-file
+// The bytes the shared scripts may grow by with no new figures: 1,195 are the season-file
 // build's own (measured on its export: the store's hooks for the companion reads, 851; intent
-// reads loading the event pages' reads, 265; two export names, 72; webpack's chunk map and
-// the build manifest, 32), and the rest is room for a lazily loaded chunk a change adds,
-// whose name and hash cost a few bytes in webpack's runtime and the build manifest.
+// reads loading the event pages' reads, 265; a companion's weight in the intent reads'
+// bound, 40; an export name the team figures reads use, 36; webpack's chunk map, 24; less
+// 21 in pageReads.ts), and the rest is room for a lazily loaded chunk a change adds, whose
+// name and hash cost a few bytes in webpack's runtime and the build manifest.
 const ALLOWANCE_BYTES = 1280;
 
 // A script's name without its content hash or build id (`pages/_app`, `webpack`, `_buildManifest`).

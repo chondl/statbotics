@@ -109,7 +109,7 @@ around the close, it does to the season figures file, which resolves by the same
 
 ### The pages
 
-- **Event and match** (`readEventFile` in `frontend/src/api/core/seasonFiguresReads.ts`,
+- **Event and match** (`readEventFile` in `frontend/src/api/core/seasonFigures.ts`,
   which intent reads call too; these readers, the store's companion reads and `normEpa` load
   only with the pages that read the new files, never in the scripts every page loads): the
   season figures file is read at its live copy when the event is
@@ -430,8 +430,9 @@ addresses a cycle to about 20.
 - **Rig**: `docs/superpowers/rig/deploy/check_prepared.py`, the Makefile, DEPLOY.md (ship 1's
   fill), the rehearsal's rule 5.
 - **Frontend**: `src/api/core/seasonFigures.ts`, `src/api/core/seasonFiguresReads.ts`,
-  `src/api/core/companions.ts`, `src/api/core/teamFigures.ts` and
-  `src/api/seasonFiguresReads.ts` (new), `src/api/core/pageReads.ts`,
+  `src/api/core/companions.ts`, `src/api/core/teamFigures.ts`,
+  `src/api/seasonFiguresReads.ts`, `src/api/intentPageReads.ts` and `src/api/teamFigures.ts`
+  (new), `src/api/core/pageReads.ts`, `src/pagesContent/team/main.tsx`,
   `src/api/core/store.ts`, `src/api/storage.tsx`, `src/api/core/paths.ts`,
   `src/api/earlyReads.ts`, `src/api/event.tsx`, `src/api/match.tsx`, `src/api/team.tsx`,
   `src/pagesContent/team/summaryTabs.tsx`, `src/pagesContent/compare/multiYear.tsx`,

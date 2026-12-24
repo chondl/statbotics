@@ -412,7 +412,7 @@ pointer), the destination page's first reads start
 (`src/api/core/intent.ts`, listeners in `src/api/intentReads.ts` installed by `_app.tsx`).
 What a page reads first for an address is one function per page kind in
 `src/api/core/pageReads.ts` (`destinationOf`, `readTeamPage`, `readPageFirst`), and for the
-event and match pages `readEventFile` in `src/api/core/seasonFiguresReads.ts` (kept apart
+event and match pages `readEventFile` in `src/api/core/seasonFigures.ts` (kept apart
 so that only the pages reading event files load it; an intent read toward a team, event or
 match page loads it first and hands it to `readPageFirst`): `getTeamYear` and `getEvent`
 call them and so do intent reads, so a
@@ -477,7 +477,7 @@ the backend's side in [backend/CLAUDE.md](../backend/CLAUDE.md), "Publishing to 
 Season-wide figures (the season object `year`, normalised EPAs, ranks and percentiles) are
 read from two families of files beside the files they complete, and no component changes:
 
-- **Event and match pages** (`readEventFile` in `core/seasonFiguresReads.ts`, which intent
+- **Event and match pages** (`readEventFile` in `core/seasonFigures.ts`, which intent
   reads call too) read the event's season figures file `season_figures/{year}` with its event file and
   join them (`joinSeasonFigures` in the import-free `src/api/core/seasonFigures.ts`): the
   file's `year` goes into the event's data, and each team event's `epa.norm` is computed
@@ -499,7 +499,8 @@ read from two families of files beside the files they complete, and no component
   §1, "The season-file ships"), after which every live season's event page joins.
 - **Its address and freshness follow the event file's.** The season figures file is the
   event file's companion (`companion` on `eventFreshness`; `seasonFiguresFreshness`, kind
-  `of`; the store's companion reads in `core/companions.ts`, see "Code only some pages
+  `of`; the rule in `core/seasonFiguresReads.ts`, the store's companion reads in
+  `core/companions.ts`, see "Code only some pages
   need"):
   read at its live copy when the event file is (unsettled, or `knownFresh`), through the
   index beside the event's versioned or epoch file when the event file is read through the
@@ -518,7 +519,8 @@ read from two families of files beside the files they complete, and no component
   and match routes asks for its live copy wherever it asks for the event's.
 - **The current-season team page** reads its team's team figures part
   `team_figures/{year}.part={start}` (`teamFiguresPartPath` in `core/teamFigures.ts`) once its
-  content is drawn (`whenContentDrawn`), under its season part's windows, so its content
+  content is drawn (`readTeamFiguresWhenDrawn` in `api/teamFigures.ts`, called by
+  `pagesContent/team/main.tsx`), under its season part's windows, so its content
   waits for none of it; the event files it reads bring their season figures file with them,
   not awaited. **The Summary view and the Compare chart** take the current season's row from
   the part, read `SETTLED` as `team/{n}` is there, so the click from the team page to the
@@ -536,14 +538,21 @@ HTML names (`pages/_app` with the store, intent reads and the idle set, webpack'
 Next's own) are loaded and run by every page, so code there costs every page: 5 KB of
 season-file readers in `_app` made the Events, Records and home pages 10 to 25 ms slower
 on the `phone` profile. A reader of files only some pages read lives in modules those
-pages' fetchers import (`api/seasonFiguresReads.ts`, `core/teamFigures.ts`), and `_app`
-reaches it only through a dynamic `import()` when it needs it (intent reads toward a team,
-event or match page). The store keeps only hooks for such readers: an event file's
-companion reads (`core/companions.ts`) are installed into the store
-(`installCompanions`) by the fetchers that read event files (`installSeasonFigures` in
+pages' fetchers import, and `_app` reaches it only through a dynamic `import()` when it
+needs it (intent reads toward a team, event or match page load `api/intentPageReads.ts`).
+The store keeps only hooks for such readers: an event file's companion reads
+(`core/companions.ts`, with the rule in `core/seasonFiguresReads.ts`) are installed into the
+store (`installCompanions`) by the fetchers that read event files (`installSeasonFigures` in
 `getEvent` and `getTeamYear`), and a read of a file with a companion before that throws.
-A lightweight module the shared core imports must not import such a reader either (the
-Teams page's list fetcher, `teams.tsx`, does not import `team.tsx`).
+Keep each reader as narrow as its readers: the event and match pages' join and
+`normEpa` (`core/seasonFigures.ts`) are not in the team page's or Compare's scripts, and
+the team figures reads (`api/teamFigures.ts`) are imported only by the team page, the
+Summary view and the Compare chart, not by `team.tsx`, which the Compare page's line
+chart imports. Next prefetches the scripts of the pages a page links to (the header's on
+every page) and loads them while the page loads, so code in another page's chunk is paid
+too: with the season figures module copied into the event, team and Compare chunks, the
+match page's reload inside the minute was 30 to 40 ms slower on the `phone` profile.
+A module the Teams page's list fetcher (`teams.tsx`) imports must not import `team.tsx`.
 `tests/pages/sharedScripts.test.mjs` holds the export's shared scripts to the bytes of a
 recorded build (`tests/pages/sharedScripts.json`) within a stated allowance, and the
 family names `season_figures` and `team_figures` to their count there (the path grammar
