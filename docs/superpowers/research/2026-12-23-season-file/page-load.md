@@ -135,7 +135,23 @@ node docs/superpowers/research/2026-12-11-page-load-performance/harness/containe
 
 ## Results
 
-No comparison yet: the new build waits for the readers. The earlier build (`341cbe3a`)
+**Ship 2's build, both file states** (Thu 2026-12-24, all cells, 7 runs, earlier build
+`a50831e6`, load average 0.2 to 1.4 on 8 processors). The ship 2 review's build `55c0fdf0`
+(05:56 to 06:27 PT): consistent costs only in `teams-team`
+(phone +121 and +126 ms, broadband +54 and +31 ms: the intent read waited for its readers'
+chunk), `events` cold phone (embedded, +15) and `match-past` after phone (embedded, +11). With
+the readers' chunk loaded ahead (`facc002c`, 06:51 to 07:24 PT, the flagged cells run again
+alone 07:32 to 07:47 PT): `teams-team` +1 ms phone, -3 broadband; the match page on `phone`
+stays consistently slower in both states (`match-past` cold +30 and +36 ms, `match-ev` move
++31 and +17, `match-live` inside +34 and +15), with single cells elsewhere flagged in one run
+and not the next. Profiled under the phone profile's throttle (`match-past` cold, 10 runs a
+series): content drawn +24 to +28 ms; the pages' `_app` script finishes downloading 17 ms
+later (4.9 KB more script on the page, 1.4 KB in `_app`, 3.6 KB in the match page's chunk, in
+the fake site's uncompressed bytes; 2.2 KB gzipped) and the page's own work before its read
+takes about 10 ms more; the season figures file (2 KB) arrives inside the event file's
+transfer and is not on the path.
+
+**Before the readers.** The earlier build (`341cbe3a`)
 alone, one run on `broadband`, Wed 12-23 15:20 PT, under a load average of 34 in a
 container of 8 processors, the runner held to two of them. The timings of that run are
 not evidence and are not given here; it showed the following.
