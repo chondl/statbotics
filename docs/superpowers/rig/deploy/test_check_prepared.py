@@ -568,6 +568,20 @@ class SeasonFigures(unittest.TestCase):
         self.assertEqual(cp.norm_epa(table, 0.45), 5.0)  # 4.5 rounds half up
         self.assertEqual(cp.norm_epa(TABLE, 10.4), 1552.0)
 
+    def test_the_table_is_applied_as_the_shared_vectors_say(self):
+        """The ship's check's copy of the computation is held to the shared vectors
+        (backend/tests/data/norm_epa_vectors.json), as the pipeline's and the pages' copies
+        are, so the three copies cannot drift apart."""
+        from pathlib import Path
+
+        vectors = json.loads((Path(cp.DECLARED_PATH).parent / "norm_epa_vectors.json").read_text())
+        checked = 0
+        for case in vectors["cases"]:
+            for epa, norm, *_label in case["values"]:
+                self.assertEqual(cp.norm_epa(case["table"], epa), norm, (case["name"], epa))
+                checked += 1
+        self.assertGreater(checked, 1000)
+
     def test_a_sampled_team_file_lacking_a_past_season_s_figures_is_a_miss(self):
         """At a season's turn every `team/{n}` is rendered whole again: the row of a season
         other than the current one keeps every field."""
@@ -600,6 +614,19 @@ def without_live_figures(w, years=(CURR, TRAILING)):
             del w[f"{DATA}/v2/team_figures/{y}.part={s}.hh.bin"]
 
 
+FAMILIES = ("season_figures/{year}", "team_figures/{year}.part={start}")
+
+
+def ship_1_declared():
+    """The declared list as ship 1 carries it: both season-file families marked
+    `until_marker`, whatever the checkout's own list says (ship 2's drops the mark)."""
+    out = json.loads(json.dumps(DECLARED))
+    for e in out["files"]:
+        if e["path"] in FAMILIES:
+            e["until_marker"] = MARKER
+    return out
+
+
 def without_past_figures(w):
     for key in [k for k in w if re.fullmatch(rf"{DATA}/hist/\d+/season_figures/\d{{4}}\.bin", k)]:
         del w[key]
@@ -619,7 +646,7 @@ class UntilTheFill(unittest.TestCase):
         del w[MARKER_URL]
         without_past_figures(w)
         without_live_figures(w)
-        misses, out, asked, _ = run(w)
+        misses, out, asked, _ = run(w, declared=ship_1_declared())
         self.assertEqual(misses, [])
         self.assertFalse([u for _, u in asked if "figures/" in u])
         self.assertIn(f"{MARKER}: not written yet: season_figures/{{year}} is not required of a past season", out)
@@ -635,7 +662,7 @@ class UntilTheFill(unittest.TestCase):
         without_live_figures(w, years=(TRAILING,))
         edit_manifest(w, lambda m: m["blobs"].pop(f"team_figures/{CURR}.part=0"))
         del w[f"{DATA}/live/season_figures/{CURR}.bin"]
-        misses, _, _, _ = run(w)
+        misses, _, _, _ = run(w, declared=ship_1_declared())
         self.assertEqual(sorted(misses), sorted([f"MISS team_figures/{CURR}.part=0: not in the index",
                                                  f"MISS {DATA}/live/season_figures/{CURR}.bin: answers 404, want 200"]))
 
@@ -643,7 +670,7 @@ class UntilTheFill(unittest.TestCase):
         w = world()
         without_past_figures(w)
         without_live_figures(w, years=(CURR,))
-        misses, _, _, _ = run(w)
+        misses, _, _, _ = run(w, declared=ship_1_declared())
         self.assertIn(f"MISS {DATA}/hist/3/season_figures/2024.bin: answers 404, want 200", misses)
         self.assertIn(f"MISS {DATA}/hist/1/season_figures/2025.bin: answers 404, want 200", misses)
         self.assertIn(f"MISS {DATA}/live/season_figures/{CURR}.bin: answers 404, want 200", misses)
@@ -667,7 +694,7 @@ class UntilTheFill(unittest.TestCase):
         w = world()
         w[MARKER_URL] = (503, {}, b"")
         del w[f"{DATA}/hist/1/season_figures/2025.bin"]
-        misses, _, _, _ = run(w)
+        misses, _, _, _ = run(w, declared=ship_1_declared())
         self.assertEqual(sorted(misses), sorted([
             f"MISS {MARKER_URL}: {cp.said(503)}, want 200 or 404",
             f"MISS {DATA}/hist/1/season_figures/2025.bin: answers 404, want 200"]))
@@ -675,18 +702,19 @@ class UntilTheFill(unittest.TestCase):
     def test_only_checks_the_named_entries(self):
         """`--only`, the ship's check before anything changes (`pages-precondition`): the
         index, the marker and the named entries, nothing else."""
-        only = ["season_figures/{year}", "team_figures/{year}.part={start}"]
+        only = list(FAMILIES)
         w = world()
-        misses, out, asked, judged = run(w, only=only)
+        ship1 = ship_1_declared()
+        misses, out, asked, judged = run(w, declared=ship1, only=only)
         self.assertEqual(misses, [])
         urls = {u for _, u in asked}
         self.assertEqual({u for u in urls if "figures/" not in u}, {f"{DATA}/manifest.bin", MARKER_URL})
         self.assertIn(f"{DATA}/hist/3/season_figures/2024.bin", urls)
         self.assertEqual(judged, 2 + (CURR - FIRST + 1) + 2 * len(STARTS))
         del w[f"{DATA}/hist/1/season_figures/2025.bin"]
-        self.assertEqual(run(w, only=only)[0], [f"MISS {DATA}/hist/1/season_figures/2025.bin: answers 404, want 200"])
+        self.assertEqual(run(w, declared=ship1, only=only)[0], [f"MISS {DATA}/hist/1/season_figures/2025.bin: answers 404, want 200"])
         with self.assertRaises(ValueError):
-            run(w, only=["no/such/{year}"])
+            run(w, declared=ship1, only=["no/such/{year}"])
 
 
 # --- the reads: retries, pacing and stops, through http_reads.Reader with a fake transport ---

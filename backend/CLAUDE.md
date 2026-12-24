@@ -111,8 +111,9 @@ Never add a `/v3/site` route for a page to read.
     close renders it with the trailing season and moves it under the epoch in the index
     write that retires the season, so no page reads an event file without its season's
     file. A page computes each team event's normalised EPA from the table with a copy of
-    `norm_epa_from_table` and `r()` (`frontend/src/api/core/seasonFigures.ts`, `normEpa`);
-    both are held to the shared vectors `tests/data/norm_epa_vectors.json`, written by
+    `norm_epa_from_table` and `r()` (`frontend/src/api/core/seasonFigures.ts`, `normEpa`),
+    and the ship's check with a third (`check_prepared.py`, `norm_epa`); all three are held to
+    the shared vectors `tests/data/norm_epa_vectors.json`, written by
     `scripts/make_norm_epa_vectors.py` over the whole recording (run by hand), so a change
     to the computation writes the vectors again.
   - **A team figures part** `team_figures/{year}.part={start}`, one per live season and
