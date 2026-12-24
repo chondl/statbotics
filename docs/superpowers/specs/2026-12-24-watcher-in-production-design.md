@@ -1,9 +1,10 @@
 # The watcher in production, and Google retired
 
-Written Thu 2026-12-24 (Pacific). How production moves from the five-minute tick to the
-match-day watcher, what takes over each job that runs on Google's server today, and the
-steps that end with Google's project deleted. The working behind each section, with each
-fact marked **measured**, **seen**, **derived** (read from the code) or **believed**, is in
+Written Thu 2026-12-24 (Pacific), revised the same day after an adversarial review. How
+production moves from the five-minute tick to the match-day watcher, what takes over each
+job that runs on Google's server today, and the steps that end with Google's project
+deleted. The working behind each section, with each fact marked **measured**, **seen**,
+**derived** (read from the code) or **believed**, is in
 [the details](2026-12-24-watcher-in-production-design-details.md), sectioned like this
 document. The build follows [the plan](../plans/2026-12-24-watcher-in-production-plan.md).
 
@@ -36,6 +37,13 @@ The owner is asked once more only before the Google project is deleted.
 - **The writer switch**: production's data written by the watcher instead of the tick. It
   is one setting, `DATA_WRITER` in `ship.env`, `tick` or `watcher`; every ship brings
   production to the state it names.
+- **The switch record**: `watcher/writer_state.json` in the private bucket, the one record
+  of which writer production has and how far a writer switch or a way back has gone. Only
+  the ship's two switch steps, `writer-switch-prepare` (directly before the roll) and
+  `writer-switch` (directly after it), write it; every step that depends on the state reads
+  it.
+- **The put-back**: what `writer-switch` does when a writer switch cannot complete: it
+  makes the tick the writer again inside the same step.
 - **The adoption**: a one-off job, run by the ship at the writer switch, that copies
   production's state from Google's storage into R2's private bucket, so that the watcher's
   first start writes only what really differs.
@@ -43,9 +51,12 @@ The owner is asked once more only before the Google project is deleted.
   from TBA (or, with `close`, to retire the trailing season at its window's end).
 - **The request list**: `watcher/requests.json` in the private bucket, where a make target
   asks for a past-season run or a resynchronisation.
-- **The removal**: the deletion of superseded prepared files, twice a year.
+- **The removal**: the deletion of superseded prepared files, twice a year, from G1 on.
 - **The way back**: the steps that return production to the tick while Google exists.
   **The retirement**: Google's project deleted, after which there is no way back.
+- **W1, W2, W3, G1, G2**: this design's ships (below). **Season-file ship 1, 2, 3** are
+  [the season-file design](2026-12-23-season-file-design.md)'s (DEPLOY.md §1, "The
+  season-file ships"); the two series are never shortened to "ship 2".
 
 ## The design
 
@@ -66,24 +77,44 @@ flowchart TB
 ```
 
 - **One writer at every moment.** Only the holder of the write right writes rows, the
-  index of prepared files, live copies or fixed-name files. Three guards stop any other
-  writer: the row store refuses a send without a current holder number
+  index of prepared files, live copies or fixed-name files of live seasons. Three guards
+  stop any other writer: the row store refuses a send without a current holder number
   (`ROW_STORE_HOLDER=required`); the index and the watcher's manifest object are written
   only over the ETag their writer last read; and under `DATA_WRITER=watcher` every writing
-  entry point of the server (the tick's gate, the current-season cycles, the daily jobs'
-  routes, the reprocess and fill jobs) answers 409 `watcher-writes` and writes nothing.
-- **How the writer switch runs**, inside `make ship`, in this order: the server is rolled
-  with the refusal on and the tick's sources no longer judged; the five Cloud Scheduler jobs
-  are paused (no pause window, so nothing is hidden); the ship waits until no tick or job
-  run is open; the adoption copies the index, the row store's records and the past
-  seasons; the production API Worker's holder becomes `required`; the production starter is
-  deployed; the ship waits for the first watcher's first cycle. It runs on a day without
-  play, after the tick's window close of the 2026 season (Mon 2026-12-28 00:00 PT).
+  entry point of the server (found by walking calls to the store writers, not by a hand
+  list) answers 409 `watcher-writes` and writes nothing.
+- **The state of the switch is recorded, never inferred.** The switch record holds the
+  writer (`tick`, `watcher`, `switching` or `returning`), the last step completed and the
+  writer that last wrote the index. The holder's value, the adoption's permission, the
+  sources the failure check judges and what the next ship does all follow from it, not from
+  the starter's presence or the live revision.
+- **How the writer switch runs**, inside `make ship`, in this order, each step recorded in
+  the switch record before the next starts: the switch checks its preconditions from the
+  stores themselves (2026's window close in the index, the release past season-file ship
+  3); the server is rolled with the refusal on; the five Cloud Scheduler jobs are paused (no
+  pause window, so nothing is hidden); the ship waits until no tick or job run is open, a
+  run counting as open only until its start plus its source's deadline; the adoption copies
+  the index, the row store's records and the past seasons; the production API Worker's
+  holder becomes `required`; the production starter is deployed with a resynchronisation
+  queued on the request list; the ship waits for the first watcher's first cycle.
+- **A writer switch that cannot complete puts the tick back in the same step.** Any step
+  that fails, or a bound that passes, makes `writer-switch` run the way back's steps from
+  the step the record names: the starter removed, the return job if a watcher may have
+  written, the holder `none`, the server rolled with the refusal off, the five jobs resumed,
+  a full current-season cycle if a watcher may have written. The ship then ends `ship:
+  failed (writer-switch)`, with the tick writing production. The next `make ship` reads the
+  record and starts again from the beginning, with no repair by hand. If the ship's own
+  process dies mid-step, the record stays `switching`, the failure check answers 503 once
+  the step's bound passes, and the next ship puts the tick back first.
+- **The failure check never answers healthy while no writer runs.** Each value of the
+  switch record has its judged writer: under `tick` the tick's sources, under `watcher` the
+  starter's and the watcher's, under `switching` and `returning` the source
+  `writer-switch`, late when the record's step has not moved within the step's bound.
 - **Every ship after the switch hands the write right over** by the four-step deploy the
   grant already runs: the new release's watcher rebuilds beside the old, the old finishes
   its writes and stops, the new one gets a higher holder number and writes the difference.
   The ship waits until the calendar names the new release's watcher ready, or no watcher
-  runs.
+  runs, its bound counted from when the grant begins this release's handover.
 - **Where Google's jobs go** (none is left at Google after the switch):
 
 | At Google today | After the writer switch |
@@ -92,55 +123,105 @@ flowchart TB
 | Team refresh, daily | The watcher: team pages asked at its start and by the nightly pass, teams published every cycle |
 | Icon update, daily | The nightly pass, state in the private bucket |
 | TBA sweep, daily: one past season rechecked, reprocessed if changed | The nightly pass rechecks one past season a night; a change queues a past-season run |
-| `make reprocess-year`, the fills | A past-season run through the request list; the watcher sends its rows |
+| `make reprocess-year`, the record, Events order and row store fills | A past-season run through the request list; the watcher sends its rows |
+| The season figures fill | Not needed: it ran before season-file ship 2 (its marker is present, and season-file ship 2's `pages-precondition` passed). 2026's file is written under its epoch by window close on Mon 2026-12-28; later seasons' by the past-season run with `close`; a past season recomputed again gets it with every other file of its new epoch |
 | `make reprocess-curr-year`, `update-curr-year` | A resynchronisation through the request list |
 | Window close of the trailing season | 2026's by the tick on Mon 2026-12-28, before the switch; from 2027's on, a past-season run with `close` |
 | Health checks, every cycle | The nightly pass and every past-season run |
-| Blob collection, nightly | The removal, in May and December, by the nightly pass under the write right on a night no watcher runs |
-| The past seasons' copy | Made by the adoption, renewed by every past-season run |
-| Failure check and `/info` | The server through the API Worker until ship 3, then the API Worker itself |
+| Blob collection, nightly | Nothing until G1: superseded files are kept. From G1, the removal, in May and December |
+| The past seasons' copy | Made by the adoption, installed by the watcher from each past-season run's result |
+| Failure check and `/info` | The server through the API Worker until W3, then the API Worker itself |
 
-- **The dropped offseason event** `event/2026mnbt2` leaves the index at the tick's window
-  close of 2026 (Mon 2026-12-28), which removes every 2026 entry the season no longer
-  renders; the object itself is deleted by the blob collection or later by the removal.
+- **What the production watcher writes per score.** It starts only after season-file ship
+  3 (below), so it writes the forced set the rehearsal proves: 45 files and 61 writes for one
+  qualification score (measured, `make season-file-volume`). Before season-file ship 3 a
+  watcher would write the old fields embedded, about 2,200 files and 2,264 writes a score;
+  no production watcher ever does.
+- **Pages join only matching files** (the owner's decision of Thu 2026-12-24): a page draws
+  an event from an event file and a season figures file of the same publish, reading again
+  the one that is older until they match, and each such wait is one log line of the pages
+  project, counted. It is built in the season-file work and ships before season-file ship 3.
+  What it needs of this design: the watcher writes a score's event file and its season
+  figures file in the same batch of its own files (`watcher.own_keys`), so a matching pair
+  exists from one moment.
+- **The dropped offseason event** `event/2026mnbt2` (the owner's decision of Thu
+  2026-12-24: the file of an offseason event that left the season is dropped) leaves the
+  index at the tick's window close of 2026 (Mon 2026-12-28), which removes every 2026 entry
+  the season no longer renders; the blob collection, whose grace counts from the first
+  nightly run that sees a file unnamed, deletes its object at the next nightly run, by Wed
+  2026-12-30, before W2. Pages show its status line for an old link.
 - **Live copies follow the clock.** Every watcher cycle syncs them, as the tick's gate does,
   so an event entering its window gets its live copy without waiting for a score.
-- **Failures and no false alert.** The tick's and the daily jobs' sources are judged only
-  under `DATA_WRITER=tick`; the watcher's, the nightly pass's, the starter's and the
-  past-season runs' only under `watcher`. Each source's lateness counts from the moment it
-  began to be judged, which the switch records, so a stopped tick never reads as late and a
-  new source is not late at birth. The uptime monitor's address does not change.
+- **Failures and no false alert.** Which group of sources is judged follows the switch
+  record. Each source's lateness counts from the later of its last finish and the moment it
+  last began to be judged, which every move of the record sets for the group it starts
+  judging; the starter's calendar age counts the same way. So a stopped tick never reads as
+  late, a source that returns after weeks is not late at once, and a new source is not late
+  at birth. A judged source with no such moment is itself a failing item. The uptime
+  monitor's address does not change.
 - **First start over production's full state.** The adoption copies the index (Google's
   `manifest.json`) into the watcher's manifest object, the row store's last-sent records and
-  ledger, the past seasons' copy and every past season's tables. The watcher's first cycle
-  then writes only files and rows whose content differs, expected near none, and the ship
-  prints how many.
+  ledger, the past seasons' copy and every past season's tables, and only when the switch
+  record says the tick wrote the index last. The watcher's first cycle then writes only
+  files and rows whose content differs, expected near none, and the ship prints how many.
+- **Past-season runs write only their own keys.** A run writes its season's files under the
+  season's next epoch (named by no index yet) and everything else under its own keys in the
+  private bucket. The watcher installs the result (the past copy, the index header, the
+  tables) when it applies it, holding the right, after the nightly pass's check has ended.
+  So the nightly check and the running watcher always read the same past copy.
 - **Restarts and deploys at any moment** go unnoticed by visitors and API clients: pages
   read static files and the API answers from the row store whether or not a watcher runs; a
   deploy adds at most the old watcher's last writes; a host restart delays changes about
   140 s ([the watcher's Choice 3](2026-12-23-match-day-watcher-design.md#choice-3-a-second-watcher-on-standby)).
+- **The container is 2 processors and 6 GiB** (the owner's decision of Thu 2026-12-24),
+  until better data.
 - **Records kept for understanding a problem from records alone**: the ship log's lines for
-  each step of the switch; the adoption's line for each object copied; the grant's lines
-  for every start, stop, handover and request; the watcher's run and cycle lines and its
-  journals of each change seen and written; each night's frozen TBA answers, kept dated;
-  each past-season run's lines; all kept, none thinned in advance.
+  each step of the switch and of a put-back; every version of the switch record; the
+  adoption's line for each object copied; the grant's lines for every start, stop, handover
+  and request; the watcher's run and cycle lines and its journals of each change seen and
+  written; each night's frozen TBA answers, kept dated; each past-season run's lines; all
+  kept, none thinned in advance.
 
 ## What the writer switch requires of the routing switch
 
-The routing switch ships first, by its own checks (DEPLOY.md §3, "The cutover"), and is in
-force for at least 24 hours with `make cutover-report` meeting 2 s and 5 s, and the row
-store holding every season with no `row-store-owed` or `row-store-differs` standing.
-Without it the API would answer from Google's tables, which only the tick writes. The
-owner's decision of Thu 2026-12-24 puts both switches before the whole-day real rehearsal.
+The routing switch (planned for the evening of Thu 2026-12-24) must have been in force for
+at least 24 hours before W2, through one daily sweep, with `make cutover-report` meeting
+2 s and 5 s and the row store holding every season with no `row-store-owed` or
+`row-store-differs` standing. It must be in place for three things the writer switch
+removes the alternative to: the API answered from the row store (after W2 nothing writes
+Google's tables, so the server's answers would go stale); the failure check and `/info`
+passed through to the server until W3; and the 30 s send budget the watcher's sends are
+sized for. The owner's decision of Thu 2026-12-24 puts both switches before the whole-day
+real rehearsal.
+
+## The observations made before W2
+
+The rehearsal proves the watcher's behaviour, not every limit production meets. Before
+W2, on rehearsal-named resources (the rehearsal's starter, containers and buckets), each
+read from its own records and written into the details' table of outside systems as seen:
+
+1. The production image at 2 processors and 6 GiB starts and reaches a ready watcher.
+2. A container's run time: the nightly pass over production-sized live seasons, and a
+   past-season run over the largest past season (2025), each to its end with no limit met;
+   the past-season run's peak memory at 6 GiB (Google's reprocess job has 8 GiB).
+3. Memory with containers at once: two watchers at 6 GiB through a handover, and a
+   watcher, a nightly pass and a past-season run at once, started together without a
+   refusal from the account.
+4. The adoption's duration, from one run under `tick` (it writes only the private bucket's
+   keys nothing in production reads before W2, and a second run writes only what changed),
+   so W2's gap without a writer is known.
 
 ## The way back, and the point of no return
 
 **The way back**, while Google exists: set `DATA_WRITER=tick` and ship. The ship removes
 the starter and waits until no watcher runs; runs **the return job**, which copies into
 Google what the watcher wrote that the tick reads (the row store's records, the past
-seasons' tables and epochs from past-season runs) and puts back into R2 any object Google's
-index names that the removal deleted; sets the holder to `none`; rolls the server with the
-refusal off; resumes the five scheduler jobs; and runs a full current-season cycle.
+seasons' tables and epochs from past-season runs); sets the holder to `none` only then;
+rolls the server with the refusal off; resumes the five scheduler jobs; and runs a full
+current-season cycle, after which the switch record says the tick wrote last. Until the
+starter is removed the holder stays `required`, so the running watcher's sends are never
+refused. No step of the way back raises a false alert: the tick's sources are judged from
+the moment the record moves to `tick`.
 
 **The point of no return is the retirement.** Before it, all of these must hold:
 
@@ -155,42 +236,59 @@ refusal off; resumes the five scheduler jobs; and runs a full current-season cyc
 
 Nothing in the writer switch waits for the rehearsal. The retirement does.
 
-## The ships
+## The ships, in time
 
-| Ship | When | What goes live |
-|---|---|---|
-| **1** (one or more) | as the build merges, `DATA_WRITER=tick` | Pages keep the index and each file 30 s instead of 60 s; the production watcher image is built and pushed by every ship; the server's refusal, the per-source judging and the new jobs' code, all inactive under `tick`. Nothing writes differently |
-| **2: the writer switch** | a day without play once the 2026 window close has run (Mon 2026-12-28) and the production image has started at 2 vCPU and 6 GiB in a container on the rehearsal's resources | `DATA_WRITER=watcher`: the server refuses writes, the scheduler jobs pause, the adoption runs, the holder becomes `required`, the production starter runs and its watcher writes production |
-| **3** | after ship 2, before kickoff (Sat 2027-01-09) | The failure check and `/info` answered by the API Worker; the server's routes for them removed. The first production handover of the write right |
-| **G1** | after the rehearsal and week 2 of 2027's events | `make ship` stops building and rolling the server and deploying the rehearsal's Google parts; billing figures from Cloudflare. Google is left idle and intact: the way back is to revert G1 and ship |
-| **G2** | 7 days after G1, on the owner's yes | The Google project deleted, Google's code and documents removed |
+| Ship | When | Gated by | What goes live |
+|---|---|---|---|
+| Season-file ship 2 | live Thu 2026-12-24 15:27 PT, release `bbcd0dc2` | (done) | Pages read the season figures files |
+| The routing switch | planned for the evening of Thu 2026-12-24 | its own checks (DEPLOY.md §3) | The API answered from the row store |
+| **W1** (one or more) | as the build merges | `make test`; `DATA_WRITER=tick` | The production watcher image built and pushed by every ship and its container settings checked; the server's refusal, the switch record and its judging, the new jobs' code, all inactive under `tick`. Nothing writes differently |
+| Window close of 2026 | the first tick after Mon 2026-12-28 00:00 PT | the tick, by itself | 2026 retired under its epoch; its season figures file written; `event/2026mnbt2` unnamed, then deleted by the blob collection by Wed 2026-12-30 |
+| The matching-files change | before season-file ship 3 | the season-file work's tests | Pages join only matching files |
+| Season-file ship 3 | earliest Thu 2026-12-31 15:27 PT | 7 days from season-file ship 2's `shipped` line with no ship of pages reading the old fields since; the matching-files change shipped | The old fields leave live seasons' files; `SEASON_WIDE_FIELDS` removed |
+| **W2: the writer switch** | a day without play, after all of its gates | season-file ship 3 shipped; 2026's window close in the index; the routing switch in force 24 h; the four observations; units 1 to 5 shipped in W1 | `DATA_WRITER=watcher`: the switch record moves through the switch, the server refuses writes, the scheduler jobs pause, the adoption runs, the holder becomes `required`, the production starter runs and its watcher writes production |
+| **W3** | after W2, when unit 6 merges | W2 | The failure check and `/info` answered by the API Worker; the server's routes for them removed. The first production handover of the write right, unless an earlier ship after W2 was |
+| TBA calibration | before week 0 of 2027 | — | The watcher's ask pattern against TBA for ten minutes, read from its lines: TBA's rate moves from believed to seen |
+| **G1** | after the rehearsal and week 2 of 2027's events | the point of no return's first two conditions | `make ship` stops building and rolling the server and deploying the rehearsal's Google parts; billing figures from Cloudflare; the removal and the nightly pass's write right for it begin. Google is left idle and intact: the way back is to revert G1 and ship |
+| **G2** | 7 days after G1, on the owner's yes | every condition of the point of no return | The Google project deleted, Google's code and documents removed |
 
-**The order to retire Google**: the jobs move at ship 2; the failure check and `/info` at
-ship 3; the rehearsal runs on its Google parts and passes; weeks 1 and 2 of 2027 run on the
-watcher; ship G1 stops deploying to Google; seven idle days; **ask the owner before deleting
-the project**; ship G2.
+**W2 waits for season-file ship 3.** Waiting costs about three days of the tick in the
+offseason (window close is Mon 2026-12-28, season-file ship 3 Thu 2026-12-31 at the
+earliest), when no score is played and the write volume either way is near nothing, and
+it costs a few dollars of Google's bill. It buys one fewer moving part: the production
+watcher only ever writes the set the rehearsal proved, the starter's `SEASON_WIDE_FIELDS`
+handling never meets production, and season-file ship 3 is an ordinary tick ship rather
+than a watcher handover. `writer-switch` refuses to begin while the release still has the
+setting, so the order holds whatever merges first.
+
+**The order to retire Google**: the jobs move at W2; the failure check and `/info` at W3;
+the rehearsal runs on its Google parts and passes; weeks 1 and 2 of 2027 run on the
+watcher; G1 stops deploying to Google; seven idle days; **ask the owner before deleting
+the project**; G2.
 
 ## Cost
 
-At 2 vCPU and 6 GiB (the owner's choice for now), on 2026's calendar, from
+At 2 processors and 6 GiB, on 2026's calendar, from
 [the architecture page](https://github.com/chondl/statbotics/blob/docs/soc-progress-6/docs/superpowers/plans/2026-12-24-match-day-architecture.md#4-likely-cost)
 plus what this design adds (past-season runs, the nightly recheck of past seasons, dated
-frozen answers: $0 to $4):
+frozen answers: $0 to $4; superseded files kept from W2 to G1: at most about $2.22 a month,
+$0 to $6 in all):
 
 | | Low | Middle | High |
 |---|---|---|---|
-| The year | $321 | $383 | $481 |
+| The year | $321 | $385 | $484 |
 | A month | $27 | $32 | $40 |
 
 If Cloudflare bills two processors only at its listed 8 GiB size, $73 more: the high end
-$554, $46 a month. Under $50 a month at every point. Google's own bill continues until G2.
+$557, $46 a month. Under $50 a month at every point. Google's own bill continues until G2.
 
 ## Risks
 
 | Risk | What is done |
 |---|---|
 | The watcher's first production start finds a state the rehearsal never had | The adoption copies production's state; the first cycle's writes are printed; the nightly pass compares everything that night |
-| 2 vCPU with 6 GiB has never been started | Ship 2 waits until it has started on the rehearsal's resources |
+| A writer switch fails part way | The put-back makes the tick the writer again in the same step; the next ship starts again from the record |
+| A limit no rehearsal met (run time, memory at once) | The four observations before W2 |
 | A stray Google writer breaks the watcher's index | Every writing entry point refuses under `watcher`, and the scheduler jobs are paused |
 | Real match-day load arrives with the watcher in production before the rehearsal | Google and the way back stay until the rehearsal and two real weeks have passed |
 | No host restart rate is known | Each restart is a grant line and a `watcher` gap; Choice 3 is revisited on the first weeks' evidence |
@@ -204,58 +302,96 @@ $554, $46 a month. Under $50 a month at every point. Google's own bill continues
 | "The cutover" in three senses | Two names: the routing switch (DEPLOY.md §3's heading) and the writer switch (the watcher design's terms, CLAUDE.md) |
 | Three yearly costs | The watcher design's cost and the overview's: the architecture page's §4 figures |
 | 61 or 64 writes a score | 61, measured; 64 was the design's count |
-| The past copy written by every reprocess | The watcher design's details and `seed_copy.py`: made by the adoption, renewed by every past-season run |
+| The past copy written by every reprocess | The watcher design's details and `seed_copy.py`: made by the adoption, installed by the watcher from each past-season run's result |
 | "Nothing at Google" beside jobs left at Google | The watcher design's constraint 5: after the writer switch nothing at Google writes |
+| "Ship 2" in two series | This design's ships are W1 to W3 and G1, G2; the season-file ships keep their full name |
 
 ## Adversarial review (folded in)
 
-A review grounded in the code and a review of external systems and failure modes; each
-lens's disposition is in [the details](2026-12-24-watcher-in-production-design-details.md#adversarial-review-folded-in).
-The material findings, each now in the design:
+Three reviews: two of the first draft (one grounded in the code, one on external systems
+and failure modes) and one independent review of the second draft (verdict "build after
+changes": one High, seven Medium, nine Low). Each lens's disposition and the reasoning are
+in [the details](2026-12-24-watcher-in-production-design-details.md#adversarial-review-folded-in).
 
-1. **A new source would be late at birth.** The failure check counts a source with no
-   record from the record's global start, months ago, so `watcher-nightly` would fail the
-   uptime monitor at the switch. Lateness now counts per source from when it began to be
+**From the first two reviews**, each now in the design:
+
+1. A new source would be late at birth: lateness counts from when a source began to be
    judged.
-2. **Live copies did not follow the clock.** The watcher synced live copies only when it
-   wrote the index; on a quiet day an event entering its window got none. Every cycle now
-   syncs them.
-3. **The way back could name deleted files.** After the removal, Google's index names R2
-   objects that are gone. The return job puts them back from Google's copies, which nothing
-   deletes after the switch.
-4. **Any Google reprocess writes `manifest.bin`.** A past-season reprocess at Google would
-   break the watcher's index ETag and stop it. Past seasons are recomputed only by
+2. Live copies did not follow the clock: every cycle syncs them.
+3. Any Google reprocess writes `manifest.bin`: past seasons are recomputed only by
    past-season runs, which name nothing in the index themselves.
-5. **The server's and the watcher's images may build rows under different code versions.**
-   Rows would then be sent again once at the first start. The adoption prints both images'
-   row-code versions; a difference costs one whole send, not a failure.
-6. **The watcher's manifest object is keyed by the current season**, so season prep would
-   start it from an empty index. It becomes one key, `watcher/manifest.json`.
-7. **A past-season result applied on a match day** would add a whole render to one cycle.
-   The grant hands it over at night or on a day without play.
-8. **The removal could race a writer**, since R2 deletes are not conditional on a version
-   as Google's are. It runs only while the nightly pass holds the write right.
-9. **A drain or a first start that does not finish** stops ship 2 within a bound (30 and
-   15 minutes), before the holder changes in the first case, with the site serving its last
-   data and the way back one ship away in the second.
+4. The two images may build rows under different code versions: the adoption prints both;
+   a difference costs one whole send.
+5. The watcher's manifest object was keyed by the current season: it becomes one key,
+   `watcher/manifest.json`.
+6. A past-season result applied on a match day would add a whole render to one cycle: the
+   grant hands it over at night or on a day without play.
+
+**From the independent review**, each checked against the code it cites:
+
+- **H1, a drain that can never pass and a failed switch with no writer** (confirmed:
+  `last_finished` is set only on a normal end, `failures/__init__.py` `_apply_end`; the
+  verdict judges `starter` only with a calendar and `watcher` only on a watch day with a
+  finish). A run is open only until its start plus its source's deadline; any failure of
+  the switch puts the tick back in the same step; the switch record's `switching` value is
+  judged, so the check is 503 while no writer runs; the drain's test asserts the put-back's
+  end state.
+- **M1, a precondition that is never true** (confirmed: `trailing.trailing_year()` is
+  `CURR_YEAR - 1`): `writer-switch` reads the index's own `trailing_year` and its 2026
+  entries.
+- **M2, false alerts on the way back** (confirmed: `no-finish` counts from the last finish
+  when there is one): lateness from the later of the last finish and the judging start,
+  which each move of the record sets; the calendar's age the same.
+- **M3, the holder `none` while the watcher writes** (confirmed: `deploy-api-worker` runs
+  before `roll`, and `checkHolder` refuses a holder under `none`): the holder follows the
+  switch record and becomes `none` only after the starter's removal.
+- **M4, an index adopted on an inferred state**: the switch record, and the adoption refuses
+  unless it says the tick wrote last.
+- **M5, a false `watcher-differs` after a past-season run** (confirmed: `nightly.check`
+  reads `Past.read(store)` at its start): runs write under their own keys; the watcher
+  installs the result.
+- **M6, the removal's definition**: taken in the reviewer's simpler form. No removal before
+  G1, which also removes the return job's restore branch and the earlier finding that the
+  way back could name deleted files. Cost: at most about $2.22 a month of superseded files,
+  $0 to $6 in all. The removal's rules (the families it may touch, a dated index copy at
+  least 7 days old, no past-season run while it runs) are G1's design input.
+- **M7, the season-file ships not placed**: placed in the timeline; W2 waits for
+  season-file ship 3. Half rejected: the evidence that the season figures fill is still to
+  come is out of date. The fill ran and wrote its marker before season-file ship 2, whose
+  `pages-precondition` requires every season's file, so no past-season run will find a file
+  missing.
+- **L1** the refusal's list lacked three routes: they are added, and the test finds entry
+  points by walking calls. **L2** `/info` between W2 and W3 reads Google's epochs: DEPLOY.md
+  says so, and W3 follows W2. **L3** a judged source with no start is a failing item.
+  **L4** the handover's bound counts from when this release's handover begins. **L5** the
+  first watcher is asked for by a resynchronisation on the request list. **L6** a
+  past-season run that ends without a result is a `past-season-run` failure and runs once
+  more. **L7** every W1 checks the production container's settings with `--check watcher`.
+  **L8** a calibration run against TBA before week 0. **L9** the adoption is run and timed
+  once under `tick` before W2.
+- **Unit 7** (pages' 30 s copies) is not needed for the switch: the 5-minute requirement
+  holds at 60 s. It leaves this design for [the backlog](../backlog.md).
+- **Rejected**: nothing else. The review's note that W3 need not precede kickoff is taken:
+  W3 has no date.
 
 ## Differences from the code as built
 
 - `ship.env` gains `DATA_WRITER`; the Makefile derives `WATCHER_RUNS` (in the roll's and the
-  jobs' settings) and the production API Worker's `ROW_STORE_HOLDER` from it, in place of
-  the fixed `none`; `make ship` gains the steps `writer-switch`, `watcher-image`,
-  `starter-deploy` and `handover-check`, and a production watcher deploy accepting
-  production names only.
-- `backend/src/settings.py` gains the refusal; the gate, `reset_curr_year`,
-  `update_curr_year`, `refresh_teams`, `revalidate_tba`, `gc_blobs`, `update_icons`,
-  `pay_owed` and the reprocess and fill entry points call it.
-- `backend/src/failures/sources.json`: `where` on the tick's, the cycles' and the daily
-  jobs' sources; a source `past-season-run`; per-source starts in `failures/_started.json`.
+  jobs' settings) from it, and the production API Worker's `ROW_STORE_HOLDER` from the switch
+  record, in place of the fixed `none`; `make ship` gains the steps `writer-switch`,
+  `watcher-image`, `starter-deploy` and `handover-check`, and a production watcher deploy
+  accepting production names only.
+- `backend/src/settings.py` gains the refusal; every writing entry point calls it, the
+  routes `reset_all_years`, `update_trailing_year` and `close_trailing_year` among them.
+- `backend/src/failures/`: judging by the switch record; lateness from the later of the last
+  finish and the judging start; a judged source without a start fails; a source
+  `writer-switch` and a source `past-season-run`; per-source starts in
+  `failures/_started.json`.
 - `backend/src/watcher/`: `adopt.py`, `past_run.py`, `return_to_tick.py`; the watcher syncs
-  live copies every cycle and applies a past-season result; the nightly pass gains the past
-  recheck, icons, health checks, dated frozen answers and the removal.
+  live copies every cycle and installs a past-season result; the nightly pass gains the past
+  recheck, icons, health checks, dated frozen answers and dated index copies.
 - `watcher-starter/`: production names, past-season runs, the request list, results handed
-  to the watcher, the nightly pass holding the write right for the removal.
-- `api-worker/`: answers the failure check and `/info` from the private bucket (ship 3).
-- `frontend/src/api/core/`: 30 s copies.
+  to the watcher.
+- `api-worker/`: answers the failure check and `/info` from the private bucket (W3).
+- At G1: the removal and the nightly pass's write right for it.
 - Documents: the corrections above; DEPLOY.md and DATA-REFRESH.md for the new steps.
