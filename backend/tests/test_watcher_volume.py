@@ -14,6 +14,7 @@ import re
 from datetime import timedelta
 from typing import Any, Set
 
+from matchday.reference import INDEX_NAMES
 from src.google import site_store
 from tests.season_file_fixture import slice_embedded, slice_left_out  # noqa: F401 (fixtures)
 from tests.watcher_harness import Slice
@@ -120,7 +121,10 @@ def test_score_writes_forced_set(slice_left_out, slice_embedded):
     for run in (slice_left_out, slice_embedded):
         extra_all = set()
         for before, after in zip(run.cycles, run.cycles[1:]):
-            changed = {p for p, d in after.watcher_files.items() if before.watcher_files.get(p) != d}
+            # The index (its header, and each name it gives, `INDEX_NAMES` + the path) is not
+            # one of the files: a changed file changes its name there too.
+            changed = {p for p, d in after.watcher_files.items()
+                       if before.watcher_files.get(p) != d and not p.startswith(INDEX_NAMES)}
             changed.discard(site_store.INDEX_KEY)
             prev, _ = before.season()
             objs, _ = after.season()

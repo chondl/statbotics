@@ -30,6 +30,7 @@ from src.site import season_figures as sf
 from src.site.event import _read_event
 from src.site.team import _read_team
 from src.watcher import files as files_mod
+from matchday.reference import INDEX_NAMES
 from tests.season_file_fixture import slice_embedded  # noqa: F401 (a fixture)
 from tests.test_rollover_rehearsal import TEAMS, at, rig, run_current_cycle, season_source  # noqa: F401
 
@@ -49,7 +50,13 @@ def test_embedded_files_are_base_bytes(slice_embedded):
         for files in (cycle.tick_files, cycle.watcher_files):
             differ = [p for p, d in base.items() if p != site_store.INDEX_KEY and files.get(p) != d]
             assert differ == [], (i, differ[:10])
-            added = sorted(set(files) - set(base))
+            # `prepared` lists each name the index gives apart (`INDEX_NAMES` + the logical
+            # path), which the base's digests, taken before it did, hold inside the index's:
+            # each must name a file compared here, a table, or one of the two families.
+            names = [p[len(INDEX_NAMES):] for p in set(files) - set(base) if p.startswith(INDEX_NAMES)]
+            assert names and [p for p in names if p not in base and not p.startswith("parquet/")
+                              and not NEW_FAMILY.match(p)] == [], (i, sorted(names)[:10])
+            added = sorted(p for p in set(files) - set(base) if not p.startswith(INDEX_NAMES))
             assert added and [p for p in added if not NEW_FAMILY.match(p)] == [], (i, added[:10])
             assert f"live/season_figures/{cycle.at.year}" in added
             assert len([p for p in added if p.startswith("team_figures/")]) == 11
