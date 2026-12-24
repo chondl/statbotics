@@ -308,8 +308,10 @@ def running(w: Watcher) -> Any:
 
 
 def world(monkeypatch: Any, answers: Dict[str, Any], s: Optional[Settings] = None, grant: Any = None,
-          files: Optional[FakeFiles] = None) -> Tuple[Watcher, TinyTBA]:
-    """A watcher over a tiny TBA and the fake sinks; the current season pinned to 2026."""
+          files: Optional[FakeFiles] = None, hold_frozen: Any = None) -> Tuple[Watcher, TinyTBA]:
+    """A watcher over a tiny TBA and the fake sinks; the current season pinned to 2026. Its
+    rebuild freezes nothing unless ``hold_frozen`` is given (a freeze lasts the process's
+    life, and the suite's process runs many watchers)."""
     import src.constants as constants
 
     monkeypatch.setattr(constants, "CURR_YEAR", YEAR)
@@ -329,5 +331,6 @@ def world(monkeypatch: Any, answers: Dict[str, Any], s: Optional[Settings] = Non
         load_teams=lambda answers: [],
         team_pages=lambda: [],
         published_teams=lambda teams, live, past: teams,
+        hold_frozen=hold_frozen or (lambda: None),
     )
     return w, tba

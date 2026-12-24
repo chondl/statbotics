@@ -117,10 +117,15 @@ class Watcher:
         published_teams: Optional[Callable[..., List[Team]]] = None,
         lines: Optional[CycleLines] = None,
         monotonic: Callable[[], float] = time.monotonic,
+        hold_frozen: Optional[Callable[[], None]] = None,
     ) -> None:
+        from src.row_store import send
         from src.watcher import season
 
         self._published_teams = published_teams or season.published_teams
+        # Called at the end of the rebuild: what the watcher then holds for its life is kept
+        # out of the collector's passes (``send.hold_frozen``).
+        self._hold_frozen = hold_frozen or send.hold_frozen
         self.season_teams: Dict[int, List[Team]] = {}
         self.seeds: Dict[int, Any] = {}
         self.s = s
@@ -238,6 +243,9 @@ class Watcher:
             self._compute_year(year)
         self._publish_teams()
         self.rendered_from = {y: None for y in self.years()}
+        # What the watcher holds from here for its life (the past seasons, the answers, the
+        # records) is walked by no collector pass in a cycle.
+        self._hold_frozen()
         self.ready = True
 
     def _load_records(self) -> None:
