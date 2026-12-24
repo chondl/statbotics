@@ -173,6 +173,12 @@ async function setup(profileName, spec) {
 async function setupIn(browser, profileName, spec) {
   const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
   await context.addInitScript({ content: INIT.split("__PERF_SPEC__").join(JSON.stringify(spec)) });
+  return setupPage(context, profileName);
+}
+
+// A new page (tab) in a context, with the profile's throttling and the recorders.
+async function setupPage(context, profileName) {
+  const browser = context.browser();
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await cdp.send("Network.enable");
@@ -683,7 +689,7 @@ function pick(list, which) {
 }
 
 // contained.mjs and its test load the runner's parts; only `node run.js …` measures.
-module.exports = { targetOf, setTarget, target, setupIn, waitFor, pageState, buildRecord, LIVE };
+module.exports = { targetOf, setTarget, target, setupIn, setupPage, waitFor, pageState, buildRecord, LIVE };
 if (require.main !== module) return;
 
 fs.mkdirSync(DATA, { recursive: true });
