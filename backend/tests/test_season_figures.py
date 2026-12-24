@@ -21,7 +21,8 @@ from typing import Any, Callable, Dict, List
 import pytest
 from scipy.stats import expon, exponnorm
 
-from src.db.models import TeamYear
+from src.db.models import TeamEvent, TeamYear
+from src.types.enums import EventStatus, EventType
 from src.google import team_parts
 from src.models.epa import unitless
 from src.models.epa.constants import NORM_MEAN, NORM_SD
@@ -109,6 +110,44 @@ def test_applying_the_table_is_the_function():
     f = unitless.get_epa_to_norm_epa_func(epas)
     for x in epas + [-1.0, 1e6, table["epa"][0], table["epa"][100], table["epa"][50]]:
         assert unitless.norm_epa_from_table(table, x) == f(x)
+
+
+def test_one_fit_per_season_computation(monkeypatch):
+    """A season's computation fits the normalised-EPA distributions once: ``process_year``
+    builds the table and the season figures file's builder takes that one (every publishing
+    cycle and watcher cycle calls both). A season whose EPAs then change gets a new table,
+    equal to one built afresh."""
+    from records_data import event, objs, team_year
+    from src.data.epa import agg
+
+    fits: List[int] = []
+    real = agg.norm_epa_table
+
+    def counted(epas: List[float]) -> Any:
+        fits.append(len(epas))
+        return real(epas)
+
+    monkeypatch.setattr(agg, "norm_epa_table", counted)
+    agg.forget_norm_epa_tables()
+    year = 2019
+    teams = range(1, 30)
+    o = objs(year, [event(f"{year}casj", year)], [], team_years=[team_year(t, year, epa=5.0 + 3.7 * t) for t in teams])
+    o[3].update({
+        f"{t}-{year}casj": TeamEvent(team=t, year=year, event=f"{year}casj", time=0, team_name=f"Team {t}",
+                                     event_name=f"{year}casj", type=EventType.REGIONAL, week=1,
+                                     status=EventStatus.COMPLETED, first_event=False)
+        for t in teams
+    })
+    agg.process_year(o)
+    assert o[1][f"1_{year}"].norm_epa is not None
+    figures = sf.season_figures(o)
+    assert len(fits) == 1, fits
+    assert figures["norm_epa"] == real([ty.epa for ty in o[1].values()])
+
+    next(iter(o[1].values())).epa += 1.0
+    figures = sf.season_figures(o)
+    assert len(fits) == 2, fits
+    assert figures["norm_epa"] == real([ty.epa for ty in o[1].values()])
 
 
 # --- the shared vectors ---------------------------------------------------------------
@@ -240,25 +279,32 @@ def event_files(cycle: Any) -> Dict[str, Any]:
     return out
 
 
+def published(cycle: Any, path: str) -> Any:
+    """A file as the cycle published it: the body its index names, inflated and parsed, so a
+    stale or mis-encoded published file fails these tests, not only a wrong builder."""
+    assert path in cycle.watcher_bodies, f"the cycle's index names no {path}"
+    return json.loads(cycle.watcher_bodies[path])
+
+
 def test_file_year_is_read_events_every_cycle(slice_embedded):
-    """The season figures file's ``year`` is the ``year`` every published event file of the
-    season carries, at every cycle; the file has the contract's shape."""
+    """The published season figures file's ``year`` is the ``year`` every published event
+    file of the season carries, at every cycle; the file has the contract's shape."""
     for cycle in slice_embedded.cycles:
-        objs, _ = cycle.season()
-        built = json.loads(json.dumps(sf.season_figures(objs)))
-        assert shape("season_figures_file", built) == []
+        figures = published(cycle, sf.season_figures_path(SEASON))
+        assert shape("season_figures_file", figures) == []
         for path, data in event_files(cycle).items():
-            assert data["year"] == built["year"], (cycle.at, path)
+            assert data["year"] == figures["year"], (cycle.at, path)
 
 
 def test_joined_values_equal_old_fields_every_cycle(slice_embedded):
-    """The table applied as a page applies it (at ``epa.total_points``, then ``r()``) gives
-    every team event's ``epa.norm`` in every published event file, and every team event's
-    stored ``norm_epa``, at every cycle: the table is the one ``agg.py`` computed from."""
+    """The published file's table applied as a page applies it (at ``epa.total_points``, then
+    ``r()``) gives every team event's ``epa.norm`` in every published event file, and every
+    team event's stored ``norm_epa``, at every cycle: the table is the one ``agg.py``
+    computed from."""
     joined = 0
     for cycle in slice_embedded.cycles:
         objs, _ = cycle.season()
-        table = json.loads(json.dumps(sf.season_figures(objs)))["norm_epa"]
+        table = published(cycle, sf.season_figures_path(SEASON))["norm_epa"]
         assert table is not None
         for te in objs[3].values():
             assert page_value(table, te.epa) == te.norm_epa, te.team
@@ -270,12 +316,15 @@ def test_joined_values_equal_old_fields_every_cycle(slice_embedded):
 
 
 def test_part_rows_equal_team_file_rows(slice_embedded):
-    """Each team figures part row is the current-season row of the team's published
-    ``team/{n}``, at every cycle; every team file with a current-season row has its row."""
+    """Each published team figures part's row is the current-season row of the team's
+    published ``team/{n}``, at every cycle; every team file with a current-season row has
+    its row."""
     rows = 0
     for cycle in slice_embedded.cycles:
-        objs, _ = cycle.season()
-        parts = json.loads(json.dumps(sf.team_figures_parts(SEASON, objs[1].values())))
+        parts = {
+            path: published(cycle, path)
+            for path in (sf.team_figures_path(SEASON, s) for s in team_parts.TEAM_PART_STARTS)
+        }
         for part in parts.values():
             assert shape("team_figures_part", part) == []
         teams = {p: json.loads(b) for p, b in cycle.watcher_bodies.items() if re.fullmatch(r"team/\d+", p)}
