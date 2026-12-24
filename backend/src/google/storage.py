@@ -435,7 +435,8 @@ def event_inputs_changed(
 ) -> bool:
     """Whether a current-season ``event/{key}`` must be rendered again for a change of its
     own objects: the event, its matches or its team events (the tick's gate in
-    ``write_objs``, and the watcher's in ``files.render_current``). Under
+    ``write_objs``; the watcher decides the same from its input digests,
+    ``files.Changes``). Under
     ``SEASON_WIDE_FIELDS=left_out`` the team events are compared as the file carries them,
     without their normalised EPA, so a season-wide change alone renders nothing."""
     if not nan_safe_eq(event, prev_event) or not nan_safe_eq(matches, prev_matches):

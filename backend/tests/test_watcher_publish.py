@@ -422,7 +422,7 @@ def test_renders_only_changed_files(monkeypatch, tmp_path, row_store):
         written = w.files.files_written
         w.cycle()  # nothing new: only the files that follow the clock are rendered
         w.drain()
-        timed = {"events/all", "home/listing", "home/live"}
+        timed = {"home/listing", "home/live"}
         assert built[-1] == {p for p in everything if p.startswith("upcoming_matches") or p in timed}
         # and nothing is written at the same moment (the home's live file carries the
         # clock, checked_at, so a later cycle writes it, as the tick does)

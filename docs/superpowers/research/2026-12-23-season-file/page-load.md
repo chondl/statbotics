@@ -43,7 +43,7 @@ measures the same cells against the real data address.
 | `team-summary` | `/team/254`, season menu "Summary" | move | team page to the Summary view |
 | `compare`, `compare-warm` | `/compare#all-time`, team 254 chosen | move, warm | Compare chart, cold and warm |
 | `teams-compare` | `/teams` to `/compare#all-time`, team 254 chosen | move | Compare by a click |
-| `stored-before` | `/event/2027bbb`, loaded cold by the earlier build, then reloaded 61 s on by the build measured, over the `embedded` files | after | a stored event file with the old fields and no stored season figures file (a browser that visited before ship 2) |
+| `stored-before` | `/event/2027bbb`, loaded cold by the earlier build, then opened 61 s on by the build measured in a new tab with the browser's cache emptied (the store and hints kept), over the `embedded` files | after | a stored event file with the old fields and no stored season figures file (a browser that visited before ship 2); each build fetches and compiles its own code, as a returning visitor does after a deploy (timed from the earlier build's cache, the earlier build paid for no code and the new build for all of it, 500 ms on `phone`) |
 | `home`, `teams`, `events`, `records`, `team-254-2024` | their addresses | cold | the pages the design leaves alone, as a check |
 
 The Matches page has no cell: the fixture seasons hold no Upcoming file, so the page never

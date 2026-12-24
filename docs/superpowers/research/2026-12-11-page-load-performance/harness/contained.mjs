@@ -234,6 +234,17 @@ export async function openContext({ browser, data }, profile, pred, clock) {
     async later(ms) {
       return (await env.page.evaluate(() => Date.now())) + ms;
     },
+    // A new tab for the context's next load, the store and hints kept, with nothing of the
+    // site's code held: the browser's cache emptied (scripts and their compiled code) and the
+    // old tab closed (its renderer's compiled scripts with it). Its page clock is `clockMs`,
+    // set on a document of the site's origin that loads no code (its favicon).
+    async freshTab(clockMs) {
+      await env.cdp.send("Network.clearBrowserCache");
+      await env.page.close();
+      Object.assign(env, await RUN.setupPage(env.context, profile));
+      await env.page.goto(SITE_ORIGIN + "/favicon.ico", { waitUntil: "load", timeout: 60000 });
+      await this.setClock(clockMs);
+    },
     close: () => env.context.close(),
   };
 }
@@ -285,6 +296,20 @@ export async function runLoad(env, sc, { profile, build, run, modes = Object.key
   return out;
 }
 
+// The site's scripts the load since the network recorder's reset asked for (by address), and
+// how many of them never reached the network: answered from the browser's cache before this
+// load. A script asked for twice in one load (a preload or prefetch, then its tag) is
+// answered from the cache the second time; it counts as fetched.
+function scriptsOf(ctx) {
+  const all = ctx.env.net.all().filter((r) => r.url.startsWith(SITE_ORIGIN) && r.url.endsWith(".js"));
+  const byUrl = new Map();
+  for (const r of all) {
+    const fetched = !(r.memoryCache || r.fromDiskCache);
+    byUrl.set(r.url, (byUrl.get(r.url) ?? false) || fetched);
+  }
+  return { scripts: byUrl.size, scriptsFromCache: [...byUrl.values()].filter((fetched) => !fetched).length };
+}
+
 // The cell STORED_BEFORE (scenarios.js): the earlier build's cold load stores the event file
 // (and no season figures file) over the `embedded` files, then `build` reloads past the minute
 // over the same files. `useBuild` serves a build at the site's address; the caller serves its
@@ -300,11 +325,16 @@ export async function runStoredBefore(env, useBuild, { profile, build, run }) {
     await ctx.env.page.goto(SITE_ORIGIN + sc.path, { waitUntil: "commit", timeout: 60000 });
     await drawnAndQuiet(ctx, data);
     await useBuild(build);
-    await ctx.setClock(await ctx.later(61_000));
+    // The visitor returns after a deploy: whichever build is timed, its code is fetched and
+    // compiled afresh (a new tab, the browser's cache emptied), as a new build's always is; the
+    // store and the hints the earlier build wrote stay. Timed from the earlier build's cache,
+    // the earlier build paid for no code and the new build for all of it.
+    await ctx.freshTab(await ctx.later(61_000));
     ctx.begin();
-    await ctx.env.page.reload({ waitUntil: "commit", timeout: 60000 });
+    ctx.env.net.reset();
+    await ctx.env.page.goto(SITE_ORIGIN + sc.path, { waitUntil: "commit", timeout: 60000 });
     await drawnAndQuiet(ctx, data);
-    return [await record(ctx, data, base, "load")];
+    return [{ ...(await record(ctx, data, base, "load")), ...scriptsOf(ctx) }];
   } catch (e) {
     // A load that never committed or drew: this run fails its cell.
     return [{ ...base, ok: false, cd: null, error: String(e.message).split("\n")[0], requests: ctx.requests(), text: "" }];

@@ -16,9 +16,13 @@ test("fixtures: live copies exist for exactly the live set, byte-identical to th
   const parts = [0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000].map(
     (s) => `live/team_years/2027.part=${s}.bin`
   );
+  // Each live season's season figures file has a live copy at all times (the backend's
+  // desired_live_copies): both 2026 (trailing) and 2027 before the close instant.
   const expected = [
     "live/event/2026ccc.bin",
     "live/event/2027aaa.bin",
+    "live/season_figures/2026.bin",
+    "live/season_figures/2027.bin",
     "live/team_years/2027.limit=100.metric=epa.bin",
     ...parts,
   ].sort();
@@ -26,8 +30,8 @@ test("fixtures: live copies exist for exactly the live set, byte-identical to th
   assert.deepEqual(liveKeys("B"), expected);
   assert.deepEqual(
     liveKeys("closed"),
-    expected.filter((k) => !k.startsWith("live/event/")),
-    "after the trailing close instant no fixture event is unsettled"
+    expected.filter((k) => !k.startsWith("live/event/") && k !== "live/season_figures/2026.bin"),
+    "after the trailing close instant no fixture event is unsettled and 2026 is past"
   );
   for (const state of ["A", "B"]) {
     for (const key of liveKeys(state)) {

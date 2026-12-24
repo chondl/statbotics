@@ -1367,6 +1367,22 @@ watcher source, and every roll and job sets `ROW_STORE_RECORDS=google`.
   rows writer coalesces in place (`writers.Queue`): a newer value takes a waiting one's
   place. `watcher_measure/week1_sim.py` simulates the recorded first Saturday with the same
   order and queue (`tests/test_watcher_week1_sim.py` holds its figures).
+- **A file is built only when an input it is built from moved** (`files.Changes`): which
+  objects moved is read from the row plan's input digests (`RowPlan.digests`, taken once a
+  cycle), and each file kind is decided from its own inputs before it is built, never by
+  building it and comparing bytes; only a moved object is looked at again, where a file
+  reads part of it (`SEASON_WIDE_FIELDS=left_out`). The digests are in the tables' row
+  order, not the objects', so the objects' order is read from the objects. Do not gate a file
+  with `nan_safe_eq` over a whole table: as soon as one object differs or any field is `NaN`,
+  it walks every object of the table through `_canonical` (a median 34 CPU s a cycle on the recorded
+  Saturday's busy stretch before this, against 3.6 s after, the same bytes written).
+  `tests/test_watcher_render_gates.py` plants a change in each input of each kind and holds
+  the gated render to the whole render's differences; `test_watcher_volume.py` holds the
+  files built to the files written plus the five that follow the clock and three spare.
+  A gen-2 collection of the 2 GB heap (10 to 20 CPU s locally) lands in whichever step
+  allocates when it falls due; measure a render with the collector's share apart.
+  The All time pair continues a fold of the past seasons made once a process
+  (`records_teams.AllTimeFold`).
 - `seen` and `written` are written a part per cycle (`src/watcher/journal.py`);
   `matchday/watcher_lines.py` joins the parts.
 

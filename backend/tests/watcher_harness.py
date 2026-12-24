@@ -267,6 +267,9 @@ class Slice:
             compute=season.compute_season,
             load_teams=season.load_teams,
             team_pages=season.team_pages,
+            # A freeze lasts the process's life; the suite's process runs many watchers
+            # (test_watcher_collector.py holds the real one).
+            hold_frozen=lambda: None,
         )
 
     @contextmanager

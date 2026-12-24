@@ -282,8 +282,9 @@ const OPEN_CASE = { scenario: "event-live", mode: "cold", key: "live/season_figu
 
 // A browser that visited before ship 2: the earlier build loads the scenario cold over the
 // `embedded` files (as every file is at ship 2), storing event files and no season figures
-// file; then the build measured reloads it past the minute over the same files (the cell
-// times that reload). The new build draws the stored event file from its own fields with no
+// file; then the build measured opens it past the minute over the same files, in a new tab
+// with the browser's cache emptied, so each build fetches and compiles its own code as after
+// a deploy (the cell times that load). The new build draws the stored event file from its own fields with no
 // request, as the earlier build does; the event file's background check reads the index.
 const STORED_BEFORE = {
   id: "stored-before",

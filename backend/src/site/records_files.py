@@ -40,6 +40,7 @@ from src.site.records_regions import (
     unpredictable_events,
 )
 from src.site.records_teams import (
+    AllTimeFold,
     all_time,
     from_earlier_season,
     parts_of,
@@ -191,16 +192,21 @@ def split_teams(full: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
 
 
 def all_time_files(
-    summaries: List[Dict[str, Any]], teams: Dict[int, Any], live_years: List[int]
+    summaries: List[Dict[str, Any]], teams: Dict[int, Any], live_years: List[int],
+    start: Optional[AllTimeFold] = None,
 ) -> Dict[str, Any]:
     """``records/all/teams`` and ``records/all/teams_full`` from every
-    season's summary. ``live_years``: the seasons whose windows they carry."""
-    orders, rows, event_names = all_time(summaries, teams)
+    season's summary. ``live_years``: the seasons whose windows they carry.
+    ``start``: the fold of the seasons before ``summaries`` (``AllTimeFold``),
+    none of them live; ``summaries`` then holds the seasons after it."""
+    if start is not None and any(y <= (start.last_year or 0) for y in live_years):
+        raise ValueError(f"live seasons {live_years} are inside the fold up to {start.last_year}")
+    orders, rows, event_names = all_time(summaries, teams, start)
     windows = season_windows(
         [e for s in summaries if s["year"] in live_years for e in s["events"]]
     )
     slim, full = split_teams({
-        "played": any(s["teams"] for s in summaries),
+        "played": (start is not None and start.played) or any(s["teams"] for s in summaries),
         "unsettled": windows,
         "event_names": event_names,
         "teams": rows,

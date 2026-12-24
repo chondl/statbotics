@@ -11,7 +11,8 @@ And a cycle's reads: the past seasons are read at the rebuild only (the details,
 "Prepared files")."""
 
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any, Set
 
 from matchday.reference import INDEX_NAMES
@@ -142,6 +143,65 @@ def test_score_writes_forced_set(slice_left_out, slice_embedded):
         if run.value == "embedded":
             assert any(p.startswith("event/") for p in extra_all) and any(p.startswith("team/") for p in extra_all)
     assert scored >= 2
+
+
+# Files a cycle builds whatever changed, because they follow the clock: the four Upcoming
+# files and the home listing (the home's live file carries the clock and is written every
+# cycle). Beyond them a cycle may build a few files whose inputs moved and whose bytes did
+# not (a match field no board shows moves the Noteworthy file's inputs): BUILT_SPARE.
+BUILT_BY_CLOCK = 5
+BUILT_SPARE = 3
+
+
+def built_within_written(cycles: Any) -> None:
+    for c in cycles:
+        assert c.files_built <= c.files_written + BUILT_BY_CLOCK + BUILT_SPARE, (c.at, c.files_built, c.files_written)
+
+
+def test_render_builds_only_what_it_writes(slice_left_out):
+    """With the old fields left out (the rehearsal's layout, and production's after ship 3),
+    each cycle of the recorded slice builds the files it writes and next to nothing more: a
+    file is built only when the inputs it is built from changed, decided from the row
+    store's input digests before it is built (``files.Changes``), never by building it and
+    comparing bytes. Read from the shared run (``tests/season_file_fixture.py``)."""
+    built_within_written(slice_left_out.cycles)
+    assert sum(c.scores_seen for c in slice_left_out.cycles) >= 2
+
+
+def test_week1_render_builds_only_what_it_writes(monkeypatch, tmp_path, row_store):
+    """The slice's week-1 event (2026txbel on Sat 2026-03-07) under ``left_out``: each score
+    moves the season's averages, so every team year and team event moves, and the event files
+    of every team whose ratings moved are written; the team files and the rest are not, and
+    are not built. What this shows that no faster test can: the real row plan's digests and
+    the real renderers agree on what a week-1 score moves."""
+    from src import settings
+
+    monkeypatch.setattr(settings, "SEASON_WIDE_FIELDS", "left_out")
+    sl = Slice(monkeypatch, tmp_path, row_store)
+    sl.at(datetime(2026, 3, 7, 17, 0, tzinfo=timezone.utc))
+    w = sl.watcher()
+    built = [0]
+    handed = w.files.changed
+
+    def counted(out: Any) -> Any:
+        built[0] += len(out.files)
+        return handed(out)
+
+    w.files.changed = counted
+    cycles = []
+    with sl.running(w):
+        w.rebuild()
+        w.cycle()  # the first writes every difference from an empty start
+        w.drain()
+        for _ in range(3):
+            sl.move(1200)
+            built[0], written = 0, w.files.files_written
+            figures = w.cycle()
+            w.drain()
+            cycles.append(SimpleNamespace(at=sl.now, scores_seen=figures["scores_seen"], files_built=built[0],
+                                          files_written=w.files.files_written - written))
+    assert sum(c.scores_seen for c in cycles) >= 2
+    built_within_written(cycles)
 
 
 def test_render_does_not_read_past_seasons(monkeypatch, tmp_path, row_store):

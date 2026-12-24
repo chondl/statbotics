@@ -57,6 +57,12 @@ class RowPlan:
     deletes: Dict[str, List[str]]
     keys: Set[RowKey]
 
+    def digests(self) -> Dict[str, Dict[str, str]]:
+        """Each table's input tag of every object the season holds (``send.season_inputs``):
+        the render reads from them which objects moved (`files.Changes`), so the season is
+        digested once a cycle."""
+        return {table: tp.inputs for table, tp in self.tables.items()}
+
 
 def names(year: int, teams: Optional[List[Team]]) -> List[str]:
     """The tables a season's publish holds: the seasonal ones, and the teams table with
