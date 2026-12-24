@@ -13,7 +13,10 @@ events), without recomputing the season:
    fails is named, with up to ``SHOWN`` of its differing values, and is not written: the
    file would show values other than the season's other files, and ``hist/`` is never
    rewritten. Its remedy is a reprocess (``make reprocess-year``), which advances its epoch
-   and writes the file with the rest of the season.
+   and writes the file with the rest of the season. Then the file's ``year`` must equal the
+   ``year`` the season's event files under the epoch embed (``year_differs``, one event
+   file read), since pages join the file with those files; a season that differs, or has no
+   event file there, is named and not written, with the same remedy.
 2. **The write**: ``hist/{epoch}/season_figures/{year}`` under the season's current year
    epoch (as ``year_epoch.publish_past_year`` resolves it), only where Google's storage holds
    no object of that name: a name no page has read, so no epoch moves and the index is not
@@ -42,8 +45,10 @@ then ends with ``SeasonsNotReproduced`` (``run-failed``), naming them.
 import argparse
 import base64
 import hashlib
+import json
 import sys
-from typing import Any, List, Tuple
+import zlib
+from typing import Any, List, Optional, Tuple
 
 import src.constants as constants
 from src import clock, failures
@@ -59,6 +64,7 @@ from src.google.year_path import effective_hist_epoch
 from src.models.epa.unitless import norm_epa_from_table
 from src.site import records_publish
 from src.site.season_figures import season_figures, season_figures_path
+from src.types.enums import EventType
 from src.utils.utils import r
 
 SOURCE = "job-season-figures-fill"
@@ -145,6 +151,41 @@ def _write(bucket: Any, key: str, data: bytes) -> None:
     failures.count("bytes_written", len(data))
 
 
+def beside_event_key(objs: objs_type) -> str:
+    """The event whose file under the epoch the season figures file's ``year`` is compared
+    with: the first season event by key, else the first event (a season of offseason events
+    alone)."""
+    events = sorted(objs[2].values(), key=lambda e: e.key)
+    if not events:
+        raise LookupError(f"the tables hold no event for {objs[0].year}")
+    season = [e for e in events if e.type != EventType.OFFSEASON]
+    return (season or events)[0].key
+
+
+def year_differs(bucket: Any, epoch: int, objs: objs_type, figures: Any) -> Optional[str]:
+    """A line when the ``year`` the season figures file would carry is not the ``year`` the
+    season's event files under the epoch embed (read from one of them,
+    ``beside_event_key``), or when that event file is absent; None when they agree. A page
+    joins the file with those event files, so a file rendered from newer tables than the
+    event files (a season whose ``year`` row changed without its epoch moving) would show
+    other values than the event files do."""
+    key = historical_key(epoch, f"event/{beside_event_key(objs)}")
+    try:
+        blob = bucket.get_blob(key)
+        raw = None if blob is None else blob.download_as_bytes()
+    except Exception:
+        record("read-failed", key)
+        raise
+    if raw is None:
+        return f"no event file {key} under the season's epoch to compare its year with"
+    embedded = json.loads(zlib.decompress(raw))["year"]
+    built = json.loads(zlib.decompress(storage.compress(figures)))["year"]
+    if embedded != built:
+        fields = sorted(k for k in set(embedded) | set(built) if embedded.get(k) != built.get(k))
+        return f"year differs from {key}'s in {', '.join(fields[:SHOWN])}"
+    return None
+
+
 def fill_one(year: int, check_only: bool) -> bool:
     """Check one season and, passing, write its file where absent; False when it fails."""
     say = f"season-figures-fill {year}"
@@ -157,11 +198,17 @@ def fill_one(year: int, check_only: bool) -> bool:
         print(f"{say} not written: {len(differs)} stored value(s) differ from the table; "
               f"make reprocess-year YEAR={year} writes the season again")
         return False
+    bucket = storage._bucket()
+    epoch = _epoch(bucket, year)
+    figures = season_figures(objs)
+    year_line = year_differs(bucket, epoch, objs, figures)
+    if year_line is not None:
+        print(f"{say} not written: {year_line}; make reprocess-year YEAR={year} writes the season again")
+        return False
     if check_only:
         return True
-    bucket = storage._bucket()
-    key = historical_key(_epoch(bucket, year), season_figures_path(year))
-    data = storage.compress(season_figures(objs))
+    key = historical_key(epoch, season_figures_path(year))
+    data = storage.compress(figures)
     try:
         held = bucket.get_blob(key)
     except Exception:

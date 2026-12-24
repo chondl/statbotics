@@ -280,10 +280,22 @@ const CONTAINED_MOVES = [
 // edge miss on it alone), on the unsettled event's cold load.
 const OPEN_CASE = { scenario: "event-live", mode: "cold", key: "live/season_figures/2027.bin", waitMs: 150 };
 
+// A browser that visited before ship 2: the earlier build loads the scenario cold over the
+// `embedded` files (as every file is at ship 2), storing event files and no season figures
+// file; then the build measured reloads it past the minute over the same files (the cell
+// times that reload). The new build draws the stored event file from its own fields with no
+// request, as the earlier build does; the event file's background check reads the index.
+const STORED_BEFORE = {
+  id: "stored-before",
+  scenario: "event-settled",
+  mode: "after",
+  expect: { earlier: { before: [], after: ["?manifest"] }, added: { before: [], after: [] } },
+};
+
 const PROFILES = {
   direct: null,
   broadband: { latency: 40, down: 50e6, up: 10e6, cpu: 1 },
   phone: { latency: 150, down: 9e6, up: 2e6, cpu: 4 },
 };
 
-module.exports = { SCENARIOS, ACTIONS, INSITE, PROFILES, PRED, CONTAINED, CONTAINED_MOVES, OPEN_CASE };
+module.exports = { SCENARIOS, ACTIONS, INSITE, PROFILES, PRED, CONTAINED, CONTAINED_MOVES, OPEN_CASE, STORED_BEFORE };

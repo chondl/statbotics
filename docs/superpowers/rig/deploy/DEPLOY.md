@@ -419,7 +419,8 @@ same publish's old fields at every publish). What its checks verify:
    no longer prints a live season as waiting.
 2. **The fill's dry run**, a precondition of the fill: `make fill-season-figures
    CHECK_ONLY=1` checks every past season and writes nothing; its log names each season
-   whose stored `norm_epa` values the season's table does not reproduce, and each live
+   whose stored `norm_epa` values the season's table does not reproduce or whose `year` row
+   differs from the `year` its event files under the epoch embed, and each live
    season whose files the index does not name yet (with the command of step 1 that
    publishes it), and the job fails on either. Measured on
    production's stored tables as copied Mon 2026-12-21: 154,357 of 154,357 values
@@ -460,6 +461,11 @@ every season's season figures file and each live season's 11 team figures parts 
 or a file gone since) ends `ship: failed (pages-precondition)` with production untouched.
 Then `check-prepared` after the upload checks them again with everything else.
 Record ship 2's `site_static: build … shipped` line: ship 3's date counts from it.
+Ship 1 and ship 2 are two releases of different content: ship 1 carries no page code that
+reads either family, and ship 2 is ship 1 plus the page readers and the removal of
+`until_marker` from both entries, nothing else. A build cannot carry the readers with the
+mark still on: `frontend/tests/guards.test.mjs` ("no page reads a family the declared list
+still marks until_marker") fails it in the frontend suite (`make test-frontend`).
 
 **Ship 3** ships 7 days after ship 2's `shipped` line, provided no ship since has carried
 pages that read the old fields (a ship going back to such pages restarts the 7 days). Its

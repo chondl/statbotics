@@ -111,8 +111,9 @@ Never add a `/v3/site` route for a page to read.
     close renders it with the trailing season and moves it under the epoch in the index
     write that retires the season, so no page reads an event file without its season's
     file. A page computes each team event's normalised EPA from the table with a copy of
-    `norm_epa_from_table` and `r()` (`frontend/src/api/core/seasonFigures.ts`, `normEpa`);
-    both are held to the shared vectors `tests/data/norm_epa_vectors.json`, written by
+    `norm_epa_from_table` and `r()` (`frontend/src/api/core/seasonFigures.ts`, `normEpa`),
+    and the ship's check with a third (`check_prepared.py`, `norm_epa`); all three are held to
+    the shared vectors `tests/data/norm_epa_vectors.json`, written by
     `scripts/make_norm_epa_vectors.py` over the whole recording (run by hand), so a change
     to the computation writes the vectors again.
   - **A team figures part** `team_figures/{year}.part={start}`, one per live season and
@@ -138,7 +139,9 @@ Never add a `/v3/site` route for a page to read.
     once: each past season with matches (2002 to 2025 without 2021, and 2026 once its trailing
     window has closed), from its stored tables, without recomputing it. Per season it first
     checks that the table rebuilt from the season teams' stored EPAs reproduces every stored
-    team-year and team-event `norm_epa`, then writes `hist/{epoch}/season_figures/{year}`
+    team-year and team-event `norm_epa`, and that the file's `year` equals the `year` the
+    season's event files under its epoch embed (one of them read: the first season event by
+    key), then writes `hist/{epoch}/season_figures/{year}`
     under the season's current year epoch only where absent (R2 first, then Google's
     storage): a name no page has read, so no epoch moves and the index is not written. A
     season that fails the check, or whose file under the epoch holds other bytes, is named
@@ -1062,8 +1065,11 @@ it, while the server keeps the pipeline and this step.
   row's `body` is `answer.answer_json`, the route's own bytes, which
   `tests/test_row_store_answer.py` holds to the server's app. Every JSON a row holds (body,
   board rows, the hash's columns) is written by `answer.dumps` (orjson), byte for byte what
-  `json.dumps` wrote, a number that is not finite refused (`tests/test_row_store_encoding.py`
-  against `tests/reference_encoders.py`; whole seasons by `make row-encoding-check`).
+  `json.dumps` wrote; a number that is not finite is refused in the hash's columns and board
+  rows (`json`'s `allow_nan=False`) and written `null` in the answer, as the route writes it
+  (`tests/test_row_store_encoding.py` against `tests/reference_encoders.py`, every JSON and
+  float column of every table planted; past seasons and 2026 in March by `make
+  row-encoding-check`).
 - **Only the rows that changed are built.** The record keeps beside each row's hash
   `"d:v:g"`: the digest `d` of what the row was built from (`rows.input_digests`: the
   object's field values, pickled with no memo so the bytes depend on the values alone;

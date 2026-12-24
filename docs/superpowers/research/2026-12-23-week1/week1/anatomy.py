@@ -100,11 +100,12 @@ def main():
             tp.build(keys)
     pr.disable()
     s = io.StringIO()
-    pstats.Stats(pr, stream=s).sort_stats("cumulative").print_stats(45)
+    # strip_dirs: a profile names modules, never the folders they were run from.
+    pstats.Stats(pr, stream=s).strip_dirs().sort_stats("cumulative").print_stats(45)
     with open(f"{OUT}/profile_build.txt", "w") as f:
         f.write(s.getvalue())
     s = io.StringIO()
-    pstats.Stats(pr, stream=s).sort_stats("tottime").print_stats(40)
+    pstats.Stats(pr, stream=s).strip_dirs().sort_stats("tottime").print_stats(40)
     with open(f"{OUT}/profile_build_tottime.txt", "w") as f:
         f.write(s.getvalue())
 
@@ -115,7 +116,7 @@ def main():
     send.plan_publish(year, objs_b, teams_b, tables, rows2)
     pr.disable()
     s = io.StringIO()
-    pstats.Stats(pr, stream=s).sort_stats("cumulative").print_stats(30)
+    pstats.Stats(pr, stream=s).strip_dirs().sort_stats("cumulative").print_stats(30)
     with open(f"{OUT}/profile_plan.txt", "w") as f:
         f.write(s.getvalue())
 

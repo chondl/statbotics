@@ -43,6 +43,7 @@ measures the same cells against the real data address.
 | `team-summary` | `/team/254`, season menu "Summary" | move | team page to the Summary view |
 | `compare`, `compare-warm` | `/compare#all-time`, team 254 chosen | move, warm | Compare chart, cold and warm |
 | `teams-compare` | `/teams` to `/compare#all-time`, team 254 chosen | move | Compare by a click |
+| `stored-before` | `/event/2027bbb`, loaded cold by the earlier build, then reloaded 61 s on by the build measured, over the `embedded` files | after | a stored event file with the old fields and no stored season figures file (a browser that visited before ship 2) |
 | `home`, `teams`, `events`, `records`, `team-254-2024` | their addresses | cold | the pages the design leaves alone, as a check |
 
 The Matches page has no cell: the fixture seasons hold no Upcoming file, so the page never
@@ -50,7 +51,7 @@ draws its list there; the design adds nothing to it.
 
 The cells, their predicates for content drawn and the requests each should send are in
 [scenarios.js](../2026-12-11-page-load-performance/harness/scenarios.js) (`CONTAINED`,
-`CONTAINED_MOVES`, `OPEN_CASE`); the runner is
+`CONTAINED_MOVES`, `OPEN_CASE`, `STORED_BEFORE`); the runner is
 [contained.mjs](../2026-12-11-page-load-performance/harness/contained.mjs).
 `frontend/tests/pages/harnessTarget.test.mjs`, in the page suite, runs every cell once in the
 browser and holds its requests to the design's table for the build the export is (the new

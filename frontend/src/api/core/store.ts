@@ -12,7 +12,7 @@ import { FRESH_MS, currentUntil, eventWindow, isFresh, seasonWindows } from "./f
 import { addressFor } from "./paths.ts";
 import type { Address } from "./paths";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { seasonFiguresPathOf } from "./seasonFigures.ts";
+import { carriesSeasonFigures, seasonFiguresPathOf } from "./seasonFigures.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { isFixedPath } from "./resolve.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
@@ -32,9 +32,11 @@ export type Windows = UnsettledWindow[] | null | typeof LACKS_WINDOWS;
 // caller supplies them (null: fresh; [] : settled), or the file is a season file, or the
 // file is the companion of another (`of`: the season figures file of the event file at
 // `path`, judged by that event's window; see "Companions" in makeStore). An `own` file with
-// a `companion` is read together with the companion file the function names.
+// a `companion` is read together with the companion file the function names, unless its
+// copy `carries` what the companion would add (then a copy drawn with no request reads no
+// companion).
 export type Freshness<T> =
-  | { kind: "own"; windows: (data: T) => Windows; companion?: (path: string) => string }
+  | { kind: "own"; windows: (data: T) => Windows; companion?: (path: string) => string; carries?: (data: T) => boolean }
   | { kind: "given"; windows: UnsettledWindow[] | null }
   | { kind: "season" }
   | { kind: "of"; path: string };
@@ -61,8 +63,10 @@ export const OWN_WINDOWS = { kind: "own" as const, windows: ownWindows };
 // never kept and is read again.
 export const SEASON_FILE: { kind: "season" } = { kind: "season" };
 
-// An event file's own window; a missing or malformed date is fresh. Every read of an event
-// file reads its season's season figures file with it (its companion).
+// An event file's own window; a missing or malformed date is fresh. Every network read of an
+// event file reads its season's season figures file with it (its companion); a copy drawn
+// with no request reads it only when the copy does not carry the season figures itself
+// (`carriesSeasonFigures`: written with the old fields embedded).
 export const eventFreshness: Freshness<{ event: { start_date?: string; end_date?: string } }> = {
   kind: "own",
   windows: (data) => {
@@ -70,6 +74,7 @@ export const eventFreshness: Freshness<{ event: { start_date?: string; end_date?
     return w ? [w] : null;
   },
   companion: seasonFiguresPathOf,
+  carries: carriesSeasonFigures,
 };
 
 // The season figures file read for the event file at eventPath: judged by that event's
@@ -280,6 +285,20 @@ export function makeStore(deps: StoreDeps) {
   const coOf = new Map<string, Co>();
   // The windows of the copy of each event file the page holds, by its path (null: fresh).
   const heldEventWins = new Map<string, UnsettledWindow[] | null>();
+  // Whether the copy of each event file the page holds carries the season figures itself
+  // (the freshness's `carries`): its companion is then not read (`coNotNeeded`).
+  const heldCarries = new Map<string, boolean>();
+
+  function carriesOwn<T>(freshness: Freshness<T>, data: T): boolean {
+    return freshness.kind === "own" && !!freshness.carries && freshness.carries(data);
+  }
+
+  // The answer of a companion whose file's copy carries what it would add: no request is
+  // made, and nothing draws this answer (readEventFile draws the event file's own fields
+  // when they are there); it only ends the companion.
+  function notNeeded(path: string): Answer {
+    return { result: { status: "missing", path }, fetchedAt: deps.now() };
+  }
 
   function learn(path: string, data: unknown) {
     const season = /^team_years\/(\d{4})(\.|$)/.exec(path);
@@ -532,7 +551,12 @@ export function makeStore(deps: StoreDeps) {
       checkLater(path, freshness, rec);
     }
     learn(path, rec.data);
-    if (co) coAlone(co, heldWindows(freshness, rec.data));
+    if (co) {
+      const carries = carriesOwn(freshness, rec.data);
+      heldCarries.set(path, carries);
+      if (carries) coNotNeeded(co);
+      else coAlone(co, heldWindows(freshness, rec.data));
+    }
     return { result: { status: "ok", data: rec.data }, fetchedAt: rec.checkedAt };
   }
 
@@ -702,15 +726,25 @@ export function makeStore(deps: StoreDeps) {
     return { path, look: lookStore(path, headStartMs), intent, started: false, answer, resolve };
   }
 
+  // A shared read of the companion: a page's companion that shares a read an intent read
+  // started, still in flight, does not inherit its failure (as readWith): when it fails, the
+  // companion is read again at once by `again`, and only that read's failure is the page's.
+  function shared(co: Co, hit: MemoEntry, again: () => Promise<Answer>): Promise<Answer> {
+    if (!(hit.intent && !hit.done && !co.intent)) return hit.promise;
+    return hit.promise.then((a) => (a.result.status === "ok" ? a : again()));
+  }
+
   // The companion read at its file's address, in the same tick as the file's request. A
   // read of the companion in flight (another event of the season, read in the same stage)
   // is shared: one request.
   function coNetwork(co: Co, address: Address, t: number) {
     if (co.started) return;
     co.started = true;
+    const read = () =>
+      begin(co.path, { kind: "given", windows: null }, co.intent, { forced: address, t, look: co.look }).promise;
     const hit = memo.get(co.path);
-    if (hit && !hit.done) return co.resolve(hit.promise);
-    co.resolve(begin(co.path, { kind: "given", windows: null }, co.intent, { forced: address, t, look: co.look }).promise);
+    if (hit && !hit.done) return co.resolve(shared(co, hit, read));
+    co.resolve(read());
   }
 
   // The companion of a file drawn with no request: read on its own, judged by the file's
@@ -720,12 +754,16 @@ export function makeStore(deps: StoreDeps) {
     if (co.started) return;
     co.started = true;
     const freshness: Freshness<unknown> = { kind: "given", windows };
+    const read = () => begin(co.path, freshness, co.intent, { held: isFresh(windows, deps.now()), look: co.look }).promise;
     const hit = memo.get(co.path);
-    const entry =
-      hit && memoValid(hit, freshness)
-        ? hit
-        : begin(co.path, freshness, co.intent, { held: isFresh(windows, deps.now()), look: co.look });
-    co.resolve(entry.promise);
+    co.resolve(hit && memoValid(hit, freshness) ? shared(co, hit, read) : read());
+  }
+
+  // The companion of a file whose copy carries what it would add: ended with no request.
+  function coNotNeeded(co: Co) {
+    if (co.started) return;
+    co.started = true;
+    co.resolve(Promise.resolve(notNeeded(co.path)));
   }
 
   // The file's read has ended: the page now holds its windows (for later reads of its
@@ -736,7 +774,10 @@ export function makeStore(deps: StoreDeps) {
     if (a.result.status === "ok") {
       const windows = heldWindows(freshness, a.result.data as T);
       heldEventWins.set(path, windows);
-      coAlone(co, windows);
+      const carries = carriesOwn(freshness, a.result.data as T);
+      heldCarries.set(path, carries);
+      if (carries) coNotNeeded(co);
+      else coAlone(co, windows);
       void co.answer.then(() => rehint(co.path, { kind: "given", windows }));
     } else if (!co.started) {
       co.started = true;
@@ -749,7 +790,8 @@ export function makeStore(deps: StoreDeps) {
 
   // A read of the companion of the file at `of`: the companion of that file's read in
   // flight, else read on its own, judged by the windows of the copy of `of` the page holds
-  // (fresh when it holds none). `viaRead`: a page read that shares an intent read's companion
+  // (fresh when it holds none); nothing, with no request, when that copy carries what the
+  // companion would add. `viaRead`: a page read that shares an intent read's companion
   // reads again on its own when that failed, as readWith does.
   function readCompanion<T>(path: string, of: string, intent: boolean, viaRead: boolean): Promise<Fetched<T>> {
     const co = viaRead ? coOf.get(of) : undefined;
@@ -760,6 +802,7 @@ export function makeStore(deps: StoreDeps) {
           : (a.result as Fetched<T>)
       );
     }
+    if (heldCarries.get(of)) return Promise.resolve(notNeeded(path).result as Fetched<T>);
     const windows = heldEventWins.has(of) ? (heldEventWins.get(of) as UnsettledWindow[] | null) : null;
     return readWith<T>(path, { kind: "given", windows }, intent, { held: isFresh(windows, deps.now()) });
   }

@@ -16,7 +16,7 @@ import { DATA_ORIGIN, OUT_DIR, SITE_ORIGIN, suite } from "./suite.mjs";
 const require = createRequire(import.meta.url);
 const HARNESS = new URL("../../../docs/superpowers/research/2026-12-11-page-load-performance/harness/", import.meta.url);
 const RUN = require(new URL("run.js", HARNESS).pathname);
-const { CONTAINED, CONTAINED_MOVES, OPEN_CASE } = require(new URL("scenarios.js", HARNESS).pathname);
+const { CONTAINED, CONTAINED_MOVES, OPEN_CASE, STORED_BEFORE } = require(new URL("scenarios.js", HARNESS).pathname);
 const C = await import(new URL("contained.mjs", HARNESS).href);
 
 test("the runner's target: the live mirror unless both addresses are set", () => {
@@ -140,6 +140,25 @@ for (const mv of CONTAINED_MOVES.filter((m) => MOVES.includes(m.id))) {
     }
   });
 }
+
+// The cell of a browser that visited before ship 2 (STORED_BEFORE): here one export serves
+// both steps (the measurement serves the earlier build for the first); the stored event file
+// carries the old fields, so either build draws it past the minute with no request before
+// content drawn.
+test(`cell ${STORED_BEFORE.id}: the design's requests (${BUILD} build)`, async () => {
+  RUN.setTarget({ site: SITE_ORIGIN, data: DATA_ORIGIN });
+  try {
+    const [r] = await C.runStoredBefore(ENV, async () => undefined, { profile: "direct", build: BUILD, run: 1 });
+    assert.ok(r.ok, `${STORED_BEFORE.id}: content not drawn`);
+    const exp = C.expectedOf(STORED_BEFORE.expect, BUILD);
+    for (const phase of ["before", "after"]) {
+      const d = C.compareRequests(r.requests[phase], exp[phase], (t) => C.resolveToken(t, C.BUILD_STATE.earlier, S.fx));
+      assert.deepEqual(d, { missing: [], unexpected: [] }, `${phase} content drawn: ${JSON.stringify(r.requests[phase])}`);
+    }
+  } finally {
+    S.data.reset();
+  }
+});
 
 test(`the open case: the season figures file answered after the event file (${BUILD} build)`, async () => {
   RUN.setTarget({ site: SITE_ORIGIN, data: DATA_ORIGIN });

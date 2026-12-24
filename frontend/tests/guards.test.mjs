@@ -363,16 +363,41 @@ test("the API page reads no data", () => {
   assert.ok(!files.some((f) => f.rel === "pages/apikey.tsx"), "/apikey is a redirect, not a page");
 });
 
+// A page ships after every file it reads exists (the root CLAUDE.md, "Prepared files change
+// only by adding"). The declared list's `until_marker` says the ship's check does not yet
+// require a family (`pages-precondition` passes without the fill's marker): so while an entry
+// carries it, no code under src names that family's path to read it. A build whose pages
+// read the family cannot pass the ship's check having required nothing: its declared list
+// must drop `until_marker` first, and then the check requires every file. The path grammar
+// (yearFromPath.ts, held to the shared vectors) and the type declarations read nothing.
+test("no page reads a family the declared list still marks until_marker", () => {
+  const declared = JSON.parse(readFileSync(join(FRONTEND, "../backend/tests/data/prepared_files.json"), "utf8"));
+  const family = (path) => path.slice(0, path.indexOf("/") + 1);
+  const readers = files.filter((f) => !f.rel.startsWith("types/") && f.rel !== "api/yearFromPath.ts");
+  const named = (fam) => readers.filter((f) => new RegExp(`[\`"']${fam}`).test(f.text)).map((f) => f.rel).sort();
+  const gated = declared.files.filter((e) => e.until_marker !== undefined);
+  for (const e of gated) {
+    assert.deepEqual(named(family(e.path)), [], `${e.path} carries until_marker, and these files read it`);
+  }
+  // The rule sees what it must: the event pages' paths are named the same way.
+  assert.ok(named("event/").length > 0);
+});
+
 // The season-file design's old fields (an event file's `year` and its team events'
-// `epa.norm`; team/{n}'s `team.norm_epa`) leave live seasons' files 7 days after the pages
-// stop reading them (ship 3), so no page may read them from ship 2 on.
-test("no page reads an old field: event data reaches pages only joined with its season figures file", () => {
+// `epa.norm`; team/{n}'s `team.norm_epa`) leave live seasons' files at ship 3, 7 days after
+// ship 2. From ship 2 an event page draws them only from a file that carries them (written
+// with them embedded) and joins every other file with its season figures file, so the
+// pages read an event file of either shape and nothing else of the old fields.
+test("no page reads an old field but from a file that carries them: other event data reaches pages joined with its season figures file", () => {
   const where = (re) => files.filter((f) => re.test(f.text)).map((f) => f.rel).sort();
   // An event file is read by the event and match pages' function, which joins it, and by
   // the current-season team page, which takes neither old field from it.
   assert.deepEqual(where(/\bpaths\.event\(/), ["api/core/pageReads.ts", "api/core/teamYear.ts"]);
   const pageReads = files.find((f) => f.rel === "api/core/pageReads.ts").text;
-  assert.match(pageReads, /export async function readEventFile[\s\S]*?return joinSeasonFigures\(await event, await figures\)/);
+  assert.match(
+    pageReads,
+    /export async function readEventFile[\s\S]*?if \(e\.status === "ok" && carriesSeasonFigures\(e\.data\)\) return e;\s*return joinSeasonFigures\(e, await figures\);/
+  );
   const teamYear = files.find((f) => f.rel === "api/core/teamYear.ts").text;
   assert.doesNotMatch(teamYear, /\.norm\b|event\.year\b|\bevents?\[[^\]]*\]\.year\b/);
   // Every event page and match page reads through getEvent, whose data is readEventFile's.

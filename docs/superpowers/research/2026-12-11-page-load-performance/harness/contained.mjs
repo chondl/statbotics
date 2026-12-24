@@ -31,7 +31,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "../../../../..");
 const PAGES = join(REPO, "frontend/tests/pages");
 const RUN = require("./run.js");
-const { CONTAINED, CONTAINED_MOVES, OPEN_CASE, PROFILES } = require("./scenarios.js");
+const { CONTAINED, CONTAINED_MOVES, OPEN_CASE, PROFILES, STORED_BEFORE } = require("./scenarios.js");
 
 const { DATA_ORIGIN, startFakeData } = await import(join(PAGES, "fakeData.mjs"));
 const { SITE_ORIGIN, SITE_RELEASE, startFakeSite } = await import(join(PAGES, "fakeSite.mjs"));
@@ -131,7 +131,9 @@ export function expectedOf(spec, build, raced = null) {
   return { before: [...e.before, ...extra, ...extra404], after: [...e.after, ...extra, ...extra404] };
 }
 
-// Which build an export is: the new build reads the season figures file.
+// Which build an export is: the new build reads the season figures file, so its code builds
+// the path `season_figures/…`. The name alone is not enough: ship 1's path grammar
+// (yearFromPath.ts) names the family in a regular expression and reads nothing.
 export function readsSeasonFigures(outDir) {
   const dir = join(outDir, "_next/static/chunks");
   const files = [];
@@ -142,7 +144,7 @@ export function readsSeasonFigures(outDir) {
     }
   };
   walk(dir);
-  return files.some((f) => readFileSync(f, "utf8").includes("season_figures"));
+  return files.some((f) => readFileSync(f, "utf8").includes("season_figures/"));
 }
 
 // The fixture states the measurement serves: the page suite's, and the earlier build's files
@@ -281,6 +283,34 @@ export async function runLoad(env, sc, { profile, build, run, modes = Object.key
     await ctx.close();
   }
   return out;
+}
+
+// The cell STORED_BEFORE (scenarios.js): the earlier build's cold load stores the event file
+// (and no season figures file) over the `embedded` files, then `build` reloads past the minute
+// over the same files. `useBuild` serves a build at the site's address; the caller serves its
+// own build again afterwards.
+export async function runStoredBefore(env, useBuild, { profile, build, run }) {
+  const { data } = env;
+  const sc = CONTAINED.find((s) => s.id === STORED_BEFORE.scenario);
+  const base = { cell: STORED_BEFORE.id, mode: STORED_BEFORE.mode, profile, build, run };
+  await useBuild("earlier");
+  data.use(BUILD_STATE.earlier);
+  const ctx = await openContext(env, profile, sc.pred, T0);
+  try {
+    await ctx.env.page.goto(SITE_ORIGIN + sc.path, { waitUntil: "commit", timeout: 60000 });
+    await drawnAndQuiet(ctx, data);
+    await useBuild(build);
+    await ctx.setClock(await ctx.later(61_000));
+    ctx.begin();
+    await ctx.env.page.reload({ waitUntil: "commit", timeout: 60000 });
+    await drawnAndQuiet(ctx, data);
+    return [await record(ctx, data, base, "load")];
+  } catch (e) {
+    // A load that never committed or drew: this run fails its cell.
+    return [{ ...base, ok: false, cd: null, error: String(e.message).split("\n")[0], requests: ctx.requests(), text: "" }];
+  } finally {
+    await ctx.close();
+  }
 }
 
 // `begin` marks the start of the cell's requests, just before the timer starts.
@@ -483,6 +513,7 @@ export function expectationsByCell() {
   const m = new Map();
   for (const sc of CONTAINED) m.set(sc.id, sc.modes);
   for (const mv of CONTAINED_MOVES) m.set(mv.id, { [mv.warm ? "warm" : "move"]: mv.expect });
+  m.set(STORED_BEFORE.id, { [STORED_BEFORE.mode]: STORED_BEFORE.expect });
   return m;
 }
 
@@ -569,6 +600,14 @@ async function main() {
                 data.waitMs(OPEN_CASE.key, 0);
               }
             }
+            if (!args.cells || args.cells.includes(STORED_BEFORE.id)) {
+              try {
+                keep(await runStoredBefore(env, useBuild, { profile, build, run }));
+              } finally {
+                await useBuild(build);
+                data.use(BUILD_STATE[build]);
+              }
+            }
           }
         }
         console.log(`run ${run} of ${args.runs} done`);
@@ -593,6 +632,7 @@ function report({ records, compat, fx, args, builds, dir }) {
   const cells = [];
   for (const sc of CONTAINED) for (const mode of Object.keys(sc.modes)) cells.push([sc.id, mode]);
   for (const mv of CONTAINED_MOVES) cells.push([mv.id, mv.warm ? "warm" : "move"]);
+  cells.push([STORED_BEFORE.id, STORED_BEFORE.mode]);
   const head = ["cell", "mode", "profile", "earlier", "new", "bound", "verdict"];
   const rows = [];
   let failed = 0;

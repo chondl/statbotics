@@ -1797,3 +1797,98 @@ test("the join gives each team event its normalised EPA from the table", async (
   const r = await readEvent(w.store, "2027aaa");
   assert.equal(r.data.team_events[0].epa.norm, 1123);
 });
+
+// --- an event file that carries the season figures itself (the season-file design, "Pages":
+// a file written while the old fields were embedded) ---
+
+// An event file as written with the old fields embedded: its `year` and each team event's
+// `epa.norm`; `n` marks the copy.
+const embedded = (key, start, end, n = 1) => ({
+  ...eventFile(key, start, end, n),
+  year: { year: 2027, n, embedded: true },
+  team_events: [{ team: 254, event: key, week: n, time: n, epa: { total_points: 12.25, norm: 1600 + n } }],
+});
+const aaaEmbedded = (n) => embedded("2027aaa", "2027-03-05", "2027-03-07", n);
+const bbbEmbedded = (n) => embedded("2027bbb", "2027-02-01", "2027-02-03", n);
+
+test("a stored event file with the old fields embedded and no stored season figures file draws with no request", async () => {
+  // A settled event's copy, stored before the season figures file existed.
+  const w = world({ idb: new Map([[`v7_${BBB}`, rec(bbbEmbedded(1), T0 - 5 * H, `${BBB}@${JSON.stringify(bbbEmbedded(1))}`)]]) });
+  w.index.set(BBB, bbbEmbedded(1));
+  const r = await readEvent(w.store, "2027bbb");
+  assert.deepEqual(r, { status: "ok", data: bbbEmbedded(1) });
+  await w.flushIdle();
+  // Its background check finds its address unchanged; nothing of the season figures file.
+  assert.deepEqual(w.calls, []);
+  assert.ok(!w.gets.includes(`v7_${SF}`) || !w.idb.has(`v7_${SF}`));
+  // A fresh event's copy inside its minute: the same.
+  const v = world({ idb: new Map([[`v7_${AAA}`, rec(aaaEmbedded(1), T0 - 10_000)]]) });
+  assert.deepEqual(await readEvent(v.store, "2027aaa"), { status: "ok", data: aaaEmbedded(1) });
+  await v.flushIdle();
+  assert.deepEqual(v.calls, []);
+  // Read again in the visit (a click from the match page): from memory, still no request.
+  assert.deepEqual(await readEvent(v.store, "2027aaa"), { status: "ok", data: aaaEmbedded(1) });
+  assert.deepEqual(v.calls, []);
+});
+
+test("an event file without the old fields needs its season figures file: read when no copy is stored", async () => {
+  const w = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - 5 * H)]]) });
+  w.index.set(SF, figuresFile(1));
+  const r = await readEvent(w.store, "2027bbb");
+  assert.deepEqual(r.data.year, figuresFile(1).year);
+  assert.deepEqual(w.calls, [`read ${SF}`]);
+  // With no copy and the data address unreadable: the status line naming it.
+  const v = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - 5 * H)]]) });
+  const m = await readEvent(v.store, "2027bbb");
+  assert.equal(m.status, "missing");
+  assert.equal(m.path, SF);
+});
+
+test("offline, a stored event file with the old fields embedded still draws, with its time", async () => {
+  // A fresh event past its minute, no season figures copy, and the data address unreadable.
+  const w = world({ idb: new Map([[`v7_${AAA}`, rec(aaaEmbedded(1), T0 - 3 * 60_000)]]) });
+  const r = await readEvent(w.store, "2027aaa");
+  assert.deepEqual(r, { status: "ok", data: aaaEmbedded(1), storedAt: T0 - 3 * 60_000 });
+  // The event's network read asked for both, in its stage, as every network read does.
+  assert.deepEqual(w.calls.slice(0, 2), [`live ${AAA}`, `live ${SF}`]);
+});
+
+test("an event file read from the network with the old fields embedded is drawn from its own fields, without waiting for its season figures file", async () => {
+  const w = world();
+  w.live.set(AAA, aaaEmbedded(2));
+  w.live.set(SF, figuresFile(2));
+  const release = w.hold(`probe ${SF}`);
+  try {
+    const r = await readEvent(w.store, "2027aaa");
+    assert.deepEqual(r, { status: "ok", data: aaaEmbedded(2) });
+    // The season figures file was asked in the event's stage all the same.
+    assert.ok(adjacent(w.calls, `probe ${AAA}`, `probe ${SF}`), w.calls.join());
+  } finally {
+    release();
+  }
+});
+
+test("a page read sharing an intent read's season figures read of another event of the season reads it again when that fails", async () => {
+  const w = world();
+  w.live.set(AAA, aaa(1));
+  w.live.set(BBB, bbb(1));
+  const failed = w.hold(`probe ${SF}`);
+  const intent = readEvent(w.store, "2027aaa", true);
+  await tick();
+  const page = readEvent(w.store, "2027bbb");
+  await tick();
+  // One request for the season figures file so far: the page's event read shares the intent's.
+  assert.equal(w.calls.filter((c) => c.endsWith(SF)).length, 1, w.calls.join());
+  failed();
+  // The fake probe's second step and the page's own read of it, held until the live copy is
+  // there (the index never names it).
+  const again = w.hold(`probe ${SF}`);
+  await tick();
+  w.live.set(SF, figuresFile(1));
+  again();
+  assert.equal((await intent).status, "missing");
+  const r = await page;
+  assert.equal(r.status, "ok", JSON.stringify(r));
+  assert.deepEqual(r.data.year, figuresFile(1).year);
+  assert.equal(w.calls.filter((c) => c.endsWith(SF)).length, 2, w.calls.join());
+});

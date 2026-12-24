@@ -14,10 +14,12 @@ handed to the rows writer one priority group at a time, every group before the r
    with the season's averages).
 
 Each group is a batch of its own, so the rows writer makes one publish of it and commits
-it: three commits a cycle at most, never one a batch (the API Worker's cache key holds the
-publish number). Then each season's files are rendered and handed over, its own files
-first. ``order`` is the one definition of this sequence: the watcher follows it
-(`Watcher._hand_over`) and so does the week-1 simulation (`watcher_measure.week1_sim`).
+it: one commit per priority group and live season, never one a batch (the API Worker's
+cache key holds the publish number); three a cycle with one live season, up to six while
+the trailing season is live too (``rows.py`` publishes each season of a batch apart).
+Then each season's files are rendered and handed over, its own files first. ``order`` is
+the one definition of this sequence: the watcher follows it (`Watcher._hand_over`) and so
+does the week-1 simulation (`watcher_measure.week1_sim`).
 """
 
 from dataclasses import dataclass

@@ -321,7 +321,7 @@ def cycle_table(cycles: List[Dict[str, Any]]) -> Dict[str, Dict[str, float]]:
     working = [c for c in cycles if c.get("changes")]
     out: Dict[str, Dict[str, float]] = {}
     for name in TABLE_FIGURES:
-        values = [float(c.get(name, 0)) for c in working]
+        values = [float(c[name]) for c in working]
         if values:
             out[name] = {"p50": round(_percentile(values, 50), 2), "p90": round(_percentile(values, 90), 2),
                          "max": round(max(values), 2)}
@@ -342,11 +342,13 @@ def season_file_line(cycles: List[Dict[str, Any]]) -> str:
             return "none"
         return f"p50={round(_percentile(values, 50), 2):g} max={round(max(values), 2):g}"
 
+    # Every cycle that saw a change carries every figure (``Figures._at`` starts each at 0 and
+    # the cycle sets its own), so one missing is a defect of the figures: a KeyError, never 0.
     def each(name: str) -> List[float]:
-        return [float(c.get(name, 0)) for c in working]
+        return [float(c[name]) for c in working]
 
     def per_score(name: str) -> List[float]:
-        return [float(c.get(name, 0)) / c["scores_seen"] for c in scored]
+        return [float(c[name]) / c["scores_seen"] for c in scored]
 
     return (f"season-file: cycles={len(working)} scored={len(scored)}; render_s {spread(each('render_s'))};"
             f" upload_s {spread(each('files_write_s'))}; files a cycle {spread(each('files_written'))};"

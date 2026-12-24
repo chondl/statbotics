@@ -136,8 +136,8 @@ what is named here.
 
 - **Risky because** it is the most intricate code, in the store every page reads through: a
   wrong window shows another visit's values or a false status line, a missed co-read leaves
-  a stored season figures file older than a stored event file, and the head script has one
-  byte to spare (1,199 of 1,200).
+  a stored season figures file older than a stored event file, and the head script is at its
+  bound (1,200 of 1,200 bytes as built: the next byte fails `earlyReads.test.mjs`).
 - **Builds** `joinSeasonFigures` and `normEpa` in the new import-free `seasonFigures.ts`; in
   `readEventFile` the season figures file at its live copy, through the index beside the
   versioned or epoch file, and in the probe both, the first 200 taken; `{kind: "given"}`
@@ -190,8 +190,9 @@ Branch `feature/watcher-week1` from `cph-staging`, its own pull request.
   covers 17,624 week-1 rows of one season.
 - **Builds** (1) **hand-over order**: the own rows built and handed to the rows writer at
   once, then the playing and start-only rows handed over before the file render starts,
-  with `send.send_plan` committing after each priority group (three commits a cycle, never
-  one a batch: the API Worker's cache key holds the publish number); the order is one pure
+  with `send.send_plan` committing after each priority group (one commit per priority group and live
+  season, so three a cycle with one live season and up to six while the trailing season is
+  live too, never one a batch: the API Worker's cache key holds the publish number); the order is one pure
   function, `watcher/handover.py` `order(...)`, used by `_hand_over` and by the simulation.
   (2) **orjson** for the answer body (`orjson.dumps(model.to_dict(), option=OPT_NON_STR_KEYS)`),
   the board rows (for `jsonable_encoder`) and the row hash's sorted columns
@@ -216,7 +217,7 @@ the model's deterministic output, not a time bound.
 | Change | Contained test | Simulated worst case |
 |---|---|---|
 | 1 | own batch handed over before other rows are built, the rest before the render, one commit per priority group (`test_watcher_handover.py`, `watcher_fakes`, moved clock) | own rows at most 160 s, other rows at most 192 s (207 and 229 s as built) |
-| 2 | columns, body and hash of every row the tick builds at every cycle of the recorded slice (its week-1 event 2026txbel included) and of every fixture row, byte for byte against the reference; non-finite refused at all three sites (`test_row_store_encoding.py`) | with 1: own rows about 155 s, playing rows about 166 s, start-only rows at most 180 s |
+| 2 | columns, body and hash of every row the tick builds at every cycle of the recorded slice (its week-1 event 2026txbel included) and of every fixture row, byte for byte against the reference; a number that is not finite planted in every JSON and float column of every table gives the reference's row (`null` in the answer) or its refusal (a float column) (`test_row_store_encoding.py`) | with 1: own rows about 155 s, playing rows about 166 s, start-only rows at most 180 s |
 | 3 | a replaced row keeps its place; every row written within one drain (`test_watcher_publish.py`) | at 800 rows a second as with 2; at 400, no row waits past one drain |
 
 Whole seasons, outside the suite because they need the recording: `make row-encoding-check
@@ -362,7 +363,7 @@ alone. No test reaches outside the container or is timed by a production interva
 | Production cannot run with the fields left out | `test_settings.py::test_left_out_refused_outside_a_rehearsal_process`, `::test_check_server_and_job_refuse_left_out` | `make test-backend` |
 | The fill writes only absent names, refuses a failing season | `test_season_figures_fill.py` | `make test-backend` |
 | Week 1: order and a commit per group | `test_watcher_handover.py`; `test_watcher_week1_sim.py::test_reorder_figure` | `make test-watcher` |
-| Week 1: bytes identical, the tick's included; non-finite refused | `test_row_store_encoding.py`; `test_row_store_answer.py` unchanged | `make test-backend`; `make row-encoding-check DAY=2026-03-21` |
+| Week 1: bytes identical, the tick's included; non-finite as the reference (null in the answer, refused in the hash and boards) | `test_row_store_encoding.py`; `test_row_store_answer.py` unchanged | `make test-backend`; `make row-encoding-check DAY=2026-03-21` |
 | Week 1: a replaced row keeps its place | `test_watcher_publish.py::test_newer_value_keeps_place`; `test_watcher_week1_sim.py::test_slow_store_figure` | `make test-watcher` |
 
 **The page-load pass rule.** A cell is a path, load mode and profile. It passes when the new
