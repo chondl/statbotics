@@ -226,10 +226,6 @@ test("maxRequests: the most requests a read's address can send", () => {
   assert.equal(maxRequests("event/2024casj", CURR, T0), 2);
   assert.equal(maxRequests("team/254/2024", CURR, T0), 3);
   assert.equal(maxRequests("team/254", CURR, T0), 3);
-  // A season figures file, read only beside its event, whose read asks for the index: a
-  // live season's probed (its live copy and file), a past season's (its file).
-  assert.equal(maxRequests(`season_figures/${CURR}`, CURR, T0), 2);
-  assert.equal(maxRequests("season_figures/2024", CURR, T0), 1);
 });
 
 test("the bound counts requests: two past-season team links fill it, a third starts nothing", async () => {
@@ -489,11 +485,6 @@ function world() {
 function fill(w) {
   w.index.set("team/254/2024", { team: { team: 254 }, team_year: { team: 254, year: 2024 } });
   w.index.set("event/2024casj", eventFile("2024casj", "2024-03-01", "2024-03-03"));
-  // Each season's season figures file, read with its event files: at its live copy and
-  // through the index while live, through the index once past.
-  w.index.set("season_figures/2024", { year: { year: 2024 }, norm_epa: null });
-  w.live.set("season_figures/2027", { year: { year: CURR }, norm_epa: null });
-  w.index.set("season_figures/2027", { year: { year: CURR }, norm_epa: null });
   w.live.set("team_years/2027.part=0", {
     year: { year: CURR },
     start: 0,
@@ -521,22 +512,11 @@ async function teamPageSteps(w, team, year) {
 test("an intent read and then the page's own read make each request once", async () => {
   for (const [address, expected] of [
     ["/team/254/2024", ["read team/254/2024"]],
-    // An event page: its event file and its season figures file.
-    ["/event/2024casj", ["read event/2024casj", "read season_figures/2024"]],
-    ["/match/2024casj_qm1", ["read event/2024casj", "read season_figures/2024"]],
+    ["/event/2024casj", ["read event/2024casj"]],
+    ["/match/2024casj_qm1", ["read event/2024casj"]],
     // The current season: the season part and team/{n} together, then the row's event
-    // files (the second stage), each at the address its window gives, and their season's
-    // season figures file once, beside the first.
-    [
-      "/team/254",
-      [
-        "live team_years/2027.part=0",
-        "read team/254",
-        "live event/2027aaa",
-        "live season_figures/2027",
-        "read event/2027bbb",
-      ],
-    ],
+    // files (the second stage), each at the address its window gives.
+    ["/team/254", ["live team_years/2027.part=0", "read team/254", "live event/2027aaa", "read event/2027bbb"]],
     // No row this season: the page moves to the team's last season, and so does the
     // intent read.
     ["/team/604", ["live team_years/2027.part=0", "read team/604", "read team/604/2024"]],
@@ -636,7 +616,7 @@ test("a page read sharing an intent read that fails makes its own request at onc
   v.failOnce.add("read event/2024casj");
   const [a, b] = await Promise.all([readEventFile("2024casj", v.deps.read), readEventFile("2024casj", v.deps.read)]);
   assert.deepEqual([a.status, b.status], ["missing", "missing"]);
-  assert.deepEqual(v.calls, ["read event/2024casj", "read season_figures/2024"]);
+  assert.deepEqual(v.calls, ["read event/2024casj"]);
 });
 
 test("a failed intent read leaves the page's own read to read again", async () => {

@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 
 import { Fetched } from "../../api/core/fetched";
-import { getTeamWithFigures } from "../../api/team";
+import { getTeam } from "../../api/team";
 import ContentDrawn from "../../components/ContentDrawn";
 import DataStatus from "../../components/DataStatus";
 import { APITeam } from "../../types/api";
@@ -31,8 +31,7 @@ const SummaryTabs = ({ team }: { team: number }) => {
         }
       }
 
-      // The current season's row from the team's team figures part.
-      const result = await getTeamWithFigures(team);
+      const result = await getTeam(team);
       if (result.status !== "ok") {
         setFailed({ team, result });
         return;

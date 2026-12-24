@@ -1206,10 +1206,9 @@ test-watcher: ## The match-day watcher's backend tests and its starter's suite, 
 TEST_SEASON_FILE_BACKEND = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt \
   --with pytest --with httpx==0.24.1 python -m pytest -q tests/test_season_figures.py tests/test_season_file_writers.py \
   tests/test_season_figures_fill.py tests/test_watcher_volume.py tests/test_rollover_rehearsal.py
-TEST_SEASON_FILE_FRONTEND = cd $(MAIN_DIR)/frontend && node --test --test-reporter=dot tests/seasonFigures.test.mjs \
+TEST_SEASON_FILE_FRONTEND = cd $(MAIN_DIR)/frontend && node --test --test-reporter=dot \
   tests/seasonShapes.test.mjs tests/yearFromPath.test.mjs
-TEST_SEASON_FILE_PAGES = cd $(MAIN_DIR)/frontend && node tests/pages/run.mjs tests/pages/seasonFigures.test.mjs \
-  tests/pages/teamFigures.test.mjs
+TEST_SEASON_FILE_PAGES = cd $(MAIN_DIR)/frontend && node tests/pages/run.mjs tests/pages/harnessTarget.test.mjs
 .PHONY: test-season-file page-load-contained
 test-season-file: ## The season-file build's backend, frontend unit and page suite tests, each one's time
 	@fail=0; \

@@ -472,28 +472,18 @@ browser's own copy, so a reload inside the minute sends nothing.
 ([the season-file design](../docs/superpowers/specs/2026-12-23-season-file-design.md);
 the backend's side in [backend/CLAUDE.md](../backend/CLAUDE.md), "Publishing to R2").
 Season-wide figures (the season object `year`, normalised EPAs, ranks and percentiles) are
-read from two families of files beside the files they complete, and no component changes:
+written into two families of files from ship 1 of the season-file design; this build's
+pages read neither. The pages move to them at ship 2, whose build adds the readers and
+drops `until_marker` from both entries of the declared list together:
+`tests/guards.test.mjs` ("no page reads a family the declared list still marks
+until_marker") fails any build whose code under `src` names a family whose entry still
+carries the mark. The types (`src/types/seasonFigures.ts`) and the path grammar
+(`src/api/yearFromPath.ts`, held to the shared vectors) read nothing. What ship 2's readers
+do:
 
-- **Event and match pages** (`readEventFile` in `core/pageReads.ts`, which intent reads call
-  too) read the event's season figures file `season_figures/{year}` with its event file and
-  join them (`joinSeasonFigures` in the import-free `src/api/core/seasonFigures.ts`): the
-  file's `year` goes into the event's data, and each team event's `epa.norm` is computed
-  from the file's normalised-EPA table by `normEpa`, a copy of the pipeline's
-  `norm_epa_from_table` and its rounding `r()` (the same IEEE-754 operations in the same
-  order, then `Math.trunc(v + 0.5)`). `tests/seasonFigures.test.mjs` holds `normEpa` to the
-  pipeline over every value of the shared vectors `backend/tests/data/norm_epa_vectors.json`
-  (written by `backend/scripts/make_norm_epa_vectors.py`); a change to the computation on
-  either side writes the vectors again. The join is `ok` only when both reads are; a
-  `missing` of either is the status line naming that file's path. The page draws once,
-  with both files in hand. **An event file that carries the old fields** (`year` and every
-  team event's `epa.norm`: `carriesSeasonFigures`, every file written under `embedded`,
-  past seasons' always and live seasons' until ship 3, and every copy a browser stored
-  before ship 2) is drawn from its own fields as soon as it is in hand: the same values, from
-  the same publish, the file's own data and not a second address. A stored copy of such a
-  file reads no season figures file (`carries` on `eventFreshness`), and the one a network
-  read asked for in its stage is not waited for. No page reads those fields from any other
-  file (`tests/guards.test.mjs`); they leave live seasons' event files at ship 3 (DEPLOY.md
-  §1, "The season-file ships"), after which every live season's event page joins.
+- **Event and match pages** read the event's season figures file `season_figures/{year}`
+  with its event file and join them; an event file that carries the old fields is drawn from
+  its own fields.
 - **Its address and freshness follow the event file's.** The season figures file is the
   event file's companion (`eventFreshness.companion`; `seasonFiguresFreshness`, kind `of`):
   read at its live copy when the event file is (unsettled, or `knownFresh`), through the
@@ -520,8 +510,8 @@ read from two families of files beside the files they complete, and no component
   Summary view finds both in memory and asks nothing. A team with a current-season row in
   `team/{n}` and none in the part (one copy older than the other) has the part read once
   more from the network (`readNow`); still absent, the status line.
-- The page suite checks each entry path's requests by stage against the earlier build's
-  (`tests/pages/seasonFigures.test.mjs`, `tests/pages/teamFigures.test.mjs`), over fixture
+- Ship 2's page suite files check each entry path's requests by stage against the earlier
+  build's (`tests/pages/seasonFigures.test.mjs`, `tests/pages/teamFigures.test.mjs`), over fixture
   seasons under both values of the backend's `SEASON_WIDE_FIELDS` (`A` and `A.left_out`,
   `stateName` in `tests/pages/makeFixtures.mjs`); the contained page-load measurement
   (`make page-load-contained`, DEPLOY.md §1) times them against the earlier build.

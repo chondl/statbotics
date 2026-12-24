@@ -1170,10 +1170,10 @@ class RowStoreTargets(MakeCase):
             self.assertTrue(os.path.exists(os.path.join(REPO, "backend", f)), f)
         unit, pages = [c["args"] for c in self.calls("node")]
         self.assertEqual(unit[:2], ["--test", "--test-reporter=dot"])
-        self.assertIn("tests/seasonFigures.test.mjs", unit)
-        # The page suite's two files alone, over the runner's own test export.
-        self.assertEqual(pages, ["tests/pages/run.mjs", "tests/pages/seasonFigures.test.mjs",
-                                 "tests/pages/teamFigures.test.mjs"])
+        self.assertIn("tests/seasonShapes.test.mjs", unit)
+        # Ship 1 has no page readers: the measurement's own page suite file alone, over the
+        # runner's own test export.
+        self.assertEqual(pages, ["tests/pages/run.mjs", "tests/pages/harnessTarget.test.mjs"])
         for f in unit[2:] + pages:
             self.assertTrue(os.path.exists(os.path.join(REPO, "frontend", f)), f)
         rc, out, _ = self.make("test-season-file", "TEST_SEASON_FILE_FRONTEND=false")

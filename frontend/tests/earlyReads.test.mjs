@@ -131,29 +131,16 @@ test("another season's team page: the index unless team/{n}/{Y}'s hint is curren
   }
 });
 
-test("event and match pages of a live year: absent hint probes, expired reads the live copy, current none; the season figures file's live copy with the event's", () => {
-  const sf = live("season_figures/2027");
+test("event and match pages of a live year: absent hint probes, expired reads the live copy, current none", () => {
   for (const [url, key] of [
     ["/event/2027aaa", "2027aaa"],
     ["/match/2027aaa_qm1", "2027aaa"],
     ["/match/2027aaa_sf2m1/", "2027aaa"],
   ]) {
     const p = `event/${key}`;
-    check(url, NOW, {}, [live(p), sf, M]);
-    check(url, NOW, { [p]: NOW - 1 }, [live(p), sf]);
+    check(url, NOW, {}, [live(p), M]);
+    check(url, NOW, { [p]: NOW - 1 }, [live(p)]);
     check(url, NOW, { [p]: NOW + 1 }, []);
-    // The event file's hint alone decides: the season figures file's own hint is not read.
-    check(url, NOW, { [p]: NOW + 1, "season_figures/2027": NOW - 1 }, []);
-    check(url, NOW, { "season_figures/2027": NOW + 1 }, [live(p), sf, M]);
-  }
-});
-
-test("an unreadable or zero hint is an absent one", () => {
-  const p = "event/2027aaa";
-  const sf = live("season_figures/2027");
-  for (const bad of ["", "soon", "0"]) {
-    const { requested } = runScript("/event/2027aaa", NOW, { [HINT_PREFIX + p]: bad });
-    assert.deepEqual(requested.map(([u]) => u), [live(p), sf, M], JSON.stringify(bad));
   }
 });
 
@@ -166,9 +153,8 @@ test("event and match pages of a past season: the index unless the hint is curre
 });
 
 test("the trailing season's events are probed before the trailing close instant and read through the index after", () => {
-  const sf = live("season_figures/2026");
-  check("/event/2026ccc", BEFORE_CLOSE, {}, [live("event/2026ccc"), sf, M]);
-  check("/event/2026ccc", AFTER_CLOSE - 1, {}, [live("event/2026ccc"), sf, M]);
+  check("/event/2026ccc", BEFORE_CLOSE, {}, [live("event/2026ccc"), M]);
+  check("/event/2026ccc", AFTER_CLOSE - 1, {}, [live("event/2026ccc"), M]);
   check("/event/2026ccc", AFTER_CLOSE, {}, [M]);
   check("/match/2026ccc_qm1", AFTER_CLOSE, { "event/2026ccc": AFTER_CLOSE - 1 }, [M]);
 });
