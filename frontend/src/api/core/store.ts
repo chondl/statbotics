@@ -210,17 +210,16 @@ export type Answer = { result: Fetched<unknown>; fetchedAt: number };
 export type MemoEntry = { promise: Promise<Answer>; done: Answer | null; intent: boolean };
 
 // How one read goes; every field is the companion reads' (core/companions.ts). `co`: the
-// read's companion. `forced`: the address decided for it (a companion read at its file's
-// address; it then reads the network at once and takes a stored copy only when that read
-// fails). `at`: its address by whether its file's copy is fresh (a companion is read where
-// its file would be). `held`: whether its file's copy is fresh, for a read holding no copy of
-// its own. `t`: the moment the read counts as made (a companion's is its file's, so both are
-// current until the same moment). `look`: a look at the store started earlier (a
-// companion's, started with its file's).
+// read's companion. `at`: its address, by whether its file's copy is fresh (a companion is
+// read where its file is). `now`: it reads the network at once and takes a stored copy only
+// when that read fails (a companion read in its file's stage). `held`: whether its file's
+// copy is fresh, for a read holding no copy of its own. `t`: the moment the read counts as
+// made (a companion's is its file's, so both are current until the same moment). `look`: a
+// look at the store started earlier (a companion's, started with its file's).
 export type How = {
   co?: object | null;
-  forced?: Address;
-  at?: (heldFresh: boolean | null, now: number) => Address;
+  at?: (heldFresh: boolean | null | undefined, now: number) => Address;
+  now?: boolean;
   held?: boolean | null;
   t?: number;
   look?: Look<unknown>;
@@ -231,7 +230,7 @@ export type StoreCore = {
   memo: Map<string, MemoEntry>;
   begin: <T>(path: string, freshness: Freshness<T>, intent: boolean, how: How) => MemoEntry;
   memoValid: <T>(entry: MemoEntry, freshness: Freshness<T>) => boolean;
-  lookStore: <T>(path: string, headStartMs?: number) => Look<T>;
+  lookStore: <T>(path: string, as?: string) => Look<T>;
   readWith: <T>(path: string, freshness: Freshness<T>, intent: boolean, how: How) => Promise<Fetched<T>>;
   rehint: <T>(path: string, freshness: Freshness<T>) => void;
   now: () => number;
@@ -252,10 +251,8 @@ export type Companions = {
 
 export function windowsOf<T>(freshness: Freshness<T>, data: T): Windows {
   if (freshness.kind === "given") return freshness.windows;
-  // A companion's windows are its file's, which the companion reads turn into given
-  // windows before anything is judged.
-  if (freshness.kind === "of") throw new Error(`a companion of ${freshness.path} was judged on its own`);
-  return freshness.kind === "season" ? ownWindows(data) : freshness.windows(data);
+  // A companion's (`of`) are its file's, which the companion reads give it as `given`.
+  return freshness.kind === "season" ? ownWindows(data) : (freshness as { windows: (d: T) => Windows }).windows(data);
 }
 
 // The windows of a copy that has them (it was checked when read).
@@ -283,7 +280,7 @@ export function makeStore(deps: StoreDeps) {
   // the page's code: the read function throws, and the page's error is reported.
   let ext: Companions | null = null;
   function companions(): Companions {
-    if (!ext) throw new Error("a file with a companion was read before the companion reads were installed");
+    if (!ext) throw new Error("companion reads not installed");
     return ext;
   }
 
@@ -364,8 +361,8 @@ export function makeStore(deps: StoreDeps) {
   // One look at the store, with its head start (storeHeadStartMs) and silent bound; both
   // timers are cancelled when the store answers. While another look is past its head start
   // unanswered, this one's head start is already over (the head starts never add up).
-  // `headStartMs`: a companion's look takes its file's head start.
-  function lookStore<T>(path: string, headStartMs: number = storeHeadStartMs(path)): Look<T> {
+  // `as`: the path whose head start the look takes (a companion's look takes its file's).
+  function lookStore<T>(path: string, as?: string): Look<T> {
     let answered = false;
     let slow = false;
     let cancelLate: (() => void) | undefined;
@@ -378,7 +375,7 @@ export function makeStore(deps: StoreDeps) {
         resolve(LATE);
       };
       if (slowLooks > 0) over();
-      else cancelLate = deps.timer(over, headStartMs);
+      else cancelLate = deps.timer(over, storeHeadStartMs(as || path));
     });
     const silent = new Promise<typeof SILENT>((resolve) => {
       cancelSilent = deps.timer(() => {
@@ -441,17 +438,17 @@ export function makeStore(deps: StoreDeps) {
   // says what it is: settled through the index, unsettled at its live copy (knownFresh).
   // Only an event the page knows nothing of is probed.
   // `how.co`: the read's companion, started at the same address in the same tick as the
-  // file's own request. `how.forced`, `how.at`: a companion's address (How).
+  // file's own request. `how.at`: a companion's address (How).
   async function network<T>(
     path: string,
-    heldFresh: boolean | null,
-    how: How = {}
+    heldFresh: boolean | null | undefined,
+    how: How
   ): Promise<{ result: Fetched<T>; address: string | null }> {
     try {
       const now = deps.now();
-      const address =
-        how.forced ??
-        (how.at ? how.at(heldFresh, now) : addressFor(path, deps.currYear, now, heldFresh ?? knownFresh(path, now)));
+      const address = how.at
+        ? how.at(heldFresh, now)
+        : addressFor(path, deps.currYear, now, heldFresh ?? knownFresh(path, now));
       const own = readAt<T>(path, address);
       if (how.co) companions().net(how.co, address, now);
       return await own;
@@ -504,7 +501,7 @@ export function makeStore(deps: StoreDeps) {
           return;
         }
       }
-      const { result, address } = await network<T>(path, false);
+      const { result, address } = await network<T>(path, false, {});
       if (result.status !== "ok") return;
       const data = await recordPast(path, freshness, result.data);
       if (windowsOf(freshness, data) === LACKS_WINDOWS) return;
@@ -548,10 +545,10 @@ export function makeStore(deps: StoreDeps) {
   async function fromNetwork<T>(
     path: string,
     freshness: Freshness<T>,
-    heldFresh: boolean | null,
-    how: How = {}
+    heldFresh: boolean | null | undefined,
+    how: How
   ): Promise<NetAnswer<T>> {
-    const t = how.t ?? deps.now();
+    const t = how.t || deps.now();
     const read = await network<T>(path, heldFresh, how);
     const answer: Fetched<T> =
       read.result.status === "ok"
@@ -585,10 +582,11 @@ export function makeStore(deps: StoreDeps) {
   // A page read (F15.3): the store first; past its head start the network too, and the first
   // usable answer wins. The race changes when the network read starts, never which copy is
   // current: a stored copy is drawn only when the rule takes it as current.
-  async function load<T>(path: string, freshness: Freshness<T>, look: Look<T>, how: How = {}): Promise<Answer> {
+  // `how.held`: a companion's file's freshness, for a read holding no copy (none: unknown).
+  async function load<T>(path: string, freshness: Freshness<T>, look: Look<T>, how: How): Promise<Answer> {
     cleanOldOnce();
-    const held = how.held ?? null;
-    if (how.forced) {
+    const held = how.held;
+    if (how.now) {
       // A companion read at its file's address: the network now; a stored copy only when
       // that read fails, as for any read (D1), until the store is silent.
       const net = await fromNetwork<T>(path, freshness, held, how);
@@ -681,7 +679,7 @@ export function makeStore(deps: StoreDeps) {
     // A read that throws ends as a failed read does: missing, so the page shows its status
     // line (which reports it), and the error itself is reported (readThrew, the collector's
     // caught error). Left to reject, it left the page on "Loading" with neither.
-    const look = (how.look as Look<T> | undefined) ?? lookStore<T>(path);
+    const look = (how.look as Look<T> | undefined) || lookStore<T>(path);
     const read = load(path, freshness, look, how).catch((e): Answer => {
       deps.readThrew(e);
       return { result: { status: "missing", path }, fetchedAt: deps.now() };
@@ -747,7 +745,7 @@ export function makeStore(deps: StoreDeps) {
   // is written: a record or hint kept under this read's terms could disagree with how the
   // file's own pages judge it.
   async function readNow<T>(path: string): Promise<Fetched<T>> {
-    return (await network<T>(path, null)).result;
+    return (await network<T>(path, null, {})).result;
   }
 
   // Installs the companion reads (core/companions.ts) once; `make` builds them over the

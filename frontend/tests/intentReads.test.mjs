@@ -255,7 +255,7 @@ test("an intent read weighs a companion read beside its file", async () => {
 test("an event page's intent read needs the event page's reads", async () => {
   const w = world();
   const { readEventFile: _, ...deps } = w.intentDeps;
-  await assert.rejects(readPageFirst(destinationOf("/event/2024casj", CURR), deps), /event page's reads were not given/);
+  await assert.rejects(readPageFirst(destinationOf("/event/2024casj", CURR), deps), /readEventFile is not a function/);
   assert.deepEqual(w.calls, []);
 });
 

@@ -20,7 +20,7 @@ import { isFresh } from "./freshness.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { addressFor } from "./paths.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { heldWindows, storeHeadStartMs } from "./store.ts";
+import { heldWindows } from "./store.ts";
 
 // What makes a file's companion: its path from the file's, and whether a copy of the file
 // carries what the companion would add (then a copy drawn with no request reads none).
@@ -59,8 +59,8 @@ export function makeCompanions(core: StoreCore, rule: CompanionRule): Companions
   // fresh (a companion read with no copy of its own takes its file's copy's freshness).
   const atFileOf =
     (of: string) =>
-    (heldFresh: boolean | null, now: number): Address =>
-      addressFor(of, core.currYear, now, heldFresh);
+    (heldFresh: boolean | null | undefined, now: number): Address =>
+      addressFor(of, core.currYear, now, heldFresh ?? null);
 
   // The answer of a companion whose file's copy carries what it would add: no request is
   // made, and nothing draws this answer (readEventFile draws the event file's own fields
@@ -85,7 +85,8 @@ export function makeCompanions(core: StoreCore, rule: CompanionRule): Companions
     if (co.started) return;
     co.started = true;
     const read = () =>
-      begin(co.path, { kind: "given", windows: null }, co.intent, { forced: address, t, look: co.look }).promise;
+      begin(co.path, { kind: "given", windows: null }, co.intent, { now: true, at: () => address, t, look: co.look })
+        .promise;
     const hit = memo.get(co.path);
     if (hit && !hit.done) return co.resolve(shared(co, hit, read));
     co.resolve(read());
@@ -151,7 +152,7 @@ export function makeCompanions(core: StoreCore, rule: CompanionRule): Companions
       const co: Co = {
         path: companion,
         of: path,
-        look: lookStore(companion, storeHeadStartMs(path)),
+        look: lookStore(companion, path),
         intent,
         started: false,
         answer,

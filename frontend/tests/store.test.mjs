@@ -1576,8 +1576,8 @@ test("an event file read before the companion reads are installed throws, with n
       throw e;
     },
   });
-  assert.throws(() => store.readFreshOrSettled(AAA, eventFreshness), /before the companion reads were installed/);
-  assert.throws(() => store.readFreshOrSettled(SF, { kind: "of", path: AAA }), /before the companion reads were installed/);
+  assert.throws(() => store.readFreshOrSettled(AAA, eventFreshness), /companion reads not installed/);
+  assert.throws(() => store.readFreshOrSettled(SF, { kind: "of", path: AAA }), /companion reads not installed/);
   assert.deepEqual(calls, []);
 });
 

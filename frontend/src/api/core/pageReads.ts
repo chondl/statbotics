@@ -255,10 +255,8 @@ export async function readPageFirst(d: Destination, deps: PageReadDeps): Promise
     });
     return Promise.all(files.map((f) => readFile(f, deps.read)));
   }
-  if (d.kind !== "team") {
-    if (!deps.readEventFile) throw new Error("an event page's reads were not given");
-    return deps.readEventFile(d.kind === "match" ? d.event : d.key, deps.read);
-  }
+  // Without readEventFile this throws (a TypeError naming it): no event page's read is made.
+  if (d.kind !== "team") return deps.readEventFile!(d.kind === "match" ? d.event : d.key, deps.read);
   const first = await readTeamPage(d.team, d.year, deps);
   if (first.status !== "not_found") return first;
   const team = await (
