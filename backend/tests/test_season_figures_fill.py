@@ -322,8 +322,10 @@ def test_the_marker_is_the_declared_list_s():
 
     declared = json.loads((Path(__file__).parent / "data" / "prepared_files.json").read_text())
     gated = {e["path"]: e.get("until_marker") for e in declared["files"] if "until_marker" in e}
-    assert gated == {"season_figures/{year}": fill.FILLED_MARKER,
-                     "team_figures/{year}.part={start}": fill.FILLED_MARKER}
+    # Ship 1's list marks both families with the fill's marker; ship 2's, whose pages read
+    # them, marks neither (the frontend's guard holds the list to the pages).
+    assert gated in ({}, {"season_figures/{year}": fill.FILLED_MARKER,
+                          "team_figures/{year}.part={start}": fill.FILLED_MARKER})
 
 
 def test_the_seasons_are_every_past_season_with_matches(monkeypatch):
