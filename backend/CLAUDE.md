@@ -1379,10 +1379,22 @@ watcher source, and every roll and job sets `ROW_STORE_RECORDS=google`.
   `tests/test_watcher_render_gates.py` plants a change in each input of each kind and holds
   the gated render to the whole render's differences; `test_watcher_volume.py` holds the
   files built to the files written plus the five that follow the clock and three spare.
-  A gen-2 collection of the 2 GB heap (10 to 20 CPU s locally) lands in whichever step
-  allocates when it falls due; measure a render with the collector's share apart.
+  A full collection lands in whichever step allocates when it falls due; measure a render
+  with the collector's share apart.
   The All time pair continues a fold of the past seasons made once a process
   (`records_teams.AllTimeFold`).
+- **What the watcher holds for its life is frozen out of the garbage collector at the end of
+  its rebuild** (`send.hold_frozen`: one collection, then `gc.freeze`): the past seasons,
+  TBA's answers, the records, about 2 GB. A full collection walks every object it tracks, so
+  unfrozen one fell due in whichever step allocated and held it for 10.9 CPU s (week 1) and
+  5.9 CPU s (the busy Saturday) locally; frozen, a cycle's collections walk only what was
+  made since (about 190,000 objects against 900,000), and the longest pause over the same
+  cycles was 0.34 and 0.84 CPU s (Wed 2026-12-23). An object frozen and later let go is freed
+  by its count; one in a reference cycle stays frozen, so only what lives as long as the
+  process belongs in the freeze, never a cycle's objects. The row store step's own freeze
+  (`send._collector_frozen`) leaves this one in place. `tests/test_watcher_collector.py`
+  holds the mechanism; the fakes and the harness pass `hold_frozen=` a function that does
+  nothing, since a freeze lasts the suite's process.
 - `seen` and `written` are written a part per cycle (`src/watcher/journal.py`);
   `matchday/watcher_lines.py` joins the parts.
 
