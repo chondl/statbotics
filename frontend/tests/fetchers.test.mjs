@@ -23,6 +23,7 @@ import { liveKey, resolvePath } from "../src/api/core/resolve.ts";
 import { eventsOrderFiles } from "../src/api/core/pageReads.ts";
 import { EVENT_PLACES_FIRST_SEASON, TEAM_EVENTS_PATH } from "../src/api/core/teamEvents.ts";
 import { TEAM_PART_STARTS, teamPartStart } from "../src/api/core/teamParts.ts";
+import { readTeamWithFigures, teamFiguresPartPath } from "../src/api/core/teamFigures.ts";
 import { yearFromPath } from "../src/api/yearFromPath.ts";
 
 const declared = JSON.parse(
@@ -679,6 +680,111 @@ test("season part and sheet index paths are declared", () => {
     assert.equal(sheet, `icon_sheets/${year}/${START}`);
     assert.ok(declaredFor(sheet)?.exists, sheet);
   }
+});
+
+test("a team's team figures part is a declared file of the live seasons, by its team's part", () => {
+  for (const start of declared.team_part_starts) {
+    const team = start === 0 ? 254 : start + 1;
+    const part = teamFiguresPartPath(CURR, team);
+    assert.equal(part, `team_figures/2027.part=${teamPartStart(team)}`);
+    assert.ok(declaredFor(part)?.exists, part);
+  }
+  assert.ok(declaredFor(teamFiguresPartPath(TRAILING, TEAM))?.exists);
+  // Read through the index (versioned, no live copy).
+  assert.equal(addressFor(teamFiguresPartPath(CURR, TEAM), CURR, Date.UTC(2027, 2, 6), null), "index");
+});
+
+// The Summary view and the Compare chart: team/{n} with its current season's row from the
+// team's team figures part (the season-file design, "Pages").
+function figuresWorld({ team, part, partNow } = {}) {
+  const calls = [];
+  const row2027 = { year: CURR, team: 254, norm_epa: 1800, unitless_epa: 1700, epa_rank: 3, epa_percentile: 0.99, country_epa_rank: 2, country_epa_percentile: 0.99, district_epa_rank: null, district_epa_percentile: null, state_epa_rank: 1, state_epa_percentile: 1, ca_half: "norcal", ca_half_epa_rank: 1, ca_half_epa_percentile: 1 };
+  const teamFile = team !== undefined ? team : {
+    team: { team: 254, name: "Cheesy Poofs" },
+    // Under `left_out` the current season's row keeps only these keys; the earlier ones are whole.
+    team_years: [{ year: CURR, team: 254, ca_half: "norcal" }, { year: 2026, team: 254, norm_epa: 1750 }],
+  };
+  const partFile = part === undefined ? { year: CURR, start: 0, teams: { 254: row2027 } } : part;
+  const deps = {
+    readTeam: async (freshness) => {
+      calls.push(["team/254", freshness]);
+      return teamFile ? { status: "ok", data: teamFile } : { status: "missing", path: "team/254" };
+    },
+    read: async (path, freshness) => {
+      calls.push([path, freshness]);
+      return partFile ? { status: "ok", data: partFile } : { status: "missing", path, httpStatus: 404 };
+    },
+    readNow: async (path) => {
+      calls.push([`now ${path}`]);
+      return partNow ? { status: "ok", data: partNow } : { status: "ok", data: partFile };
+    },
+  };
+  return { calls, deps, row2027 };
+}
+
+test("Summary and Compare take the current season's row from the team figures part, both read settled and together", async () => {
+  const w = figuresWorld();
+  const r = await readTeamWithFigures(254, CURR, w.deps);
+  assert.equal(r.status, "ok");
+  assert.deepEqual(r.data.team_years, [w.row2027, { year: 2026, team: 254, norm_epa: 1750 }]);
+  assert.deepEqual(r.data.team, { team: 254, name: "Cheesy Poofs" });
+  const SETTLED = { kind: "given", windows: [] };
+  assert.deepEqual(w.calls, [["team/254", SETTLED], ["team_figures/2027.part=0", SETTLED]]);
+});
+
+test("a team with no current-season row takes nothing from the part", async () => {
+  const team = { team: { team: 254 }, team_years: [{ year: 2026, team: 254, norm_epa: 1750 }] };
+  const w = figuresWorld({ team, part: null });
+  assert.deepEqual(await readTeamWithFigures(254, CURR, w.deps), { status: "ok", data: team });
+});
+
+test("a team figures part that cannot be read is the status line naming it", async () => {
+  const w = figuresWorld({ part: null });
+  assert.deepEqual(await readTeamWithFigures(254, CURR, w.deps), {
+    status: "missing",
+    path: "team_figures/2027.part=0",
+    httpStatus: 404,
+  });
+});
+
+test("a part without the team's row is read once more from the network, then is the status line naming it", async () => {
+  const empty = { year: CURR, start: 0, teams: {} };
+  const found = figuresWorld({ part: empty, partNow: { year: CURR, start: 0, teams: { 254: figuresWorld().row2027 } } });
+  const r = await readTeamWithFigures(254, CURR, found.deps);
+  assert.equal(r.status, "ok");
+  assert.equal(r.data.team_years[0].norm_epa, 1800);
+  assert.deepEqual(found.calls.map((c) => c[0]), ["team/254", "team_figures/2027.part=0", "now team_figures/2027.part=0"]);
+  const still = figuresWorld({ part: empty });
+  assert.deepEqual(await readTeamWithFigures(254, CURR, still.deps), {
+    status: "missing",
+    path: "team_figures/2027.part=0",
+    httpStatus: 200,
+  });
+  assert.equal(still.calls.filter((c) => c[0].startsWith("now ")).length, 1);
+});
+
+test("a team file that cannot be read stays its own status line; stored copies carry the older time", async () => {
+  const w = figuresWorld({ team: null });
+  assert.deepEqual(await readTeamWithFigures(254, CURR, w.deps), { status: "missing", path: "team/254" });
+  const v = figuresWorld();
+  v.deps.readTeam = async () => ({ status: "ok", data: { team: {}, team_years: [{ year: CURR }] }, storedAt: 9 });
+  v.deps.read = async () => ({ status: "ok", data: { teams: { 254: v.row2027 } }, storedAt: 4 });
+  assert.equal((await readTeamWithFigures(254, CURR, v.deps)).storedAt, 4);
+});
+
+test("the Summary view and the Compare chart read team/{n} only with its team figures part", () => {
+  const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+  for (const f of ["pagesContent/team/summaryTabs.tsx", "pagesContent/compare/multiYear.tsx"]) {
+    assert.match(src(f), /getTeamWithFigures\(/, f);
+    assert.doesNotMatch(src(f), /\bgetTeam\(/, f);
+  }
+  // Compare shows the status line, never an empty list.
+  assert.match(src("pagesContent/compare/multiYear.tsx"), /<DataStatus result=\{failed\} \/>/);
+  assert.match(src("api/teamFigures.ts"), /export function getTeamWithFigures[\s\S]*?readTeamWithFigures\(/);
+  // The current-season team page reads the part after its content is drawn and painted, from
+  // an effect after the draw that shows the current season.
+  assert.match(src("api/teamFigures.ts"), /whenContentDrawn\(\(\) =>\s*afterPaint\([\s\S]*?teamFiguresPartPath\(year, team\), teamFreshness\(part\)/);
+  assert.match(src("pagesContent/team/main.tsx"), /useEffect\(\(\) => \{\s*if \(currentShown\) readTeamFiguresWhenDrawn\(team, CURR_YEAR\);\s*\}, \[team, currentShown\]\);/);
 });
 
 test("the current season's team page is built, not read: no such file is declared", () => {

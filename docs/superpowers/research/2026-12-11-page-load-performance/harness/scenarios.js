@@ -253,8 +253,14 @@ const CONTAINED = [
   { id: "team-254-2024", path: "/team/254/2024", pred: CONTAINED_PRED.team, modes: { cold: same({ before: ["manifest", "v:team/254/2024"], after: [] }) } },
 ];
 
+// The team page's first reads from the Teams page, which has read the index: each may have
+// been sent by the intent read during the dwell, before the timer (so each is optional).
+const TEAM_FROM_TEAMS = ["?live/team_years/2027.part=0", "?part:0", "?v:team/254", "?live/event/2027aaa", "?v:event/2027bbb", "?manifest"];
+const DWELL_MS = 150;
+
 // Moves: `from` loaded cold, then `step`. Step kinds: "route" (the page's router to `to`, as
-// a click on a link does), "year" (the team page's season menu), "team" (Compare's team menu).
+// a click on a link does), "link" (the pointer rests DWELL_MS on the link, then clicks it),
+// "year" (the team page's season menu), "team" (Compare's team menu).
 const CONTAINED_MOVES = [
   { id: "ev-ev", from: "/event/2027aaa", fromPred: CONTAINED_PRED.event, step: { kind: "route", to: "/event/2027bbb" }, pred: CONTAINED_PRED.event,
     expect: { earlier: { before: ["live/event/2027bbb 404", "v:event/2027bbb"], after: [] }, added: { before: ["?" + SF.live, "?v:season_figures/2027"], after: [] } } },
@@ -262,6 +268,12 @@ const CONTAINED_MOVES = [
   { id: "match-ev", from: "/match/2027aaa_qm1", fromPred: CONTAINED_PRED.match, step: { kind: "route", to: "/event/2027aaa" }, pred: CONTAINED_PRED.event, expect: same(none) },
   { id: "team-ev", from: "/team/254", fromPred: CONTAINED_PRED.team, step: { kind: "route", to: "/event/2027bbb" }, pred: CONTAINED_PRED.event,
     expect: { earlier: none, added: { before: ["?" + SF.live, "?v:season_figures/2027"], after: [] } } },
+  // From a page that loads none of the event file readers to a team page, by a link the
+  // visitor rests on (DWELL_MS) and then clicks: the intent read toward the team page loads
+  // its readers' chunk first (api/intentPageReads.ts), where the earlier build read at once.
+  // Timed from the click; the intent read's requests during the dwell are before the timer.
+  { id: "teams-team", from: "/teams", fromPred: CONTAINED_PRED.teams, step: { kind: "link", sel: 'a[href="/team/254/2027"]', to: "/team/254/2027" }, pred: CONTAINED_PRED.team,
+    expect: { earlier: { before: TEAM_FROM_TEAMS, after: [] }, added: { before: ["?" + SF.live, "?v:season_figures/2027"], after: ["?" + SF.live, "?v:season_figures/2027", SF.part0] } } },
   { id: "team-summary", from: "/team/254", fromPred: CONTAINED_PRED.team, step: { kind: "year", label: "Summary" }, pred: CONTAINED_PRED.summary, expect: same(none) },
   // The index is in hand before the choice (Compare read teams/all through it; the Teams page
   // read it for the full season).
@@ -299,4 +311,4 @@ const PROFILES = {
   phone: { latency: 150, down: 9e6, up: 2e6, cpu: 4 },
 };
 
-module.exports = { SCENARIOS, ACTIONS, INSITE, PROFILES, PRED, CONTAINED, CONTAINED_MOVES, OPEN_CASE, STORED_BEFORE };
+module.exports = { SCENARIOS, ACTIONS, INSITE, PROFILES, PRED, CONTAINED, CONTAINED_MOVES, OPEN_CASE, STORED_BEFORE, DWELL_MS };

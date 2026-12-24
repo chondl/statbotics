@@ -411,8 +411,11 @@ Tab or a link merely in view; a scroll ends a dwell only by taking the link from
 pointer), the destination page's first reads start
 (`src/api/core/intent.ts`, listeners in `src/api/intentReads.ts` installed by `_app.tsx`).
 What a page reads first for an address is one function per page kind in
-`src/api/core/pageReads.ts` (`destinationOf`, `readTeamPage`, `readEventFile`,
-`readPageFirst`): `getTeamYear` and `getEvent` call them and so do intent reads, so a
+`src/api/core/pageReads.ts` (`destinationOf`, `readTeamPage`, `readPageFirst`), and for the
+event and match pages `readEventFile` in `src/api/core/seasonFigures.ts` (kept apart
+so that only the pages reading event files load it; an intent read toward a team, event or
+match page loads it first and hands it to `readPageFirst`): `getTeamYear` and `getEvent`
+call them and so do intent reads, so a
 change to a page's first reads goes there and nowhere else (`tests/intentReads.test.mjs`
 fails on a fetcher that decides its reads elsewhere). Intent reads go through
 `readFreshOrSettled` with the page's own freshness and `{ intent: true }`, so the page then
@@ -423,7 +426,9 @@ with the team page). They leave out what a page does after a failed first read
 requests in flight by `maxRequests` (`core/paths.ts`), none under save-data or a 2g
 connection (only where `navigator.connection` exists), none for the page shown. The
 current-season team page's event files come with them (the second stage). A fault other
-than a failed network read is reported once with `console.warn`. Design:
+than a failed network read (a readers' chunk that is not served among them) is reported
+once a visit, to the console and through `reportCaughtError` (`guarded` in
+`core/intent.ts`). Design:
 [intent reads](../docs/superpowers/specs/2026-12-12-intent-reads-design.md).
 
 **Header links and the idle set.** Links to the header's pages (Home, Teams, Events,
@@ -472,20 +477,33 @@ browser's own copy, so a reload inside the minute sends nothing.
 ([the season-file design](../docs/superpowers/specs/2026-12-23-season-file-design.md);
 the backend's side in [backend/CLAUDE.md](../backend/CLAUDE.md), "Publishing to R2").
 Season-wide figures (the season object `year`, normalised EPAs, ranks and percentiles) are
-written into two families of files from ship 1 of the season-file design; this build's
-pages read neither. The pages move to them at ship 2, whose build adds the readers and
-drops `until_marker` from both entries of the declared list together:
-`tests/guards.test.mjs` ("no page reads a family the declared list still marks
-until_marker") fails any build whose code under `src` names a family whose entry still
-carries the mark. The types (`src/types/seasonFigures.ts`) and the path grammar
-(`src/api/yearFromPath.ts`, held to the shared vectors) read nothing. What ship 2's readers
-do:
+read from two families of files beside the files they complete, and no component changes:
 
-- **Event and match pages** read the event's season figures file `season_figures/{year}`
-  with its event file and join them; an event file that carries the old fields is drawn from
-  its own fields.
+- **Event and match pages** (`readEventFile` in `core/seasonFigures.ts`, which intent
+  reads call too) read the event's season figures file `season_figures/{year}` with its event file and
+  join them (`joinSeasonFigures` in the import-free `src/api/core/seasonFigures.ts`): the
+  file's `year` goes into the event's data, and each team event's `epa.norm` is computed
+  from the file's normalised-EPA table by `normEpa`, a copy of the pipeline's
+  `norm_epa_from_table` and its rounding `r()` (the same IEEE-754 operations in the same
+  order, then `Math.trunc(v + 0.5)`). `tests/seasonFigures.test.mjs` holds `normEpa` to the
+  pipeline over every value of the shared vectors `backend/tests/data/norm_epa_vectors.json`
+  (written by `backend/scripts/make_norm_epa_vectors.py`); a change to the computation on
+  either side writes the vectors again. The join is `ok` only when both reads are; a
+  `missing` of either is the status line naming that file's path. The page draws once,
+  with both files in hand. **An event file that carries the old fields** (`year` and every
+  team event's `epa.norm`: `carriesSeasonFigures`, every file written under `embedded`,
+  past seasons' always and live seasons' until ship 3, and every copy a browser stored
+  before ship 2) is drawn from its own fields as soon as it is in hand: the same values, from
+  the same publish, the file's own data and not a second address. A stored copy of such a
+  file reads no season figures file (the companion rule's `carries`), and the one a network
+  read asked for in its stage is not waited for. No page reads those fields from any other
+  file (`tests/guards.test.mjs`); they leave live seasons' event files at ship 3 (DEPLOY.md
+  §1, "The season-file ships"), after which every live season's event page joins.
 - **Its address and freshness follow the event file's.** The season figures file is the
-  event file's companion (`eventFreshness.companion`; `seasonFiguresFreshness`, kind `of`):
+  event file's companion (`companion` on `eventFreshness`; `seasonFiguresFreshness`, kind
+  `of`; the rule in `core/seasonFiguresReads.ts`, the store's companion reads in
+  `core/companions.ts`, see "Code only some pages
+  need"):
   read at its live copy when the event file is (unsettled, or `knownFresh`), through the
   index beside the event's versioned or epoch file when the event file is read through the
   index, and in the probe both ways at once, the first 200 taken. It is judged by its event's
@@ -502,19 +520,61 @@ do:
   under the event it was read for (`rehint`). The head script's live-year branch of the event
   and match routes asks for its live copy wherever it asks for the event's.
 - **The current-season team page** reads its team's team figures part
-  `team_figures/{year}.part={start}` (`teamFiguresPartPath` in `core/teamYear.ts`) once its
-  content is drawn (`whenContentDrawn`), under its season part's windows, so its content
+  `team_figures/{year}.part={start}` (`teamFiguresPartPath` in `core/teamFigures.ts`) once its
+  content is drawn and painted (`readTeamFiguresWhenDrawn` in `api/teamFigures.ts`, called by
+  an effect of `pagesContent/team/main.tsx` after the draw that shows the current season, the
+  read at the paint after it: a click inside a visit too, where the visit's first paint is
+  long past), under its season part's windows, so its content
   waits for none of it; the event files it reads bring their season figures file with them,
   not awaited. **The Summary view and the Compare chart** take the current season's row from
   the part, read `SETTLED` as `team/{n}` is there, so the click from the team page to the
   Summary view finds both in memory and asks nothing. A team with a current-season row in
   `team/{n}` and none in the part (one copy older than the other) has the part read once
   more from the network (`readNow`); still absent, the status line.
-- Ship 2's page suite files check each entry path's requests by stage against the earlier
-  build's (`tests/pages/seasonFigures.test.mjs`, `tests/pages/teamFigures.test.mjs`), over fixture
+- The page suite checks each entry path's requests by stage against the earlier build's
+  (`tests/pages/seasonFigures.test.mjs`, `tests/pages/teamFigures.test.mjs`), over fixture
   seasons under both values of the backend's `SEASON_WIDE_FIELDS` (`A` and `A.left_out`,
   `stateName` in `tests/pages/makeFixtures.mjs`); the contained page-load measurement
-  (`make page-load-contained`, DEPLOY.md §1) times them against the earlier build.
+  (`make page-load-contained`, DEPLOY.md §1) times the new build over both file states
+  against the earlier build, run by run, both builds' scripts served compressed as the real
+  site serves them (the fake site's `compress`; uncompressed, a script's added bytes cost
+  the `phone` profile several times what they cost a visitor). A source guard (`tests/guards.test.mjs`) keeps every
+  read of an event file behind an entry point that calls `installSeasonFigures` first.
+- A page test that types into a select finds it by place, never by its id alone: the
+  header holds two search boxes (wide and narrow windows) with the id
+  `react-select-team-select-input`, which the Compare chart's select and the line charts'
+  share; the Compare chart's All Time tab loads lazily, and until it is drawn the header's
+  box is the only visible element with the id.
+
+**Code only some pages need stays out of the shared scripts.** The scripts every page's
+HTML names (`pages/_app` with the store, intent reads and the idle set, webpack's runtime,
+Next's own) are loaded and run by every page, so code there costs every page: 5 KB of
+season-file readers in `_app` made the Events, Records and home pages 10 to 25 ms slower
+on the `phone` profile. A reader of files only some pages read lives in modules those
+pages' fetchers import, and `_app` reaches it only through a dynamic `import()` when it
+needs it (intent reads toward a team, event or match page load `api/intentPageReads.ts`,
+`prepareIntentReads` in `storage.tsx`). That chunk is loaded ahead on every page, once its
+content is drawn and the browser is idle with no page read in flight (`intent.prepare`,
+wired in `intentReads.ts`): loaded only at the intent read, a click from the Teams page to a
+team page was 120 ms slower on the `phone` profile (the chunk's request before the reads).
+The store keeps only hooks for such readers: an event file's companion reads
+(`core/companions.ts`, with the rule in `core/seasonFiguresReads.ts`) are installed into the
+store (`installCompanions`) by the fetchers that read event files (`installSeasonFigures` in
+`getEvent` and `getTeamYear`), and a read of a file with a companion before that throws.
+Keep each reader as narrow as its readers: the event and match pages' join and
+`normEpa` (`core/seasonFigures.ts`) are not in the team page's or Compare's scripts, and
+the team figures reads (`api/teamFigures.ts`) are imported only by the team page, the
+Summary view and the Compare chart, not by `team.tsx`, which the Compare page's line
+chart imports. Next prefetches the scripts of the pages a page links to (the header's on
+every page) and loads them while the page loads, so code in another page's chunk is paid
+too: with the season figures module copied into the event, team and Compare chunks, the
+match page's reload inside the minute was 30 to 40 ms slower on the `phone` profile.
+A module the Teams page's list fetcher (`teams.tsx`) imports must not import `team.tsx`.
+`tests/pages/sharedScripts.test.mjs` holds the export's shared scripts to the bytes of a
+recorded build (`tests/pages/sharedScripts.json`) within a stated allowance, and the
+family names `season_figures` and `team_figures` to their count there (the path grammar
+only). A change that adds shared code on purpose fails it, and records the new figures
+there in the same commit.
 
 The reader keeps the index in memory for 60 seconds. All files are JSON compressed with
 zlib (pako-compatible), stored as `application/octet-stream` with no `Content-Encoding`;

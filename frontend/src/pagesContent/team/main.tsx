@@ -7,6 +7,7 @@ import { Fetched } from "../../api/core/fetched";
 import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { lastSeasonOf, teamPageReadable } from "../../api/core/pageReads";
 import { getTeam, getTeamYear } from "../../api/team";
+import { readTeamFiguresWhenDrawn } from "../../api/teamFigures";
 import ContentDrawn from "../../components/ContentDrawn";
 import DataStatus from "../../components/DataStatus";
 import { FollowButton } from "../../components/FollowButton";
@@ -107,6 +108,14 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
   const teamYearData = resultAt(dataByKey, keyOf(year)) ?? undefined;
   const fallbackTeamYearData = resultAt(dataByKey, keyOf(prevYear)) ?? undefined;
   const missing = resultAt(missingByKey, keyOf(year))?.result ?? null;
+
+  // The current season's data is drawn (this effect runs after the draw that shows it): the
+  // team's team figures part is read once that draw is painted, on a click inside a visit as
+  // on a first load, so it never competes with the page's own first reads.
+  const currentShown = year === CURR_YEAR && !!teamYearData;
+  useEffect(() => {
+    if (currentShown) readTeamFiguresWhenDrawn(team, CURR_YEAR);
+  }, [team, currentShown]);
 
   if (!missing && !teamYearData && !fallbackTeamYearData) {
     if (neverPlayedTeam?.team === team) {

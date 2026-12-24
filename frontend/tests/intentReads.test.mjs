@@ -22,7 +22,6 @@ import {
   homeFile,
   homePaths,
   lastSeasonOf,
-  readEventFile,
   readFile,
   readPageFirst,
   readTeamPage,
@@ -35,6 +34,8 @@ import {
 } from "../src/api/core/pageReads.ts";
 import { readRecordsView } from "../src/api/core/records.ts";
 import { maxRequests } from "../src/api/core/paths.ts";
+import { readEventFile } from "../src/api/core/seasonFigures.ts";
+import { seasonFiguresCompanions } from "../src/api/core/seasonFiguresReads.ts";
 import { makeStore } from "../src/api/core/store.ts";
 
 const CURR = 2027;
@@ -58,7 +59,7 @@ const filesOf = (key) => {
   return [[header[key] ?? key]];
 };
 
-function intents({ shown = "/event/2024casj", connection = null, read } = {}) {
+function intents({ shown = "/event/2024casj", connection = null, read, prepare = () => Promise.resolve() } = {}) {
   const clock = { t: T0 };
   let timers = [];
   const reads = [];
@@ -79,6 +80,7 @@ function intents({ shown = "/event/2024casj", connection = null, read } = {}) {
     shownPath: () => shown,
     connection: () => connection,
     warn: (message, error) => warnings.push([message, error]),
+    prepare,
     read:
       read ??
       (async (dest, gate) => {
@@ -158,8 +160,9 @@ test("a sweep across links starts nothing", () => {
   w.advance(10 * INTENT_DWELL_MS);
   assert.deepEqual(w.reads, []);
   assert.deepEqual(w.timers(), []);
-  // A link merely in view is not intent: only hover, press and focus start a read.
-  assert.deepEqual(Object.keys(w.intent).sort(), ["fault", "focus", "hover", "press"]);
+  // A link merely in view is not intent: only hover, press and focus start a read (prepare
+  // loads code, and reads no data).
+  assert.deepEqual(Object.keys(w.intent).sort(), ["fault", "focus", "hover", "prepare", "press"]);
 });
 
 test("a press starts at once; a press while the dwell runs starts the read once", async () => {
@@ -226,6 +229,37 @@ test("maxRequests: the most requests a read's address can send", () => {
   assert.equal(maxRequests("event/2024casj", CURR, T0), 2);
   assert.equal(maxRequests("team/254/2024", CURR, T0), 3);
   assert.equal(maxRequests("team/254", CURR, T0), 3);
+  // A season figures file, read only beside its event (a companion), whose read asks for
+  // the index: a live season's probed (its live copy and file), a past season's (its file).
+  assert.equal(maxRequests(`season_figures/${CURR}`, CURR, T0, `event/${CURR}aaa`), 2);
+  assert.equal(maxRequests("season_figures/2024", CURR, T0, "event/2024casj"), 1);
+});
+
+test("an intent read weighs a companion read beside its file", async () => {
+  const weights = [];
+  const w = world();
+  fill(w);
+  const deps = {
+    ...w.intentDeps,
+    readEventFile,
+    // The browser's gate (storage.tsx's startIntentRead) passes a companion's file.
+    read: (p, f) => {
+      weights.push([p, maxRequests(p, CURR, T0, f.kind === "of" ? f.path : undefined)]);
+      return w.intentDeps.read(p, f);
+    },
+  };
+  await readPageFirst(destinationOf("/event/2024casj", CURR), deps);
+  assert.deepEqual(weights, [
+    ["event/2024casj", 2],
+    ["season_figures/2024", 1],
+  ]);
+});
+
+test("an event page's intent read needs the event page's reads", async () => {
+  const w = world();
+  const { readEventFile: _, ...deps } = w.intentDeps;
+  await assert.rejects(readPageFirst(destinationOf("/event/2024casj", CURR), deps), /readEventFile is not a function/);
+  assert.deepEqual(w.calls, []);
 });
 
 test("the bound counts requests: two past-season team links fill it, a third starts nothing", async () => {
@@ -340,6 +374,24 @@ test("an unexpected error in the intent path is reported once per visit", async 
   assert.equal(w.warnings.length, 1);
   assert.match(w.warnings[0][0], /Intent reads/);
   assert.equal(w.warnings[0][1].message, "thrown");
+});
+
+// The destination pages' readers (a chunk of their own) load ahead when the browser asks
+// (intentReads.ts: the first page drawn, the browser idle), so an intent read does not first
+// wait for their code; never under save-data or 2g; a failure to load them is a fault.
+test("the destination pages' readers load ahead when asked, never when saving data, and a failure is a fault", async () => {
+  let loads = 0;
+  const w = intents({ prepare: () => (loads += 1, Promise.resolve()) });
+  w.intent.prepare();
+  assert.equal(loads, 1);
+  const saving = intents({ connection: { saveData: true }, prepare: () => (loads += 1, Promise.resolve()) });
+  saving.intent.prepare();
+  assert.equal(loads, 1);
+  const failing = intents({ prepare: () => Promise.reject(new Error("Loading chunk 8333 failed.")) });
+  failing.intent.prepare();
+  await tick();
+  assert.equal(failing.warnings.length, 1);
+  assert.equal(failing.warnings[0][1].message, "Loading chunk 8333 failed.");
 });
 
 test("addresses that show no data page start nothing", () => {
@@ -463,12 +515,15 @@ function world() {
       throw e;
     },
   });
+  // As the event and team pages, and intent reads toward them, install them.
+  store.installCompanions(seasonFiguresCompanions);
   // The page's deps, and an intent read's: the same functions, its reads marked intent.
   const deps = {
     currYear: CURR,
     read: (p, f) => store.readFreshOrSettled(p, f),
     peek: (p) => store.peekStored(p),
     rehint: (p, f) => store.rehint(p, f),
+    readEventFile,
   };
   const intentDeps = { ...deps, read: (p, f) => store.readFreshOrSettled(p, f, { intent: true }) };
   const hold = (key) => {
@@ -485,6 +540,11 @@ function world() {
 function fill(w) {
   w.index.set("team/254/2024", { team: { team: 254 }, team_year: { team: 254, year: 2024 } });
   w.index.set("event/2024casj", eventFile("2024casj", "2024-03-01", "2024-03-03"));
+  // Each season's season figures file, read with its event files: at its live copy and
+  // through the index while live, through the index once past.
+  w.index.set("season_figures/2024", { year: { year: 2024 }, norm_epa: null });
+  w.live.set("season_figures/2027", { year: { year: CURR }, norm_epa: null });
+  w.index.set("season_figures/2027", { year: { year: CURR }, norm_epa: null });
   w.live.set("team_years/2027.part=0", {
     year: { year: CURR },
     start: 0,
@@ -512,11 +572,22 @@ async function teamPageSteps(w, team, year) {
 test("an intent read and then the page's own read make each request once", async () => {
   for (const [address, expected] of [
     ["/team/254/2024", ["read team/254/2024"]],
-    ["/event/2024casj", ["read event/2024casj"]],
-    ["/match/2024casj_qm1", ["read event/2024casj"]],
+    // An event page: its event file and its season figures file.
+    ["/event/2024casj", ["read event/2024casj", "read season_figures/2024"]],
+    ["/match/2024casj_qm1", ["read event/2024casj", "read season_figures/2024"]],
     // The current season: the season part and team/{n} together, then the row's event
-    // files (the second stage), each at the address its window gives.
-    ["/team/254", ["live team_years/2027.part=0", "read team/254", "live event/2027aaa", "read event/2027bbb"]],
+    // files (the second stage), each at the address its window gives, and their season's
+    // season figures file once, beside the first.
+    [
+      "/team/254",
+      [
+        "live team_years/2027.part=0",
+        "read team/254",
+        "live event/2027aaa",
+        "live season_figures/2027",
+        "read event/2027bbb",
+      ],
+    ],
     // No row this season: the page moves to the team's last season, and so does the
     // intent read.
     ["/team/604", ["live team_years/2027.part=0", "read team/604", "read team/604/2024"]],
@@ -616,7 +687,7 @@ test("a page read sharing an intent read that fails makes its own request at onc
   v.failOnce.add("read event/2024casj");
   const [a, b] = await Promise.all([readEventFile("2024casj", v.deps.read), readEventFile("2024casj", v.deps.read)]);
   assert.deepEqual([a.status, b.status], ["missing", "missing"]);
-  assert.deepEqual(v.calls, ["read event/2024casj"]);
+  assert.deepEqual(v.calls, ["read event/2024casj", "read season_figures/2024"]);
 });
 
 test("a failed intent read leaves the page's own read to read again", async () => {
@@ -683,4 +754,16 @@ test("the page's fetchers and intent reads use the one function per page kind", 
   assert.match(text("api/core/idleSet.ts"), /flatMap\(\(d\) => pageFiles\(d, ctx\)\)/);
   assert.match(text("api/intentReads.ts"), /makeIntentReads\(\{[\s\S]*read: startIntentRead/);
   assert.match(text("api/storage.tsx"), /export function startIntentRead[\s\S]*?readPageFirst\(/);
+  // An event page's first reads are one function, loaded only where event files are read:
+  // intent reads toward a team, event or match page load it and weigh its companion read
+  // beside its file. The same load, ahead, once the first page is drawn and the browser idle.
+  assert.deepEqual(callers(/\bfunction readEventFile\(/), ["api/core/seasonFigures.ts"]);
+  assert.match(
+    text("api/storage.tsx"),
+    /export function startIntentRead[\s\S]*?freshness\.kind === "of" \? freshness\.path : undefined[\s\S]*?prepareIntentReads\(\)[\s\S]*?installSeasonFigures\(\);[\s\S]*?readEventFile: m\.readEventFile/
+  );
+  assert.match(text("api/storage.tsx"), /export function prepareIntentReads\(\) \{\s*return import\("\.\/intentPageReads"\);/);
+  assert.match(text("api/intentReads.ts"), /prepare: prepareIntentReads/);
+  assert.match(text("api/intentReads.ts"), /whenContentDrawn\(\(start\) => \{\s*if \(start === "drawn"\) whenQuiet\(\(\) => intent\.prepare\(\)\);/);
+  assert.match(text("api/intentPageReads.ts"), /export \{ readEventFile \} from "\.\/core\/seasonFigures";/);
 });

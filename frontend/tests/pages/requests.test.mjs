@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { CONTENT_DRAWN_LIMIT_MS } from "../../src/api/core/contentDrawn.ts";
 import { STORE_SILENT_MS } from "../../src/api/core/store.ts";
-import { GONE_TEAM, MARK, T0, T_BEFORE, T_CLOSED } from "./makeFixtures.mjs";
+import { GONE_TEAM, MARK, T0, T_BEFORE } from "./makeFixtures.mjs";
 import {
   DATA_ORIGIN,
   OUT_DIR,
@@ -26,6 +26,8 @@ const k = (path, state = "A") => S.fx.keyOf(state, path);
 const part = (start, state = "A") => S.fx.partKeyOf(state, start);
 
 const SEASON = "team_years/2027";
+// The current season's season figures file at its live copy, read with its event files.
+const SF = "live/season_figures/2027";
 const TOP = "team_years/2027.limit=100.metric=epa";
 
 // The Teams page's fetch of the full season's bytes after content drawn (D13) is left out.
@@ -71,9 +73,12 @@ function scenarios() {
         k("team/254"),
         "live/event/2027aaa",
         k("event/2027bbb"),
+        // The season figures file, read with the event files (one request for both), at the
+        // first one's address; the page does not wait for it.
+        "live/season_figures/2027",
       ],
       inside: [],
-      warm: [`live/${SEASON}.part=0`, "manifest", "live/event/2027aaa"],
+      warm: [`live/${SEASON}.part=0`, "manifest", "live/event/2027aaa", "live/season_figures/2027"],
     },
     {
       // The current season with no event unsettled at the clock: the season part's
@@ -90,9 +95,12 @@ function scenarios() {
         k("team/254", "before"),
         k("event/2027aaa", "before"),
         k("event/2027bbb", "before"),
+        k("season_figures/2027", "before"),
       ],
       inside: [],
       warm: [],
+      // The team's team figures part, read once the content is drawn (the Summary view's).
+      coldAfter: [k("team_figures/2027.part=0", "before")],
       warmAfter: [`live/${SEASON}.part=0`, "manifest"],
     },
     {
@@ -102,49 +110,8 @@ function scenarios() {
       // file cannot be read, to tell "no such season" from a missing file).
       ...settled(["manifest", k("team/254/2024")]),
     },
-    {
-      id: "event-2027aaa",
-      path: "/event/2027aaa",
-      cold: ["live/event/2027aaa", "manifest"],
-      inside: [],
-      warm: ["live/event/2027aaa"],
-    },
-    {
-      id: "match-2027aaa_qm1",
-      path: "/match/2027aaa_qm1",
-      cold: ["live/event/2027aaa", "manifest"],
-      inside: [],
-      warm: ["live/event/2027aaa"],
-    },
-    {
-      id: "event-2027bbb",
-      path: "/event/2027bbb",
-      ...settled(["live/event/2027bbb 404", "manifest", k("event/2027bbb")]),
-    },
-    {
-      id: "event-2026ccc",
-      path: "/event/2026ccc",
-      cold: ["live/event/2026ccc", "manifest"],
-      inside: [],
-      warm: ["live/event/2026ccc"],
-    },
-    {
-      id: "event-2026ccc-closed",
-      path: "/event/2026ccc",
-      state: "closed",
-      clock: T_CLOSED,
-      ...settled(["manifest", k("event/2026ccc", "closed")]),
-    },
-    {
-      id: "event-2024casj",
-      path: "/event/2024casj",
-      ...settled(["manifest", k("event/2024casj")]),
-    },
-    {
-      id: "match-2024casj_qm1",
-      path: "/match/2024casj_qm1",
-      ...settled(["manifest", k("event/2024casj")]),
-    },
+    // The event and match pages' paths, with their season figures file, are in
+    // seasonFigures.test.mjs, over files with and without the old fields.
   ];
 }
 
@@ -164,7 +131,7 @@ for (const sc of scenarios()) {
         `${sc.id} cold: before content drawn`
       );
       if (sc.warmAfter)
-        assert.deepEqual(listed(cold.after, exclude), [], `${sc.id} cold: after content drawn`);
+        assert.deepEqual(listed(cold.after, exclude), [...(sc.coldAfter ?? [])].sort(), `${sc.id} cold: after content drawn`);
       // Every request the head script sent is one the page takes: an early read dropped
       // untaken is a request the page did not need (it also leaves the page's own request
       // of the same file to be sent again).
@@ -222,7 +189,7 @@ test("a 404 kept from before an event started never hides current data", async (
     const first = await pg.load("/event/2027aaa", { clock: T_BEFORE });
     assert.deepEqual(
       listed(first.before),
-      ["live/event/2027aaa 404", "manifest", k("event/2027aaa", "before")].sort(),
+      ["live/event/2027aaa 404", SF, "manifest", k("event/2027aaa", "before")].sort(),
       "before the event: a probe"
     );
     await shows("A");
@@ -231,14 +198,14 @@ test("a 404 kept from before an event started never hides current data", async (
     const lagging = await pg.load("/event/2027aaa", { clock: T0, how: "reload" });
     assert.deepEqual(
       listed(lagging.before),
-      ["live/event/2027aaa 404", "manifest", k("event/2027aaa", "lagging")].sort(),
+      ["live/event/2027aaa 404", SF, "manifest", k("event/2027aaa", "lagging")].sort(),
       "unsettled, live copy still 404: asked again, then through the index"
     );
     await shows("B");
 
     S.data.use("B");
     const live = await pg.load("/event/2027aaa", { clock: await pg.later(61_000), how: "reload" });
-    assert.deepEqual(listed(live.before), ["live/event/2027aaa"], "unsettled: the live copy");
+    assert.deepEqual(listed(live.before), ["live/event/2027aaa", SF].sort(), "unsettled: the live copy");
     await shows("B");
   } finally {
     await pg.close();
@@ -279,7 +246,7 @@ test("a probe that gets 404 continues through the index with no added stage: col
     );
     assert.deepEqual(
       listed(cold.before),
-      ["live/event/2027bbb 404", "manifest", k("event/2027bbb")].sort()
+      ["live/event/2027bbb 404", SF, "manifest", k("event/2027bbb")].sort()
     );
   } finally {
     await pg.close();
@@ -293,7 +260,11 @@ test("a probe that gets 404 continues through the index with no added stage: in-
   try {
     await pg.load("/team/254/2024", { clock: T0 });
     const move = await versionedBeforeProbeAnswer(() => pg.inSite("/event/2027bbb"));
-    assert.deepEqual(listed(move.before), ["live/event/2027bbb 404", k("event/2027bbb")].sort());
+    // The season figures file's probe too asks for its versioned file at once (index held).
+    assert.deepEqual(
+      listed(move.before),
+      ["live/event/2027bbb 404", SF, k("event/2027bbb"), k("season_figures/2027")].sort()
+    );
   } finally {
     await pg.close();
   }
@@ -312,13 +283,41 @@ test("a page holding the season's windows, all closed, probes no event", async (
     const team = await pg.inSite("/team/254");
     assert.deepEqual(
       listed([...team.before, ...team.after]),
-      [`live/${SEASON}.part=0`, part(0, "before"), k("team/254", "before"), k("event/2027aaa", "before")].sort()
+      [
+        `live/${SEASON}.part=0`,
+        part(0, "before"),
+        k("team/254", "before"),
+        k("event/2027aaa", "before"),
+        // Read with the event file, at its address.
+        k("season_figures/2027", "before"),
+        // The team's team figures part, once the page has its data (the Summary view's).
+        k("team_figures/2027.part=0", "before"),
+      ].sort()
     );
     // Back to one of the team's events: the page holds it, nothing is asked.
     const back = await pg.inSite("/event/2027aaa");
     assert.deepEqual(listed([...back.before, ...back.after]), []);
   } finally {
     await pg.close();
+  }
+});
+
+// The current-season team page reads its team figures part only once its own content is
+// drawn and painted, on a click inside a visit too (where the visit's first page has long
+// been painted), so the part never competes with the team page's first reads.
+test("on a click inside a visit the team figures part is asked after the team page's content is drawn", async () => {
+  for (const state of ["A", "A.left_out"]) {
+    S.data.use(state);
+    const pg = await S.open();
+    try {
+      await pg.load("/teams", { clock: T0 });
+      const team = await pg.inSite("/team/254");
+      const part = S.fx.keyOf(state, "team_figures/2027.part=0");
+      assert.ok(!listed(team.before).includes(part), `${state}: the part was asked before content drawn`);
+      assert.ok(listed(team.after).includes(part), `${state}: the part was not asked after content drawn`);
+    } finally {
+      await pg.close();
+    }
   }
 });
 
@@ -926,6 +925,7 @@ test("a page given an old copy of the index reads the file the index at a fresh 
       listed(c.before),
       [
         `live/${ev} 404`,
+        SF,
         "manifest",
         `${k(ev, "A")} 404`,
         "manifest?fresh",
@@ -967,7 +967,9 @@ test("a missing `teams/all` shows the status line in search", async () => {
     const before = await pg.page.evaluate(() => document.body.innerText);
     assert.ok(!before.includes("Could not load"), "the status line was shown before search was used");
     S.data.fail(`${k("teams/all")}.bin`);
-    await pg.page.locator("input#react-select-team-select-input").first().fill("254");
+    // The header's search box shown at this width (the header is the layout's first child),
+    // by place, not by its id alone.
+    await pg.page.locator("#__next .min-h-screen > :nth-child(1) #react-select-team-select-input:visible").fill("254");
     await pg.page.waitForFunction(() => document.body.innerText.includes("Could not load"), null, {
       timeout: LIMIT_MS,
     });

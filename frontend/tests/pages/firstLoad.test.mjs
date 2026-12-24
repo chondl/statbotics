@@ -95,7 +95,10 @@ test("teams/all and events/all are read only once search is used", async () => {
       [],
       "lists read before search was used"
     );
-    await pg.page.locator('input[id^="react-select"]:visible').first().click();
+    // The header's search box shown at this width (the header, the layout's first child,
+    // holds one for wide and one for narrow windows); the page's own selects carry ids of
+    // the same form, and the Compare chart's the same id.
+    await pg.page.locator("#__next .min-h-screen > :nth-child(1) #react-select-team-select-input:visible").click();
     await until(
       () => lists.every((p) => read().includes(p)),
       "teams/all and events/all read once search was used"

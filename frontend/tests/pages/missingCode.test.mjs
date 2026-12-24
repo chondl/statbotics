@@ -52,6 +52,37 @@ test("a lazily loaded tab whose script is not served shows the status line and r
   }
 });
 
+// The chunk of the intent reads' readers (api/intentPageReads.ts): the one lazily loaded
+// chunk (webpack names those `<id>.<hash>.js`) that builds the season figures file's path.
+function intentReadersChunk() {
+  const dir = `${OUT_DIR}/_next/static/chunks`;
+  const found = readdirSync(dir).filter((n) => /^\d+\.[0-9a-f]+\.js$/.test(n) && readFileSync(`${dir}/${n}`, "utf8").includes("season_figures/"));
+  assert.equal(found.length, 1, `the readers' chunk: ${found.join(", ")}`);
+  return found[0];
+}
+
+// An intent read toward a team, event or match page needs its readers' chunk
+// (api/intentPageReads.ts), which every page loads once its content is drawn and the browser
+// is idle (intentReads.ts). A chunk not served is a fault of the intent reads, caught there
+// and reported as a caught error, like a tab's missing code; the visitor's click then reads
+// as without an intent read.
+test("the intent reads' readers whose code is not served report the error", async () => {
+  S.data.use("A");
+  const pg = await S.open();
+  let report = null;
+  try {
+    const chunk = intentReadersChunk();
+    await pg.context.route((url) => url.pathname.endsWith(`/_next/static/chunks/${chunk}`), notFound);
+    report = S.sentry.received((e) => e.tags?.kind === "caught-error", LIMIT_MS, S.sentry.mark());
+    await pg.load("/teams", { clock: T0 });
+    const { event } = await report;
+    assert.equal(event.exception?.values?.[0]?.type, "ChunkLoadError");
+  } finally {
+    await report?.catch(() => {});
+    await pg.close();
+  }
+});
+
 test("a simulation worker whose script is not served shows the status line and reports it", async () => {
   S.data.use("A");
   const pg = await S.open();

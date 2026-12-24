@@ -5,9 +5,11 @@
 // a link that arrives under a pointer at rest (the page moved, the pointer did not) starts
 // none until the pointer moves. The reads themselves are the destination page's own
 // (core/pageReads.ts), started through storage.tsx.
+import { whenContentDrawn } from "../components/ContentDrawn";
 import { CURR_YEAR } from "../constants";
 import { inSiteLinkPath, makeIntentReads } from "./core/intent";
-import { startIntentRead } from "./storage";
+import { reportCaughtError } from "./errorReports";
+import { prepareIntentReads, startIntentRead, whenQuiet } from "./storage";
 
 // The address of the in-site link an event happened on, or null.
 function linkPath(target: EventTarget | null): string | null {
@@ -40,12 +42,22 @@ export function installIntentReads(): void {
       (navigator as unknown as { connection?: { saveData?: boolean; effectiveType?: string } })
         .connection,
     read: startIntentRead,
-    // Once per visit: to the console, and to the window as an uncaught error, which the
-    // page's error reports send to Sentry.
+    prepare: prepareIntentReads,
+    // Once per visit: to the console, and to the page collector as a caught error (as a
+    // lazily loaded part's missing code is), which sends it to Sentry. A readers' chunk that
+    // is not served is such a fault.
     warn: (message, error) => {
       console.warn(message, error);
-      (window as unknown as { reportError?: (e: unknown) => void }).reportError?.(error);
+      reportCaughtError(error);
     },
+  });
+
+  // The readers of the team, event and match pages load once the first page's content is
+  // drawn and the browser is idle with no page read in flight (as the idle set starts), so an
+  // intent read toward one of those pages does not wait for their code. Not at the bound: a
+  // page whose content never drew loads nothing more.
+  whenContentDrawn((start) => {
+    if (start === "drawn") whenQuiet(() => intent.prepare());
   });
 
   // Where the mouse or pen was at its last event: an event at the same place is a link that

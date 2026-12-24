@@ -7,7 +7,7 @@ import Select, { createFilter } from "react-select";
 import WindowedSelect from "react-windowed-select";
 
 import { Fetched } from "../../api/core/fetched";
-import { getTeamYearTeamMatches } from "../../api/teams";
+import { getTeamYearTeamMatches } from "../../api/team";
 import { APITeamMatch, APITeamYear } from "../../types/api";
 import DataStatus from "../DataStatus";
 import { classnames, formatTeamNumber } from "../../utils";

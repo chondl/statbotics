@@ -7,7 +7,7 @@ import { localStorageOrNull } from "../utils/safeStorage";
 import { Fetched } from "./core/fetched";
 import type { Gate } from "./core/intent";
 import { makeQuiet } from "./core/idleSet";
-import { Destination, FileRead, readPageFirst } from "./core/pageReads";
+import { Destination, FileRead, PageReadDeps, isHeader, readPageFirst } from "./core/pageReads";
 import { followsTeam } from "../home/useFollow";
 import { IndexResult, Reader, makeReader } from "./core/reader";
 import { resolvePath } from "./core/resolve";
@@ -138,16 +138,42 @@ export function readFreshOrSettled<T>(path: string, freshness: Freshness<T>): Pr
 // read function, memo and store as the page's own, each file read through the gate that
 // bounds the requests in flight. Not tracked by the early-read handover: they are not the
 // shown page's first reads.
+// A team, event or match page reads event files, whose reads (intentPageReads.ts) are
+// loaded first: only then, so a page with no intent toward one loads none of their code.
+// A companion read (`of`) is weighed beside its file.
 export function startIntentRead(destination: Destination, gate: Gate): Promise<unknown> {
   const s = getStore();
-  return readPageFirst(destination, {
+  const deps: PageReadDeps = {
     currYear: CURR_YEAR,
     read: <T,>(path: string, freshness: Freshness<T>) =>
-      gate(path, () => s.readFreshOrSettled<T>(path, freshness, { intent: true })),
+      gate(
+        path,
+        () => s.readFreshOrSettled<T>(path, freshness, { intent: true }),
+        freshness.kind === "of" ? freshness.path : undefined
+      ),
     peek: s.peekStored,
     rehint: s.rehint,
     followsTeam: followsTeam(),
+  };
+  if (isHeader(destination)) return readPageFirst(destination, deps);
+  return prepareIntentReads().then((m) => {
+    m.installSeasonFigures();
+    return readPageFirst(destination, { ...deps, readEventFile: m.readEventFile });
   });
+}
+
+// The readers an intent read toward a team, event or match page needs (intentPageReads.ts,
+// a chunk no page's HTML names), loaded ahead once the first page is drawn and the browser is
+// idle (intentReads.ts), so that intent read does not first wait for their code. webpack
+// keeps a loaded chunk; a chunk that failed to load is asked for again at the next call.
+export function prepareIntentReads() {
+  return import("./intentPageReads");
+}
+
+// Installs the store's companion reads (core/companions.ts), once: by the fetchers that
+// read event files, through seasonFiguresReads.ts.
+export function installCompanions(make: Parameters<Store["installCompanions"]>[0]): void {
+  getStore().installCompanions(make);
 }
 
 // A head start of the idle set (core/idleSet.ts): the file's bytes by the byte-only path,

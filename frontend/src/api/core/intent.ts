@@ -24,8 +24,9 @@ export const INTENT_FOCUS_DWELL_MS = 300;
 // and one event file, or two links' reads.
 export const INTENT_MAX_REQUESTS = 6;
 
-// Runs one file read of an intent read when there is room for its requests.
-export type Gate = <T>(path: string, run: () => Promise<T>) => Promise<T>;
+// Runs one file read of an intent read when there is room for its requests. `beside`: the
+// file a companion read is read beside (maxRequests).
+export type Gate = <T>(path: string, run: () => Promise<T>, beside?: string) => Promise<T>;
 
 export type IntentDeps = {
   currYear: number;
@@ -41,6 +42,9 @@ export type IntentDeps = {
   read: (destination: Destination, gate: Gate) => Promise<unknown>;
   // Reports a fault, once per visit.
   warn: (message: string, error: unknown) => void;
+  // Loads ahead the code an intent read toward a team, event or match page needs (it
+  // resolves once loaded); a rejection is a fault.
+  prepare: () => Promise<unknown>;
 };
 
 // The in-site address a link leads to, or null: another origin, a link that opens
@@ -92,8 +96,8 @@ export function makeIntentReads(deps: IntentDeps) {
 
   // A file read runs when its requests fit under the bound (or nothing is in flight);
   // otherwise it waits, in order.
-  const gate: Gate = <T>(path: string, run: () => Promise<T>) => {
-    const weight = maxRequests(path, deps.currYear, deps.now());
+  const gate: Gate = <T>(path: string, run: () => Promise<T>, beside?: string) => {
+    const weight = maxRequests(path, deps.currYear, deps.now(), beside);
     return new Promise<T>((resolve, reject) => {
       const go = () => {
         inFlight += weight;
@@ -121,10 +125,15 @@ export function makeIntentReads(deps: IntentDeps) {
     // A new destination starts only when the bound has room and nothing waits for it.
     if (waiting.length || inFlight >= INTENT_MAX_REQUESTS) return;
     started.set(key, t);
+    // A failed network read resolves and is dropped: the page's own read sends its request
+    // as today. Anything else is a fault in this path.
+    guarded(() => deps.read(d, gate));
+  }
+
+  // The one place a throw or a rejection in this path becomes a fault (reported once).
+  function guarded(run: () => Promise<unknown>) {
     try {
-      // A failed network read resolves and is dropped: the page's own read sends its
-      // request as today. Anything else is a fault in this path.
-      deps.read(d, gate).catch(fault);
+      run().catch(fault);
     } catch (e) {
       fault(e);
     }
@@ -158,5 +167,11 @@ export function makeIntentReads(deps: IntentDeps) {
     },
     // An unexpected error in the listeners.
     fault,
+    // The destination pages' code, loaded ahead (never under save-data or 2g): a failure to
+    // load it is a fault like any other in this path, and the intent read that needs it
+    // asks for it again.
+    prepare() {
+      if (!saving()) guarded(deps.prepare);
+    },
   };
 }

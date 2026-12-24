@@ -1,0 +1,17 @@
+{
+  "build": "04a78b28bd2358646fa4b7bfc906d7e50d7c2d93",
+  "about": "The scripts every page's HTML names, in a test export (yarn test:pages) of the build named: their bytes, and how often each family name of the season-file design appears in them (only in the path grammar, yearFromPath.ts). Recorded at the ship 2 review's fixes, 1,382 bytes over a50831e6 (the build before the season figures file's readers): the store's companion hooks and the intent reads' loading of their readers (1,171 bytes of pages/_app, 24 of webpack), and the intent reads' load ahead of their readers' chunk, reported as a caught error when it fails (187 bytes of pages/_app), which removed 120 ms from a click to a team page from a page without those readers on the phone profile. tests/pages/sharedScripts.test.mjs holds the export to these figures.",
+  "bytes": {
+    "framework": 141070,
+    "main": 115582,
+    "pages/_app": 288686,
+    "polyfills": 91460,
+    "webpack": 5727,
+    "_buildManifest": 2838,
+    "_ssgManifest": 77
+  },
+  "families": {
+    "season_figures": 2,
+    "team_figures": 2
+  }
+}

@@ -5,14 +5,21 @@ The [season-file design](../../specs/2026-12-23-season-file-design.md) ships its
 container: the page-load harness's runner
 ([run.js](../2026-12-11-page-load-performance/harness/run.js)) loads the page suite's test
 export from its fake site and data address (`frontend/tests/pages`), the earlier build's
-pages over the fixture files written under `embedded`, against the new build's pages over the
-files written under `left_out`, for every entry path of
+pages over the fixture files written under `embedded`, against the new build's pages over
+each of the two file states, for every entry path of
 [the design's table](../../specs/2026-12-23-season-file-design-details.md#every-entry-path-seen-in-the-readers-after-the-design).
 It sees added stages and held draws. It cannot see the edge: after ship 2 the live harness
 measures the same cells against the real data address.
 
 ## Terms
 
+- **File states** (`FILE_STATES` in `contained.mjs`): `embedded`, the files as production
+  serves them from ship 2 until ship 3 (every event and team file carries the old fields;
+  past seasons' always will), where the new build draws an event file from its own fields;
+  and `left_out`, the files after ship 3, where it joins each live season's event file with
+  its season figures file. The earlier build always reads `embedded` files (it cannot draw
+  the others). Each run times the earlier build between the new build's two states, the
+  order turned round every other run.
 - **Cell**: an entry path, a load mode and a network profile.
 - **Load modes**: `cold` (a new browser context, the page clock at the fixtures' T0);
   `inside` (a reload with the clock 30 s on: the fresh period, the hint current); `after` (a
@@ -40,6 +47,7 @@ measures the same cells against the real data address.
 | `team-254` | `/team/254` | cold, inside, after | current-season team page, any load |
 | `ev-ev`, `ev-match`, `match-ev` | from `/event/2027aaa` or `/match/2027aaa_qm1` | move | clicks between event and match pages |
 | `team-ev` | `/team/254` to `/event/2027bbb` | move | team page to event |
+| `teams-team` | `/teams` to `/team/254/2027`, the pointer resting 150 ms on the link, then a click (timed from the click) | move | a click from a page that loads none of the event file readers: the intent read needs the readers' chunk |
 | `team-summary` | `/team/254`, season menu "Summary" | move | team page to the Summary view |
 | `compare`, `compare-warm` | `/compare#all-time`, team 254 chosen | move, warm | Compare chart, cold and warm |
 | `teams-compare` | `/teams` to `/compare#all-time`, team 254 chosen | move | Compare by a click |
@@ -67,6 +75,12 @@ whose content was not drawn fails its cell. The open case is reported with its h
 judged. A failing cell is run again on an idle processor (`--cells <id>`); if it still fails,
 ship 2 waits for the cause to be fixed.
 
+Run by run as well: the two builds' loads of one run number are a pair, and the table gives
+for each cell the pairs in which the new build was slower and their median difference. A cell
+slower in at least 6 of 7 pairs by a median above 5 ms is a **consistent cost** (`COST`,
+`consistentCost`), whatever the pass rule says: a spread as large as the cost widens the
+rule's bound past it. Both file states are judged; a consistent cost in either holds ship 2.
+
 ## Running it
 
 From the repository root, once the readers are merged into the joined branch:
@@ -92,7 +106,7 @@ node docs/superpowers/research/2026-12-11-page-load-performance/harness/containe
   `yarn test:pages` cannot run at once.
 - Records, one JSON file a run and mode, go to `harness/data/contained/<time>/` (not kept in
   the repository).
-- `--runs`, `--profiles` and `--cells` narrow a run.
+- `--runs`, `--profiles`, `--cells` and `--states` (`embedded`, `left_out`) narrow a run.
 
 ## Traps
 
@@ -105,6 +119,21 @@ node docs/superpowers/research/2026-12-11-page-load-performance/harness/containe
   Chromium holds each request's first byte to at least the profile's latency and adds
   nothing to connection setup. The open case's 150 ms hold therefore overlaps the profile's
   40 or 150 ms rather than adding to it.
+- **Scripts are served compressed, as the real site serves them.** The real site answers
+  scripts, pages, stylesheets and JSON with zstd to a browser that offers it (Chromium does,
+  on `127.0.0.1` too), br or gzip to one that offers only those, and fonts and images as
+  they are (seen Thu 2026-12-24). The fake site does the same for the measurement
+  ([siteOptions.mjs](../2026-12-11-page-load-performance/harness/siteOptions.mjs), the
+  option `compress` of `frontend/tests/pages/fakeSite.mjs`), at the levels whose sizes
+  matched the real site's bytes, from bodies compressed before the first request. Served
+  uncompressed, as before Thu 2026-12-24 14:00 PT, a script's added bytes cost the `phone`
+  profile several times what they cost a visitor: a cold load on `phone` took about 1,450 ms
+  for the match page uncompressed and about 870 ms compressed.
+- **The paired-run rule flags identical builds.** The earlier build timed against itself
+  (Thu 2026-12-24, 16:31 to 16:41 PT, 7 runs, 38 cells, compressed) had two cells flagged as
+  a consistent cost (`event-past` cold phone +26 ms, `ev-match` move phone +15 ms) and two
+  failing the pass rule. A cell flagged in one run and not in the next is that noise; a real
+  cost shows in both runs and in a longer run of the cell.
 - **No edge location.** The fakes answer at once from memory; the live harness's traps of
   edge location and edge copies (the same assessment) do not arise here, and neither does an
   edge miss except the one the open case models.
@@ -121,7 +150,39 @@ node docs/superpowers/research/2026-12-11-page-load-performance/harness/containe
 
 ## Results
 
-No comparison yet: the new build waits for the readers. The earlier build (`341cbe3a`)
+**Ship 2's build, both file states** (Thu 2026-12-24, all cells, 7 runs, earlier build
+`a50831e6`, load average 0.2 to 1.4 on 8 processors). The ship 2 review's build `55c0fdf0`
+(05:56 to 06:27 PT): consistent costs only in `teams-team`
+(phone +121 and +126 ms, broadband +54 and +31 ms: the intent read waited for its readers'
+chunk), `events` cold phone (embedded, +15) and `match-past` after phone (embedded, +11). With
+the readers' chunk loaded ahead (`facc002c`, 06:51 to 07:24 PT, the flagged cells run again
+alone 07:32 to 07:47 PT): `teams-team` +1 ms phone, -3 broadband; the match page on `phone`
+stays consistently slower in both states (`match-past` cold +30 and +36 ms, `match-ev` move
++31 and +17, `match-live` inside +34 and +15), with single cells elsewhere flagged in one run
+and not the next. Profiled under the phone profile's throttle (`match-past` cold, 10 runs a
+series): content drawn +24 to +28 ms; the pages' `_app` script finishes downloading 17 ms
+later (4.9 KB more script on the page, 1.4 KB in `_app`, 3.6 KB in the match page's chunk, in
+the fake site's uncompressed bytes; 2.2 KB gzipped) and the page's own work before its read
+takes about 10 ms more; the season figures file (2 KB) arrives inside the event file's
+transfer and is not on the path.
+
+**Ship 2's build served compressed** (`aa652b01` against `a50831e6`, Thu 2026-12-24, load
+average 0.8 to 1.2 on 8 processors). Two runs of 7 (15:57 to 16:12 and 16:12 to 16:27 PT)
+of the match cells and the cells nearest their bounds: the match page's loads that were
+consistently slower uncompressed are not (`match-past` cold phone +1 and -1 ms embedded, -1
+and -5 left_out; `match-live` inside phone -9 and +29 embedded, -15 and +15 left_out).
+Cells flagged in both runs: `event-live` cold phone embedded (+12, +23), `team-254-2024`
+cold phone embedded (+20, +19) and `match-ev` move phone left_out (+45, +26); others in one
+run only, as in the earlier build timed against itself. Those cells and the match page's,
+21 runs on `phone` (16:41 to 16:58 PT): no cell slower in 18 of 21 runs, all pass the rule;
+the median differences +3 to +13 ms embedded and 0 to +22 ms left_out, the new build slower
+in 10 to 16 of 21. Profiled (10 runs a series) the costs have no single place: the second
+request of the event file's stage (the season figures file, which the event file shares
+the profile's bandwidth with) ends the event file's transfer 1 to 4 ms later, and the match
+page's added script is 1.4 KB compressed (0.5 KB in `_app`); the match-to-event move's CPU
+time before content drawn is the same in both builds.
+
+**Before the readers.** The earlier build (`341cbe3a`)
 alone, one run on `broadband`, Wed 12-23 15:20 PT, under a load average of 34 in a
 container of 8 processors, the runner held to two of them. The timings of that run are
 not evidence and are not given here; it showed the following.
