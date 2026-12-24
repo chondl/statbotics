@@ -1,6 +1,6 @@
 # Match days: the architecture as it stands, its likely cost and speed, and the choices
 
-State as of Thu 2026-12-24 09:30 PT. Read after: nothing; this page stands alone.
+State as of Thu 2026-12-24 09:45 PT. Read after: nothing; this page stands alone.
 Derivations, the step-by-step arithmetic and the fuller tables are in
 [the details](2026-12-24-match-day-architecture-details.md), sectioned like this page.
 
@@ -35,40 +35,55 @@ local** (measured locally, then multiplied by a ratio of host speeds), or **esti
   project's re-run of a recorded match day on resources of its own, never production's.
   The rehearsal has run locally (**the whole-day local run** of a recorded Saturday and
   **the week-1 local run**); it has not yet run the watcher in a Cloudflare container.
-  Moving production from the tick to the watcher is **the cutover**, the owner's decision.
-  The new pages (ship 2) are built and measured, not shipped.
+  Locally the watcher's data equalled the tick's at all 16 points compared over the
+  recorded day and in all 5 week-1 cycles. Moving production from the tick to the watcher
+  is **the cutover**, the owner's decision, not asked for now
+  ([7.7](#77-the-cutover-not-asked-for-now)). The new pages (ship 2) are built and
+  measured, not shipped.
 - **Cost.** The year is likely **$248 to $477, $381 at the middle: $21 to $40 a month,
-  $32 at the middle** (estimated), under $50 at every point. The middle assumes a 6 GiB
-  container, the size recommended in [7.6](#76-the-container-size). The largest causes of
-  the range, in order: the row store's running time ($96 between low and high, the least
-  known part), the container's memory ($73 between 4 GiB and 6 GiB), the processor time
-  ($24). **The watcher design**, the approved design of Wed 2026-12-23 the watcher was
-  built from
+  $32 at the middle** (estimated) with a 6 GiB container, the size recommended in
+  [7.6](#76-the-container-size). If 7.6 ends at 8 GiB, the middle is $454 ($38 a month)
+  and the high end **$550 ($46 a month)**. Under $50 a month at every point either way.
+  The largest causes of the range, in order: the row store's running time ($96 between
+  low and high, the least known part), the container's memory ($73 for each step from
+  4 GiB to 6 GiB to 8 GiB), the processor time ($24). **The watcher design**, the
+  approved design of Wed 2026-12-23 the watcher was built from
   ([link](https://github.com/chondl/statbotics/blob/cph-staging/docs/superpowers/specs/2026-12-23-match-day-watcher-design.md)),
   said $359 to $659.
-- **5 minutes, weeks 2 to 8 and week 1.** A **cycle** is one round of the watcher: ask The
-  Blue Alliance (TBA, the source of every schedule, team list and score), compute, write.
-  **Week 1** is the first week of a season, when every score moves every team's rating;
-  weeks 2 to 8 are the rest. Local seconds scale to a Cloudflare container by between 1.25
-  and 3 times; both are shown.
-  - At the lower scaling every path holds for every cycle shown, at most 270 s.
-  - At the upper scaling, even with a median-size cycle, week 1 misses on one path: every
-    row a week-1 score changes reaches the API after 311 s. The late rows are the rest of
-    the season's, above all those of teams with no match yet, which are sent last; the
-    score's own rows (213 s) and both page paths (219 s and 279 s) still hold.
+- **5 minutes, weeks 2 to 8 and week 1: shown to hold for typical cycles, not shown for
+  the slowest; only a measurement in a Cloudflare container settles it.** A **cycle** is
+  one round of the watcher: ask The Blue Alliance (TBA, the source of every schedule,
+  team list and score), compute, write. **Week 1** is the first week of a season, when
+  every score moves every team's rating; weeks 2 to 8 are the rest. Local seconds scale to
+  a Cloudflare container by between 1.25 and 3 times; both are shown. The figures cover
+  cycles up to the 90th percentile of the busy hours in weeks 2 to 8, and up to the
+  slowest of three scored cycles in week 1.
+  - At the lower scaling (×1.25) every path holds for every cycle up to those, at most
+    270 s.
+  - At the upper scaling (×3), with a median-size cycle, every path holds but one: every
+    row a week-1 score changes reaches the API after 311 s. The late rows are those of
+    teams with no match yet, which are sent last; the score's own rows (213 s) and both
+    page paths (219 s and 279 s) hold.
   - At the upper scaling with the 90th percentile cycle of weeks 2 to 8, or the slowest of
     three week-1 cycles, every path misses: up to 410 s to the API and 400 s to a page
     reached inside an open visit.
+  - **The slowest tenth of busy cycles in weeks 2 to 8 is not covered at either scaling.**
+    The sources give each step's slowest (compute 54 s, finding changed rows 70 s,
+    locally), not whole cycles. A cycle that held every step's slowest would bring a
+    change to the API after about 500 s even at ×1.25 (estimated); no cycle is known to
+    have done so, and how late the slowest real cycles are is not worked out.
   - These figures send rows at 226 a second, the rate measured in a container. At 800 a
     second, an estimate, week 1's every-row path is 255 s at the median and holds. Of the
     API's figure, 121 s is fixed waiting that no amount of speed removes.
 - **Not known, and what settles it.** How a second of work on the local machine translates
-  to a second in a Cloudflare container (between 1.25 and 3 times); the real rate at which
-  rows reach **the row store**, the database at Cloudflare that **the API Worker** answers
-  the public API from (226 a second measured, 800 estimated); how fast the API answers
-  while the watcher writes every 30 s; and **the upload process**'s memory, which decides
-  4 or 6 GiB. A short measurement in a real Cloudflare container, about $1 to $2
-  (estimated), would settle all four
+  to a second in a Cloudflare container (between 1.25 and 3 times); how late the slowest
+  cycles are; the real rate at which rows reach **the row store**, the database at
+  Cloudflare that **the API Worker** answers the public API from (226 a second measured,
+  800 estimated); how fast the API answers while the watcher writes every 30 s; and the
+  memory of **the upload process**, the watcher's child process that writes files to
+  storage many at a time, which decides 4, 6 or 8 GiB. A short measurement in a real
+  Cloudflare container, $0.68 to $1.85 (estimated), would settle all of these for the
+  kind of host it runs on
   ([choice 7.2](#72-a-short-measurement-in-a-real-cloudflare-container)). Also not known:
   whether 1,000-row API pages meet their 5 s bound, and the row store's running time.
 
@@ -79,7 +94,7 @@ local** (measured locally, then multiplied by a ratio of host speeds), or **esti
 | **API latency**, ordinary requests: 99th percentile within 2 s; a heavy client queued without slowing others; abuse refused with 429 eventually; exact compatibility with upstream Statbotics | The API Worker's 99th percentile was 0.47 s over 24 hours of real clients ending Wed 2026-12-23 morning, 0.62 s in the hour of a replay that wrote 18,821 rows, 739 ms in a replay of the recorded Saturday and 838 ms in a replay of week 1. It queues a client past 4 requests in flight and answers 429 past 600 a minute; its answers are compared with the server's | measured on the real service | Met as built. Not shown while the watcher writes every 30 s |
 | **API latency**, 1,000-row pages: 99th percentile within 5 s | No percentile for 1,000-row pages alone. The only three timed, `/v3/matches` for three events on Wed 2026-12-23 05:06 PT, took 7.7 to 7.8 s at the API Worker; cause unknown | measured on the real service | **Not shown**; the three pages timed broke 5 s |
 | **Pages read static files only**, and get no slower in the browser | The new pages still read only prepared files. In **the page comparison** (below, [5b](#b-page-speed)) no cell is slower in 18 or more of 21 runs and every cell passes. Largest median differences after ship 3, on a phone: +22 ms on the move from a match page to its event page, +11 to +20 ms on event pages | measured locally | Met by construction; the differences after ship 3 are [choice 7.1](#71-ship-the-new-pages-now) |
-| **At most 5 minutes behind The Blue Alliance**, API and pages | 127 to 311 s with a median-size cycle; up to 410 s with the 90th percentile or slowest cycles at the upper scaling ([5a](#a-lateness-link-by-link)) | scaled from local | Holds at the lower scaling. At the upper scaling, missed by week 1's every-row path at a median cycle and by every path at the 90th percentile or slowest cycles |
+| **At most 5 minutes behind The Blue Alliance**, API and pages | 127 to 311 s with a median-size cycle; up to 410 s with the 90th percentile cycle of weeks 2 to 8 or the slowest of three week-1 cycles at the upper scaling ([5a](#a-lateness-link-by-link)). The slowest tenth of busy cycles not worked out | scaled from local | **Shown to hold for typical cycles only.** At the lower scaling it holds for cycles up to the 90th percentile; at the upper scaling only with median cycles, week 1's every-row path excepted. Not shown for the slowest tenth of cycles. Settled only by a measurement in a container |
 | **About $50 a month averaged over a year**, ideally less | $21 to $40 a month, $32 at the middle ([4](#4-likely-cost)) | estimated | Met at every point of the range |
 | **On Cloudflare** | The watcher and its two helpers ([section 3](#3-the-architecture-as-it-stands)), the row store and the pages run on Cloudflare. Still at Google after the cutover: the daily recheck of past seasons, team details and icons. Production still runs the tick at Google. The watcher's steps ran in Cloudflare containers on Wed 2026-12-23, before the file restructuring ([7.2](#72-a-short-measurement-in-a-real-cloudflare-container)); the watcher as built has not | measured in a container | Met for match days once cut over |
 | **Team lists and schedules of upcoming events promptly**, far more often than daily | Within 5 minutes for events in the next 7 days, about 9 minutes for 8 to 60 days out, about 34 minutes beyond. On a day without play the watcher is stopped, and the starter ([section 3](#3-the-architecture-as-it-stands)) starts it when something is posted: a team list or schedule then reaches the API after about 232 s | estimated (the watcher design); tested only with made-up postings in the project's tests | Met on paper; never run on the real service |
@@ -104,12 +119,15 @@ TBA, holds each live season (the current season, and the previous one until Dec 
 memory and computes it whole with the tick's rating code, so its results equal the tick's
 by construction.
 
-It hands over rows to the row store before it renders any file, in priority order: a
-score's own rows, then the rows of teams that have played, then the rest (**the priority
-hand-over**). Then it renders only the prepared files whose inputs changed (**render by
-inputs**: a file is built only when an object it is built from moved) and uploads them to
-Cloudflare's file storage, R2, through **the upload process**, a child process that writes
-many files at once. The season held in memory is set aside from Python's memory collector
+It builds the changed rows and hands them to **the rows writer**, a thread of its own that
+sends them to the row store, before it renders any file, in priority order: a score's own
+rows, then the rows of teams that have played, then the rest (**the priority
+hand-over**). The cycle does not wait for the send: it goes on to render only the
+prepared files whose inputs changed (**render by inputs**: a file is built only when an
+object it is built from moved), hands them to the files writer, which uploads them to
+Cloudflare's file storage, R2, through the upload process, and the next cycle starts on
+time even while a send is still running (read from the watcher's code;
+[details](2026-12-24-match-day-architecture-details.md#3-the-architecture-as-it-stands)). The season held in memory is set aside from Python's memory collector
 (**the collector change**), so the collector no longer pauses the cycle to walk it.
 **The starter** is a small Cloudflare Worker that starts and stops the watcher's
 container, lets one watcher write at a time, and **purges** the edge, telling Cloudflare's
@@ -142,15 +160,17 @@ fields are those copies, still written by production; ship 3, at least 7 days af
 
 ## 4. Likely cost
 
-A year on 2026's calendar: 12,296 publishes (cycles that write) and 4,066 hours on days
-with events (estimated, from the watcher design's calendar). Prices are Cloudflare's
+A year on 2026's calendar: 12,296 publishes (cycles that write) and 4,066 hours in which
+some event is within its window, which runs from 14 h before its first day to 12 h after
+its last; those hours fall on 196 days, and the other 169 days have none (estimated,
+from the watcher design's calendar). Prices are Cloudflare's
 published ones, read Wed 2026-12-23. The working of every line is in
 [the details](2026-12-24-match-day-architecture-details.md#4-likely-cost).
 
 | Part | Low | Middle | High | What drives it |
 |---|---|---|---|---|
 | Workers Paid plan | $60 | $60 | $60 | $5 a month, already paid |
-| The watcher's container | $178 | $255 | $276 | Memory: 4 GiB low, 6 GiB middle and high; processor time by host speed |
+| The watcher's container | $178 | $255 | $276 | Memory: 4 GiB low, 6 GiB middle and high (8 GiB adds $73 to each); processor time by host speed |
 | Starts on days without play | $2 | $5 | $8 | A few starts a day of about 12 minutes on 169 days (estimated) |
 | The nightly pass | $8 | $9 | $10 | 365 nights of about 10 minutes; size measured in a container |
 | File writes | $0 | $0 | $1 | About 1.34 million a year; the busiest month, March, about 0.93 million, inside R2's free million |
@@ -160,20 +180,27 @@ published ones, read Wed 2026-12-23. The working of every line is in
 | Superseded files kept until removal | $0 | $1 | $3 | estimated |
 | **The year** | **$248** | **$381** | **$477** | |
 | **A month** | **$21** | **$32** | **$40** | |
+| **The year with 8 GiB** | | $454 | **$550** | |
+| **A month with 8 GiB** | | $38 | **$46** | |
 
 - **What moves the range**, largest first: the row store's running time, $96; the
-  container's memory, $73 (4 GiB is $146 a year, 6 GiB $220); the processor time, $24;
-  reads after purges, $19; the rest $16 together.
+  container's memory, $73 between 4 GiB and 6 GiB (4 GiB is $146 a year, 6 GiB $220,
+  8 GiB $293), and $73 more if 7.6 ends at 8 GiB; the processor time, $24; reads after
+  purges, $19; the rest $16 together.
 - **The row store's running time** is the time the row store and the API Worker's
   per-client queues are busy, which Cloudflare bills as Durable Object time (a Durable
-  Object is Cloudflare's unit of code with its own storage). The server design estimated
-  $0 to $8 a month: one object busy all month fits inside the plan, several do not. The
+  Object is Cloudflare's unit of code with its own storage). **The server design**, the
+  design of Wed 2026-12-16 for moving the server to Cloudflare
+  ([link](https://github.com/chondl/statbotics/blob/cph-staging/docs/superpowers/specs/2026-12-16-server-on-cloudflare-design.md)),
+  estimated $0 to $8 a month: one object busy all month fits inside the plan, several do
+  not. The
   middle is the midpoint. **Not known**: the real busy time. The account's usage figures
   for the row store would settle it; they show the write side now, and the read side only
   once the API Worker answers production's addresses after the cutover. The short
   measurement ([7.2](#72-a-short-measurement-in-a-real-cloudflare-container)) does not.
-- **If only an 8 GiB container can carry two processors**, the year rises by $73 over the
-  middle ([7.6](#76-the-container-size)).
+- **8 GiB** is kept open by [7.6](#76-the-container-size) for two reasons: the upload
+  process may hold 2.5 GB, and two processors may be billed only as Cloudflare's published
+  8 GiB size. It adds $73 a year at every point: the last two rows of the table.
 - **Compared with the watcher design's $359 to $659**: almost all of the difference is row
   writes, which the watcher design costed at 4.2 rows billed per row changed ($111 to $188); the
   real service bills 1.0. The earlier status page's $54 a month and the alternatives
@@ -205,14 +232,20 @@ wait out both, 60 s.
 | **Fixed waiting** | **121 s** | **98 s** | **158 s** |
 
 The rest is work: asking, computing, finding which rows changed, building them, sending
-them, rendering files and uploading them. That work was measured in the whole-day local
-run of the recorded Saturday (Sat 2026-03-21) and the week-1 local run (around a score on
-Sat 2026-03-07). Three things limit those figures:
+them, rendering files and uploading them. A change waits out the cycle under way when it
+appears, then the work of its own cycle, so a slower cycle counts twice. The API paths
+end with the send; the page paths end with the render and the upload and do not include
+the send, because the cycle renders while the rows writer sends
+([section 3](#3-the-architecture-as-it-stands)). That work
+was measured in the whole-day local run of the recorded Saturday (Sat 2026-03-21) and the
+week-1 local run (around a score on Sat 2026-03-07). Four things limit those figures:
 
 - **Local seconds scale to a container by between 1.25 and 3 times** on the slower of the
-  two kinds of Cloudflare host seen (they differ about twofold). 1.25 comes from matching
-  the compute step to its container measurement; 3 treats every local second, inflated by
-  a busy machine, as real work.
+  two kinds of Cloudflare host seen (they differ about twofold). 1.25 matches the compute
+  step to its container measurement (14.5 s on a slow host against 11.6 local CPU s). 3 is
+  the ratio of the rating steps alone (8.0 to 9.0 s on a slow host against 3.0 s locally),
+  applied to every local second, including any a busy machine added: a deliberate upper
+  bound, not a measured ratio for the whole cycle.
 - **The whole-day local run predates render by inputs and the collector change.** Its
   render figures are replaced below by the render measured after the change; its compute
   figures still carry the collector's pauses, so they may be high.
@@ -221,6 +254,17 @@ Sat 2026-03-07). Three things limit those figures:
   faster. 800 a second is an estimate of the send alone. The score's own rows are taken
   as a send of about 2 s (estimated); at 226 a second it would be 1 to 4 s, which moves
   those figures by at most 2 s.
+- **The API figures assume the rows writer is free when a cycle hands its rows over.** It
+  is one thread. In weeks 2 to 8 a send (8 to 22 s) ends before the next cycle's
+  hand-over. In week 1 a send of a cycle's 17,764 rows (the most one scored cycle of the
+  week-1 local run wrote) takes 78.6 s at 226 a second, longer than a
+  cycle in three of the four week-1 columns below: when scored cycles follow each other
+  that closely, a cycle's rows of teams that have played and of teams with no match yet
+  wait for the send in flight, while its own rows go ahead at the next batch of 500 rows,
+  about 2 s. How often week-1 scored cycles come that close is not worked out. **The
+  week-1 simulation**, the project's replay of the recorded first Saturday's scores
+  through the watcher's own order and queue, gave slightly lower figures than the formula
+  at 800 rows a second; at 226 a second it has not been run, and would settle this.
 
 **Weeks 2 to 8, slow host** (scaled from local; bold is over 300 s):
 
@@ -231,10 +275,16 @@ Sat 2026-03-07). Three things limit those figures:
 | Page loaded | 127 s | 198 s | 186 s | **340 s** |
 | Page reached inside an open visit | 187 s | 258 s | 246 s | **400 s** |
 
-One cycle in ten of the busy hours (about 15 of 148) was slower than the 90th percentile
-column. How late such a cycle is has not been worked out: the slowest of each step (compute
-54 s, finding changed rows 70 s, locally) may come from different cycles, so their sum is
-not a cycle seen.
+**The slowest tenth is not covered.** The 90th percentile columns add each step's own
+90th percentile, so they are likely slower than the 90th percentile of whole cycles; for
+each step about 15 of the 148 busy cycles were slower still. The sources record steps,
+not whole cycles. The slowest of each step (compute 54 s, finding changed rows 70 s,
+building 17 s, locally) may come from different cycles; one cycle holding all of them
+would give about 440 s to a page loaded and 500 s to the API at ×1.25 (estimated, with
+the render at the highest of the nine cycles measured after render by inputs, 5.7 s, and
+the day's largest row count, 10,125). How late the slowest real cycles are is not known;
+timing whole cycles in a container settles it
+([7.2](#72-a-short-measurement-in-a-real-cloudflare-container)).
 
 **Week 1, slow host** (scaled from local; bold is over 300 s):
 
@@ -249,14 +299,18 @@ not a cycle seen.
 The week-1 local run had three scored cycles, so its slowest is the slowest of three, not
 a percentile.
 
-- **Read across**: at the lower scaling every path holds with at least 30 s to spare. At
-  the upper scaling week 1's every-row path misses even at the median cycle, 311 s: the
-  rows of teams with no match yet, about 11,300 of a week-1 score's 17,764, go last and
-  arrive late; the score's own rows and both page paths hold. At the upper scaling with
-  the 90th percentile or slowest cycles every path misses.
+- **Read across**: at the lower scaling every path holds with at least 30 s to spare, for
+  cycles up to the 90th percentile and the slowest of three week-1 cycles. At the upper
+  scaling week 1's every-row path misses even at the median cycle, 311 s: the 11,301 rows
+  of teams with no match yet, of the 17,764 rows the cycle wrote, go last and arrive late;
+  the score's own rows and both page paths hold. At the upper scaling with the 90th
+  percentile or slowest cycles every path misses. Slower cycles than those are not
+  covered at either scaling.
 - **Older figures**: the watcher design's 164 s to the API in weeks 2 to 8 and 294 s in
-  week 1, the week-1 findings' 182 s and the estimate of Wed 2026-12-23 17:20 PT, 151 s for
-  week 1, are superseded; each one's reason is in
+  week 1, the 182 s of **the week-1 findings** (the investigation of Wed 2026-12-23 into
+  which rows week 1 changes,
+  [link](https://github.com/chondl/statbotics/blob/cph-staging/docs/superpowers/research/2026-12-23-week1/findings.md))
+  and the estimate of Wed 2026-12-23 17:20 PT, 151 s for week 1, are superseded; each one's reason is in
   [the details](2026-12-24-match-day-architecture-details.md#a-lateness-link-by-link).
   Before render by inputs the same whole-day local run gave up to 637 s for a page inside
   a visit.
@@ -288,7 +342,15 @@ gives the median differences below.
   figures file, about 2 KB) sharing the event file's bandwidth.
 - **How much is noise**: production's build timed against itself, 7 runs over 38 cells,
   flagged 2 cells as a consistent cost (+15 ms and +26 ms on a phone) and failed 2 on the
-  pass rule, with no change at all.
+  pass rule, with no change at all. That is the only measure of the harness's noise, at 7
+  runs, not the 21 of the comparison.
+- **What that means**: until ship 3 the differences (−4 to +10 ms) have no cause in the
+  change and are within that noise. After ship 3 the event-page differences and the
+  match-to-event move have a cause, the extra request, so they are probably real and
+  small, though their size alone would not stand out from the noise at 7 runs. The other
+  after-ship-3 cells (0 to +9 ms) have no attributed cause. Timing production's build
+  against itself at 21 runs would measure the noise at the comparison's own count
+  ([7.1](#71-ship-the-new-pages-now)).
 
 ### c. API latency
 
@@ -337,27 +399,26 @@ Worker's cache first, which changes no data.
 
 ### 7.1 Ship the new pages now
 
-**What it is.** Ship 2: the event, match, team and Compare pages read the season figures
-file and the team figures parts. Seven days later ship 3 may drop the old fields.
+**What it is.** Ship 2: the event, match, team and Compare pages (the Compare page sets
+teams side by side) read the season figures file and the team figures parts. Seven days
+later ship 3 may drop the old fields.
 
 **As things stand.** Production's pages read the old fields. The new pages are built and
-compared ([5b](#b-page-speed)): until ship 3, −4 to +10 ms on a phone at the median; after
-ship 3, event pages on a phone +11 to +20 ms and the move from a match page to its event
-page +22 ms. No cell is a consistent cost and every cell passes, in both states.
-Production's build against itself showed differences of +15 to +26 ms and 2 failures of
-the pass rule with no change at all, so differences of this size are within what the
-comparison shows as noise.
+compared ([5b](#b-page-speed)): until ship 3, −4 to +10 ms on a phone at the median,
+within the harness's noise; after ship 3, event pages on a phone +11 to +20 ms and the
+move from a match page to its event page +22 ms, probably real and small, since the one
+extra request causes them. No cell is a consistent cost and every cell passes, in both
+states.
 
 | Option | Cost | What a visitor sees |
 |---|---|---|
 | **(a) Ship now, re-measure before ship 3** | None now; one more comparison before ship 3 | Nothing different until ship 3; then, if the re-measurement confirms it, about 10 to 20 ms more on an event page on a phone and about 22 ms on the move from a match page to its event page |
-| (b) Hold until the after-ship-3 difference is removed | The event page would take its season figures from a file it already reads instead of a separate request: a change to the season-file design, a build and another comparison. Which file is not worked out; carrying the values in event files costs 258 more file writes a score (measured, the season-file design) | No change; the file-write saving waits |
+| (b) Hold until the after-ship-3 difference is removed | The event page would take its season figures from a file it already reads instead of a separate request: a change to the season-file design, a build and another comparison. Which file is not worked out. Keeping only the normalised-EPA values in event files costs 258 more event files a score (measured, the season-file design's choice 2 (c)); what carrying the season figures file's other values there would cost is not worked out | No change; the file-write saving waits |
 | (c) Never take ship 3 | Production keeps writing about 2,200 files a score: about $110 a year in file writes (estimated on the alternatives page), and the watcher's uploads return to their old size (19 to 65 s a busy cycle, measured in a container) | No change |
 
 **Recommendation (a).** Until ship 3 the new pages run on files carrying the old fields,
-where no difference beyond noise is seen; the differences belong to ship 3, are all within
-what production's build shows against itself, and re-measuring then decides them on fresh
-evidence. **Re-measured before ship 3**: the 11 cells at 21 runs each over files as after
+where no difference beyond noise is seen. The differences with a cause belong to ship 3,
+and re-measuring then decides them on fresh evidence. **Re-measured before ship 3**: the 11 cells at 21 runs each over files as after
 ship 3, and production's build against itself at 21 runs, so that noise is known at the
 same number of runs. **Not known**: how often a visitor loads an event page cold on a
 phone or makes the match to event move; whether the differences are visible at
@@ -371,15 +432,31 @@ Saturday, under an hour of cycles and 1 to 2 hours by the clock with setup and t
 comparison at the end. Production is untouched. Nothing can be shipped while it runs: a
 ship resets a setting of the rehearsal's API, and the watcher's writes would be refused.
 
-**What it settles**: the render and compute links on real hosts (so the 1.25 to 3 times
-range collapses to one figure); the rate rows reach the real row store (226 a second
-measured with building sharing the thread, 800 estimated for the send alone); how fast the
-API answers reads while rows are sent; and memory by process, which decides the container
-size.
+**What it settles**, for each kind of host it lands on: the render and compute links and
+whole cycles' times, the slowest of its 60 busy cycles among them; the rate rows reach
+the real row store (226 a second measured with building sharing the thread, 800
+estimated for the send alone); how fast the API answers reads while rows are sent; and
+memory by process, which decides the container size.
+
+**Fast and slow hosts.** Cloudflare places each start of a container on a host; the run
+cannot choose the kind, and the two kinds differ about twofold. The earlier container runs
+got both only by starting often: of their seven runs, four landed on fast hosts, two on
+slow ones and one was killed before it showed, and a separate restart run landed on a
+slow one. Each start shows which kind
+it got by its time to ready (54 to 63 s fast, 97 to 107 s slow). So the short run gets a
+slow host and a fast one only by starting the container several times, as many as it
+takes to see both; each further start adds about 9,000 file writes and 30,000 rows,
+cents at list prices (estimated). **If it lands on one kind only**, it settles the 1.25
+to 3 times range for that kind alone. Landing only on fast hosts leaves the lateness
+tables, which are for the slow kind, scaled by the about twofold difference seen in
+earlier runs rather than measured; landing only on slow hosts settles every figure on this
+page that matters for the bound, and leaves the fast host's figures, which only lower
+the cost's processor part, estimated.
 
 **What the earlier container runs left open.** On Wed 2026-12-23 00:30 to 02:55 PT the
 pipeline's own code, arranged as the watcher runs it, ran in Cloudflare containers: seven
-runs on six sizes, each a rebuild, a busy-stretch cycle and week-1 cycles. They measured
+runs on six combinations of processors and memory ([7.6](#76-the-container-size)), each
+a rebuild and, where it lived, a busy-stretch cycle and week-1 cycles. They measured
 the compute step (14.5 s on a slow host), the full render, uploads, rows built and sent in
 a thread while the render ran (226 to 430 rows a second), memory by size and the time to
 start. They ran before the file restructuring, render by inputs, the priority hand-over
@@ -387,16 +464,22 @@ and the upload process, so they could not time the watcher's steps as built, sep
 send from building rows, or measure the upload process's memory.
 
 **What must be true first**, of the three conditions of the whole-day real rehearsal
-([7.3](#73-the-whole-day-real-rehearsal)):
+([7.3](#73-the-whole-day-real-rehearsal)), each as of Thu 2026-12-24:
 
-- The run's timer for building rows fixed: **needed**. The run exists to time the steps,
-  and that timer reads zero.
-- The run's bound on purged addresses raised: **needed**. The busy stretch is where the
-  whole-day local run reached 60 addresses against the bound of 56.
-- Pull request 166 merged: needed only if the short run uses the rehearsal's full setup,
-  which empties the rehearsal's bucket. **Not known**: whether it can skip that setup.
+| Condition | For this run | State |
+|---|---|---|
+| The run's timer for building rows fixed | **Needed**: the run exists to time the steps, and that timer reads zero, because it times a step the cycle no longer calls | Not built; no pull request open for it |
+| The run's bound on purged addresses raised | **Needed**: the busy stretch is where the whole-day local run reached 60 addresses against the bound of 56 | Not built; no pull request open for it |
+| Pull request 166 merged: the rehearsal's setup empties its bucket many objects at a time instead of one at a time | Needed only if the run uses the rehearsal's full setup, which empties the bucket. **Not known**: whether it can skip that setup | **Open and unmerged** since Wed 2026-12-23 08:28 PT; built and tested; it waits for a ship, since whoever merges ships at once |
 
-**Likely cost: about $1 to $2** (estimated; the arithmetic is in
+None of the three is the owner's to do: agents build, merge and ship them. Starting the run
+is the owner's call.
+
+**Order with ship 2.** Nothing ships while this run lasts, so ship 2
+([7.1](#71-ship-the-new-pages-now)) goes before it or after it, not during. Before it is
+the simpler order: the same ship can carry pull request 166 and the two fixes.
+
+**Likely cost: $0.68 to $1.85** (estimated; the arithmetic is in
 [the details](2026-12-24-match-day-architecture-details.md#72-a-short-measurement-in-a-real-cloudflare-container)):
 
 | Part | Estimate |
@@ -407,27 +490,31 @@ send from building rows, or measure the upload process's memory.
 | The rehearsal's machines at Google, 1 to 2 hours | $0.33 to $0.66 |
 | The comparison at the end | $0.15 |
 
-**Recommendation**: run it before the whole-day real rehearsal. It costs a fraction of the
-whole day's $7 to $9 and replaces every scaled figure on this page.
+**Recommendation**: run it, after ship 2 and the three conditions, before the whole-day
+real rehearsal, starting the container until both kinds of host have been seen. It costs
+a fraction of the whole day's $7.31 to $9.31 and replaces every scaled figure on this page
+for the hosts it lands on.
 
 ### 7.3 The whole-day real rehearsal
 
 **What it is.** The recorded Saturday replayed in a Cloudflare container, the four busiest
 hours at real pace, about 10 hours by the clock. It stays unstarted until the owner agrees.
 
-**What must be true first**:
+**What must be true first**: the three conditions of 7.2, all three needed here. Pull
+request 166 is needed because the full setup empties the bucket, and one object at a time
+it ran out its hour on the first attempt.
 
-- Pull request 166 merged: the rehearsal's setup empties its bucket many objects at a
-  time; one at a time it ran out its hour on the first attempt.
-- The run's timer for building rows fixed: it reads zero in every cycle since the
-  priority hand-over, because it times a step the cycle no longer calls.
-- The run's bound on purged addresses raised: it allows 56, and the whole-day local run
-  reached 60.
+**What it is for.** The watcher design names it the acceptance test, and the owner's
+decision of Mon 2026-12-21 made the match-day rehearsal stand for two of the conditions
+before the cutover ([7.7](#77-the-cutover-not-asked-for-now)). So it is needed before the
+cutover whatever 7.2 shows. Beyond 7.2 it shows a whole day: the slow stretches, the
+restart of the watcher, and how often Cloudflare restarts hosts, which only a long run
+shows. That last question alone does not justify $7.31 to $9.31 and ten hours without ships
+earlier than the cutover needs it.
 
 **Likely cost**: $14 to $17 was estimated before the file restructuring; with the new write
-counts about $7 to $9 at list prices (estimated). **Recommendation**: after 7.2, and only
-if 7.2 leaves a question that needs a whole day. **Not known**: how often Cloudflare
-restarts hosts, which only a long run shows.
+counts $7.31 to $9.31 at list prices (estimated). **Recommendation**: after 7.2, when the
+cutover is in view, not before. **Not known**: how often Cloudflare restarts hosts.
 
 ### 7.4 A leftover file for an offseason event
 
@@ -455,8 +542,9 @@ left three choices to the owner. The build proceeded on its recommendation for e
 that design allows; each is open to change, at the cost of a build and a ship.
 
 **1. What an event page draws before the season figures file arrives.** Only in the open
-case, an unsettled event whose season figures file is not yet at the edge, does the event
-file arrive first.
+case, an unsettled event (one from 14 h before its start date until 84 h after its end
+date begins, while TBA may still change it) whose season figures file is not yet at the
+edge, does the event file arrive first.
 
 | Option | What a visitor sees | Cost |
 |---|---|---|
@@ -474,7 +562,7 @@ normalised EPA with about ten lines of the pipeline's rule copied into TypeScrip
 |---|---|---|
 | **(a) A copy, guarded (taken)** | A test holds the page's copy to the pipeline's over shared values | A second copy of a rule |
 | (b) The file lists every value | 11,951 values, 41.5 KB, changing every score | Every event page reads about 40 KB more |
-| (c) Values stay in event files | No copy | 258 more event files a score |
+| (c) Normalised-EPA values stay in event files | No copy | 258 more event files a score (measured): normalised EPA only, the other season-wide figures staying in the season figures file |
 
 Nothing further is unknown.
 
@@ -486,7 +574,7 @@ publish old is still held: up to a minute or two.
 |---|---|---|
 | **(a) Accept the bound (taken)** | For up to a minute or two, one or two points' difference on 5 to 12% of normalised-EPA values | None |
 | (b) Join only matching files | No difference; the mixed case loads more slowly by one R2 read | About 2 KB more in the season figures file; a rule for a publish caught mid-write |
-| (c) Values stay in event files | No difference | About 2,200 files a score, the cost the restructuring removed |
+| (c) Every season-wide figure stays in event and team files, as the old fields do now | No difference | About 2,200 files a score, the cost the restructuring removed: every team and event file, not only those of choice 2 (c) |
 
 **Not known**: how often a visitor meets a joined pair.
 
@@ -506,10 +594,15 @@ page hold.
 **As things stand.** The watcher peaked at 2,941 MB in the whole-day local run before the
 collector change and levels at about 2.4 GB after it (measured locally). The upload
 process's own memory was never measured; the largest child process reached 2,550 MB,
-which may be another child. Cloudflare's published sizes pair 4 GiB with half a processor,
-6 GiB with one and 8 GiB with two. The container runs of Wed 2026-12-23 started sizes
-outside that list, 2 processors with 4 GiB and 1 with 6 GiB and 8 GiB (measured in a
-container), so a size can be asked for by processor and memory separately.
+which may be another child. Cloudflare's published sizes pair half a processor with
+4 GiB, one with 6 GiB, two with 8 GiB and four with 12 GiB. The container runs of Wed
+2026-12-23 started six combinations, asked for by processor and memory separately: two
+on the list (1 processor with 6 GiB, 2 with 8 GiB) and four outside it (1 processor with
+2, 4 and 8 GiB, 2 with 4 GiB). All six started, so a size outside the list can be asked
+for (measured in a container); 2 GiB and both 4 GiB combinations were then killed for
+memory under the code of that night. **Two processors with 6 GiB, the recommendation
+below, has never been started**: choosing it would be its first use, and it is off the
+list.
 
 | Option, with 2 processors | Memory a year | What happens |
 |---|---|---|
@@ -517,10 +610,27 @@ container), so a size can be asked for by processor and memory separately.
 | **6 GiB** | $220 | Room for an upload process of about 1 GB |
 | 8 GiB | $293 | Needed if the upload process really holds 2.5 GB |
 
-**Recommendation**: let 7.2 decide; if it does not, 6 GiB, since $73 a year buys margin
-against a 140 s gap. **Not known**: whether Cloudflare bills a size outside its published
-list at the same rates per GiB and per processor as the listed ones; if not, two
-processors cost the 8 GiB row.
+**Recommendation**: let 7.2 decide, run at 2 processors with 6 GiB so that its first use is
+in the rehearsal, not in production; if it does not decide, 6 GiB, since $73 a year buys
+margin against a 140 s gap. **Not known**: whether Cloudflare bills a size outside its
+published list at the same rates per GiB and per processor as the listed ones; if not, two
+processors cost the 8 GiB row, the only listed size with two. The bill for 7.2 would show
+it.
+
+### 7.7 The cutover: not asked for now
+
+Moving production from the tick to the watcher is the owner's call, and this page does
+not ask for it. It also hands production's API addresses from the server to the API
+Worker, which has a list of seventeen conditions of its own. What stands before it: the
+whole-day real rehearsal ([7.3](#73-the-whole-day-real-rehearsal)), which the owner's
+decision of Mon 2026-12-21 made stand for two of those conditions; of the other fifteen,
+three are not met, all three the synthetic test of the API, which waits for a person to
+move its quiet window
+([the conditions on Wed 2026-12-23](2026-12-17-server-on-cloudflare-progress.md#before-the-cutover-ship-the-conditions-on-wed-2026-12-23)).
+The earlier status page also left open whether week 1's miss at the upper scaling needs a
+remedy first
+([its open questions](2026-12-23-match-day-watcher-status.md#to-decide-in-the-conversation));
+the figures of 5a and 7.2's measurement are what it would be decided on.
 
 ## 8. What went wrong and what was learned
 
@@ -535,7 +645,7 @@ processors cost the 8 GiB row.
   was affected: production's API addresses are answered by the server, not the row store.
   The tick paid the rows to zero by 02:28 PT. A whole-season reprocess should have been
   expected to owe rows past 15 minutes.
-- **The week-1 findings' figure, 182 s to the API, was too optimistic.** It used the
+- **The week-1 findings' figure (5a), 182 s to the API, was too optimistic.** It used the
   rating steps alone; the whole-day local run showed a compute step about four times that,
   a separate step for finding changed rows, and 117 to 659 own rows in a week-1 score's
   cycle (each held one score) where 75 were assumed.
@@ -544,8 +654,8 @@ processors cost the 8 GiB row.
   whole-day local run measured 21.8 CPU s at the median for 67 files. The cause: deciding
   what to build by comparing whole tables, several times a cycle, which also set off
   collections of the whole memory. Deciding from each object's fingerprint fixed it.
-- **The test suite takes 13 to 14 minutes** on a quiet machine (775 s and 833 s, measured
-  locally), against a target of a few minutes. Not fixed.
+- **The test suite takes 13 to 14 minutes** (two runs, 775 s and 833 s, measured locally
+  at a load of 3 to 5 on 8 processors), against a target of a few minutes. Not fixed.
 
 ## 9. Open items not needing a decision
 

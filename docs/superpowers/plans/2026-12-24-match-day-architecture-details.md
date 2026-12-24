@@ -20,12 +20,14 @@ used and the difference is explained in the section that uses it.
 | Rows billed per row changed, a replay on the real row store | Wed 2026-12-23 11:48 to 11:56 PT | 1.0 row billed per row changed; API latency in that hour |
 | [Week-1 findings](https://github.com/chondl/statbotics/blob/cph-staging/docs/superpowers/research/2026-12-23-week1/findings.md) | Wed 2026-12-23 12:30 PT, updated once built | Which rows change in week 1; the 182 s figure; the encoder's speed as built |
 | The week-1 ceiling and profile | Wed 2026-12-23 17:20 PT | 121 s of fixed waiting; what compiled code could save |
-| The whole-day and week-1 local runs under the new file layout | Thu 2026-12-24 01:15 PT | Write counts, step times, memory, the cost by part |
+| The whole-day and week-1 local runs under the new file layout | ran Wed 2026-12-23 17:09 PT to Thu 2026-12-24 00:43 PT on code before render by inputs; written up Thu 2026-12-24 01:15 PT | Write counts, step times, memory, the cost by part |
 | [Render by inputs, pull request 180](https://github.com/chondl/statbotics/pull/180) | merged Wed 2026-12-23 23:51 PT | Render before and after |
 | The collector measurement | Wed 2026-12-23 23:15 to 23:51 PT | Collector pauses before and after; memory level |
 | Ship 1 and the fill | Thu 2026-12-24 01:12 to 02:28 PT | What is live; the alert |
 | The ship 2 review | Thu 2026-12-24 05:00 to 05:50 PT | The paired-run reading of page speed |
 | [The page comparison's record](https://github.com/chondl/statbotics/blob/feature/sf-match/docs/superpowers/research/2026-12-23-season-file/page-load.md) | Thu 2026-12-24 to 08:57 PT | Page speed, compressed |
+| The watcher's code, `backend/src/watcher/` on `cph-staging` at `a50831e6` | read Thu 2026-12-24 | Whether a cycle waits for its row send ([section 3](#3-the-architecture-as-it-stands)) |
+| [Pull request 166](https://github.com/chondl/statbotics/pull/166) and the open pull requests | read Thu 2026-12-24 09:40 PT | The state of 7.2's conditions |
 
 The page comparison's record gives the clock times of its last runs (the compressed runs
 and the 21-run comparison) as 15:57 to 16:58 PT; their records are stamped 15:57 to 16:58
@@ -63,6 +65,29 @@ event membership. A week-1 score really changes every event file of the season, 
 season lists, parts and figures, and the scoring teams' own files. Every other team file
 only looked changed before render by inputs, because only the season-wide fields had moved.
 
+**A cycle does not wait for its row send** (read from the code at `a50831e6`):
+
+- `watcher.py` `_hand_over` follows `handover.order`: plan, then for each priority group
+  build the rows in the cycle's thread and `rows_writer.submit` them, then render each
+  season and `files_writer.submit` its files.
+- `writers.py` `Writer.submit` puts the batch in the writer's queue and hands the write to
+  a pool of one thread (`ThreadPoolExecutor(max_workers=1)`); it returns at once. The
+  module's own rule: "a cycle never waits for a write".
+- `Watcher.cycle` begins with `_collect`, which takes only the writes already finished
+  (`Writer.collect`, no wait). Only `drain`, at the stop and the freeze, waits for writes.
+- `__main__.py` `loop` starts the next cycle `cycle_s` (30 s) after the last began, or at
+  once if it took longer, whether or not a send is still running.
+- So the page paths do not include the send, and the week-1 page figures (219 s and 279 s
+  at ×3 with the median cycle) stand as computed.
+- What the code adds that the formulas leave out: the rows writer is one thread, so a
+  cycle's season-wide batches wait behind a send still in flight from the cycle before; an
+  own batch goes ahead of waiting season-wide batches, and a season-wide send gives way at
+  its next batch boundary (`WATCHER_ROW_BATCH_ROWS`, 500 rows by default; about 2.2 s at
+  226 a second). A newer value of a row still waiting takes the older one's place
+  (`Queue`, `in_place`), so the queue does not grow with every cycle. The send thread
+  shares the cycle's process; its own processor work (requests, not row building) may
+  slow the render a little, which no measurement separates.
+
 **The rehearsal already writes as after ship 3.** Its setting leaves the old fields out;
 the setting is refused in any process that is not a rehearsal process.
 
@@ -77,7 +102,10 @@ for 2025.
 
 Inputs, from the watcher design's calendar (estimated): 12,296 publishes, of which 10,955
 in weeks 2 to 8 holding 15,971 scores and 1,341 in week 1 holding 2,401 scores; 4,066
-hours on days with events. March holds week 1 and 45% of weeks 2 to 8.
+hours inside some event's window (start date less 14 h to end date plus 12 h, the
+mirror's rule), which touch 196 calendar days, about 20.7 hours each on average; the
+other 169 days of 2026 have none (196 + 169 = 365). March holds week 1 and 45% of weeks 2
+to 8.
 
 **File writes** (measured locally): 61 writes for one score; 14.9 for each further score
 up to 22; 432 for a week-1 score.
@@ -108,14 +136,19 @@ service: 18,851 billed for 18,821 changed over three publishes).
 
 Disk 8 GB: $8.1. Asking while idle: $6.1 (the watcher design). Processor at $0.072 a
 vCPU-hour on the whole-day local run's 56.8 local CPU s a cycle with a change (the mean
-over its 363 cycles with a change): ×1.25, $17.5; ×1.53 (the fast-host ratio, used for
-the middle), $21.4; ×3, $41.8. Container total:
+over its 363 cycles with a change): ×1.25, $17.5; ×1.53, $21.4; ×3, $41.8. The middle's
+×1.53 is the fast host's ratio under the upper rule (the rating steps take 4.2 to 4.6 s
+on a fast host against 3.0 s locally); it sits above the slow host's lower ratio of 1.25
+because the two come from different rules (the calibrated rule gives a fast host ×0.60).
+It is a midpoint for cost, not a host anyone measured the watcher on. Container total:
 
 - low, 4 GiB: 146.4 + 8.1 + 17.5 + 6.1 = $178;
 - middle, 6 GiB (the size the main page recommends): 219.6 + 8.1 + 21.4 + 6.1 = $255;
 - high, 6 GiB: 219.6 + 8.1 + 41.8 + 6.1 = $276.
 
-At 4 GiB the middle would be $182 and the year $308, $26 a month.
+At 4 GiB the middle would be $182 and the year $308, $26 a month. At 8 GiB each column
+rises by $73.2: the middle $328 and the year $454, $38 a month; the high $349 and the year
+$550, $46 a month.
 
 **Starts on days without play** (the watcher design, estimated): on the 169 days of 2026
 with no event in its window the starter asks TBA and starts the watcher a few times a day
@@ -161,10 +194,23 @@ so ×1.25 gives 36.6 vCPU-s × 12,296 = 125 hours, $9.0, and ×3 gives 300 hours
 processor with 4 GiB, standard-2 one processor with 6 GiB, standard-3 two processors with
 8 GiB, standard-4 four with 12 GiB. The limits page lists up to 8 processors and 24 GiB an
 instance, more than the price table. The container measurements of Wed 2026-12-23 started
-each run at the size it named, processor and memory separately: 1 processor with 2, 4, 6
-and 8 GiB, 2 processors with 4 and 8 GiB (measured in a container). Prices are given per
-GiB-second of memory provisioned and per processor-second used; the price page does not
-say whether a size outside the table is billed at those rates.
+each run at the size it named, processor and memory separately, six combinations in all
+(measured in a container):
+
+| Combination | On the published list | What happened |
+|---|---|---|
+| 1 processor, 2 GiB | no | started; killed for memory in the rebuild |
+| 1 processor, 4 GiB | no | started; killed for memory in the first cycle's render |
+| 2 processors, 4 GiB | no | started; killed for memory in the first cycle's render |
+| 1 processor, 6 GiB | yes (standard-2) | ran the cycles |
+| 1 processor, 8 GiB | no | ran the cycles, twice |
+| 2 processors, 8 GiB | yes (standard-3) | ran every cycle |
+| **2 processors, 6 GiB (the recommendation)** | no | **never started** |
+
+The memory kills were under that night's code (every season's team years as objects, a
+full render every cycle), which peaked far above the watcher as built. Prices are given
+per GiB-second of memory provisioned and per processor-second used; the price page does
+not say whether a size outside the table is billed at those rates.
 
 **What the watcher needs** (the container measurements): on one processor of a slow host
 the 32 upload threads slowed the next compute step from 14.5 s to 33.8 s; a second
@@ -179,7 +225,7 @@ lateness tables scale from the compute step measured on one whole processor.
 | $359 to $659 a year (the watcher design) | Wed 2026-12-23 morning | Row writes at 4.2 rows billed per row changed, measured before a change on Sat 2026-12-19 made an ordinary write cost 1 row |
 | About $54 a month (the status page) | Wed 2026-12-23 10:30 PT | The watcher design's figures before both corrections |
 | $21 to $44 a month (the alternatives page) | Wed 2026-12-23 12:10 PT | Correct rows and the restructured files, but the container's memory still the watcher design's |
-| $21 to $40 a month, $32 at the middle (this page) | Thu 2026-12-24 01:15 PT | Memory from the whole-day local run; writes counted on the built layout; the middle at 6 GiB |
+| $21 to $40 a month, $32 at the middle; up to $46 with 8 GiB (this page) | Thu 2026-12-24 01:15 PT | Memory from the whole-day local run; writes counted on the built layout; the middle at 6 GiB |
 
 ## 5. Likely performance
 
@@ -211,8 +257,21 @@ above because the cycles differ.
 
 - **×1.25, calibrated**: the containers measured the compute step at 14.5 s on a slow host
   against 11.6 local CPU s here.
-- **×3, the watcher design's rule**: the whole season computes in 3.0 s locally and 8.0 to 9.0 s
-  on slow hosts.
+- **×3, the watcher design's rule**: the rating steps for the whole season compute in 3.0
+  s locally and 8.0 to 9.0 s on slow hosts (4.2 to 4.6 s on fast ones, ×1.53). Applied to
+  every local CPU second, it treats the seconds a busy machine (load 13 to 24 on 8
+  processors) added as real work too, so it is an upper bound by construction, the same
+  basis the main page gives.
+
+**The 90th percentile columns** add each step's own 90th percentile; the sources record
+steps per cycle, not whole cycles, and do not give the 90th percentile of whole cycles.
+The busy hours' slowest of each step (measured locally): compute 54.3, finding changed
+rows 69.8, building 16.6, render before render by inputs 163.9 CPU s; rows written 10,125.
+The render's slowest after render by inputs is not known over the day; the highest of
+the nine cycles of pull request 180's measurement is 5.7 s. A cycle holding all of these
+(not a cycle seen), at ×1.25: C = 3.2 + 1.25 × (54.3 + 69.8 + 16.6 + 5.7) = 186.2 s; API,
+every changed row, 61 + 186.2 + 3.2 + 1.25 × (54.3 + 69.8 + 16.6) + 10,125 ÷ 226 + 30 =
+501 s; page loaded 61 + 186.2 + 186.2 + 1.1 + 7 = 441 s (estimated).
 
 **The send rate.** 226 rows a second is measured in a container: on a slow host of one
 processor, 22,064 rows were built and sent to the real row store in a thread in 97.8 s
@@ -224,7 +283,10 @@ findings). Both tables use 226; week 1 is also given at 800.
 
 **The formulas** (slow host; each fixed wait at its longest): C is one cycle's work, asking
 (3.2 s, measured in a container) plus the four steps scaled; the cycle under way is the
-larger of 30 s and C.
+larger of 30 s and C. A change waits out the cycle under way, then its own cycle's work,
+so C counts twice in every path. The page paths leave out the send because the cycle
+renders while the rows writer sends ([section 3](#3-the-architecture-as-it-stands)); the
+API paths assume the rows writer is free at the hand-over.
 
 - API, every changed row: 61 + cycle under way + asking + compute + finding + building +
   rows ÷ 226 a second + 30.
@@ -245,13 +307,16 @@ larger of 30 s and C.
 compute 9.5 and 16.9; finding changed rows 5.3 and 12.8; building 17,764 rows 7.6 (0.42 ms
 a row); render before render by inputs 12.1 and 22.5, after it 2.3 and 5.6 (pull request
 180's own side-by-side measurement, whose "before" median of 9.9 s comes from other
-cycles). Asking 0.3 s (measured in a container). Upload 2.2 s. The rows of teams with no
-match yet go last: 11,301 of the 17,764 in the cycle used.
+cycles). Asking 0.3 s (measured in a container): the week-1 case asks the stand-in 29
+paths (4.9 MB), where the busy stretch of weeks 2 to 8 asks 84 (5.8 MB, 3.2 s). Upload
+2.2 s. The rows of teams with no match yet go last.
 
 17,764 is the most rows a scored cycle of the week-1 local run wrote (cycle 5: 659 own,
 5,804 of teams that have played, 11,301 of teams with no match yet). 17,624 is the count,
-field by field, of the rows one week-1 score changes; a cycle also carries the rows of
-other changes TBA reported in it, so it can write more or fewer.
+field by field, of the rows one week-1 score changes (the week-1 findings: 6,323 of teams
+that have played, 11,301 of teams with no match yet). The 11,301 are the same set in both
+counts: 64% of the score's 17,624 and of the cycle's 17,764 alike. The cycle's 140 extra
+rows are rows of teams that have played, from other changes TBA reported in that cycle.
 
 | | ×1.25 median | ×3 median | ×1.25 slowest | ×3 slowest |
 |---|---|---|---|---|
@@ -265,9 +330,11 @@ match yet take 50.0 s (11,301 ÷ 226), so the rows of teams that have played rea
 about 50 s before them: at ×3 with the median cycle, by about 261 s at the latest.
 
 The week-1 API figures here use the chain formula. The local measurements of Thu
-2026-12-24 also ran the repository's week-1 simulation, which gives slightly lower figures
-(178 s against 185 s by the formula for the same inputs before render by inputs), because
-not every score meets the slowest cycle.
+2026-12-24 also ran the repository's week-1 simulation (the recorded first Saturday's
+1,167 scores through the watcher's order and in-place queue, rows sent at 800 a second),
+which gives slightly lower figures (178 s against 185 s by the formula for the same
+inputs before render by inputs), because not every score meets the slowest cycle. At 226
+rows a second, where a send outlasts most cycles, it has not been run.
 
 **Earlier lateness figures and why they differ:**
 
@@ -305,7 +372,10 @@ this page uses.
 
 **Production's build against itself** (08:31 to 08:41 PT, 7 runs, 38 cells): 2 cells flagged
 as a consistent cost (a past-season event, cold, phone, +26 ms; event to match move,
-phone, +15 ms) and 2 failing the pass rule.
+phone, +15 ms) and 2 failing the pass rule. This is the only noise measure, at 7 runs;
+the comparison ran 21. Of the after-ship-3 differences, those of the unsettled event's
+three cells and the match to event move have an attributed cause, the season figures
+file's extra request; the match and past-season cells (0 to +9 ms) have none.
 
 **Earlier runs served scripts uncompressed** (before 07:57 PT). There the event and match
 pages on a phone were consistently 10 to 40 ms slower. Uncompressed, a script's added bytes cost
@@ -360,9 +430,11 @@ a race in the test present on every build, including production's.
 estimate for the old layout, about 27.8 million file writes a year at $4.50 a million
 above R2's free million a month; its month-by-month working is not on that page. Uploads
 of 19 to 65 s a busy cycle were measured in a container on the old layout (3,674 changed
-files a cycle, 32 at a time). **Option (b)'s figure**: carrying the season-wide values in
-event files instead of the season figures file costs 258 more event files a score
-(measured, the season-file design's choice 2).
+files a cycle, 32 at a time). **Option (b)'s figure**: keeping the normalised-EPA values
+in event files costs 258 more event files a score (measured, the season-file design's
+choice 2 (c)); keeping every season-wide figure there, the old fields, costs about 2,200
+files a score (its choice 3 (c)). What it would cost to carry only what the event page
+takes from the season figures file is not worked out.
 
 **After ship 3**, by cell (from the table in [5b](#b-page-speed)): event pages on a phone
 +13, +11 and +20 ms; the match to event move +22 ms; match and past-season pages 0 to +9
@@ -387,9 +459,35 @@ The arithmetic, from the write counts measured locally under the new layout:
 - The comparison at the end, $0.15.
 - Total: $0.68 for 1 hour with writes inside the allowances, $1.85 for 2 hours at list
   prices (estimated).
+- Each start beyond the two: about 9,000 file writes and about 30,000 rows, $0.04 and
+  $0.03 at list prices, $0 inside the allowances, and about 1 to 2 minutes of container
+  time to ready (estimated).
+
+**Fast and slow hosts in the earlier runs** (the container measurements): host speed was
+Cloudflare's placement, not chosen, and the container's location was not recorded. Of the
+seven measuring runs, four were on fast hosts (1 processor 4 GiB, 62.9 s to ready;
+1 processor 8 GiB twice, 59.1 and 53.7 s; 2 processors 8 GiB, 57.0 s), two on slow ones
+(2 processors 4 GiB, 97.0 s; 1 processor 6 GiB, 106.8 s), and one (1 processor 2 GiB) was
+killed before it was ready, its host's speed not shown. A separate restart run's
+instance was on a slow host: ready after 103.3 s at its first start, and after 102 s at
+the start that followed its kill. On fast hosts the rating
+steps take 4.2 to 4.6 s and the full render 19 to 22 s; on slow ones 8.0 to 9.0 s and 34
+to 39 s. The measurements note that each shape ran once (8 GiB twice), so their figures
+are ranges seen, not a distribution.
+
+**The conditions' state** (Thu 2026-12-24 09:40 PT):
+
+- The timer for building rows: `backend/matchday/contained_real.py` still times
+  `w.rows.changed` (`f.timed("rows_build_s", …)`), which the watcher's cycle no longer
+  calls since the priority hand-over (it calls `Rows.plan` and `Rows.build`). Not built;
+  no open pull request touches it.
+- The bound on purged addresses: not raised; no open pull request touches it.
+- [Pull request 166](https://github.com/chondl/statbotics/pull/166), "Rehearsal setup:
+  delete the Google bucket's objects in parallel": open since Wed 2026-12-23 08:28 PT, not
+  a draft, with its test; its text says it is not merged because a merge needs a ship.
 
 **The earlier container runs** (the container measurements, Wed 2026-12-23 00:30 to 02:55
-PT): seven runs on six sizes (1 processor with 2, 4, 6 and 8 GiB, the 8 GiB twice; 2
+PT): seven runs on six combinations of processors and memory (1 processor with 2, 4, 6 and 8 GiB, the 8 GiB twice; 2
 processors with 4 and 8 GiB). Each ran a rebuild; those that lived ran the busy stretch's
 cycle of 23 scores and week-1 cycles. 2 GiB and 4 GiB were killed for memory in the full
 render. The code was the pipeline's own (computing whole, rendering every file, rows built
@@ -452,8 +550,11 @@ The alert, in order (Thu 2026-12-24, Pacific):
 | by 02:28 | The tick pays the rows to zero; the failure check answers ok |
 
 The suite on the build of ship 1 and ship 2 (measured locally, load 3 to 5 on 8
-processors): backend 320 and 326 s, pages 268 s, deploy 79 and 83 s, API Worker 77 and
-87 s, frontend 20 s, starter 11 and 14 s; 775 and 833 s in all.
+processors): the first run 775 s in all (backend 320 s, pages 268 s, deploy 79 s, API
+Worker 77 s, frontend 20 s, starter 11 s); the second 833 s in all, of which the parts
+recorded are backend 326 s, deploy 83 s, API Worker 87 s, frontend 20 s and starter 14 s
+(530 s). Its pages time was not recorded separately; the total leaves about 303 s for
+it.
 
 ## 9. Open items not needing a decision
 
