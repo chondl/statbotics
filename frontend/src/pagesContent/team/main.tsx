@@ -7,6 +7,7 @@ import { Fetched } from "../../api/core/fetched";
 import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { lastSeasonOf, teamPageReadable } from "../../api/core/pageReads";
 import { getTeam, getTeamYear } from "../../api/team";
+import { readTeamFiguresWhenDrawn } from "../../api/teamFigures";
 import ContentDrawn from "../../components/ContentDrawn";
 import DataStatus from "../../components/DataStatus";
 import { FollowButton } from "../../components/FollowButton";
@@ -97,6 +98,7 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
       }
 
       setDataByKey((prev) => withResult(prev, key, result.data));
+      if (year === CURR_YEAR) readTeamFiguresWhenDrawn(team, year);
     };
 
     if (teamPageReadable(team, year, CURR_YEAR)) {

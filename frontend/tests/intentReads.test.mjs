@@ -34,7 +34,8 @@ import {
 } from "../src/api/core/pageReads.ts";
 import { readRecordsView } from "../src/api/core/records.ts";
 import { maxRequests } from "../src/api/core/paths.ts";
-import { readEventFile, seasonFiguresCompanions } from "../src/api/core/seasonFiguresReads.ts";
+import { readEventFile } from "../src/api/core/seasonFigures.ts";
+import { seasonFiguresCompanions } from "../src/api/core/seasonFiguresReads.ts";
 import { makeStore } from "../src/api/core/store.ts";
 
 const CURR = 2027;
@@ -736,9 +737,10 @@ test("the page's fetchers and intent reads use the one function per page kind", 
   // An event page's first reads are one function, loaded only where event files are read:
   // intent reads toward a team, event or match page load it and weigh its companion read
   // beside its file.
-  assert.deepEqual(callers(/\bfunction readEventFile\(/), ["api/core/seasonFiguresReads.ts"]);
+  assert.deepEqual(callers(/\bfunction readEventFile\(/), ["api/core/seasonFigures.ts"]);
   assert.match(
     text("api/storage.tsx"),
-    /export function startIntentRead[\s\S]*?freshness\.kind === "of" \? freshness\.path : undefined[\s\S]*?import\("\.\/seasonFiguresReads"\)[\s\S]*?installSeasonFigures\(\);[\s\S]*?readEventFile: m\.readEventFile/
+    /export function startIntentRead[\s\S]*?freshness\.kind === "of" \? freshness\.path : undefined[\s\S]*?import\("\.\/intentPageReads"\)[\s\S]*?installSeasonFigures\(\);[\s\S]*?readEventFile: m\.readEventFile/
   );
+  assert.match(text("api/intentPageReads.ts"), /export \{ readEventFile \} from "\.\/core\/seasonFigures";/);
 });

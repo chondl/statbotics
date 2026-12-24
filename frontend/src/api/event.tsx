@@ -2,12 +2,13 @@ import { APITeamMatch } from "../types/api";
 import { EventData } from "../types/data";
 import { Fetched } from "./core/fetched";
 import { teamMatchesOf, unlistedIsNotFound } from "./core/paths";
+import { readEventFile } from "./core/seasonFigures";
 import { readEventsList } from "./header";
-import { installSeasonFigures, readEventFile } from "./seasonFiguresReads";
+import { installSeasonFigures } from "./seasonFiguresReads";
 import { readFreshOrSettled } from "./storage";
 
 // An event file is fresh inside its own unsettled window, settled outside it; read by
-// readEventFile (core/seasonFiguresReads.ts), which intent reads use too, and joined there
+// readEventFile (core/seasonFigures.ts), which intent reads use too, and joined there
 // with its season's season figures file (a missing one is the status line naming it).
 // not_found when the event file cannot be read and `events/all` holds no such event.
 export async function getEvent(key: string): Promise<Fetched<EventData>> {

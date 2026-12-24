@@ -3,18 +3,24 @@
 // the event's data and each team event's normalised EPA is computed from the file's table
 // exactly as the pipeline computes it, so no component changes and every value shown is the
 // one the event file carried. Until the old fields leave the event files the join replaces
-// them, so no page reads them.
-// Import-free (type-only imports aside), erasable TypeScript: tests/seasonFigures.test.mjs holds normEpa to the
-// pipeline's function over the shared vectors (backend/tests/data/norm_epa_vectors.json).
+// them, so no page reads them. Only the event and match pages, and the intent reads toward
+// them, load this module.
+// Erasable TypeScript; it imports only other import-free modules, by their .ts path:
+// tests/seasonFigures.test.mjs holds normEpa to the pipeline's function over the shared
+// vectors (backend/tests/data/norm_epa_vectors.json).
 import type { APITeamEvent } from "../../types/api";
 import type { EventData } from "../../types/data";
 import type { NormEpaTable, SeasonFiguresFile } from "../../types/seasonFigures";
 import type { Fetched } from "./fetched";
+import type { Freshness } from "./store";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { paths } from "./paths.ts";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { carriesSeasonFigures, seasonFiguresFreshness, seasonFiguresPathOf } from "./seasonFiguresReads.ts";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { eventFreshness } from "./store.ts";
 
-// The season figures file of an event's season (`event/2027casj` -> `season_figures/2027`).
-export function seasonFiguresPathOf(eventPath: string): string {
-  return `season_figures/${eventPath.slice("event/".length, "event/".length + 4)}`;
-}
+type Read = <T>(path: string, freshness: Freshness<T>) => Promise<Fetched<T>>;
 
 // The pipeline's index of the first point not below x (Python's bisect_left).
 function bisectLeft(points: number[], x: number): number {
@@ -48,20 +54,6 @@ export function normEpa(table: NormEpaTable, epa: number): number {
   return Math.trunc(v + 0.5);
 }
 
-// Whether an event file carries the season figures itself: written while the old fields
-// were embedded (every past season's file, a live season's until ship 3, and any copy a
-// browser stored before), it holds `year` and each team event's `epa.norm`, the very values
-// the join would compute, from the same publish. Such a file is drawn from its own fields and
-// needs no season figures file; only a file written without them (`left_out`) does. This is
-// the file's own data, not a second address: nothing is read in its place, and a file
-// without the fields is joined or is the status line. The keys are present or absent as a
-// whole (the writer's `event_file_left_out`); `norm` may be null (a season with no table).
-export function carriesSeasonFigures(data: unknown): boolean {
-  const d = data as { year?: unknown; team_events?: { epa?: object | null }[] } | null;
-  if (!d || d.year === undefined || !Array.isArray(d.team_events)) return false;
-  return d.team_events.every((te) => !!te.epa && "norm" in te.epa);
-}
-
 // The event's data as the page draws it. Both files must be in hand: a missing event file
 // is the event's status line (or not_found), a missing season figures file the status line
 // naming that file; there is no fallback to the event file's own old fields. A season with
@@ -86,4 +78,21 @@ export function joinSeasonFigures(
   };
   const times = [event.storedAt, figures.storedAt].filter((t): t is number => t !== undefined);
   return times.length ? { status: "ok", data, storedAt: Math.min(...times) } : { status: "ok", data };
+}
+
+// An event page's and a match page's data: the event file, fresh inside the event's own
+// window, joined with its season's season figures file, read with it in the same stage
+// (core/companions.ts) and judged by the event's window. The page draws once, when both
+// are in hand; either missing is the status line naming it. An event file that carries the
+// season figures itself (`carriesSeasonFigures`: written with the old fields embedded) is
+// drawn from its own fields as soon as it is in hand: the store reads no season figures
+// file for such a copy drawn with no request, and the one a network read asked for in its
+// stage is not waited for.
+export async function readEventFile(key: string, read: Read): Promise<Fetched<EventData>> {
+  const path = paths.event(key);
+  const event = read<EventData>(path, eventFreshness as Freshness<EventData>);
+  const figures = read<SeasonFiguresFile>(seasonFiguresPathOf(path), seasonFiguresFreshness(path) as Freshness<SeasonFiguresFile>);
+  const e = await event;
+  if (e.status === "ok" && carriesSeasonFigures(e.data)) return e;
+  return joinSeasonFigures(e, await figures);
 }

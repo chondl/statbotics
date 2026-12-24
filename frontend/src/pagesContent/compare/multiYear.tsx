@@ -5,7 +5,7 @@ import { createFilter } from "react-select";
 import WindowedSelect from "react-windowed-select";
 
 import { Fetched } from "../../api/core/fetched";
-import { getTeamWithFigures } from "../../api/team";
+import { getTeamWithFigures } from "../../api/teamFigures";
 import DataStatus from "../../components/DataStatus";
 import LineChart from "../../components/Figures/Line";
 import { TeamSearchOption } from "../../components/TeamSearchOption";

@@ -5,17 +5,15 @@ import { Fetched } from "./core/fetched";
 import { readTeamPage } from "./core/pageReads";
 import { isListedTeam, paths, teamMatchesOf, unlistedIsNotFound } from "./core/paths";
 import { Freshness } from "./core/store";
-import { readTeamWithFigures, teamFiguresPartPath } from "./core/teamFigures";
 import { teamPartStart } from "./core/teamParts";
-import { SeasonPart, teamFileFreshness, teamFreshness } from "./core/teamYear";
-import { whenContentDrawn } from "../components/ContentDrawn";
+import { SeasonPart, teamFileFreshness } from "./core/teamYear";
 import { readTeamsList } from "./header";
 import { installSeasonFigures } from "./seasonFiguresReads";
 import { peekStored, readFreshOrSettled, readNow, rehint } from "./storage";
 
 // team/{n} by the freshness the page gives it; not_found when the file cannot be read
 // and `teams/all` holds no such team.
-async function readTeam(team: number, freshness: Freshness<TeamData>): Promise<Fetched<TeamData>> {
+export async function readTeam(team: number, freshness: Freshness<TeamData>): Promise<Fetched<TeamData>> {
   const result = await readFreshOrSettled<TeamData>(paths.team(team), freshness);
   if (result.status !== "missing") return result;
   return unlistedIsNotFound(result, await readTeamsList(), isListedTeam(team));
@@ -38,7 +36,7 @@ export async function getTeam(team: number, year?: number): Promise<Fetched<Team
 // them (installSeasonFigures).
 export async function getTeamYear(team: number, year: number): Promise<Fetched<TeamYearData>> {
   installSeasonFigures();
-  const result = await readTeamPage(team, year, {
+  return readTeamPage(team, year, {
     currYear: CURR_YEAR,
     read: readFreshOrSettled,
     peek: peekStored,
@@ -52,18 +50,6 @@ export async function getTeamYear(team: number, year: number): Promise<Fetched<T
       return unlistedIsNotFound(result, await readTeamsList(), isListedTeam(n));
     },
   });
-  if (year === CURR_YEAR && result.status === "ok") readTeamFiguresWhenDrawn(team, year);
-  return result;
-}
-
-// The current-season team page reads its team's team figures part once its content is
-// drawn, not awaited and under its season part's windows (as team/{n} is read there), so a
-// click to the Summary view finds it in memory and sends no request.
-function readTeamFiguresWhenDrawn(team: number, year: number): void {
-  whenContentDrawn(async () => {
-    const part = (await peekStored<SeasonPart>(paths.seasonPart(year, teamPartStart(team))))?.data;
-    void readFreshOrSettled(teamFiguresPartPath(year, team), teamFreshness(part));
-  });
 }
 
 // A team's matches of a season, for the line charts: missing when the file cannot be read.
@@ -74,15 +60,4 @@ export async function getTeamYearTeamMatches(
   team: number
 ): Promise<Fetched<APITeamMatch[]>> {
   return teamMatchesOf<APITeamMatch>(await getTeamYear(team, year));
-}
-
-// team/{n} for the Summary view and the Compare chart: its current season's row from the
-// team's team figures part (readTeamWithFigures, core/teamFigures.ts). Both are read settled,
-// as team/{n} is everywhere but the current-season team page.
-export function getTeamWithFigures(team: number): Promise<Fetched<TeamData>> {
-  return readTeamWithFigures(team, CURR_YEAR, {
-    read: readFreshOrSettled,
-    readTeam: (freshness) => readTeam(team, freshness),
-    readNow,
-  });
 }

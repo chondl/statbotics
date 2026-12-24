@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 
 import { Fetched } from "../../api/core/fetched";
-import { getTeamWithFigures } from "../../api/team";
+import { getTeamWithFigures } from "../../api/teamFigures";
 import ContentDrawn from "../../components/ContentDrawn";
 import DataStatus from "../../components/DataStatus";
 import { APITeam } from "../../types/api";

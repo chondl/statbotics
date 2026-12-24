@@ -7,11 +7,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import {
-  joinSeasonFigures,
-  normEpa,
-  seasonFiguresPathOf,
-} from "../src/api/core/seasonFigures.ts";
+import { joinSeasonFigures, normEpa } from "../src/api/core/seasonFigures.ts";
+import { seasonFiguresPathOf } from "../src/api/core/seasonFiguresReads.ts";
 
 const VECTORS = JSON.parse(
   readFileSync(new URL("../../backend/tests/data/norm_epa_vectors.json", import.meta.url), "utf8")

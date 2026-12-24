@@ -1,27 +1,36 @@
-// The reads of the season figures file `season_figures/{year}` (the season-file design,
-// "Pages"): an event page's and a match page's first reads, and the store's companion rule
-// that reads an event file's season figures file with it. Only the pages that read event
-// files (event, match, team) and the intent reads toward them load this module
-// (api/seasonFiguresReads.ts), so the scripts every page loads carry none of it.
+// The season figures file `season_figures/{year}` as the store reads it (the season-file
+// design, "Pages"): an event file's companion, its season's season figures file, read with
+// it by the store's companion reads (core/companions.ts). Only the pages that read event
+// files (event, match, team) and the intent reads toward them load this module, through
+// api/seasonFiguresReads.ts, so the scripts every page loads carry none of it; the event and
+// match pages' join is apart (core/seasonFigures.ts), so the team page does not carry it.
 // Import-free (type-only imports aside), erasable TypeScript.
-import type { EventData } from "../../types/data";
-import type { SeasonFiguresFile } from "../../types/seasonFigures";
-import type { Fetched } from "./fetched";
 import type { Companions, Freshness, StoreCore } from "./store";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { makeCompanions } from "./companions.ts";
-// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { paths } from "./paths.ts";
-// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { carriesSeasonFigures, joinSeasonFigures, seasonFiguresPathOf } from "./seasonFigures.ts";
-// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { eventFreshness } from "./store.ts";
 
-type Read = <T>(path: string, freshness: Freshness<T>) => Promise<Fetched<T>>;
+// The season figures file of an event's season (`event/2027casj` -> `season_figures/2027`).
+export function seasonFiguresPathOf(eventPath: string): string {
+  return `season_figures/${eventPath.slice("event/".length, "event/".length + 4)}`;
+}
+
+// Whether an event file carries the season figures itself: written while the old fields
+// were embedded (every past season's file, a live season's until ship 3, and any copy a
+// browser stored before), it holds `year` and each team event's `epa.norm`, the very values
+// the join would compute, from the same publish. Such a file is drawn from its own fields and
+// needs no season figures file; only a file written without them (`left_out`) does. This is
+// the file's own data, not a second address: nothing is read in its place, and a file
+// without the fields is joined or is the status line. The keys are present or absent as a
+// whole (the writer's `event_file_left_out`); `norm` may be null (a season with no table).
+export function carriesSeasonFigures(data: unknown): boolean {
+  const d = data as { year?: unknown; team_events?: { epa?: object | null }[] } | null;
+  if (!d || d.year === undefined || !Array.isArray(d.team_events)) return false;
+  return d.team_events.every((te) => !!te.epa && "norm" in te.epa);
+}
 
 // The store's companion reads for event files (`companion` on eventFreshness): each event
 // file's companion is its season's season figures file, not read for a copy that carries
-// the season figures itself (`carriesSeasonFigures`: written with the old fields embedded).
+// the season figures itself.
 export function seasonFiguresCompanions(core: StoreCore): Companions {
   return makeCompanions(core, { pathOf: seasonFiguresPathOf, carries: carriesSeasonFigures });
 }
@@ -30,21 +39,4 @@ export function seasonFiguresCompanions(core: StoreCore): Companions {
 // window, read as and when the event file is.
 export function seasonFiguresFreshness(eventPath: string): Freshness<unknown> {
   return { kind: "of", path: eventPath };
-}
-
-// An event page's and a match page's data: the event file, fresh inside the event's own
-// window, joined with its season's season figures file, read with it in the same stage
-// (core/companions.ts) and judged by the event's window. The page draws once, when both
-// are in hand; either missing is the status line naming it. An event file that carries the
-// season figures itself (`carriesSeasonFigures`: written with the old fields embedded) is
-// drawn from its own fields as soon as it is in hand: the store reads no season figures
-// file for such a copy drawn with no request, and the one a network read asked for in its
-// stage is not waited for.
-export async function readEventFile(key: string, read: Read): Promise<Fetched<EventData>> {
-  const path = paths.event(key);
-  const event = read<EventData>(path, eventFreshness as Freshness<EventData>);
-  const figures = read<SeasonFiguresFile>(seasonFiguresPathOf(path), seasonFiguresFreshness(path) as Freshness<SeasonFiguresFile>);
-  const e = await event;
-  if (e.status === "ok" && carriesSeasonFigures(e.data)) return e;
-  return joinSeasonFigures(e, await figures);
 }

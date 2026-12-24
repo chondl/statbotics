@@ -138,7 +138,7 @@ export function readFreshOrSettled<T>(path: string, freshness: Freshness<T>): Pr
 // read function, memo and store as the page's own, each file read through the gate that
 // bounds the requests in flight. Not tracked by the early-read handover: they are not the
 // shown page's first reads.
-// A team, event or match page reads event files, whose reads (seasonFiguresReads.ts) are
+// A team, event or match page reads event files, whose reads (intentPageReads.ts) are
 // loaded first: only then, so a page with no intent toward one loads none of their code.
 // A companion read (`of`) is weighed beside its file.
 export function startIntentRead(destination: Destination, gate: Gate): Promise<unknown> {
@@ -156,7 +156,7 @@ export function startIntentRead(destination: Destination, gate: Gate): Promise<u
     followsTeam: followsTeam(),
   };
   if (isHeader(destination)) return readPageFirst(destination, deps);
-  return import("./seasonFiguresReads").then((m) => {
+  return import("./intentPageReads").then((m) => {
     m.installSeasonFigures();
     return readPageFirst(destination, { ...deps, readEventFile: m.readEventFile });
   });

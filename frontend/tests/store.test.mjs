@@ -9,7 +9,8 @@ import { makeReader } from "../src/api/core/reader.ts";
 import { resolvePath } from "../src/api/core/resolve.ts";
 import { eventWindow, isFresh } from "../src/api/core/freshness.ts";
 import { readTeamPage } from "../src/api/core/pageReads.ts";
-import { readEventFile, seasonFiguresCompanions } from "../src/api/core/seasonFiguresReads.ts";
+import { readEventFile } from "../src/api/core/seasonFigures.ts";
+import { seasonFiguresCompanions } from "../src/api/core/seasonFiguresReads.ts";
 import {
   LIVE_LIST,
   OWN_WINDOWS,

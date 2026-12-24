@@ -394,10 +394,10 @@ test("no page reads an old field but from a file that carries them: other event 
   // the current-season team page, which takes neither old field from it.
   assert.deepEqual(where(/\bpaths\.event\(/), [
     "api/core/pageReads.ts",
-    "api/core/seasonFiguresReads.ts",
+    "api/core/seasonFigures.ts",
     "api/core/teamYear.ts",
   ]);
-  const eventReads = files.find((f) => f.rel === "api/core/seasonFiguresReads.ts").text;
+  const eventReads = files.find((f) => f.rel === "api/core/seasonFigures.ts").text;
   assert.match(
     eventReads,
     /export async function readEventFile[\s\S]*?if \(e\.status === "ok" && carriesSeasonFigures\(e\.data\)\) return e;\s*return joinSeasonFigures\(e, await figures\);/
@@ -406,7 +406,7 @@ test("no page reads an old field but from a file that carries them: other event 
   assert.doesNotMatch(teamYear, /\.norm\b|event\.year\b|\bevents?\[[^\]]*\]\.year\b/);
   // Every event page and match page reads through getEvent, whose data is readEventFile's;
   // an intent read toward one is given it (pageReads.ts's readPageFirst).
-  assert.deepEqual(where(/\breadEventFile!?\(/), ["api/core/pageReads.ts", "api/core/seasonFiguresReads.ts", "api/event.tsx"]);
+  assert.deepEqual(where(/\breadEventFile!?\(/), ["api/core/pageReads.ts", "api/core/seasonFigures.ts", "api/event.tsx"]);
   assert.deepEqual(where(/\bgetEvent\(/).filter((f) => f.startsWith("api/")), ["api/event.tsx", "api/match.tsx"]);
   // team.norm_epa: read by no page.
   assert.deepEqual(where(/\bteam\??\.norm_epa\b/), []);
