@@ -140,8 +140,9 @@ class Watcher:
         self._by_team: Optional[Tuple[Tuple[int, ...], Dict[int, List[Any]]]] = None
         self.teams: List[Team] = []
         self.objs: Dict[int, objs_type] = {}
-        # What the files were last rendered from, per season (None: render every file).
-        self.rendered_from: Dict[int, Optional[objs_type]] = {}
+        # What the files were last rendered from, per season: its objects and their input
+        # digests (None: render every file).
+        self.rendered_from: Dict[int, Optional[Tuple[objs_type, Any]]] = {}
         self.rendered_teams: Optional[List[Team]] = None
         self.ready = False
         self.stopping = False
@@ -463,14 +464,6 @@ class Watcher:
     def _hand_over(self, changed: List[str], scores: Dict[str, int], now_ms: int) -> None:
         self.files.header = self._header(now_ms)
         own_events = {k for k in (asking.event_of(p) for p in changed) if k}
-        # The current season's team files embed the trailing season's team years: when the
-        # trailing season changed, the current season renders whole, as the tick's chained
-        # full current-year cycle does (only files whose content changed are handed over).
-        trailing_changed = any(
-            not files_mod.same_season(self.objs[y], self.rendered_from.get(y))
-            for y in self.years()
-            if y != constants.CURR_YEAR
-        )
         appeared = {key: p for key, p in self.pending.items() if key in scores}
         row_appeared = {(p.year, "matches", k): p.appeared_ms for k, p in appeared.items()}
         file_appeared = {f"event/{p.event}": p.appeared_ms for p in appeared.values()}
@@ -480,12 +473,16 @@ class Watcher:
         grouped: Dict[int, Dict[str, Set[Any]]] = {}
         built: Dict[str, Dict[Any, Any]] = {}
         rendered: Dict[int, Dict[str, Any]] = {}
+        digests: Dict[int, Any] = {}
+        trailing_changed: Optional[bool] = None
         # The order is `handover.order`'s: every row handed over before the render starts.
         for step in handover.order(self.years()):
             year = step.year
             if step.kind == handover.PLAN:
                 objs = self.objs[year]
                 plans[year] = self.rows.plan(year, objs, self.teams if year == constants.CURR_YEAR else None)
+                # Every object's input digest, taken once: the render reads which moved.
+                digests[year] = plans[year].digests()
                 own[year] = own_keys(year, objs, own_events)
                 grouped[year] = handover.groups(plans[year].keys, objs, own[year][0])
             elif step.kind == handover.BUILD:
@@ -498,6 +495,19 @@ class Watcher:
                 appeared_ms = {k: t for k, t in row_appeared.items() if k in items}
                 self.rows_writer.submit(Batch(handover.batch_step(step.groups), n, items, appeared_ms))
             elif step.kind == handover.RENDER:
+                if trailing_changed is None:
+                    # The current season's team files embed the trailing season's team years:
+                    # when the trailing season changed, the current season renders whole, as
+                    # the tick's chained full current-year cycle does (only files whose content
+                    # changed are handed over).
+                    trailing_changed = any(
+                        not files_mod.same_season(self.objs[y], digests[y], self.rendered_from.get(y))
+                        for y in self.years()
+                        if y != constants.CURR_YEAR
+                    )
+                last = self.rendered_from.get(year)
+                if trailing_changed and year == constants.CURR_YEAR:
+                    last = None
                 inputs = files_mod.Inputs(
                     teams=self.teams if year == constants.CURR_YEAR else self.season_teams[year],
                     prev_teams=self.rendered_teams,
@@ -505,10 +515,11 @@ class Watcher:
                     past_by_team=self._past_by_team(),
                     live={y: self.objs[y] for y in self.years() if y in self.objs},
                     seeds=self.seeds,
+                    digests=digests[year],
+                    prev_digests=None if last is None else last[1],
                 )
-                whole = trailing_changed and year == constants.CURR_YEAR
-                rendered[year] = self.files.render(year, None if whole else self.rendered_from.get(year), inputs)
-                self.rendered_from[year] = self.objs[year]
+                rendered[year] = self.files.render(year, None if last is None else last[0], inputs)
+                self.rendered_from[year] = (self.objs[year], digests[year])
             elif step.kind == handover.HAND_FILES:
                 (which,) = step.groups
                 own_files = own[year][1]

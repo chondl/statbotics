@@ -142,15 +142,19 @@ def _changed_season_wide(objs):
 
 
 def _render(objs, prev, teams, prev_teams):
+    from tests.test_watcher_render_gates import season_digests
+
     out = storage.Rendered(None)
     published = {f"event/{k}": "v" for k in objs[2]} | {f"team/{t.team}": "v" for t in teams}
-    files_mod.render_current(2026, objs, teams, {}, prev, prev_teams, published, [], out)
+    changes = files_mod.Changes(objs, season_digests(objs, teams), prev, season_digests(prev, prev_teams), teams, prev_teams)
+    files_mod.render_current(2026, objs, teams, {}, changes, published, [], out)
     return sorted(p for p in out.files if p.startswith(("event/", "team/")))
 
 
 def test_left_out_gate_renders_no_event_or_team_file_for_a_season_wide_change(monkeypatch):
-    """The watcher's gate (``files.render_current``, which takes the tick's
-    ``storage.event_inputs_changed`` and ``storage._team_render_set``): under ``embedded``
+    """The watcher's gate (``files.render_current``, the tick's rule of
+    ``storage.event_inputs_changed`` and ``storage._team_render_set`` read from the input
+    digests): under ``embedded``
     a season-wide change renders every event and team file, as built; under ``left_out``
     none, while a change of a file's own data (a team event's EPA, a team's record, a team
     year's California half) still renders it."""

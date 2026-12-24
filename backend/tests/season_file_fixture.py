@@ -59,6 +59,9 @@ class Cycle:
     rows_upserted: int
     files_written: int
     class_a: int
+    # Files the cycle's render built (compressed), whether or not their content changed: every
+    # file ``Files.changed`` was handed.
+    files_built: int
     # The watcher's season objects and published teams after the cycle, pickled.
     season_pickle: bytes = field(repr=False)
 
@@ -100,10 +103,19 @@ def _run(value: str, monkeypatch: Any, tmp_path_factory: Any) -> SliceRun:
         sl.at(start + timedelta(hours=3))
         w = sl.watcher()
         cycles: List[Cycle] = []
+        built = [0]
+        handed = w.files.changed
+
+        def counted(out: Any) -> Any:
+            built[0] += len(out.files)
+            return handed(out)
+
+        w.files.changed = counted
         with sl.running(w):
             w.rebuild()
             for _ in range(CYCLES):
                 rows0, files0, class_a0 = w.rows.upserted, w.files.files_written, w.files.class_a
+                built[0] = 0
                 figures = w.cycle()
                 w.drain()
                 watcher_rows, watcher_files = sl.published()
@@ -117,7 +129,7 @@ def _run(value: str, monkeypatch: Any, tmp_path_factory: Any) -> SliceRun:
                     watcher_rows=watcher_rows, watcher_files=watcher_files,
                     tick_rows=tick_rows, tick_files=tick_files, watcher_bodies=bodies,
                     rows_upserted=counts[0], files_written=counts[1], class_a=counts[2],
-                    season_pickle=season,
+                    files_built=built[0], season_pickle=season,
                 ))
                 sl.move(CYCLE_GAP_S)
     # What the run left in process-wide state, cleared as the suite clears it between tests.

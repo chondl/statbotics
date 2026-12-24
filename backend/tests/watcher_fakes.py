@@ -177,7 +177,10 @@ class FakeRows(_Sink):
         values.update({(year, "team_years", k): total for k in objs[1]})
         with self.lock:
             keys = {k for k, v in values.items() if self.planned.get(k) != v}
-        return SimpleNamespace(values=values, keys=keys)
+        tables: Dict[str, Dict[str, str]] = {}
+        for (_, table, k), v in values.items():
+            tables.setdefault(table, {})[k] = str(v)
+        return SimpleNamespace(values=values, keys=keys, digests=lambda: tables)
 
     def build(self, plan: SimpleNamespace, keys: Set[Any]) -> Dict[Any, Any]:
         """These keys of the plan, built (`Rows.build`)."""
