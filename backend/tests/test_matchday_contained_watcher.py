@@ -272,6 +272,27 @@ def test_the_run_s_season_figures_line_and_its_season_file_figures():
     assert cr.season_file_line(cycles) == (
         "season-file: cycles=3 scored=2; render_s p50=6 max=8; upload_s p50=3 max=5; files a cycle p50=45 max=90;"
         " files a score p50=45 max=45; rows a cycle p50=64 max=120; rows a score p50=64 max=64")
+    # Every cycle that saw a change carries every figure (`Figures._at` starts each at 0, the
+    # cycle sets its own): one missing is a defect of the run's figures, never read as 0.
+    del cycles[2]["files_write_s"]
+    with pytest.raises(KeyError, match="files_write_s"):
+        cr.season_file_line(cycles)
+    with pytest.raises(KeyError):
+        cr.cycle_table(cycles)
+
+
+def test_every_figure_the_lines_read_starts_with_the_cycle():
+    """The figures a cycle's entry starts with (`Figures._at`) and the ones its cycle sets
+    hold every figure the season-file line and the table read."""
+    from matchday import contained_real as cr
+
+    f = cr.Figures()
+    entry = dict(f._at(1))
+    entry.update({"cycle_s": 1.0, "changes": 1, "scores_seen": 1, "behind_s": 0.0})
+    assert set(cr.TABLE_FIGURES) <= set(entry)
+    assert {"render_s", "files_write_s", "files_written", "rows_sent"} <= set(entry)
+    cr.season_file_line([entry])
+    cr.cycle_table([entry])
 
 
 def test_the_run_s_season_wide_fields_reach_every_writer_and_its_processes(monkeypatch):
