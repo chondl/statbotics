@@ -362,3 +362,23 @@ test("the API page reads no data", () => {
   assert.doesNotMatch(text, /\bfetch\(|from "\.\.\/\.\.\/api\//);
   assert.ok(!files.some((f) => f.rel === "pages/apikey.tsx"), "/apikey is a redirect, not a page");
 });
+
+// A page ships after every file it reads exists (the root CLAUDE.md, "Prepared files change
+// only by adding"). The declared list's `until_marker` says the ship's check does not yet
+// require a family (`pages-precondition` passes without the fill's marker): so while an entry
+// carries it, no code under src names that family's path to read it. A build whose pages
+// read the family cannot pass the ship's check having required nothing: its declared list
+// must drop `until_marker` first, and then the check requires every file. The path grammar
+// (yearFromPath.ts, held to the shared vectors) and the type declarations read nothing.
+test("no page reads a family the declared list still marks until_marker", () => {
+  const declared = JSON.parse(readFileSync(join(FRONTEND, "../backend/tests/data/prepared_files.json"), "utf8"));
+  const family = (path) => path.slice(0, path.indexOf("/") + 1);
+  const readers = files.filter((f) => !f.rel.startsWith("types/") && f.rel !== "api/yearFromPath.ts");
+  const named = (fam) => readers.filter((f) => new RegExp(`[\`"']${fam}`).test(f.text)).map((f) => f.rel).sort();
+  const gated = declared.files.filter((e) => e.until_marker !== undefined);
+  for (const e of gated) {
+    assert.deepEqual(named(family(e.path)), [], `${e.path} carries until_marker, and these files read it`);
+  }
+  // The rule sees what it must: the event pages' paths are named the same way.
+  assert.ok(named("event/").length > 0);
+});

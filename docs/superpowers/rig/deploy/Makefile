@@ -240,6 +240,12 @@ UPLOAD_PAGES_CMD = $(SITE_DEPLOY) $(FRONTEND_DIR)/out \
 SHIP_CHECK_CMD = python3 -u $(RIG_DIR)/ship_check.py --site https://$(SITE_DOMAIN) \
   --api-host $(API_DOMAIN) --data-url https://$(DATA_DOMAIN) --archive $(SITE_ARCHIVE) --workers
 CHECK_PREPARED_CMD = python3 -u $(RIG_DIR)/check_prepared.py --data-url https://$(DATA_DOMAIN) --curr $(CURR_YEAR)
+# The files a release's pages read first that an earlier release's writers and fill write,
+# checked by the release's own declared list before anything changes (DEPLOY.md §1, "The
+# season-file ships"): until the fill's marker their past seasons are not required, so ship
+# 1 passes; ship 2's list drops `until_marker`, so ship 2 stops here while any is missing.
+PAGES_READ_FIRST = season_figures/{year} team_figures/{year}.part={start}
+PAGES_PRECONDITION_CMD = $(CHECK_PREPARED_CMD) $(foreach p,$(PAGES_READ_FIRST),--only $(p))
 SENTRY_RUN = $(SENTRY_REPORT) run --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE)
 SHIP_LOG_DIR ?= $(RIG_DIR)/ship-logs
 
@@ -337,7 +343,8 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # service holds every setting it must; read-only), proxy-permissions, proxy-secrets
 # (both proxies and the API Worker hold the copy token; read-only), archive-check (each build
 # archive's builds.json reads; an archive without its list stops the ship
-# before anything is built or written), build-api, export-site,
+# before anything is built or written), pages-precondition (check_prepared.py
+# --only over PAGES_READ_FIRST by this release's declared list; read-only), build-api, export-site,
 # upload-tool (fetches wrangler), api-worker-deps and deploy-api-worker (the API
 # Worker), upload-proxies (both accounts' proxy Workers with COPY_REQUESTS and the
 # routing switch, then the primary's log export), legacy-forward-check (the legacy API
@@ -387,6 +394,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  first proxy-permissions $(PROXY_PERMISSIONS_CMD); \
 	  first proxy-secrets $(PROXY_SECRETS_CMD); \
 	  first archive-check $(ARCHIVE_CHECK_CMD); \
+	  first pages-precondition $(PAGES_PRECONDITION_CMD); \
 	  first build-api $(BUILD_API_CMD); \
 	  first export-site bash -c '$(EXPORT_CMD)'; \
 	  first upload-tool $(WRANGLER) --version; \
@@ -595,6 +603,42 @@ fill-events-order: require-YEAR ## Write past seasons' Events order files from t
 	  --command python --args "^@@@^-c@@@$(FILL_EVENTS_ORDER_DRIVER)" \
 	  --cpu 2 --memory $(API_MEMORY) --task-timeout 3600 --max-retries 0; \
 	$(GC) run jobs execute $(FILL_EVENTS_ORDER_JOB_NAME) --region $(REGION) --wait
+
+# The season figures files of past seasons as a Cloud Run job
+# (src.site.season_figures_fill, source job-season-figures-fill; the season-file
+# design, "The fill"): every past season with matches (2002 on without 2021, and
+# 2026 once its trailing window has closed), or YEAR. Each season is checked first
+# (every stored normalised EPA reproduced from the table built from the stored
+# EPAs); a season that passes gets hist/<epoch>/season_figures/<season> under its
+# current year epoch where absent, a season that fails is named and not written,
+# and the job then fails. A run without YEAR then writes the marker
+# state/season_figures_filled to the site bucket once the index names every live season's
+# season figures file and team figures parts (else it names the season and fails); from the
+# marker on, check-prepared requires every season's file. CHECK_ONLY=1 checks and writes nothing.
+#
+# No pause: the fill takes no pipeline lock and writes neither manifest.json,
+# manifest.bin nor any year epoch, and writes only names no page has read. A
+# recompute meanwhile moves its season to a new epoch, whose files include its own
+# season figures file; the fill's copy under the older epoch is then read by no one.
+SEASON_FIGURES_FILL_JOB ?= statbotics-season-figures-fill
+SEASON_FIGURES_FILL_ARGS = ^@@@^-m@@@src.site.season_figures_fill$(if $(YEAR),@@@--year@@@$(YEAR))$(if $(filter 1,$(CHECK_ONLY)),@@@--check-only)
+
+.PHONY: fill-season-figures
+fill-season-figures: ## Check and write past seasons' season figures files from the stored tables, as a Cloud Run job. Usage: make fill-season-figures [YEAR=2019] [CHECK_ONLY=1]
+	@set -e; \
+	case "$(YEAR)" in ''|[12][0-9][0-9][0-9]) ;; *) echo "ERROR: YEAR must be a season (e.g. 2019) or unset, not '$(YEAR)'" >&2; exit 1;; esac; \
+	$(REQUIRE_JOB_SETTINGS); \
+	echo "Filling season figures files$(if $(YEAR), for $(YEAR)) as a Cloud Run job..."; \
+	if $(GC) run jobs describe $(SEASON_FIGURES_FILL_JOB) --region $(REGION) >/dev/null 2>&1; then \
+	  $(GC) run jobs delete $(SEASON_FIGURES_FILL_JOB) --region $(REGION) --quiet; \
+	fi; \
+	$(GC) run jobs create $(SEASON_FIGURES_FILL_JOB) \
+	  --image $(IMAGE_API) --region $(REGION) \
+	  --set-env-vars "^|^$(JOB_ENV)|RELEASE_COMMIT=$(RELEASE)" \
+	  --set-secrets "$(JOB_SECRETS)" \
+	  --command python --args "$(SEASON_FIGURES_FILL_ARGS)" \
+	  --cpu 2 --memory $(API_MEMORY) --task-timeout 3600 --max-retries 0; \
+	$(GC) run jobs execute $(SEASON_FIGURES_FILL_JOB) --region $(REGION) --wait
 
 # ------------------------------- THE ROW STORE --------------------------------
 # The row store behind the API Worker (DEPLOY.md §3, "The row store"; §6).
@@ -1157,6 +1201,26 @@ test-watcher: ## The match-day watcher's backend tests and its starter's suite, 
 	$(call timed,test-watcher-starter,$(TEST_WATCHER_STARTER)) || fail=1; \
 	exit $$fail
 
+# The season-file build's own tests (its plan's Verification), each part's time: its backend
+# test files, its frontend unit tests, and its two page suite files over a test export.
+TEST_SEASON_FILE_BACKEND = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt \
+  --with pytest --with httpx==0.24.1 python -m pytest -q tests/test_season_figures.py tests/test_season_file_writers.py \
+  tests/test_season_figures_fill.py tests/test_watcher_volume.py tests/test_rollover_rehearsal.py
+TEST_SEASON_FILE_FRONTEND = cd $(MAIN_DIR)/frontend && node --test --test-reporter=dot \
+  tests/seasonShapes.test.mjs tests/yearFromPath.test.mjs
+TEST_SEASON_FILE_PAGES = cd $(MAIN_DIR)/frontend && node tests/pages/run.mjs tests/pages/harnessTarget.test.mjs
+.PHONY: test-season-file page-load-contained
+test-season-file: ## The season-file build's backend, frontend unit and page suite tests, each one's time
+	@fail=0; \
+	$(call timed,test-season-file-backend,$(TEST_SEASON_FILE_BACKEND)) || fail=1; \
+	$(call timed,test-season-file-frontend,$(TEST_SEASON_FILE_FRONTEND)) || fail=1; \
+	$(call timed,test-season-file-pages,$(TEST_SEASON_FILE_PAGES)) || fail=1; \
+	exit $$fail
+
+PAGE_LOAD_CONTAINED = node $(MAIN_DIR)/docs/superpowers/research/2026-12-11-page-load-performance/harness/contained.mjs
+page-load-contained: ## The season-file build's contained page-load measurement and compatibility pass. Usage: make page-load-contained [NEW=<commit> | NEW_OUT=<dir>] [EARLIER=<commit>]
+	$(PAGE_LOAD_CONTAINED) $(if $(EARLIER),--earlier $(EARLIER)) $(if $(NEW),--new $(NEW)) $(if $(NEW_OUT),--new-out $(NEW_OUT))
+
 test: ## All six suites; prints each one's time and the total
 	@t0=$$(date +%s); fail=0; \
 	$(call timed,test-backend,$(TEST_BACKEND)) || fail=1; \
@@ -1166,6 +1230,14 @@ test: ## All six suites; prints each one's time and the total
 	$(call timed,test-watcher-starter,$(TEST_WATCHER_STARTER)) || fail=1; \
 	$(call timed,test-pages,$(TEST_PAGES)) || fail=1; \
 	echo "test: $$(( $$(date +%s) - t0 )) s in all$$( [ $$fail = 0 ] || echo ', FAILED' )"; exit $$fail
+
+# Outside the suite: it needs matchday-fetch's folder (MATCHDAY_LOCAL, matchday.mk).
+.PHONY: row-encoding-check
+row-encoding-check: ## Every row of production's past seasons and of 2026 at three recorded moments built with the row store's encoder and the encodings before it, compared byte for byte (backend/watcher_measure/row_encoding_check.py). Usage: make row-encoding-check DAY=2026-03-21
+	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
+	@test -d "$(MATCHDAY_LOCAL)/$(DAY)/recording" || { echo "ERROR: no recording at $(MATCHDAY_LOCAL)/$(DAY); run make matchday-fetch DAY=$(DAY)" >&2; exit 1; }
+	$(MATCHDAY_PY) watcher_measure.row_encoding_check --data $(MATCHDAY_LOCAL)/$(DAY) --part past
+	$(MATCHDAY_PY) watcher_measure.row_encoding_check --data $(MATCHDAY_LOCAL)/$(DAY) --part live
 
 site-route-show: ## Show which Worker serves the site's address (read-only; decommissioning step 1)
 	$(SITE_ROUTE) show $(FRONTEND_DOMAIN)

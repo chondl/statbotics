@@ -442,34 +442,74 @@ def team_boards(
 # ---------------------------------------------------------------- All time
 
 
+_TOTALS = ("w", "l", "t", "matches", "events")
+
+
+class AllTimeFold:
+    """The All time boards' running state over the seasons folded so far, oldest first: each
+    team's totals, its best run, the run still open at the end of the last season folded and
+    that season, and every event name. Past seasons do not change, so a long-running process
+    folds them once (``copy``) and continues the fold with the live seasons each time; the
+    result is the fold of every season from the start, since folding is in season order."""
+
+    def __init__(self) -> None:
+        self.total: Dict[int, Dict[str, int]] = {}
+        self.best: Dict[int, Optional[Run]] = {}
+        self.open_run: Dict[int, Optional[Run]] = {}
+        self.last_season: Dict[int, int] = {}
+        self.names: Dict[str, str] = {}
+        self.played = False
+        self.last_year: Optional[int] = None
+
+    def copy(self) -> "AllTimeFold":
+        """A fold to continue, leaving this one as it is: ``add`` replaces a team's totals and
+        runs, never changes them in place, so the copy shares them."""
+        out = AllTimeFold()
+        out.total = dict(self.total)
+        out.best, out.open_run = dict(self.best), dict(self.open_run)
+        out.last_season, out.names = dict(self.last_season), dict(self.names)
+        out.played, out.last_year = self.played, self.last_year
+        return out
+
+    def add(self, summary: Dict[str, Any]) -> None:
+        """Fold one season's summary, which must come after every season folded."""
+        year = summary["year"]
+        if self.last_year is not None and year <= self.last_year:
+            raise ValueError(f"season {year} folded after {self.last_year}")
+        self.last_year = year
+        self.played = self.played or bool(summary["teams"])
+        self.names.update(summary["event_names"])
+        total, best, open_run = self.total, self.best, self.open_run
+        for key, s in summary["teams"].items():
+            t = int(key)
+            before = total.get(t)
+            total[t] = {k: (before[k] if before else 0) + s[k] for k in _TOTALS}
+            self.last_season[t] = year
+            opened = open_run.get(t)
+            if s["all_wins"]:
+                open_run[t] = s["best"] if opened is None else join(opened, s["best"])
+            else:
+                b = best.get(t)
+                if opened is not None and s["prefix"] is not None:
+                    b = better(b, join(opened, s["prefix"]))
+                b = better(b, opened)
+                best[t] = better(b, s["best"])
+                open_run[t] = s["suffix"]
+            best[t] = better(best.get(t), open_run[t])
+
+
 def all_time(
-    summaries: List[Dict[str, Any]], teams: Dict[int, Any]
+    summaries: List[Dict[str, Any]], teams: Dict[int, Any], start: Optional[AllTimeFold] = None
 ) -> Tuple[Dict[str, Dict[str, List[int]]], List[Dict[str, Any]], Dict[str, str]]:
     """The three All time boards from the seasons' summaries (any order;
     folded oldest first): (``orders``, AllTimeRows, ``event_names``).
-    ``teams``: Team rows by number, for each team's current name and home."""
-    total: Dict[int, Dict[str, int]] = defaultdict(lambda: dict.fromkeys(("w", "l", "t", "matches", "events"), 0))
-    best: Dict[int, Optional[Run]] = defaultdict(lambda: None)
-    open_run: Dict[int, Optional[Run]] = defaultdict(lambda: None)
-    last_season: Dict[int, int] = {}
-    names: Dict[str, str] = {}
+    ``teams``: Team rows by number, for each team's current name and home.
+    ``start``: the fold of the seasons before every one of ``summaries``, continued (not
+    changed)."""
+    fold = start.copy() if start is not None else AllTimeFold()
     for summary in sorted(summaries, key=lambda s: s["year"]):
-        names.update(summary["event_names"])
-        for key, s in summary["teams"].items():
-            t = int(key)
-            for k in ("w", "l", "t", "matches", "events"):
-                total[t][k] += s[k]
-            last_season[t] = summary["year"]
-            if s["all_wins"]:
-                joined = s["best"] if open_run[t] is None else join(open_run[t], s["best"])
-                open_run[t] = joined
-            else:
-                if open_run[t] is not None and s["prefix"] is not None:
-                    best[t] = better(best[t], join(open_run[t], s["prefix"]))
-                best[t] = better(best[t], open_run[t])
-                best[t] = better(best[t], s["best"])
-                open_run[t] = s["suffix"]
-            best[t] = better(best[t], open_run[t])
+        fold.add(summary)
+    total, best, open_run, last_season, names = fold.total, fold.best, fold.open_run, fold.last_season, fold.names
 
     def rate(t: int) -> float:
         return _rate(total[t]["w"], total[t]["t"], total[t]["matches"])  # type: ignore

@@ -570,6 +570,7 @@ def real_setup(rec: Recording, plan: Any, dist: Any, production: Path, clock: St
     from src.watcher import store as watcher_store
     from src.watcher.__main__ import build
     from src.watcher.config import GRANT_NONE, Settings
+    from src.google import site_store
     from src.watcher.uploads import Uploads
 
     season = rec.manifest.season
@@ -604,7 +605,8 @@ def real_setup(rec: Recording, plan: Any, dist: Any, production: Path, clock: St
 
         def put_noted(jobs: Any) -> Any:
             answer = put(jobs)
-            parts["site"].objects.noted(answer["written"])
+            # A put of `key` writes the object `site_store.r2_key(key)` (`mirror_put`).
+            parts["site"].objects.noted([site_store.r2_key(k) for k in answer["written"]])
             return answer
 
         uploads.put = put_noted  # type: ignore[assignment]
@@ -632,13 +634,15 @@ def real_finish(parts: Dict[str, Any], clock: SteppedClock, plan: Any, status: i
     table = cr.cycle_table([figures.cycles[n] for n in sorted(figures.cycles)])
     for name, values in table.items():
         log(f"cycles {name}: {values}")
+    season_file = cr.season_file_line([figures.cycles[n] for n in sorted(figures.cycles)])
+    log(season_file)
     titles: Dict[str, int] = {}
     for e in parts["events"]:
         title = str(e.get("message") or e.get("title") or e.get("exception") or e)[:160]
         titles[title] = titles.get(title, 0) + 1
     return {
-        "equivalence": "not compared yet: run --compare", "saved": comparison.saved,
-        "points": len(comparison.points), "table": table,
+        "equivalence": "not compared yet: run --compare", "season_figures": "not compared yet: run --compare",
+        "season_file": season_file, "saved": comparison.saved, "points": len(comparison.points), "table": table,
         "cycles": [figures.cycles[n] for n in sorted(figures.cycles)],
         "rebuild_s": figures.rebuilds, "rss_after_cycles_mb": round(max(figures.rss), 1) if figures.rss else None,
         "peak_mb": round(cr.peak_mb(), 1), "stand_in_asks": parts["tba"].asks,
@@ -672,6 +676,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--step", type=float, default=1200.0, help="seconds between the week-1 scenario's cycles")
     ap.add_argument("--compare", help="a real watcher's run folder: compare its saved moments with the tick's publish")
     ap.add_argument("--point", type=int, help="with --compare, the one saved moment to compare (in this process)")
+    ap.add_argument("--season-wide-fields", choices=SEASON_WIDE_VALUES, default="embedded",
+                    help="SEASON_WIDE_FIELDS of the real watcher and of the tick's publishes it is compared with"
+                    " (the rehearsal runs left_out: matchday.env's MATCHDAY_SEASON_WIDE_FIELDS); the comparisons"
+                    " of --compare take the run's own")
     a = ap.parse_args(argv)
     # A local run with every outside system a fake, as `matchday.contained`'s.
     os.environ["PROD"] = "False"
@@ -685,7 +693,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         record = json.loads((folder / "run.json").read_text(encoding="utf-8"))
         real = record.get("real", record)
         result = run_real(real["recording"], folder, lambda log: compare_point(real, a.point, folder, log),
-                          log_name=f"compare-{a.point:02d}.log")
+                          real["season_wide_fields"], log_name=f"compare-{a.point:02d}.log")
         (folder / "points" / f"point-{a.point:02d}.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
         return 0
     if a.week1 is not None:
@@ -693,33 +701,39 @@ def main(argv: Optional[List[str]] = None) -> int:
             ap.error("--week1 runs the real watcher: give --production")
         at = datetime.fromisoformat(a.week1.replace("Z", "+00:00"))
         record = run_real(recording, out,
-                          lambda log: run_week1(recording, a.production, at, a.cycles, a.step, out, log))
+                          lambda log: run_week1(recording, a.production, at, a.cycles, a.step, out, log),
+                          a.season_wide_fields)
+        record["season_wide_fields"] = a.season_wide_fields
         (out / "run.json").write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
         print(f"matchday-contained-watcher: week 1, {len(record['saved'])} moments saved; record {out / 'run.json'};"
               f" {record['seconds']} s; compare with --compare {out}")
         return 0
     if a.production is None:
+        # The stub writes files of its own shape: the setting changes nothing it writes.
         record = run(a.day, recording, a.pipeline, a.fast)
     else:
         record = run_real(recording, out, lambda log: run(a.day, recording, a.pipeline, a.fast,
-                                                          production=a.production, log=log, out=out))
+                                                          production=a.production, log=log, out=out),
+                          a.season_wide_fields)
         record["real"].update({"day": a.day.isoformat(), "fast": a.fast, "recording": recording,
-                               "production": a.production})
+                               "production": a.production, "season_wide_fields": a.season_wide_fields})
     (out / "run.json").write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
     for line in record["report"]:
         print(line)
     if "real" in record:
+        print(record["real"]["season_file"])
         print(record["real"]["equivalence"])
     print(f"matchday-contained-watcher: record {out / 'run.json'}; {record['seconds']} s")
     return 0
 
 
-def run_real(recording: str, out: Path, body: Any, log_name: str = "run.log") -> Dict[str, Any]:
+def run_real(recording: str, out: Path, body: Any, season_wide_fields: str, log_name: str = "run.log") -> Dict[str, Any]:
     """A process of the real watcher's run: the process's settings applied before any `src`
     module that reads them is imported (`matchday.contained.apply_settings`: the season, the
-    stand-in's and the row store's addresses, R2 as the in-memory fakes), then `body(log)`,
-    every line in `log_name` in `out`, the console left quiet; the fake objects' folder and the
-    TBA cache folder removed at the end."""
+    stand-in's and the row store's addresses, R2 as the in-memory fakes; and
+    `season_wide_fields`, `apply_season_wide_fields`), then `body(log)`, every line in
+    `log_name` in `out`, the console left quiet; the fake objects' folder and the TBA cache
+    folder removed at the end."""
     import contextlib
     import shutil
 
@@ -729,6 +743,7 @@ def run_real(recording: str, out: Path, body: Any, log_name: str = "run.log") ->
     cache = tempfile.mkdtemp(prefix="tba-cache-", dir=out)
     contained.apply_settings(Recording.open(recording).manifest.season, contained.PRODUCTION_BUCKET, cache)
     os.environ["ROW_STORE_RECORDS"] = "r2"
+    apply_season_wide_fields(season_wide_fields)
 
     def log(line: str) -> None:
         log_file.write(line + "\n")
@@ -741,6 +756,24 @@ def run_real(recording: str, out: Path, body: Any, log_name: str = "run.log") ->
         objects = contained.OBJECTS_ROOT / str(os.getpid())
         if objects.exists():
             shutil.rmtree(objects)
+
+
+SEASON_WIDE_VALUES = ("embedded", "left_out")  # src.settings.SEASON_WIDE_VALUES (a test holds them equal)
+
+
+def apply_season_wide_fields(value: str) -> None:
+    """The run's SEASON_WIDE_FIELDS, for this process and the processes it starts (the
+    watcher's uploads, the comparisons): in the environment, and on the module attribute every
+    writer reads at call time. The process holds the rehearsal's settings (`apply_settings`),
+    so `rehearsal_problems` lets it leave the fields out."""
+    from src import settings
+
+    if value not in settings.SEASON_WIDE_VALUES:
+        raise ValueError(f"SEASON_WIDE_FIELDS has no value {value!r}")
+    os.environ["SEASON_WIDE_FIELDS"] = value
+    settings.SEASON_WIDE_FIELDS = value
+    if settings.rehearsal_problems():
+        raise ValueError(f"SEASON_WIDE_FIELDS={value}: {'; '.join(settings.rehearsal_problems())}")
 
 
 def run_week1(recording: str, production: str, at: datetime, cycles: int, step_s: float, out: Path,
@@ -772,7 +805,8 @@ def run_week1(recording: str, production: str, at: datetime, cycles: int, step_s
         log(f"week 1 cycle {c['cycle']}: changes={c.get('changes')} scores={c.get('scores_seen')}"
             f" rows_sent={c['rows_sent']} (17,624; 39,916) files_written={c['files_written']}")
     return {"mode": "week1", "at": at.isoformat(), "recording": recording, "production": production,
-            "equivalence": "not compared yet: run --compare", "saved": comparison.saved,
+            "equivalence": "not compared yet: run --compare", "season_figures": "not compared yet: run --compare",
+            "season_file": cr.season_file_line(cycles_out), "saved": comparison.saved,
             "points": len(comparison.points), "cycles": cycles_out,
             "table": cr.cycle_table(cycles_out), "rebuild_s": figures.rebuilds,
             "rss_after_cycles_mb": round(max(figures.rss), 1) if figures.rss else None,
@@ -829,13 +863,18 @@ def compare_all(out: Path, day: date) -> int:
         line = f"equivalence: week 1, {equal} of {len(results)} cycles equal"
     else:
         line = cr.equivalence_line(results, real["points"])
-    real["equivalence"], real["comparisons"] = line, results
+    figures = cr.season_figures_line(results)
+    real["equivalence"], real["season_figures"], real["comparisons"] = line, figures, results
     (out / "run.json").write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
     for r in results:
         print(f"{r['at']} cycle {r['cycle']}: rows={r['rows']} files={r['files']}"
-              f" {'equal' if r['equal'] else str(r['difference_count']) + ' differences'}")
+              f" {'equal' if r['equal'] else str(r['difference_count']) + ' differences'}"
+              + (f"; left the season: {', '.join(r['left_the_season'])}" if r["left_the_season"] else "")
+              + ("" if r["season_figures_equal"] else
+                 f"; season figures differ: {', '.join(r['season_figure_differences'][:5])}"))
     print(line)
-    passed = all(r["equal"] for r in results) and len(results) > 0
+    print(figures)
+    passed = all(r["equal"] and r["season_figures_equal"] for r in results) and len(results) > 0
     if passed:
         # The saved moments (about 60 MB each) go once every one is equal; a difference keeps
         # them for its investigation.

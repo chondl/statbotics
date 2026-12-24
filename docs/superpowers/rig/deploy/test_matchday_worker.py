@@ -299,6 +299,39 @@ class ShipTarget(test_ship_target.MakeCase):
         self.assertIn("--no-second-run", args)
         self.assertRegex(args[args.index("--release") + 1], "^[0-9a-f]{40}$")
 
+    def test_matchday_local_gives_the_real_watcher_season_wide_fields(self):
+        rc, out, err = self.make("matchday-local", "DAY=2026-03-21", "MATCHDAY_PY=probe", "PIPELINE=watcher",
+                                 "SEASON_WIDE_FIELDS=left_out")
+        self.assertEqual(rc, 0, out + err)
+        run, compare = [c["args"] for c in fakes.read_log(self.log) if c["cmd"] == "probe"]
+        self.assertEqual(run[run.index("--season-wide-fields") + 1], "left_out")
+        # The comparisons take the run's own value from its record.
+        self.assertNotIn("--season-wide-fields", compare)
+        open(self.log, "w").close()
+        rc, out, err = self.make("matchday-local", "DAY=2026-03-21", "MATCHDAY_PY=probe", "PIPELINE=watcher")
+        self.assertEqual(rc, 0, out + err)
+        for args in [c["args"] for c in fakes.read_log(self.log) if c["cmd"] == "probe"]:
+            self.assertNotIn("--season-wide-fields", args)
+
+    def test_matchday_local_refuses_season_wide_fields_without_the_real_watcher(self):
+        rc, out, err = self.make("matchday-local", "DAY=2026-03-21", "MATCHDAY_PY=probe", "SEASON_WIDE_FIELDS=left_out")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("PIPELINE=watcher", err)
+        self.assertFalse([c for c in fakes.read_log(self.log) if c["cmd"] == "probe"])
+
+    def test_season_file_volume_runs_every_case_on_the_day_s_folder(self):
+        rc, out, err = self.make("season-file-volume", "DAY=2026-03-21", "MATCHDAY_PY=probe")
+        self.assertEqual(rc, 0, out + err)
+        [args] = [c["args"] for c in fakes.read_log(self.log) if c["cmd"] == "probe"]
+        self.assertEqual(args[0], "matchday.season_file_volume")
+        pairs = dict(zip(args[1::2], args[2::2]))
+        self.assertTrue(pairs["--recording"].endswith("/2026-03-21/recording/"))
+        self.assertTrue(pairs["--production"].endswith("/2026-03-21/production/"))
+        self.assertNotIn("--case", pairs)
+        rc, out, err = self.make("season-file-volume", "MATCHDAY_PY=probe")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("DAY", err)
+
     def test_matchday_token_gives_the_script_the_rehearsal_s_names_and_account(self):
         rc, out, err = self.make("matchday-token", "ROW_STORE_TOKEN_PY=probe")
         self.assertEqual(rc, 0, out + err)

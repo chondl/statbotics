@@ -1,6 +1,7 @@
 // `yarn test:pages`: builds a test export whose data address is the fake one, then runs the
 // page suite in one process (the fakes and Chromium are started once for every file).
-// PAGES_SKIP_EXPORT=1 reuses frontend/out when it is already such an export.
+// PAGES_SKIP_EXPORT=1 reuses frontend/out when it is already such an export. Files named as
+// arguments (paths from frontend/) run alone, in place of every file of the suite.
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -46,7 +47,7 @@ const run = spawnSync(
     "--test-isolation=none",
     "--test-concurrency=1",
     "--test-reporter=./tests/pages/reporter.mjs",
-    "tests/pages/*.test.mjs",
+    ...(process.argv.length > 2 ? process.argv.slice(2) : ["tests/pages/*.test.mjs"]),
   ],
   { cwd: FRONTEND, stdio: "inherit" }
 );

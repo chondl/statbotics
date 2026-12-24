@@ -21,6 +21,17 @@
 //           live copy still answers 404 (a copy not made yet, or a 404 kept at the edge);
 //   collected version B after the blob collection: A's versioned objects are gone, so an
 //           index of state A names files that answer 404.
+//
+// Each state exists under both values of the setting SEASON_WIDE_FIELDS (the season-file
+// build's shared contract): by its own name with `embedded` (live seasons' event and team
+// files carry the old fields) and as `${name}.left_out` (`stateName(name, "left_out")`),
+// where the old fields are left out of live seasons' files as the contract's `left_out`
+// section says. Under both, every season has its season figures file season_figures/{year}
+// (versioned with a live copy while live, under hist/ once past) and each live season its
+// 11 team figures parts team_figures/{year}.part={start} (versioned, no live copy). Each
+// fixture team event's epa.norm is the value its season figures file's table gives, from
+// the shared vectors (backend/tests/data/norm_epa_vectors.json, "fixture" cases), so the
+// values a page joins equal the old fields.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -127,6 +138,74 @@ const recorded = (name) =>
   JSON.parse(
     inflateSync(readFileSync(new URL(`./fixtures/recorded/${name}.bin`, import.meta.url)))
   );
+
+// --- the season-file contract: its two values, the old fields, the fixture tables ---
+
+export const SEASON_WIDE_VALUES = ["embedded", "left_out"];
+export const stateName = (name, value) => (value === "embedded" ? name : `${name}.${value}`);
+
+const backendData = (name) =>
+  JSON.parse(readFileSync(new URL(`../../../backend/tests/data/${name}`, import.meta.url), "utf8"));
+const LEFT_OUT = backendData("season_file_shapes.json").left_out;
+// The fixture cases of the shared vectors, by the recorded event they were made for: the
+// table, and each team's value at its recorded epa.total_points.
+const FIXTURE_NORMS = Object.fromEntries(
+  backendData("norm_epa_vectors.json")
+    .cases.filter((c) => c.kind === "fixture")
+    .map((c) => [
+      c.event,
+      {
+        table: c.table,
+        byTeam: new Map(c.values.map(([epa, norm, at]) => [Number(at.split(":")[1]), { epa, norm }])),
+      },
+    ])
+);
+
+// Each team event's epa.norm as its season's table gives it (the recording's own value was
+// computed from production's table, which the fixture's season figures file does not carry).
+function joinableNorms(ev, source) {
+  const { byTeam } = FIXTURE_NORMS[source];
+  for (const te of ev.team_events) {
+    const v = byTeam.get(te.team);
+    if (!v || v.epa !== te.epa.total_points) throw new Error(`no fixture vector for ${source}:${te.team}`);
+    te.epa.norm = v.norm;
+  }
+}
+
+const dropKeys = (obj, keys) => Object.fromEntries(Object.entries(obj).filter(([k]) => !keys.includes(k)));
+
+// An event file without the old fields (the contract's left_out.event).
+function eventLeftOut(ev) {
+  const epaKeys = LEFT_OUT.event.remove_in_each_team_event.map((k) => k.replace(/^epa\./, ""));
+  return {
+    ...dropKeys(ev, LEFT_OUT.event.remove),
+    team_events: ev.team_events.map((te) => ({ ...te, epa: dropKeys(te.epa, epaKeys) })),
+  };
+}
+
+// team/{team} without the old fields (the contract's left_out.team): the current season's
+// row keeps only its listed keys; every other season's row is whole.
+function teamLeftOut(team) {
+  const keep = LEFT_OUT.team.current_season_row_keeps;
+  return {
+    ...team,
+    team: dropKeys(team.team, LEFT_OUT.team.remove_in_team),
+    team_years: team.team_years.map((row) =>
+      row.year === CURR ? Object.fromEntries(keep.map((k) => [k, row[k]])) : row
+    ),
+  };
+}
+
+// The row team/{team} carries for a season, as a team figures part holds it.
+function figuresRow(row) {
+  const keys = [
+    "year", "team", "norm_epa", "unitless_epa", "epa_rank", "epa_percentile",
+    "country_epa_rank", "country_epa_percentile", "district_epa_rank", "district_epa_percentile",
+    "state_epa_rank", "state_epa_percentile", "ca_half", "ca_half_epa_rank", "ca_half_epa_percentile",
+  ];
+  for (const k of keys) if (!(k in row)) throw new Error(`team ${row.team}'s ${row.year} row lacks ${k}`);
+  return Object.fromEntries(keys.map((k) => [k, row[k]]));
+}
 const zip = (obj) => deflateSync(Buffer.from(JSON.stringify(obj)));
 const hash12 = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 12);
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -146,6 +225,7 @@ function makeEvent(key, v) {
     te.year = spec.year;
     te.event_name = ev.event.name;
   }
+  joinableNorms(ev, SOURCE_EVENT);
   markTeamEvent(ev, v);
   return ev;
 }
@@ -167,7 +247,8 @@ const byEpa = (rows) => [...rows].sort((a, b) => b.epa.total_points - a.epa.tota
 
 // --- one version of every file, by logical path ---
 
-function filesAt(v) {
+// `value`: SEASON_WIDE_FIELDS; `closed`: 2026 is a past season (its files keep every field).
+function filesAt(v, { value = "embedded", closed = false } = {}) {
   const files = {};
   const events = {};
   for (const key of Object.keys(EVENTS)) events[key] = makeEvent(key, v);
@@ -175,9 +256,17 @@ function filesAt(v) {
   files[`event/2024casj`] = (() => {
     const ev = recorded("event-2024casj");
     ev.event.name = `${ev.event.name} ${MARK[v]}`;
+    joinableNorms(ev, "2024casj");
     markTeamEvent(ev, v);
     return ev;
   })();
+  // The season figures files: each season's `year` as its event files carry it, and the
+  // table its events' epa.norm were computed from.
+  const yearOf = { [CURR]: events["2027aaa"].year, [TRAILING]: events["2026ccc"].year, [PAST]: files["event/2024casj"].year };
+  const tableOf = { [CURR]: SOURCE_EVENT, [TRAILING]: SOURCE_EVENT, [PAST]: "2024casj" };
+  for (const year of [CURR, TRAILING, PAST]) {
+    files[`season_figures/${year}`] = { year: clone(yearOf[year]), norm_epa: FIXTURE_NORMS[tableOf[year]].table };
+  }
 
   const currEvents = Object.keys(EVENTS).filter((k) => EVENTS[k].year === CURR);
   const windows = seasonWindows(currEvents.map((k) => [EVENTS[k].start, EVENTS[k].end]));
@@ -311,6 +400,30 @@ function filesAt(v) {
       readFileSync(new URL(`../fixtures/records/${name}.json`, import.meta.url), "utf8")
     );
   }
+
+  // The team figures parts of each live season: every team with a team/{n} row of that
+  // season, its row exactly as team/{n} carries it.
+  const teamFiles = Object.entries(files).filter(([p]) => /^team\/\d+$/.test(p));
+  for (const year of closed ? [CURR] : [CURR, TRAILING]) {
+    for (const start of TEAM_PART_STARTS) {
+      const teams = {};
+      for (const [, t] of teamFiles.sort(([a], [b]) => Number(a.slice(5)) - Number(b.slice(5)))) {
+        const row = t.team_years.find((r) => r.year === year);
+        if (row && teamPartStart(row.team) === start) teams[String(row.team)] = figuresRow(row);
+      }
+      files[`team_figures/${year}.part=${start}`] = { year, start, teams };
+    }
+  }
+
+  if (value === "left_out") {
+    const live = (year) => year === CURR || (year === TRAILING && !closed);
+    for (const [path, data] of Object.entries(files)) {
+      if (path.startsWith("event/") && live(data.event.year)) files[path] = eventLeftOut(data);
+      if (/^team\/\d+$/.test(path)) files[path] = teamLeftOut(data);
+    }
+  } else if (value !== "embedded") {
+    throw new Error(`SEASON_WIDE_FIELDS has no value ${value}`);
+  }
   return files;
 }
 
@@ -374,8 +487,8 @@ function versioned(objects, path, body) {
 }
 
 // `at`: the instant whose live set the state holds (T0 unless closed).
-function stateObjects(v, { closed = false, at = null } = {}) {
-  const files = filesAt(v);
+function stateObjects(v, { closed = false, at = null, value = "embedded" } = {}) {
+  const files = filesAt(v, { value, closed });
   const objects = {};
   const blobs = {};
   const histEpochs = { [String(PAST)]: EPOCH[v] };
@@ -393,7 +506,7 @@ function stateObjects(v, { closed = false, at = null } = {}) {
       partBlobs[path] = versioned(objects, path, body);
       continue;
     }
-    const m = /^(?:event\/|events\/|team_years\/|team\/\d+\/)(\d{4})/.exec(path);
+    const m = /^(?:event\/|events\/|team_years\/|team\/\d+\/|season_figures\/|team_figures\/)(\d{4})/.exec(path);
     const year = m ? Number(m[1]) : null;
     const hist = year === PAST || (closed && year === TRAILING);
     if (hist) {
@@ -404,6 +517,7 @@ function stateObjects(v, { closed = false, at = null } = {}) {
     const live =
       path === `team_years/${CURR}.limit=100.metric=epa` ||
       path.startsWith(`team_years/${CURR}.part=`) ||
+      path.startsWith("season_figures/") ||
       (path.startsWith("event/") && EVENTS[path.slice(6)] && unsettledAt(path.slice(6), now));
     if (live) objects[`live/${path}.bin`] = { body, kind: "live" };
   }
@@ -437,34 +551,38 @@ function stateObjects(v, { closed = false, at = null } = {}) {
   return { objects, index };
 }
 
-// Builds every state. Returns { states: { A, B, closed } } where each state is
+// Builds every state under both values of SEASON_WIDE_FIELDS. Returns { states: { A, B,
+// closed, …, "A.left_out", … } } where each state is
 // { objects: Map(R2 key -> { body, kind }), index }, and `keyOf(state, path)`, the R2 key
 // (without ".bin") a logical path resolves to in that state.
 export async function makeFixtures() {
   checkVectors();
   const icons = await iconObjects();
-  const a = stateObjects("A");
-  const b = stateObjects("B");
-  const closed = stateObjects("A", { closed: true });
-  const before = stateObjects("A", { at: T_BEFORE });
-  const lagging = stateObjects("B", { at: T_BEFORE });
   const build = (own, older = {}) => ({
     objects: new Map(Object.entries({ ...older, ...icons, ...own.objects })),
     index: own.index,
   });
-  // Older versioned and hist objects stay in the bucket; fixed, live and the index do not.
-  const kept = Object.fromEntries(
-    Object.entries(a.objects).filter(([, o]) => o.kind === "versioned" || o.kind === "hist")
-  );
-  const states = {
-    A: build(a),
-    B: build(b, kept),
-    closed: build(closed, kept),
-    before: build(before),
-    lagging: build(lagging, kept),
-    // B after the blob collection deleted A's versioned files.
-    collected: build(b),
-  };
+  const states = {};
+  for (const value of SEASON_WIDE_VALUES) {
+    const a = stateObjects("A", { value });
+    const b = stateObjects("B", { value });
+    const closed = stateObjects("A", { closed: true, value });
+    const before = stateObjects("A", { at: T_BEFORE, value });
+    const lagging = stateObjects("B", { at: T_BEFORE, value });
+    // Older versioned and hist objects stay in the bucket; fixed, live and the index do not.
+    const kept = Object.fromEntries(
+      Object.entries(a.objects).filter(([, o]) => o.kind === "versioned" || o.kind === "hist")
+    );
+    Object.assign(states, {
+      [stateName("A", value)]: build(a),
+      [stateName("B", value)]: build(b, kept),
+      [stateName("closed", value)]: build(closed, kept),
+      [stateName("before", value)]: build(before),
+      [stateName("lagging", value)]: build(lagging, kept),
+      // B after the blob collection deleted A's versioned files.
+      [stateName("collected", value)]: build(b),
+    });
+  }
 
   function keyOf(state, path) {
     const s = states[state];

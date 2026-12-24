@@ -207,7 +207,7 @@ class ServicesTest(unittest.TestCase):
             "ROW_STORE_URL": "https://api-matchday-statbotics.popcornpenguins.com",
             "BACKEND_URL": "https://statbotics-matchday-x-uc.a.run.app", "SENTRY_DSN": MATCHDAY_DSN,
             "CURRENT_SEASON": "2026", "CLOCK_PLAN": config()["plan_text"], "ROW_STORE_SEND_BUDGET_S": "30",
-            "ROW_STORE_RECORDS": "google", "WATCHER_RUNS": "none"})
+            "ROW_STORE_RECORDS": "google", "WATCHER_RUNS": "none", "SEASON_WIDE_FIELDS": "left_out"})
         # A watcher pipeline's server judges the watcher's sources where that watcher runs.
         for pipeline_name, runs in (("watcher", "plain"), ("watcher-cloudflare", "starter")):
             self.assertEqual(mc.pipeline_settings(revision(), s, {**config(), "pipeline": pipeline_name})[0]["WATCHER_RUNS"], runs)
@@ -707,7 +707,8 @@ class CommandTest(unittest.TestCase):
 
 # --------------------------------------------------------------------------- Google's project
 # The targets that run the rehearsal's code but reach nothing of Google, and why.
-LOCAL_ONLY = {"matchday-local": "reads matchday-fetch's local folder"}
+LOCAL_ONLY = {"matchday-local": "reads matchday-fetch's local folder",
+              "season-file-volume": "reads matchday-fetch's local folder"}
 # Each target's required variables, set so that its first check passes.
 TARGET_VARS = ["DAY=2026-03-21", "RUN=r", "SEASON=2026", "FIRST=2026-03-21", "LAST=2026-03-21", "COMMIT=" + "c" * 40]
 
@@ -1147,9 +1148,8 @@ class WatcherSettingsTest(unittest.TestCase):
 
     def test_a_watcher_gets_every_setting_check_watcher_names_and_its_records_in_r2(self):
         s = settings()
-        listed = subprocess.run([sys.executable, "-m", "src.settings", "--list", "watcher"], capture_output=True,
-                                text=True, cwd=Path(mc.MAIN_DIR) / "backend", env={"PATH": os.environ["PATH"]},
-                                check=True).stdout.split()
+        # `--list watcher` prints the same tuple (backend/tests/test_settings.py).
+        listed = mw.backend_settings().WATCHER_PASSED
         for pipeline in ("watcher", "watcher-cloudflare"):
             env, secrets = mw.watcher_settings(s, watcher_cfg(pipeline), pipeline)
             self.assertLessEqual(set(listed), set(env) | set(secrets), pipeline)
@@ -1172,6 +1172,49 @@ class WatcherSettingsTest(unittest.TestCase):
         self.assertFalse(set(mw.GRANT_SET) & set(env))
         ts = (Path(mc.MAIN_DIR) / "watcher-starter/src/settings.ts").read_text()
         self.assertIn('GRANT_SET = ["WATCHER_GRANT", "WATCHER_INSTANCE", "WATCHER_DATA_URL"]', ts)
+
+    def test_the_watcher_and_the_reference_leave_the_season_wide_fields_out_alike(self):
+        # The rehearsal's value, given to the watcher (the plain process's job, the starter and
+        # through it the container) and to the rehearsal pipeline, whose fill job runs the
+        # reference publish: the watcher's files are compared with a publish written as they are.
+        s = settings()
+        self.assertEqual(s["MATCHDAY_SEASON_WIDE_FIELDS"], "left_out")
+        for pipeline in ("watcher", "watcher-cloudflare"):
+            env, _ = mw.watcher_settings(s, watcher_cfg(pipeline), pipeline)
+            reference = mc.pipeline_settings(revision(), s, {**config(), "pipeline": pipeline})[0]
+            self.assertEqual(env["SEASON_WIDE_FIELDS"], reference["SEASON_WIDE_FIELDS"], pipeline)
+            self.assertEqual(env["SEASON_WIDE_FIELDS"], "left_out", pipeline)
+        fill = mc.jobs_spec(revision(), s, watcher_config("watcher"))["jobs"][2]
+        self.assertEqual((fill["name"], fill["env"]["SEASON_WIDE_FIELDS"]), ("statbotics-matchday-fill", "left_out"))
+        v = mw.starter_vars(s, watcher_cfg("watcher-cloudflare"))
+        self.assertEqual(v["SEASON_WIDE_FIELDS"], "left_out")
+        self.assertIn("SEASON_WIDE_FIELDS", v["WATCHER_SETTING_NAMES"].split(","))
+        # Every part given it is a rehearsal process, which alone may leave the fields out.
+        parts = mc.services_spec(revision(), s, config())["services"] + mc.jobs_spec(revision(), s, watcher_config("watcher"))["jobs"]
+        for part in parts:
+            if "SEASON_WIDE_FIELDS" in part["env"]:
+                self.assertTrue({"CLOCK_PLAN", "CURRENT_SEASON", "TBA_URL"} & set(part["env"]), part["name"])
+
+    def test_production_s_parts_never_get_the_season_wide_setting(self):
+        # The rig names it only where it builds the rehearsal's settings; the lists production's
+        # roll and jobs are given from name nothing of it; ship.env, deploy.sh and the Makefile
+        # do not set it. matchday.mk hands it only to the contained run on this machine
+        # (`make matchday-local ... PIPELINE=watcher SEASON_WIDE_FIELDS=`); test files and
+        # DEPLOY.md, which describes the ships and sets nothing, aside.
+        named = sorted(p.name for p in HERE.iterdir() if p.is_file() and not p.name.startswith("test_")
+                       and p.name != "DEPLOY.md" and "SEASON_WIDE_FIELDS" in p.read_text(errors="replace"))
+        self.assertEqual(named, ["matchday.mk", "matchday_command.py", "matchday_watcher.py"])
+        # It gives the variable no value of its own (no make assignment, no export).
+        mk = (HERE / "matchday.mk").read_text()
+        self.assertIsNone(re.search(r"(?m)^\s*(export\s+)?SEASON_WIDE_FIELDS\s*[:?+]?=", mk))
+        for listed in ("service", "job", "roll", "roll-secrets"):
+            names = subprocess.run([sys.executable, "-m", "src.settings", "--list", listed], capture_output=True,
+                                   text=True, cwd=Path(mc.MAIN_DIR) / "backend", env={"PATH": os.environ["PATH"]},
+                                   check=True).stdout.split()
+            self.assertNotIn("SEASON_WIDE_FIELDS", names, listed)
+        # The rehearsal pipeline's settings replace a value production's revision would hold.
+        rev = revision([{"name": "SEASON_WIDE_FIELDS", "value": "embedded"}])
+        self.assertEqual(mc.pipeline_settings(rev, settings(), config())[0]["SEASON_WIDE_FIELDS"], "left_out")
 
     def test_the_plain_process_is_a_job_of_the_rehearsal_sized_by_the_one_setting(self):
         s = settings()

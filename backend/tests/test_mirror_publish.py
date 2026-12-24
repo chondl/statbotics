@@ -38,11 +38,23 @@ def r2_index(mirror):
 
 
 def test_trailing_publish_mirrors_site_objects_then_index(bucket, mirror, trailing_open):
+    """No reader meets a name before its file: when ``manifest.bin`` is put, every
+    file it names (each versioned file and each team part file) is already in R2;
+    the live copies follow the index, each a copy of the version the new index
+    names, and the copy record follows them, naming only copies already made
+    with those bytes. Between the index and a copy, a page reading the live copy
+    reads the previous publish's (the design's Choice 3); the index never names
+    a live copy."""
     seen_at_index = {}
+    seen_at_record = {}
 
     def check_order(key):
         if key == "manifest.bin":
             seen_at_index["gcs"] = gcs_manifest(bucket).blobs
+            seen_at_index["mirror"] = set(mirror.objects)
+        if key == site_store.RECORD_KEY:
+            seen_at_record["index"] = "manifest.bin" in mirror.puts
+            seen_at_record["mirror"] = dict(mirror.objects)
 
     mirror.before_put.append(check_order)
     tp.trailing_publish(Y, make_source(), deepcopy(TEAMS))
@@ -54,7 +66,6 @@ def test_trailing_publish_mirrors_site_objects_then_index(bucket, mirror, traili
         assert mirror.metadata[name + ".bin"]["cache_control"] == storage.IMMUTABLE_CACHE
     assert not any("parquet" in k for k in mirror.objects)
 
-    assert mirror.puts[-1] == "manifest.bin"
     m = gcs_manifest(bucket)
     # The Google index was committed before manifest.bin was written.
     assert seen_at_index["gcs"] == m.blobs
@@ -67,6 +78,23 @@ def test_trailing_publish_mirrors_site_objects_then_index(bucket, mirror, traili
     for key in index["team_parts"].values():
         in_parts.update(json.loads(zlib.decompress(mirror.objects[key + ".bin"]))["blobs"])
     assert in_parts == {k: v for k, v in m.blobs.items() if k.startswith("team/")}
+    # Every name the index and its part files carry was in R2 before the index.
+    named = set(index["blobs"].values()) | set(index["team_parts"].values()) | set(in_parts.values())
+    assert {site_store.r2_key(k) for k in named} <= seen_at_index["mirror"]
+    # Only the live copies and their record follow the index.
+    after = mirror.puts[mirror.puts.index("manifest.bin") + 1:]
+    assert all(k.startswith(site_store.LIVE_PREFIX) for k in after)
+    # The trailing season's season figures file is in the live set at all times.
+    assert site_store.live_key(f"season_figures/{Y}") in after
+    # The record follows the index and every copy, and names each copy's bytes.
+    assert seen_at_record["index"]
+    assert after[-1] == site_store.RECORD_KEY
+    record, _ = site_store._read_record(site_store._backend())
+    assert record is not None and record.copies
+    for path, version in record.copies.items():
+        assert version == m.blobs[path]
+        copy = seen_at_record["mirror"][site_store.live_key(path)]
+        assert copy == seen_at_record["mirror"][site_store.r2_key(version)]
     # Google's manifest.json stays schema 1 with the full blobs map (A1).
     assert json.loads(gzip.decompress(bucket.objects[MANIFEST_OBJECT]))["schema"] == 1
 

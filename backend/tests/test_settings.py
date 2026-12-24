@@ -524,8 +524,84 @@ def test_check_watcher_names_what_a_watcher_must_hold():
 
 
 def test_list_watcher_is_what_the_grant_passes():
+    # SEASON_WIDE_FIELDS last: the rehearsal's value reaches the watcher's container.
+    # One definition, which the rig reads too (matchday_watcher.watcher_settings).
     listed = _settings_cli("--list", "watcher", env={}).stdout.splitlines()
-    assert listed == list(WATCHER) + list(WATCHER_TUNABLES)
+    assert listed == list(settings.WATCHER_PASSED)
+    assert listed == list(WATCHER) + list(WATCHER_TUNABLES) + ["SEASON_WIDE_FIELDS"]
+
+
+# --- SEASON_WIDE_FIELDS (the season-file design, "Steps to production and to the rehearsal")
+
+
+def test_season_wide_fields_is_embedded_unless_set(monkeypatch):
+    """The module attribute every writer reads at call time: ``embedded`` (production as
+    before) unless the environment names ``left_out``; another value is ``BadSetting``."""
+    got = _import("import src.settings as s; print(s.SEASON_WIDE_FIELDS, s.season_wide_left_out())")
+    assert got.returncode == 0, got.stderr
+    assert got.stdout.split() == ["embedded", "False"]
+    monkeypatch.setattr(settings, "SEASON_WIDE_FIELDS", "left_out")
+    assert settings.season_wide_left_out() is True
+    monkeypatch.setattr(settings, "SEASON_WIDE_FIELDS", "embedded")
+    assert settings.season_wide_left_out() is False
+    for bad in ("", "Left_out", "leftout", "none"):
+        monkeypatch.setattr(settings, "SEASON_WIDE_FIELDS", bad)
+        with pytest.raises(settings.BadSetting, match="^SEASON_WIDE_FIELDS: "):
+            settings.season_wide_left_out()
+
+
+def test_left_out_refused_outside_a_rehearsal_process(monkeypatch):
+    """``left_out`` only in a process given CLOCK_PLAN, CURRENT_SEASON or TBA_URL, whatever
+    the mode; ``embedded`` everywhere; another value nowhere."""
+    for name in settings.REHEARSAL_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    for prod in ("True", "False"):
+        monkeypatch.setenv("PROD", prod)
+        monkeypatch.setenv("SEASON_WIDE_FIELDS", "left_out")
+        assert settings.rehearsal_problems() == (
+            "SEASON_WIDE_FIELDS: 'left_out' leaves the season-wide figures out of the live seasons'"
+            " files, which only a rehearsal process may do, and none of CLOCK_PLAN, CURRENT_SEASON,"
+            " TBA_URL is set",
+        )
+        with pytest.raises(settings.BadSetting, match="^SEASON_WIDE_FIELDS: 'left_out'"):
+            settings.refuse_outside_the_rehearsal()
+        monkeypatch.setenv("SEASON_WIDE_FIELDS", "embedded")
+        assert settings.rehearsal_problems() == ()
+        monkeypatch.setenv("SEASON_WIDE_FIELDS", "nope")
+        assert settings.rehearsal_problems() == ("SEASON_WIDE_FIELDS: 'nope' is not one of embedded, left_out",)
+    # A rehearsal process in local mode (the contained run) may leave them out.
+    monkeypatch.setenv("PROD", "False")
+    monkeypatch.setenv("CURRENT_SEASON", "2026")
+    monkeypatch.setenv("SEASON_WIDE_FIELDS", "left_out")
+    assert settings.rehearsal_problems() == ()
+
+
+def test_check_server_and_job_refuse_left_out():
+    """Production's server, its jobs and a watcher not in the rehearsal do not start with the
+    old fields left out: the check refuses, and so does the import of ``src.constants``,
+    which every pipeline process makes. The rehearsal's own process starts."""
+    line = ("bad setting: SEASON_WIDE_FIELDS: 'left_out' leaves the season-wide figures out of the live"
+            " seasons' files, which only a rehearsal process may do, and none of CLOCK_PLAN,"
+            " CURRENT_SEASON, TBA_URL is set")
+    left_out = {**_full_production(), "SEASON_WIDE_FIELDS": "left_out"}
+    for kind in ("server", "job"):
+        checked = _settings_cli("--check", kind, env=left_out)
+        assert checked.returncode == 1
+        assert checked.stdout.splitlines() == [line]
+    checked = _settings_cli("--check", "watcher", env={**_full_watcher(), "SEASON_WIDE_FIELDS": "left_out"})
+    assert checked.stdout.splitlines() == [line]
+    imported = _import("import src.constants", SEASON_WIDE_FIELDS="left_out")
+    assert imported.returncode != 0
+    assert "BadSetting: SEASON_WIDE_FIELDS: 'left_out'" in imported.stderr
+    rehearsal = {**_rehearsal_production(), "CURRENT_SEASON": "2026", "SEASON_WIDE_FIELDS": "left_out"}
+    assert _settings_cli("--check", "server", env=rehearsal).returncode == 0
+    got = _import("import src.constants, src.settings as s; print(s.SEASON_WIDE_FIELDS)",
+                  CURRENT_SEASON="2026", SEASON_WIDE_FIELDS="left_out")
+    assert got.returncode == 0, got.stderr
+    assert got.stdout.split() == ["left_out"]
+    for kind in ("server", "job"):
+        checked = _settings_cli("--check", kind, env={**_full_production(), "SEASON_WIDE_FIELDS": "embedded"})
+        assert checked.returncode == 0, checked.stdout
 
 
 def test_the_watcher_keeps_the_records_in_r2_and_the_tick_in_google():

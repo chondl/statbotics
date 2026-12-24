@@ -237,6 +237,9 @@ def row_store(season: int, wall_iso: Callable[[], str], token: str) -> Any:
 # --- the figures -------------------------------------------------------------------------------
 
 
+PROCESS_STRIDE = 100_000  # keys of one watcher process's cycles: process * stride + cycle
+
+
 class Figures:
     """Each cycle's figures (module docstring)."""
 
@@ -247,9 +250,15 @@ class Figures:
         self.rebuilds: List[float] = []
         self.rss: List[float] = []
 
-    def _at(self, n: int) -> Dict[str, Any]:
-        return self.cycles.setdefault(n, {
-            "cycle": n, "compute_s": 0.0, "render_s": 0.0, "rows_build_s": 0.0, "rows_write_s": 0.0,
+    def key(self, n: int) -> int:
+        """The figures' key of the cycle numbered `n` by the watcher process running now: each
+        process (a start, the restart) numbers its cycles from 1, so the number alone would
+        join different processes' cycles."""
+        return len(self.rebuilds) * PROCESS_STRIDE + n
+
+    def _at(self, key: int) -> Dict[str, Any]:
+        return self.cycles.setdefault(key, {
+            "cycle": key % PROCESS_STRIDE, "process": key // PROCESS_STRIDE, "compute_s": 0.0, "render_s": 0.0, "rows_build_s": 0.0, "rows_write_s": 0.0,
             "files_write_s": 0.0, "compute_cpu_s": 0.0, "render_cpu_s": 0.0, "rows_build_cpu_s": 0.0,
             "rows_write_cpu_s": 0.0, "files_write_cpu_s": 0.0, "rows_sent": 0, "files_written": 0, "fixed_files": 0, "purge_addresses": 0,
             "purge_requests": 0, "asks": 0})
@@ -279,7 +288,7 @@ class Figures:
         def write(batch: Any) -> Any:
             started, cpu = time.monotonic(), time.thread_time()
             outcome = fn(batch)
-            n = batch.cycle
+            n = self.key(batch.cycle)  # the process's writes all finish before the next starts
             self.add(n, f"{kind}_write_s", time.monotonic() - started)
             self.add(n, f"{kind}_write_cpu_s", time.thread_time() - cpu)
             if kind == "rows":
@@ -312,12 +321,39 @@ def cycle_table(cycles: List[Dict[str, Any]]) -> Dict[str, Dict[str, float]]:
     working = [c for c in cycles if c.get("changes")]
     out: Dict[str, Dict[str, float]] = {}
     for name in TABLE_FIGURES:
-        values = [float(c.get(name, 0)) for c in working]
+        values = [float(c[name]) for c in working]
         if values:
             out[name] = {"p50": round(_percentile(values, 50), 2), "p90": round(_percentile(values, 90), 2),
                          "max": round(max(values), 2)}
     out["cycles"] = {"all": len(cycles), "with_changes": len(working)}
     return out
+
+
+def season_file_line(cycles: List[Dict[str, Any]]) -> str:
+    """The season-file plan's figures of a run (its Unit 7): over the cycles that saw a change,
+    the render's and the upload's seconds a cycle, and the files and rows written a cycle and
+    a score (a cycle's writes over the scores it saw, in the cycles that saw one); each as the
+    median and the largest."""
+    working = [c for c in cycles if c.get("changes")]
+    scored = [c for c in working if c.get("scores_seen")]
+
+    def spread(values: List[float]) -> str:
+        if not values:
+            return "none"
+        return f"p50={round(_percentile(values, 50), 2):g} max={round(max(values), 2):g}"
+
+    # Every cycle that saw a change carries every figure (``Figures._at`` starts each at 0 and
+    # the cycle sets its own), so one missing is a defect of the figures: a KeyError, never 0.
+    def each(name: str) -> List[float]:
+        return [float(c[name]) for c in working]
+
+    def per_score(name: str) -> List[float]:
+        return [float(c[name]) / c["scores_seen"] for c in scored]
+
+    return (f"season-file: cycles={len(working)} scored={len(scored)}; render_s {spread(each('render_s'))};"
+            f" upload_s {spread(each('files_write_s'))}; files a cycle {spread(each('files_written'))};"
+            f" files a score {spread(per_score('files_written'))}; rows a cycle {spread(each('rows_sent'))};"
+            f" rows a score {spread(per_score('rows_sent'))}")
 
 
 # --- the watcher ---------------------------------------------------------------------------------
@@ -393,8 +429,8 @@ class RealWatcher:
         self.cycles += 1
         if not self.running:
             return
-        n = self.w.cycle_n + 1
         f = self.figures
+        n = f.key(self.w.cycle_n + 1)
         f.current = n
         asks = self.tba.asks
         got = self.w.cycle()
@@ -403,12 +439,11 @@ class RealWatcher:
         self.ran += 1
         with f.lock:
             f._at(n).update({k: got[k] for k in ("cycle_s", "changes", "scores_seen", "behind_s")})
-            f._at(n)["process"] = len(f.rebuilds)
             f._at(n)["at_ms"] = int(now * 1000)
         f.rss.append(rss_mb())
         if self.log is not None:
             c = f.cycles[n]
-            self.log(f"cycle {n} at {datetime.fromtimestamp(now, timezone.utc).isoformat()} cycle_s={c['cycle_s']}"
+            self.log(f"cycle {c['cycle']} of process {c['process']} at {datetime.fromtimestamp(now, timezone.utc).isoformat()} cycle_s={c['cycle_s']}"
                      f" changes={c['changes']} scores={c['scores_seen']} compute_s={c['compute_s']:.1f}"
                      f" render_s={c['render_s']:.1f} rows_build_s={c['rows_build_s']:.1f} asks={c['asks']}"
                      f" rss_mb={f.rss[-1]:.0f}")
@@ -578,6 +613,12 @@ class Comparison:
             cols = first_differences(m["cols"], t.cols, "cols")
             out.append(f"row {k}: " + "; ".join(fields + cols or [f"ord {m['ord']} vs {t.ord}"]))
         paths = sorted(set(mine_files) | set(theirs_files)) if differing is None else sorted(differing)
+        # A name the index gives (`matchday.reference.INDEX_NAMES`) is shown in the index's
+        # bytes, which hold every name.
+        from matchday import reference
+        from src.google import site_store
+
+        paths = sorted({site_store.INDEX_KEY if p.startswith(reference.INDEX_NAMES) else p for p in paths})
         for p in paths:
             m, t = mine_files.get(p), theirs_files.get(p)
             if differing is None and m == t:
@@ -598,11 +639,22 @@ def equivalence_line(results: List[Dict[str, Any]], points: int) -> str:
     return f"equivalence: {equal} of {points} points equal ({compared} compared, {compared - equal} differ)"
 
 
-def tick_publish(held: Dict[str, Tuple[bytes, Optional[str]]]) -> Tuple[Dict[str, Any], Dict[str, str], Dict[str, bytes]]:
+def season_figures_line(results: List[Dict[str, Any]]) -> str:
+    """The plan's line on the season figures: of every tick publish compared, how many give
+    their old fields (`judge_point`'s `season_figures_equal`)."""
+    equal = sum(1 for r in results if r["season_figures_equal"])
+    if results and equal == len(results):
+        return f"season-figures: {equal} publishes equal"
+    return f"season-figures: {equal} of {len(results)} publishes equal"
+
+
+def tick_publish(held: Dict[str, Tuple[bytes, Optional[str]]]
+                 ) -> Tuple[Dict[str, Any], Dict[str, str], Dict[str, bytes], int, Any]:
     """The tick's own full cycle of these answers at the clock in force, twice, as the run's
     reference publish makes it (`matchday.reference.reference_publish`), into its own site
     bucket: its rows as it builds them, its prepared files by `matchday.reference.prepared`
-    (the one definition of what is compared) and their bytes (to name a difference's fields)."""
+    (the one definition of what is compared), their bytes (to name a difference's fields), and
+    the season and season objects it published (for the season figures check)."""
     from matchday import reference
     from src.row_store import rows as rs
     from src.watcher import season
@@ -615,26 +667,40 @@ def tick_publish(held: Dict[str, Tuple[bytes, Optional[str]]]) -> Tuple[Dict[str
     year, objs, teams = sent[-1]
     tables = rs.with_boards(year, objs, rs.build_rows(year, objs, teams))
     rows = {f"{t}/{k}": r for t, table in tables.items() for k, r in table.items()}
-    return rows, reference.prepared(mirror, manifest), prepared(mirror, manifest)
+    return rows, reference.prepared(mirror, manifest), prepared(mirror, manifest), year, objs
+
+
+def judge_point(saved: Dict[str, Any], theirs_rows: Dict[str, Any], theirs_files: Dict[str, str],
+                theirs_bytes: Dict[str, bytes], year: int, objs: Any) -> Dict[str, Any]:
+    """A saved moment against the tick's publish of its answers: the rows and files compared
+    (`matchday.reference.differences`, a file whose event left the season named apart), and
+    the season figures of the tick's publish checked against its old fields."""
+    from matchday import reference
+
+    held = reference.season_events(theirs_bytes[f"events/{year}"])
+    d = reference.differences(saved["digests"], theirs_files, held)
+    diffs = Comparison.describe(saved["rows"], theirs_rows, saved["files"], theirs_bytes, d.differ)
+    files = reference.season_figure_files(theirs_bytes.get, theirs_bytes, year)
+    figures = reference.season_figure_differences(files, objs, year)
+    return {
+        "points": saved["points"], "at": saved["at"], "cycle": saved["cycle"],
+        "rows": len(theirs_rows), "files": sum(1 for p in theirs_files if not p.startswith(reference.INDEX_NAMES)),
+        "watcher_rows": len(saved["rows"]),
+        "watcher_files": sum(1 for p in saved["digests"] if not p.startswith(reference.INDEX_NAMES)),
+        "families": sorted({p.split("/")[0] for p in theirs_files}),
+        "equal": not diffs, "differences": diffs[:40], "difference_count": len(diffs),
+        "left_the_season": [p for p in d.left_the_season if not p.startswith(reference.INDEX_NAMES)],
+        "season_figures_equal": not figures, "season_figure_differences": figures[:40],
+    }
 
 
 def compare_saved(path: Path, set_wall: Callable[[float], None], tba: StandInTBA) -> Dict[str, Any]:
     """One saved moment (`Comparison.save`) against the tick's publish of its answers at its
-    clock: every difference named."""
-    from matchday import reference
-
+    clock: every difference named (`judge_point`)."""
     started = time.monotonic()
     saved = pickle.loads(zstandard.ZstdDecompressor().decompress(path.read_bytes()))
     set_wall(saved["wall_s"])
     asks = tba.asks
-    theirs_rows, theirs_files, theirs_bytes = tick_publish(saved["answers"])
-    differing = reference.differences(saved["digests"], theirs_files)
-    diffs = Comparison.describe(saved["rows"], theirs_rows, saved["files"], theirs_bytes, differing)
-    return {
-        "points": saved["points"], "at": saved["at"], "cycle": saved["cycle"],
-        "rows": len(theirs_rows), "files": len(theirs_files),
-        "watcher_rows": len(saved["rows"]), "watcher_files": len(saved["digests"]),
-        "families": sorted({p.split("/")[0] for p in theirs_files}),
-        "equal": not diffs, "differences": diffs[:40], "difference_count": len(diffs),
-        "seconds": round(time.monotonic() - started, 1), "tick_asks": tba.asks - asks,
-    }
+    result = judge_point(saved, *tick_publish(saved["answers"]))
+    result.update({"seconds": round(time.monotonic() - started, 1), "tick_asks": tba.asks - asks})
+    return result

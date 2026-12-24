@@ -82,6 +82,7 @@ class MakeCase(unittest.TestCase):
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
         for name in ("gcloud", "wrangler", "git", "yarn", "site_static", "ship_check", "files_check", "check_prepared",
+                     "pages_precondition",
                      "probe", "sentry_setup", "api_worker_check", "upload_proxies", "proxy_permissions",
                      "api_routes", "proxy_secrets", "legacy_forward_check"):
             fakes.fake_bin(self.bin, name)
@@ -144,7 +145,7 @@ class MakeCase(unittest.TestCase):
                 f"CF_API={self.services.cf_api}",
                 f"API_URL={self.services.url}", "WRANGLER=wrangler", "SITE_STATIC=site_static",
                 "SHIP_CHECK_CMD=ship_check", "FILES_CHECK_CMD=files_check", "CHECK_PREPARED_CMD=check_prepared",
-                "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe",
+                "PAGES_PRECONDITION_CMD=pages_precondition", "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe",
                 "UPLOAD_PROXIES_CMD=upload_proxies", "PROXY_PERMISSIONS_CMD=proxy_permissions",
                 "API_ROUTES_CMD=api_routes", "PROXY_SECRETS_CMD=proxy_secrets",
                 "LEGACY_FORWARD_CHECK_CMD=legacy_forward_check",
@@ -623,6 +624,27 @@ class Ship(MakeCase):
         # The release the ship deploys: the check judges only this release's answers.
         self.assertRegex(pairs["--release"], r"^[0-9a-f]{40}$")
 
+    def test_the_files_the_pages_read_first_are_checked_before_anything_changes(self):
+        """`pages-precondition`: check_prepared.py over the declared paths a release's pages
+        read first (the season-file families), after archive-check and before the build."""
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.calls("pages_precondition")), 1)
+        self.assertLess(out.index("== archive-check"), out.index("== pages-precondition"))
+        self.assertLess(out.index("== pages-precondition"), out.index("== build-api"))
+        words = self.printed("PAGES_PRECONDITION_CMD").split()
+        self.assertTrue(words[2].endswith("/check_prepared.py"), words)
+        self.assertEqual([words[i + 1] for i, w in enumerate(words) if w == "--only"],
+                         ["season_figures/{year}", "team_figures/{year}.part={start}"])
+
+    def test_a_missing_file_the_pages_read_first_stops_the_ship_before_it_builds_or_uploads(self):
+        self.answer("pages_precondition", [], "MISS https://data/hist/1/season_figures/2019.bin: answers 404\n", 1)
+        rc, out, _ = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (pages-precondition)")
+        self.assertFalse(self.calls("yarn") or self.calls("wrangler"))
+        self.assertEqual([c["args"] for c in self.calls("gcloud") if {"submit", "update"} & set(c["args"])], [])
+
     def test_both_accounts_log_export_permissions_are_proven_before_anything_is_built_or_uploaded(self):
         rc, out, err = self.passing_ship()
         self.assertEqual(rc, 0, out + err)
@@ -903,6 +925,33 @@ class Scheduler(MakeCase):
         self.assertIn("YEAR", out + err)
         self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["run", "jobs"]])
 
+    def fill_season_figures_create(self, *args):
+        rc, out, err = self.make("fill-season-figures", *args)
+        self.assertEqual(rc, 0, out + err)
+        return [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "jobs", "create"]][0]
+
+    def test_fill_season_figures_runs_every_past_season_as_a_job_and_pauses_nothing(self):
+        create = self.fill_season_figures_create()
+        names = env_names(create[create.index("--set-env-vars") + 1]) + env_names(create[create.index("--set-secrets") + 1])
+        self.assertEqual(sorted(names), sorted(set(settings_list("job")) | {"RELEASE_COMMIT"}))
+        self.assertIn("statbotics-season-figures-fill", create)
+        self.assertEqual(create[create.index("--args") + 1], "^@@@^-m@@@src.site.season_figures_fill")
+        self.assertLess(self.index("gcloud", "create"), self.index("gcloud", "execute", "--wait"))
+        # The fill takes no pipeline lock and writes no index: the scheduled jobs keep running.
+        self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["scheduler", "jobs"]])
+        self.assertNotIn("failures/pause.json", self.services.cloudflare.buckets["statbotics-private"])
+
+    def test_fill_season_figures_takes_one_season_and_check_only(self):
+        create = self.fill_season_figures_create("YEAR=2019", "CHECK_ONLY=1")
+        self.assertEqual(create[create.index("--args") + 1],
+                         "^@@@^-m@@@src.site.season_figures_fill@@@--year@@@2019@@@--check-only")
+
+    def test_fill_season_figures_refuses_a_year_that_is_not_a_season(self):
+        rc, out, err = self.make("fill-season-figures", "YEAR=all")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("YEAR", out + err)
+        self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["run", "jobs"]])
+
 
 class RowStoreTargets(MakeCase):
     """The row store's and the API Worker's rig targets (interfaces 11)."""
@@ -1105,6 +1154,45 @@ class RowStoreTargets(MakeCase):
         self.assertNotEqual(rc, 0)
         self.assertRegex(out, r"(?m)^test-watcher-starter: \d+ s \(FAILED\)$")
         self.assertRegex(out, r"(?m)^test: \d+ s in all, FAILED$")
+
+    def test_test_season_file_runs_the_build_s_three_parts_each_timed(self):
+        fakes.fake_bin(self.bin, "uv")
+        fakes.fake_bin(self.bin, "node")
+        rc, out, err = self.make("test-season-file")
+        self.assertEqual(rc, 0, out + err)
+        self.assertRegex(out, r"(?m)^test-season-file-backend: \d+ s\ntest-season-file-frontend: \d+ s\n"
+                              r"test-season-file-pages: \d+ s$")
+        [call] = self.calls("uv")
+        files = [a for a in call["args"] if a.startswith("tests/")]
+        self.assertIn("tests/test_season_figures.py", files)
+        self.assertIn("tests/test_season_file_writers.py", files)
+        for f in files:  # every file named exists in this checkout's backend
+            self.assertTrue(os.path.exists(os.path.join(REPO, "backend", f)), f)
+        unit, pages = [c["args"] for c in self.calls("node")]
+        self.assertEqual(unit[:2], ["--test", "--test-reporter=dot"])
+        self.assertIn("tests/seasonShapes.test.mjs", unit)
+        # Ship 1 has no page readers: the measurement's own page suite file alone, over the
+        # runner's own test export.
+        self.assertEqual(pages, ["tests/pages/run.mjs", "tests/pages/harnessTarget.test.mjs"])
+        for f in unit[2:] + pages:
+            self.assertTrue(os.path.exists(os.path.join(REPO, "frontend", f)), f)
+        rc, out, _ = self.make("test-season-file", "TEST_SEASON_FILE_FRONTEND=false")
+        self.assertNotEqual(rc, 0)
+        self.assertRegex(out, r"test-season-file-frontend: \d+ s \(FAILED\)")
+        self.assertRegex(out, r"(?m)^test-season-file-pages: \d+ s$")
+
+    def test_page_load_contained_hands_the_harness_its_commits_and_folder(self):
+        fakes.fake_bin(self.bin, "node")
+        rc, out, err = self.make("page-load-contained", "EARLIER=" + "a" * 40, "NEW=" + "b" * 40)
+        self.assertEqual(rc, 0, out + err)
+        args = self.calls("node")[-1]["args"]
+        self.assertEqual(args[0], os.path.join(REPO, "docs/superpowers/research/2026-12-11-page-load-performance"
+                                                     "/harness/contained.mjs"))
+        self.assertTrue(os.path.exists(args[0]), args[0])
+        self.assertEqual(args[1:], ["--earlier", "a" * 40, "--new", "b" * 40])
+        rc, out, err = self.make("page-load-contained", "NEW_OUT=/tmp/out")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.calls("node")[-1]["args"][1:], ["--new-out", "/tmp/out"])
 
     def test_test_watcher_runs_the_watcher_s_backend_tests_then_the_starter_s_suite(self):
         fakes.fake_bin(self.bin, "uv")

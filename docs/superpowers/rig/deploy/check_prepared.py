@@ -24,7 +24,28 @@ resolved as a page resolves them from the index `manifest.bin`:
     its sampled team-year files (without them a page reads the file as missing); a past
     season's record files and Events order files are settled and asked for with HEAD only;
   * for each unsettled event of a live season, its live copy; for one settled event, that
-    its live address answers 404 twice (the second answer's `cf-cache-status` is printed).
+    its live address answers 404 twice (the second answer's `cf-cache-status` is printed);
+  * the season-file design's files, read whole: every season's season figures file
+    (`season_figures/{year}`, a live season's at its live copy, a past season's under its
+    epoch) and each live season's 11 team figures parts, each decoding, a part holding its
+    own season and range; for each sampled event file of a past season, its `year` is the
+    season figures file's and the file's table gives every team event's stored `epa.norm`
+    (applied and rounded as the pipeline computes it; past seasons' files keep these fields,
+    so this stays after the live seasons' files lose them); and each sampled `team/{n}`
+    holds every field of its row of each season but the current one (the row keys of the
+    shapes file, `backend/tests/data/season_file_shapes.json`).
+  * a declared entry with `until_marker` (both season-file families until ship 2): while the
+    marker (`state/season_figures_filled`, written by the fill once every season's file is
+    there; `backend/src/site/season_figures_fill.py`) answers 404 at the data address, no past
+    season's file of the entry is required (the fill, which writes them, runs on ship 1's
+    image), and a live season's is required once the index names any file of the entry for
+    that season (the season's first publish by ship 1's writers names them all; until then a
+    line says which seasons wait). From the marker on, every one is required. A marker that
+    answers neither 200 nor 404 is a miss, and the entry is then required whole.
+
+With `--only PATH` (repeatable) it checks only those declared entries, after the index and
+any marker they name: `pages-precondition`, the ship's check before anything changes that the
+files a release's pages read first are there (DEPLOY.md, "The season-file ships").
 
 It fails on what it cannot judge: an event with unreadable dates is a miss, and an index
 without `hist_epoch` is a miss (no past season's file is resolved by a guessed epoch).
@@ -44,6 +65,7 @@ reads, the requests sent, the retries and the slowest read. Usage:
 Stdlib only.
 """
 import argparse
+import bisect
 import calendar
 import json
 import re
@@ -62,6 +84,10 @@ HOUR_MS = 3600 * 1000
 SAMPLE = 20  # entity files read whole, spread over teams, events and team seasons
 SAMPLE_TEAM = 254  # the team whose past seasons' team/{n}/{year} files join the sample
 DECLARED_PATH = Path(__file__).resolve().parents[4] / "backend" / "tests" / "data" / "prepared_files.json"
+SHAPES_PATH = DECLARED_PATH.parent / "season_file_shapes.json"
+# The season-file design's files: read whole, each checked against its address.
+FIGURES = re.compile(r"season_figures/(\d{4})|team_figures/(\d{4})\.part=(\d+)")
+PAST_EVENT = re.compile(r"hist/\d+/event/((\d{4})\w+)")
 DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 TEAM_SEASON = re.compile(r"team/(\d+)/(\d{4})")
 FOR_EACH = {"listed_team": "{team}", "listed_event": "{event}"}
@@ -79,6 +105,27 @@ ALWAYS_WINDOWED = {"home/listing", "home/live", "team_to_events", "records/all/t
 
 def load_declared(path):
     return json.loads(Path(path).read_text())
+
+
+def team_row_keys(path=SHAPES_PATH):
+    """The keys of a team's row of one season in `team/{n}` (`team_figures_row`)."""
+    return json.loads(Path(path).read_text())["$defs"]["team_figures_row"]["required"]
+
+
+def norm_epa(table, epa):
+    """A team event's normalised EPA from its season's table, as the pipeline computes it:
+    `norm_epa_from_table` (backend/src/models/epa/unitless.py), then `r()`
+    (backend/src/utils/utils.py), the same operations in the same order."""
+    quantiles, norms = table["epa"], table["norm"]
+    i = bisect.bisect_left(quantiles, epa)
+    if i == 0:
+        value = norms[0]
+    elif i == 101:
+        value = norms[100]
+    else:
+        x0, x1, y0, y1 = quantiles[i - 1], quantiles[i], norms[i - 1], norms[i]
+        value = y0 + (y1 - y0) * (epa - x0) / (x1 - x0)
+    return int(value * 1 + 0.5) / 1
 
 
 def day_ms(text):
@@ -144,11 +191,23 @@ def last_line(misses, judged):
     return f"check-prepared: {len(misses)} misses" if misses else f"check-prepared: ok ({judged} files)"
 
 
-def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, workers=WORKERS, sample=SAMPLE):
+def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, workers=WORKERS, sample=SAMPLE,
+          row_keys=None, only=None):
     """Run every check; return (misses, the number of files judged present).
 
     `get(url, method)` answers (status, headers, body) or raises (http_reads.NoAnswer), which
-    stops the check. Each miss is also printed through `say`."""
+    stops the check. Each miss is also printed through `say`. `row_keys`: the keys of a
+    team's row of one season (`team_row_keys()` when not given). `only`: the declared paths
+    to check, and nothing else (no team part files unless an entry resolves through them, no
+    entity files, sample, sheets or live events); a path the list does not hold raises
+    ValueError."""
+    if row_keys is None:
+        row_keys = team_row_keys()
+    if only is not None:
+        unknown = sorted(set(only) - {e["path"] for e in declared["files"]})
+        if unknown:
+            raise ValueError(f"not in the declared list: {', '.join(unknown)}")
+    entries = [e for e in declared["files"] if only is None or e["path"] in only]
     misses = []
     judged = [0]
 
@@ -204,16 +263,64 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
                "past": [y for y in seasons if y not in live_index]}
 
     # Team part files: read once, each, for every team's presence.
-    part_keys = index.get("team_parts") or {}
-    part_urls = [url(part_keys[str(s)]) for s in TEAM_PART_STARTS if str(s) in part_keys]
-    for s in TEAM_PART_STARTS:
-        if str(s) not in part_keys:
-            miss(f"team part {s}", "not in the index")
     part_blobs = {}
-    for u, (st, _, b) in zip(part_urls, want(part_urls)):
-        if st == 200:
-            part = decode(b, u)
-            part_blobs[int(part["start"])] = part.get("blobs") or {}
+    if only is None or any("team_part" in e["resolve"].values() for e in entries):
+        part_keys = index.get("team_parts") or {}
+        part_urls = [url(part_keys[str(s)]) for s in TEAM_PART_STARTS if str(s) in part_keys]
+        for s in TEAM_PART_STARTS:
+            if str(s) not in part_keys:
+                miss(f"team part {s}", "not in the index")
+        for u, (st, _, b) in zip(part_urls, want(part_urls)):
+            if st == 200:
+                part = decode(b, u)
+                part_blobs[int(part["start"])] = part.get("blobs") or {}
+
+    # A family a fill completes (`until_marker`): until the fill's marker is at the data
+    # address, a past season's file is not required, and a live season's is required once
+    # the index names any file of the entry for that season (its first publish by the
+    # writers that write the family names them all). A marker that answers neither 200 nor
+    # 404 is a miss, and the entry is then required whole.
+    markers = {}  # marker key: whether it is there
+
+    def marker_there(key):
+        if key not in markers:
+            st, _, _ = get(url(key))
+            if st == 200:
+                judged[0] += 1
+            elif st != 404:
+                miss(url(key), f"{said(st)}, want 200 or 404")
+            markers[key] = st != 404
+        return markers[key]
+
+    def named_in_index(path, y):
+        concrete = path.replace("{year}", str(y))
+        if "{start}" in concrete:
+            return any(concrete.replace("{start}", str(s)) in blobs for s in TEAM_PART_STARTS)
+        return concrete in blobs
+
+    def until_the_fill(entry, season_kind, years):
+        """The seasons of `years` this entry is required of now."""
+        marker = entry.get("until_marker")
+        if marker is None or marker_there(marker):
+            return years
+        if season_kind == "past":
+            not_required.setdefault((marker, entry["path"]), set()).add("past")
+            return []
+        waiting = [y for y in years if not named_in_index(entry["path"], y)]
+        if waiting:
+            not_required.setdefault((marker, entry["path"]), set()).update(waiting)
+        return [y for y in years if y not in waiting]
+
+    def say_not_required():
+        for (marker, path), what in not_required.items():
+            if "past" in what:
+                say(f"{marker}: not written yet: {path} is not required of a past season")
+            live = sorted(y for y in what if y != "past")
+            if live:
+                say(f"{marker}: not written yet: {path} is not required of "
+                    f"{', '.join(map(str, live))}, not yet named by the index")
+
+    not_required = {}  # (marker, declared path): the seasons not required ("past" for every past one)
 
     def team_start(n):
         return max(s for s in TEAM_PART_STARTS if s <= n % 65536)
@@ -250,9 +357,9 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
                  f"a publish of its season writes them ({republish(year)})")
 
     # Every file of the declared list that is not one per listed entity.
-    fixed_files, windowed_files, sheet_indexes, entity_entries = [], [], [], []
+    fixed_files, windowed_files, sheet_indexes, entity_entries, figures_files = [], [], [], [], []
     windowed_year = {}  # a windowed file's URL: its season (None for a yearless file)
-    for entry in declared["files"]:
+    for entry in entries:
         path = entry["path"]
         if path == "manifest.json":
             continue  # the index, read above as manifest.bin
@@ -263,6 +370,7 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
             years = [None] if season_kind == "yearless" else by_kind[season_kind]
             # `first_season`: the file exists only from that season on (event_places, 2012).
             years = [y for y in years if y is None or y >= entry.get("first_season", first_year)]
+            years = until_the_fill(entry, season_kind, years)
             for y in years:
                 concrete = path.replace("{year}", str(y)) if y is not None else path
                 starts = TEAM_PART_STARTS if "{start}" in concrete else [None]
@@ -273,15 +381,48 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
                         miss(p, why)
                     elif key and p.startswith("icon_sheets/"):
                         sheet_indexes.append(url(key))
+                    elif key and FIGURES.fullmatch(p):
+                        figures_files.append((url(key), p))
                     elif key and needs_windows(p, y):
                         windowed_files.append(url(key))
                         windowed_year[url(key)] = y
                     elif key:
                         fixed_files.append(url(key))
+    say_not_required()
     want(fixed_files, method="HEAD")
-    for u, (st, _, b) in zip(windowed_files, want(windowed_files)):
+    # Read whole, in one pass: the windowed files, then the season figures files and team
+    # figures parts.
+    figures_urls = [u for u, _ in figures_files]
+    whole = want(windowed_files + figures_urls)
+    for u, (st, _, b) in zip(windowed_files, whole):
         if st == 200:
             has_windows(u, b, windowed_year[u])
+
+    # The season figures files and team figures parts: each must decode and hold what its
+    # address names. Each season's figures file is kept for the sample below.
+    season_figures = {}  # season: the file's content
+    for (u, p), (st, _, b) in zip(figures_files, whole[len(windowed_files):]):
+        if st != 200:
+            continue
+        content = decode(b, u)
+        if not isinstance(content, dict):
+            content = {}
+        m = FIGURES.fullmatch(p)
+        if m.group(1):
+            table = content.get("norm_epa", "absent")
+            whole = table is None or (isinstance(table, dict) and len(table.get("epa") or []) == 101
+                                      and len(table.get("norm") or []) == 101)
+            if "year" not in content or not whole:
+                miss(u, "not a season figures file: want `year` and `norm_epa` (101 points, or null)")
+                continue
+            season_figures[int(m.group(1))] = content
+        else:
+            y, s = int(m.group(2)), int(m.group(3))
+            held = (content.get("year"), content.get("start"))
+            if held != (y, s) or not isinstance(content.get("teams"), dict):
+                miss(u, f"holds season and range {held}, want ({y}, {s}) with its `teams`")
+    if only is not None:
+        return misses, judged[0]
 
     # Sheet indexes are read twice, each copy naming its sheet image: the copy Cloudflare
     # serves a visitor (cached up to a day, and a browser keeps it a day more) and R2's
@@ -367,14 +508,58 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
             if g and len(chosen) < sample:
                 chosen.append(g.pop(0))
     chosen_urls = [url(k) for k in chosen]
+    team_files = set(team_keys)
+    agreeing = [0]
+
+    def agrees_with_its_season(k, u, content):
+        """A past season's event file against its season figures file: the same `year`, and
+        each team event's stored `epa.norm` what the file's table gives."""
+        figures = season_figures.get(int(PAST_EVENT.fullmatch(k).group(2)))
+        if figures is None:
+            return  # the season figures file's own miss is already recorded
+        if content.get("year") != figures["year"]:
+            miss(u, "its `year` differs from its season figures file's")
+            return
+        table = figures["norm_epa"]
+        wrong = []
+        for te in content.get("team_events") or []:
+            epa = te.get("epa") or {}
+            points = epa.get("total_points")
+            if table is not None and not isinstance(points, (int, float)):
+                wrong.append(f"team {te.get('team')}'s epa.total_points {points!r} is not a number")
+                continue
+            want_norm = norm_epa(table, points) if table is not None else None
+            if epa.get("norm") != want_norm:
+                wrong.append(f"team {te.get('team')}'s epa.norm {epa.get('norm')!r}, the table gives {want_norm!r}")
+        if wrong:
+            miss(u, f"{len(wrong)} team event(s) differ from its season figures file, e.g. {wrong[0]}")
+            return
+        agreeing[0] += 1
+
+    def rows_whole(u, content):
+        """Each row of `team/{n}` but the current season's keeps every field of its season."""
+        for r in content.get("team_years") or []:
+            lacking = [key for key in row_keys if key not in r]
+            if r.get("year") != curr and lacking:
+                miss(u, f"its row of {r.get('year')} lacks {', '.join(lacking)}: a season other than the "
+                     "current one keeps every field (make reprocess-curr-year renders every team file)")
+                return
+
     for k, u, (st, _, b) in zip(chosen, chosen_urls, ask(chosen_urls, "GET")):
         if st != 200:
             miss(u, f"{said(st)}, want 200")
             continue
         if k in live_season_keys:
             has_windows(u, b, live_season_keys[k])
-        decode(b, u)  # a file that does not decode stops the check, naming it
+        content = decode(b, u)  # a file that does not decode stops the check, naming it
         judged[0] += 1
+        if not isinstance(content, dict):
+            content = {}  # judged below as a file holding none of its fields
+        if PAST_EVENT.fullmatch(k):
+            agrees_with_its_season(k, u, content)
+        elif k in team_files:
+            rows_whole(u, content)
+    say(f"{agreeing[0]} sampled event file(s) of past seasons agree with their season figures file")
 
     # Events of the live seasons: unsettled ones have live copies, a settled one answers 404.
     live_years = [curr] + ([curr - 1] if now_ms < trailing_close_ms(curr - 1) else [])
@@ -422,7 +607,13 @@ def main(argv=None):
     ap.add_argument("--timeout", type=float, default=TIMEOUT_S, help="seconds a try waits for its answer")
     ap.add_argument("--rate", type=float, default=RATE, help="reads started a second at most (0: no pacing)")
     ap.add_argument("--workers", type=int, default=WORKERS, help="reads at once at most")
+    ap.add_argument("--only", action="append", default=None, metavar="PATH",
+                    help="check only this declared path (repeatable): the ship's check before anything changes")
     a = ap.parse_args(argv)
+    declared_paths = {e["path"] for e in load_declared(a.declared)["files"]}
+    unknown = sorted(set(a.only or []) - declared_paths)
+    if unknown:
+        ap.error(f"--only names a path the declared list does not hold: {', '.join(unknown)}")
     return run(a, http_reads.Reader(tries=a.tries, waits=[float(w) for w in a.waits.split(",") if w],
                                     timeout_s=a.timeout, rate=a.rate))
 
@@ -432,7 +623,8 @@ def run(a, reader, now=lambda: datetime.now(timezone.utc)):
     now_ms = int(now().timestamp() * 1000)
     try:
         misses, judged = check(reader, a.data_url.rstrip("/"), a.curr, now_ms,
-                               load_declared(a.declared), first_year=a.first_year, workers=a.workers)
+                               load_declared(a.declared), first_year=a.first_year, workers=a.workers,
+                               only=a.only)
     except http_reads.NoAnswer as e:
         print(reader.summary("check-prepared"))
         sys.exit(f"check-prepared: failed: {e}")

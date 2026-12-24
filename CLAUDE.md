@@ -271,6 +271,14 @@ directions must hold for every prepared file:
   never copes with a file lacking it: that would be a fallback.
 - The pipeline's reads of its own published files (the Upcoming files read the other
   season's `events/{year}` and `event/{key}`) follow the same rule.
+- Season-wide figures (the season object `year`, normalised EPAs, ranks and percentiles)
+  move this way into files of their own, the season figures file `season_figures/{year}`
+  and the team figures parts `team_figures/{year}.part={start}`
+  ([the season-file design](docs/superpowers/specs/2026-12-23-season-file-design.md)): ship
+  1 writes them beside the old fields and the fill writes past seasons', ship 2 moves the
+  pages, and ship 3 drops the old fields from live seasons' files 7 days later (DEPLOY.md §1,
+  "The season-file ships"). The rehearsal already writes as after ship 3
+  (`SEASON_WIDE_FIELDS=left_out`, refused outside a rehearsal process).
 
 ## Fallbacks
 

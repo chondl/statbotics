@@ -22,10 +22,7 @@ The Worker filters the comp level on every board but Closest playoff finishes, w
 holds playoff matches whatever the scope's comp level, as ``match_boards`` does.
 """
 
-import json
 from typing import Any, Dict, List, Optional, Type
-
-from fastapi.encoders import jsonable_encoder
 
 from src.data.match_order import placement
 from src.data.utils import objs_type
@@ -33,6 +30,7 @@ from src.db.models import Event, Match
 from src.db.models.main import Model
 from src.db.models.match import MatchORM
 from src.db_duckdb.schema import Column, columns, from_row, to_row
+from src.row_store.answer import dumps
 from src.row_store.schema import BOARDS
 from src.site.records import (
     NEW_BOARDS,
@@ -59,11 +57,11 @@ _ARROW_KIND = {"int": int, "float": float, "bool": bool}
 
 def fastapi_json(content: Any) -> str:
     """``content`` as the server's FastAPI ``JSONResponse`` serialises a route's
-    answer: the encoder FastAPI runs on a route's return value, then compact
-    separators, ``ensure_ascii=False``, ``allow_nan=False``."""
-    return json.dumps(
-        jsonable_encoder(content), ensure_ascii=False, allow_nan=False, separators=(",", ":")
-    )
+    answer (the encoder FastAPI runs on a route's return value, then compact
+    separators, ``ensure_ascii=False``, ``allow_nan=False``), written by the row store's
+    encoder (``answer.dumps``): the boards' rows hold plain values and enums, which
+    FastAPI's encoder and orjson write alike (``tests/test_row_store_encoding.py``)."""
+    return dumps(content)
 
 
 def stored_model(model: Type[Model], cols: List[Column], obj: Model) -> Model:

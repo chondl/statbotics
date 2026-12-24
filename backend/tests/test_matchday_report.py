@@ -724,7 +724,8 @@ def watcher_good() -> Dict[str, Any]:
                 seen=seen, written=written, prepared_files=PREPARED_FILES)
 
 
-PREPARED_FILES = "prepared-files 2026 files=9902 differ=0 equal=yes\n"
+PREPARED_FILES = ("prepared-files 2026 files=9902 differ=0 equal=yes\n"
+                  "season-figures 2026 files=5300 differ=0 equal=yes\n")
 
 
 def test_watcher_rule_6_without_evidence_of_the_stop_has_no_verdict_never_a_pass():
@@ -771,14 +772,30 @@ def test_watcher_rule_1_never_counts_a_write_made_for_another_change():
 def test_watcher_rule_4_holds_the_rows_and_the_files_to_the_reference_publish():
     ok = watcher_run()
     assert verdict(ok, 4).state == "pass"
-    assert out_line(ok, "rule 4 ").endswith("pass tables=11 equal=11; files=9902 differ=0")
+    assert out_line(ok, "rule 4 ").endswith("pass tables=11 equal=11; files=9902 differ=0; season figures equal")
     bad = watcher_run(prepared_files="prepared-files 2026 files=9902 differ=2 equal=no\n"
-                                     "prepared-files-differs event/2026txhou\nprepared-files-differs home/live\n")
+                                     "prepared-files-differs event/2026txhou\nprepared-files-differs home/live\n"
+                                     "season-figures 2026 files=5300 differ=0 equal=yes\n")
     assert verdict(bad, 4).failed == ["file event/2026txhou differs", "file home/live differs"]
+    # A file only the watcher has, whose event left the season, is named and passes.
+    left = watcher_run(prepared_files=PREPARED_FILES + "prepared-files-left-the-season event/2026mnbt2\n"
+                       "prepared-files-left-the-season manifest.bin/blobs/event/2026mnbt2\n")
+    assert verdict(left, 4).state == "pass"
+    assert out_line(left, "rule 4 ").endswith(
+        "files=9902 differ=0; season figures equal; left the season: event/2026mnbt2,"
+        " manifest.bin/blobs/event/2026mnbt2")
+    # The season figures: a value a page would join differently fails, naming the file; no
+    # line of the season is no verdict.
+    figures = watcher_run(prepared_files="prepared-files 2026 files=9902 differ=0 equal=yes\n"
+                          "season-figures 2026 files=5300 differ=1 equal=no\nseason-figures-differs event/2026txhou\n")
+    assert verdict(figures, 4).failed == ["season figures of event/2026txhou differ from the old fields"]
+    unchecked = watcher_run(prepared_files="prepared-files 2026 files=9902 differ=0 equal=yes\n")
+    assert verdict(unchecked, 4).short == ["the reference printed no season-figures line of 2026"]
     rows = watcher_run(comparison=COMPARISON.replace("2025 matches upserts=0 deletes=0 count=10 equal=yes",
                                                      "2025 matches upserts=0 deletes=0 count=10 equal=no"))
     assert verdict(rows, 4).failed == ["2025 matches not equal"]
-    assert verdict(watcher_run(prepared_files=""), 4).short == ["the reference printed no prepared files line of 2026"]
+    assert verdict(watcher_run(prepared_files=""), 4).short == ["the reference printed no prepared files line of 2026",
+                                                                "the reference printed no season-figures line of 2026"]
     missing = watcher_run(prepared_files=rp.Missing("no runs/x/prepared_files.txt: the reference publish did not run"))
     assert verdict(missing, 4).state == "no verdict"
     assert "prepared files (no runs/x/prepared_files.txt" in out_line(missing, "rule 4 ")

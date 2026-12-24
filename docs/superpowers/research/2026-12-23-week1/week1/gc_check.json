@@ -1,0 +1,27 @@
+{
+ "gc_threshold": [
+  700,
+  10,
+  10
+ ],
+ "tracked_before": 217241,
+ "small_heap": {
+  "rows": 17624,
+  "s": 11.3
+ },
+ "held_objects_tracked": 6216183,
+ "large_heap": {
+  "rows": 17624,
+  "s": 9.72,
+  "gen2_collections": 20
+ },
+ "large_heap_frozen": {
+  "rows": 17624,
+  "s": 6.6
+ },
+ "load": [
+  11.5849609375,
+  11.08544921875,
+  9.9697265625
+ ]
+}

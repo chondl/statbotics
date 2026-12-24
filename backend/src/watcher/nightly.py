@@ -3,8 +3,10 @@
 `check` takes the answers the watcher froze (``watcher/{year}/frozen.json.zst``) and the
 digests of every row and file it computed for them, computes each live season whole from
 the same answers with the tick's own steps, builds every row and renders every file, and
-compares: each table or file that differs is ``watcher-differs`` naming it. The four
-Upcoming files are left out of the comparison: they follow the clock of their render.
+compares: each table or file that differs is ``watcher-differs`` naming it, the season
+figures file and the team figures parts among them (rendered by the same renderers under
+the same ``SEASON_WIDE_FIELDS``). The four Upcoming files are left out of the comparison:
+they follow the clock of their render.
 
 `new_answers` then asks TBA afresh, without condition, for every event of each live
 season, and gives each path whose body differs from the frozen answer with its digest:
@@ -26,6 +28,7 @@ from src.db.models import Team
 from src.google import parquet, storage
 from src.google.publish import content_hash
 from src.google.store_calls import subject_of
+from src.google.year_path import year_from_path
 from src.row_store import record, send
 from src.watcher import asking, files as files_mod, season
 from src.watcher.answers import Answers, Held, body_sha
@@ -183,10 +186,10 @@ def check(
 
 def _of(path: str, year: int, curr: int) -> bool:
     """Whether a file is of ``year``'s render (the current season's render holds the
-    season-less files)."""
-    from src.watcher.watcher import _file_year
-
-    y = _file_year(path)
+    season-less files). The season of a path is the path grammar's (``year_from_path``),
+    which knows every season's family: the trailing season's season figures file and team
+    figures parts are compared in its own render."""
+    y = year_from_path(path)
     return y == year or (y is None and year == curr)
 
 

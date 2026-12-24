@@ -1,0 +1,2792 @@
+{
+ "events": {
+  "rows_b": 343,
+  "changed": 343,
+  "new": 0,
+  "gone": 0,
+  "changed_only_in_cols": 0,
+  "fields_changed_per_row_median": 5,
+  "body_fields_per_row_median": 46,
+  "kinds": {
+   "Upcoming": 314,
+   "Ongoing": 28,
+   "Completed": 1
+  },
+  "top_fields": [
+   [
+    "epa.max",
+    321
+   ],
+   [
+    "epa.mean",
+    320
+   ],
+   [
+    "epa.top_8",
+    316
+   ],
+   [
+    "epa.sd",
+    307
+   ],
+   [
+    "epa.top_24",
+    234
+   ],
+   [
+    "metrics.score_pred.error",
+    29
+   ],
+   [
+    "metrics.score_pred.rmse",
+    28
+   ],
+   [
+    "metrics.win_prob.conf",
+    19
+   ],
+   [
+    "metrics.win_prob.mse",
+    6
+   ],
+   [
+    "metrics.rp_pred.energized_rp.error",
+    3
+   ],
+   [
+    "current_match",
+    1
+   ],
+   [
+    "display_status_str",
+    1
+   ],
+   [
+    "metrics.rp_pred.energized_rp.acc",
+    1
+   ],
+   [
+    "metrics.win_prob.acc",
+    1
+   ],
+   [
+    "status_str",
+    1
+   ]
+  ],
+  "kind_top_fields": {
+   "Upcoming": [
+    [
+     "epa.mean",
+     306
+    ],
+    [
+     "epa.top_8",
+     296
+    ],
+    [
+     "epa.max",
+     295
+    ],
+    [
+     "epa.sd",
+     290
+    ],
+    [
+     "epa.top_24",
+     219
+    ]
+   ],
+   "Ongoing": [
+    [
+     "metrics.score_pred.error",
+     28
+    ],
+    [
+     "metrics.score_pred.rmse",
+     27
+    ],
+    [
+     "epa.max",
+     25
+    ],
+    [
+     "epa.top_8",
+     20
+    ],
+    [
+     "metrics.win_prob.conf",
+     18
+    ],
+    [
+     "epa.sd",
+     17
+    ],
+    [
+     "epa.top_24",
+     15
+    ],
+    [
+     "epa.mean",
+     14
+    ],
+    [
+     "metrics.win_prob.mse",
+     6
+    ],
+    [
+     "metrics.rp_pred.energized_rp.error",
+     3
+    ],
+    [
+     "current_match",
+     1
+    ],
+    [
+     "display_status_str",
+     1
+    ]
+   ],
+   "Completed": [
+    [
+     "epa.max",
+     1
+    ],
+    [
+     "metrics.score_pred.error",
+     1
+    ],
+    [
+     "metrics.score_pred.rmse",
+     1
+    ],
+    [
+     "metrics.win_prob.conf",
+     1
+    ]
+   ]
+  },
+  "magnitudes": {
+   "epa.max": {
+    "n": 321,
+    "median_abs": 0.04000000000000625,
+    "p90_abs": 0.10999999999999943,
+    "max_abs": 8.709999999999994,
+    "median_rel": 0.0004582111436949886
+   },
+   "epa.mean": {
+    "n": 320,
+    "median_abs": 0.020000000000003126,
+    "p90_abs": 0.03999999999999915,
+    "max_abs": 0.6700000000000017,
+    "median_rel": 0.0005688282138794974
+   },
+   "epa.top_8": {
+    "n": 316,
+    "median_abs": 0.03999999999999915,
+    "p90_abs": 0.060000000000002274,
+    "max_abs": 6.799999999999997,
+    "median_rel": 0.0007742934572204076
+   },
+   "epa.sd": {
+    "n": 307,
+    "median_abs": 0.019999999999999574,
+    "p90_abs": 0.030000000000001137,
+    "max_abs": 1.6300000000000026,
+    "median_rel": 0.0008499787505312186
+   },
+   "epa.top_24": {
+    "n": 234,
+    "median_abs": 0.010000000000001563,
+    "p90_abs": 0.030000000000001137,
+    "max_abs": 0.07000000000000739,
+    "median_rel": 0.0005737234652898201
+   },
+   "metrics.score_pred.error": {
+    "n": 29,
+    "median_abs": 0.03159999999999741,
+    "p90_abs": 0.06529999999999347,
+    "max_abs": 2.1277000000000044,
+    "median_rel": 0.0006586120331342718
+   },
+   "metrics.score_pred.rmse": {
+    "n": 28,
+    "median_abs": 0.02179999999999893,
+    "p90_abs": 0.06989999999998986,
+    "max_abs": 0.9164000000000101,
+    "median_rel": 0.00022973845087652587
+   },
+   "metrics.win_prob.conf": {
+    "n": 19,
+    "median_abs": 9.999999999998899e-05,
+    "p90_abs": 0.00019999999999997797,
+    "max_abs": 0.0037000000000000366,
+    "median_rel": 0.00014488554042304982
+   },
+   "metrics.win_prob.mse": {
+    "n": 6,
+    "median_abs": 0.00010000000000000286,
+    "p90_abs": 0.0009000000000000119,
+    "max_abs": 0.0009000000000000119,
+    "median_rel": 0.0012004801920768651
+   },
+   "metrics.rp_pred.energized_rp.error": {
+    "n": 3,
+    "median_abs": 0.00010000000000001674,
+    "p90_abs": 0.014100000000000001,
+    "max_abs": 0.014100000000000001,
+    "median_rel": 0.0011834319526627557
+   },
+   "current_match": {
+    "n": 1,
+    "median_abs": 1,
+    "p90_abs": 1,
+    "max_abs": 1,
+    "median_rel": 0.043478260869565216
+   },
+   "metrics.rp_pred.energized_rp.acc": {
+    "n": 1,
+    "median_abs": 0.04489999999999994,
+    "p90_abs": 0.04489999999999994,
+    "max_abs": 0.04489999999999994,
+    "median_rel": 0.09729144095341265
+   },
+   "metrics.win_prob.acc": {
+    "n": 1,
+    "median_abs": 0.06410000000000005,
+    "p90_abs": 0.06410000000000005,
+    "max_abs": 0.06410000000000005,
+    "median_rel": 0.1219558599695587
+   }
+  }
+ },
+ "matches": {
+  "rows_b": 2041,
+  "changed": 2041,
+  "new": 0,
+  "gone": 0,
+  "changed_only_in_cols": 0,
+  "fields_changed_per_row_median": 35,
+  "body_fields_per_row_median": 295.0,
+  "kinds": {
+   "Completed": 1192,
+   "Upcoming": 849
+  },
+  "top_fields": [
+   [
+    "pred.blue_score",
+    1816
+   ],
+   [
+    "pred.red_score",
+    1808
+   ],
+   [
+    "pred.red_win_prob",
+    1319
+   ],
+   [
+    "pred.blue_energized_rp",
+    521
+   ],
+   [
+    "pred.blue_rp_1",
+    521
+   ],
+   [
+    "pred.red_energized_rp",
+    520
+   ],
+   [
+    "pred.red_rp_1",
+    520
+   ],
+   [
+    "epas.4481.epa",
+    18
+   ],
+   [
+    "epas.4481.teleop_epa",
+    18
+   ],
+   [
+    "epas.4481.tiebreaker_epa",
+    18
+   ],
+   [
+    "pre_epas.4481.epa",
+    18
+   ],
+   [
+    "pre_epas.4481.teleop_epa",
+    18
+   ],
+   [
+    "pre_epas.4481.tiebreaker_epa",
+    18
+   ],
+   [
+    "epas.4481.comp_4_epa",
+    17
+   ],
+   [
+    "epas.9483.comp_4_epa",
+    17
+   ],
+   [
+    "epas.9483.epa",
+    17
+   ],
+   [
+    "epas.9483.teleop_epa",
+    17
+   ],
+   [
+    "epas.9483.tiebreaker_epa",
+    17
+   ],
+   [
+    "pre_epas.4481.comp_4_epa",
+    17
+   ],
+   [
+    "pre_epas.9483.comp_4_epa",
+    17
+   ],
+   [
+    "pre_epas.9483.epa",
+    17
+   ],
+   [
+    "pre_epas.9483.teleop_epa",
+    17
+   ],
+   [
+    "pre_epas.9483.tiebreaker_epa",
+    17
+   ],
+   [
+    "pre_epas.4481.comp_3_epa",
+    16
+   ],
+   [
+    "pre_epas.2974.epa",
+    15
+   ],
+   [
+    "pre_epas.2974.teleop_epa",
+    15
+   ],
+   [
+    "pre_epas.2974.tiebreaker_epa",
+    15
+   ],
+   [
+    "pre_epas.6905.epa",
+    15
+   ],
+   [
+    "pre_epas.6905.tiebreaker_epa",
+    15
+   ],
+   [
+    "epas.6919.epa",
+    15
+   ],
+   [
+    "epas.6919.tiebreaker_epa",
+    15
+   ],
+   [
+    "pre_epas.6919.epa",
+    15
+   ],
+   [
+    "pre_epas.6919.tiebreaker_epa",
+    15
+   ],
+   [
+    "epas.4481.comp_3_epa",
+    15
+   ],
+   [
+    "epas.9483.rp_1_epa",
+    15
+   ],
+   [
+    "pre_epas.9483.rp_1_epa",
+    15
+   ],
+   [
+    "pre_epas.6672.epa",
+    15
+   ],
+   [
+    "pre_epas.6672.tiebreaker_epa",
+    15
+   ],
+   [
+    "epas.2974.epa",
+    14
+   ],
+   [
+    "epas.2974.teleop_epa",
+    14
+   ]
+  ],
+  "kind_top_fields": {
+   "Completed": [
+    [
+     "pred.blue_score",
+     1039
+    ],
+    [
+     "pred.red_score",
+     1025
+    ],
+    [
+     "pred.red_win_prob",
+     784
+    ],
+    [
+     "pred.red_energized_rp",
+     295
+    ],
+    [
+     "pred.red_rp_1",
+     295
+    ],
+    [
+     "pred.blue_energized_rp",
+     289
+    ],
+    [
+     "pred.blue_rp_1",
+     289
+    ],
+    [
+     "epas.4481.epa",
+     18
+    ],
+    [
+     "epas.4481.teleop_epa",
+     18
+    ],
+    [
+     "epas.4481.tiebreaker_epa",
+     18
+    ],
+    [
+     "pre_epas.4481.epa",
+     18
+    ],
+    [
+     "pre_epas.4481.teleop_epa",
+     18
+    ]
+   ],
+   "Upcoming": [
+    [
+     "pred.red_score",
+     783
+    ],
+    [
+     "pred.blue_score",
+     777
+    ],
+    [
+     "pred.red_win_prob",
+     535
+    ],
+    [
+     "pred.blue_energized_rp",
+     232
+    ],
+    [
+     "pred.blue_rp_1",
+     232
+    ],
+    [
+     "pred.red_energized_rp",
+     225
+    ],
+    [
+     "pred.red_rp_1",
+     225
+    ],
+    [
+     "pred.blue_rp_2",
+     12
+    ],
+    [
+     "pred.blue_supercharged_rp",
+     12
+    ],
+    [
+     "pre_epas.7109.comp_0_epa",
+     12
+    ],
+    [
+     "pre_epas.7109.comp_4_epa",
+     12
+    ],
+    [
+     "pre_epas.7109.comp_5_epa",
+     12
+    ]
+   ]
+  },
+  "magnitudes": {
+   "pred.blue_score": {
+    "n": 1816,
+    "median_abs": 0.030000000000001137,
+    "p90_abs": 0.09999999999999432,
+    "max_abs": 9.070000000000022,
+    "median_rel": 0.0003299241174529983
+   },
+   "pred.red_score": {
+    "n": 1808,
+    "median_abs": 0.030000000000001137,
+    "p90_abs": 0.09999999999999432,
+    "max_abs": 9.069999999999993,
+    "median_rel": 0.00033467202141902204
+   },
+   "pred.red_win_prob": {
+    "n": 1319,
+    "median_abs": 9.999999999998899e-05,
+    "p90_abs": 0.000200000000000089,
+    "max_abs": 0.0529,
+    "median_rel": 0.0002600780234069935
+   },
+   "pred.blue_energized_rp": {
+    "n": 521,
+    "median_abs": 9.999999999998899e-05,
+    "p90_abs": 0.0001000000000000445,
+    "max_abs": 0.06120000000000003,
+    "median_rel": 0.00025176233635445367
+   },
+   "pred.blue_rp_1": {
+    "n": 521,
+    "median_abs": 9.999999999998899e-05,
+    "p90_abs": 0.0001000000000000445,
+    "max_abs": 0.06120000000000003,
+    "median_rel": 0.00025176233635445367
+   },
+   "pred.red_energized_rp": {
+    "n": 520,
+    "median_abs": 9.999999999998899e-05,
+    "p90_abs": 0.0001000000000000445,
+    "max_abs": 0.06409999999999999,
+    "median_rel": 0.00026602819898906353
+   },
+   "pred.red_rp_1": {
+    "n": 520,
+    "median_abs": 9.999999999998899e-05,
+    "p90_abs": 0.0001000000000000445,
+    "max_abs": 0.06409999999999999,
+    "median_rel": 0.00026602819898906353
+   },
+   "epas.4481.epa": {
+    "n": 18,
+    "median_abs": 0.020000000000010232,
+    "p90_abs": 0.06999999999999318,
+    "max_abs": 0.07000000000000739,
+    "median_rel": 0.0002316960148286635
+   },
+   "epas.4481.teleop_epa": {
+    "n": 18,
+    "median_abs": 0.020000000000003126,
+    "p90_abs": 0.03999999999999915,
+    "max_abs": 0.05000000000000426,
+    "median_rel": 0.00040841331427410917
+   },
+   "epas.4481.tiebreaker_epa": {
+    "n": 18,
+    "median_abs": 0.020000000000010232,
+    "p90_abs": 0.06999999999999318,
+    "max_abs": 0.07000000000000739,
+    "median_rel": 0.0002316960148286635
+   },
+   "pre_epas.4481.epa": {
+    "n": 18,
+    "median_abs": 0.030000000000001137,
+    "p90_abs": 0.07000000000000739,
+    "max_abs": 0.0799999999999983,
+    "median_rel": 0.0003838771593090356
+   },
+   "pre_epas.4481.teleop_epa": {
+    "n": 18,
+    "median_abs": 0.020000000000003126,
+    "p90_abs": 0.05000000000000426,
+    "max_abs": 0.060000000000002274,
+    "median_rel": 0.0004375410194704883
+   },
+   "pre_epas.4481.tiebreaker_epa": {
+    "n": 18,
+    "median_abs": 0.030000000000001137,
+    "p90_abs": 0.07000000000000739,
+    "max_abs": 0.0799999999999983,
+    "median_rel": 0.0003838771593090356
+   },
+   "epas.4481.comp_4_epa": {
+    "n": 17,
+    "median_abs": 0.010000000000001563,
+    "p90_abs": 0.030000000000001137,
+    "max_abs": 0.030000000000001137,
+    "median_rel": 0.0005704506560181409
+   },
+   "epas.9483.comp_4_epa": {
+    "n": 17,
+    "median_abs": 0.010000000000005116,
+    "p90_abs": 0.030000000000001137,
+    "max_abs": 0.03999999999999915,
+    "median_rel": 0.00013607293509327958
+   },
+   "epas.9483.epa": {
+    "n": 17,
+    "median_abs": 0.030000000000001137,
+    "p90_abs": 0.06999999999999318,
+    "max_abs": 0.0799999999999983,
+    "median_rel": 0.0001177763819095522
+   },
+   "epas.9483.teleop_epa": {
+    "n": 17,
+    "median_abs": 0.020000000000010232,
+    "p90_abs": 0.04000000000000625,
+    "max_abs": 0.04999999999999716,
+    "median_rel": 0.00011871549830836489
+   },
+   "epas.9483.tiebreaker_epa": {
+    "n": 17,
+    "median_abs": 0.030000000000001137,
+    "p90_abs": 0.06999999999999318,
+    "max_abs": 0.0799999999999983,
+    "median_rel": 0.0001177763819095522
+   },
+   "pre_epas.4481.comp_4_epa": {
+    "n": 17,
+    "median_abs": 0.010000000000001563,
+    "p90_abs": 0.030000000000001137,
+    "max_abs": 0.03999999999999915,
+    "median_rel": 0.0006574621959237203
+   },
+   "pre_epas.9483.comp_4_epa": {
+    "n": 17,
+    "median_abs": 0.010000000000005116,
+    "p90_abs": 0.03999999999999915,
+    "max_abs": 0.03999999999999915,
+    "median_rel": 0.0001511258878646685
+   },
+   "pre_epas.9483.epa": {
+    "n": 17,
+    "median_abs": 0.03000000000002956,
+    "p90_abs": 0.0799999999999983,
+    "max_abs": 0.0899999999999892,
+    "median_rel": 0.00012678556335052462
+   },
+   "pre_epas.9483.teleop_epa": {
+    "n": 17,
+    "median_abs": 0.030000000000001137,
+    "p90_abs": 0.04999999999999716,
+    "max_abs": 0.060000000000002274,
+    "median_rel": 0.00020282604286391142
+   },
+   "pre_epas.9483.tiebreaker_epa": {
+    "n": 17,
+    "median_abs": 0.03000000000002956,
+    "p90_abs": 0.0799999999999983,
+    "max_abs": 0.0899999999999892,
+    "median_rel": 0.00012678556335052462
+   },
+   "pre_epas.4481.comp_3_epa": {
+    "n": 16,
+    "median_abs": 0.010000000000001563,
+    "p90_abs": 0.019999999999999574,
+    "max_abs": 0.029999999999997584,
+    "median_rel": 0.0005452562704471954
+   },
+   "pre_epas.2974.epa": {
+    "n": 15,
+    "median_abs": 0.030000000000001137,
+    "p90_abs": 0.06999999999999318,
+    "max_abs": 0.0799999999999983,
+    "median_rel": 0.00031142946122704386
+   },
+   "pre_epas.2974.teleop_epa": {
+    "n": 15,
+    "median_abs": 0.020000000000003126,
+    "p90_abs": 0.05000000000000426,
+    "max_abs": 0.060000000000002274,
+    "median_rel": 0.0003741814780167637
+   },
+   "pre_epas.2974.tiebreaker_epa": {
+    "n": 15,
+    "median_abs": 0.030000000000001137,
+    "p90_abs": 0.06999999999999318,
+    "max_abs": 0.0799999999999983,
+    "median_rel": 0.00031142946122704386
+   },
+   "pre_epas.6905.epa": {
+    "n": 15,
+    "median_abs": 0.010000000000000231,
+    "p90_abs": 0.020000000000000018,
+    "max_abs": 0.020000000000000018,
+    "median_rel": 0.002557544757033307
+   },
+   "pre_epas.6905.tiebreaker_epa": {
+    "n": 15,
+    "median_abs": 0.010000000000000231,
+    "p90_abs": 0.020000000000000018,
+    "max_abs": 0.020000000000000018,
+    "median_rel": 0.002557544757033307
+   },
+   "epas.6919.epa": {
+    "n": 15,
+    "median_abs": 0.01999999999999602,
+    "p90_abs": 0.04999999999999716,
+    "max_abs": 0.05000000000001137,
+    "median_rel": 0.00024844720496889467
+   },
+   "epas.6919.tiebreaker_epa": {
+    "n": 15,
+    "median_abs": 0.01999999999999602,
+    "p90_abs": 0.04999999999999716,
+    "max_abs": 0.05000000000001137,
+    "median_rel": 0.00024844720496889467
+   },
+   "pre_epas.6919.epa": {
+    "n": 15,
+    "median_abs": 0.01999999999999602,
+    "p90_abs": 0.05000000000001137,
+    "max_abs": 0.060000000000002274,
+    "median_rel": 0.00025316455696197497
+   },
+   "pre_epas.6919.tiebreaker_epa": {
+    "n": 15,
+    "median_abs": 0.01999999999999602,
+    "p90_abs": 0.05000000000001137,
+    "max_abs": 0.060000000000002274,
+    "median_rel": 0.00025316455696197497
+   },
+   "epas.4481.comp_3_epa": {
+    "n": 15,
+    "median_abs": 0.010000000000001563,
+    "p90_abs": 0.019999999999999574,
+    "max_abs": 0.029999999999997584,
+    "median_rel": 0.0003937007874016364
+   },
+   "epas.9483.rp_1_epa": {
+    "n": 15,
+    "median_abs": 9.999999999998899e-05,
+    "p90_abs": 9.999999999998899e-05,
+    "max_abs": 0.0001000000000000445,
+    "median_rel": 0.0001380071763731562
+   },
+   "pre_epas.9483.rp_1_epa": {
+    "n": 15,
+    "median_abs": 9.999999999998899e-05,
+    "p90_abs": 0.0001000000000000445,
+    "max_abs": 0.0001000000000000445,
+    "median_rel": 0.00014413375612566876
+   },
+   "pre_epas.6672.epa": {
+    "n": 15,
+    "median_abs": 0.020000000000003126,
+    "p90_abs": 0.04999999999999716,
+    "max_abs": 0.05000000000000426,
+    "median_rel": 0.0005991611743557825
+   },
+   "pre_epas.6672.tiebreaker_epa": {
+    "n": 15,
+    "median_abs": 0.020000000000003126,
+    "p90_abs": 0.04999999999999716,
+    "max_abs": 0.05000000000000426,
+    "median_rel": 0.0005991611743557825
+   },
+   "epas.2974.epa": {
+    "n": 14,
+    "median_abs": 0.030000000000001137,
+    "p90_abs": 0.05000000000001137,
+    "max_abs": 0.06999999999999318,
+    "median_rel": 0.00031142946122704386
+   },
+   "epas.2974.teleop_epa": {
+    "n": 14,
+    "median_abs": 0.020000000000003126,
+    "p90_abs": 0.030000000000001137,
+    "max_abs": 0.05000000000000426,
+    "median_rel": 0.0003741814780167637
+   }
+  }
+ },
+ "team_events": {
+  "rows_b": 11495,
+  "changed": 11495,
+  "new": 0,
+  "gone": 451,
+  "changed_only_in_cols": 24,
+  "fields_changed_per_row_median": 10,
+  "body_fields_per_row_median": 62.0,
+  "kinds": {
+   "not_played/Upcoming": 10488,
+   "played/Ongoing": 912,
+   "played/Completed": 32,
+   "not_played/Ongoing": 63
+  },
+  "top_fields": [
+   [
+    "epa.stats.start",
+    9845
+   ],
+   [
+    "epa.breakdown.total_fuel",
+    9635
+   ],
+   [
+    "epa.breakdown.tiebreaker_points",
+    9575
+   ],
+   [
+    "epa.breakdown.total_points",
+    9575
+   ],
+   [
+    "epa.total_points",
+    9575
+   ],
+   [
+    "epa.breakdown.teleop_fuel",
+    9371
+   ],
+   [
+    "epa.breakdown.teleop_points",
+    9100
+   ],
+   [
+    "epa.breakdown.second_shift_fuel",
+    8476
+   ],
+   [
+    "epa.breakdown.first_shift_fuel",
+    7091
+   ],
+   [
+    "epa.breakdown.auto_points",
+    5972
+   ],
+   [
+    "epa.breakdown.energized_rp",
+    3731
+   ],
+   [
+    "epa.breakdown.rp_1",
+    3731
+   ],
+   [
+    "epa.breakdown.auto_fuel",
+    3493
+   ],
+   [
+    "epa.breakdown.endgame_points",
+    1814
+   ],
+   [
+    "epa.breakdown.endgame_fuel",
+    1579
+   ],
+   [
+    "epa.stats.max",
+    748
+   ],
+   [
+    "epa.stats.mean",
+    702
+   ],
+   [
+    "epa.stats.pre_elim",
+    619
+   ],
+   [
+    "epa.norm",
+    551
+   ],
+   [
+    "epa.unitless",
+    448
+   ],
+   [
+    "epa.breakdown.transition_fuel",
+    288
+   ],
+   [
+    "epa.breakdown.total_tower",
+    197
+   ],
+   [
+    "epa.breakdown.endgame_tower",
+    167
+   ],
+   [
+    "epa.breakdown.rp_2",
+    98
+   ],
+   [
+    "epa.breakdown.supercharged_rp",
+    98
+   ],
+   [
+    "epa.breakdown.auto_tower",
+    61
+   ],
+   [
+    "epa.breakdown.rp_3",
+    31
+   ],
+   [
+    "epa.breakdown.traversal_rp",
+    31
+   ],
+   [
+    "record.qual.rank",
+    21
+   ],
+   [
+    "record.qual.count",
+    6
+   ],
+   [
+    "record.total.count",
+    6
+   ],
+   [
+    "record.qual.rps_per_match",
+    5
+   ],
+   [
+    "record.qual.winrate",
+    5
+   ],
+   [
+    "record.total.winrate",
+    5
+   ],
+   [
+    "record.qual.rps",
+    3
+   ],
+   [
+    "record.qual.wins",
+    3
+   ],
+   [
+    "record.total.wins",
+    3
+   ],
+   [
+    "record.qual.losses",
+    3
+   ],
+   [
+    "record.total.losses",
+    3
+   ]
+  ],
+  "kind_top_fields": {
+   "not_played/Upcoming": [
+    [
+     "epa.breakdown.total_fuel",
+     9091
+    ],
+    [
+     "epa.breakdown.tiebreaker_points",
+     8953
+    ],
+    [
+     "epa.breakdown.total_points",
+     8953
+    ],
+    [
+     "epa.stats.start",
+     8953
+    ],
+    [
+     "epa.total_points",
+     8953
+    ],
+    [
+     "epa.breakdown.teleop_fuel",
+     8875
+    ],
+    [
+     "epa.breakdown.teleop_points",
+     8601
+    ],
+    [
+     "epa.breakdown.second_shift_fuel",
+     8107
+    ],
+    [
+     "epa.breakdown.first_shift_fuel",
+     6795
+    ],
+    [
+     "epa.breakdown.auto_points",
+     5736
+    ],
+    [
+     "epa.breakdown.energized_rp",
+     3563
+    ],
+    [
+     "epa.breakdown.rp_1",
+     3563
+    ]
+   ],
+   "played/Ongoing": [
+    [
+     "epa.stats.start",
+     811
+    ],
+    [
+     "epa.stats.max",
+     675
+    ],
+    [
+     "epa.stats.mean",
+     631
+    ],
+    [
+     "epa.breakdown.tiebreaker_points",
+     555
+    ],
+    [
+     "epa.breakdown.total_points",
+     555
+    ],
+    [
+     "epa.total_points",
+     555
+    ],
+    [
+     "epa.stats.pre_elim",
+     552
+    ],
+    [
+     "epa.breakdown.total_fuel",
+     480
+    ],
+    [
+     "epa.breakdown.teleop_points",
+     440
+    ],
+    [
+     "epa.breakdown.teleop_fuel",
+     437
+    ],
+    [
+     "epa.breakdown.second_shift_fuel",
+     318
+    ],
+    [
+     "epa.breakdown.first_shift_fuel",
+     251
+    ]
+   ],
+   "played/Completed": [
+    [
+     "epa.stats.start",
+     27
+    ],
+    [
+     "epa.stats.max",
+     19
+    ],
+    [
+     "epa.stats.mean",
+     16
+    ],
+    [
+     "epa.breakdown.tiebreaker_points",
+     12
+    ],
+    [
+     "epa.breakdown.total_points",
+     12
+    ],
+    [
+     "epa.total_points",
+     12
+    ],
+    [
+     "epa.stats.pre_elim",
+     12
+    ],
+    [
+     "epa.breakdown.total_fuel",
+     7
+    ],
+    [
+     "epa.breakdown.teleop_points",
+     5
+    ],
+    [
+     "epa.breakdown.auto_fuel",
+     5
+    ],
+    [
+     "epa.unitless",
+     4
+    ],
+    [
+     "epa.breakdown.teleop_fuel",
+     4
+    ]
+   ],
+   "not_played/Ongoing": [
+    [
+     "epa.breakdown.total_fuel",
+     57
+    ],
+    [
+     "epa.breakdown.teleop_fuel",
+     55
+    ],
+    [
+     "epa.breakdown.tiebreaker_points",
+     55
+    ],
+    [
+     "epa.breakdown.total_points",
+     55
+    ],
+    [
+     "epa.stats.mean",
+     55
+    ],
+    [
+     "epa.stats.pre_elim",
+     55
+    ],
+    [
+     "epa.total_points",
+     55
+    ],
+    [
+     "epa.breakdown.teleop_points",
+     54
+    ],
+    [
+     "epa.stats.max",
+     54
+    ],
+    [
+     "epa.stats.start",
+     54
+    ],
+    [
+     "epa.breakdown.second_shift_fuel",
+     48
+    ],
+    [
+     "epa.breakdown.first_shift_fuel",
+     44
+    ]
+   ]
+  },
+  "magnitudes": {
+   "epa.stats.start": {
+    "n": 9845,
+    "median_abs": 0.020000000000003126,
+    "p90_abs": 0.060000000000002274,
+    "max_abs": 8.709999999999994,
+    "median_rel": 0.0006909258406264656
+   },
+   "epa.breakdown.total_fuel": {
+    "n": 9635,
+    "median_abs": 0.020000000000003126,
+    "p90_abs": 0.05999999999999517,
+    "max_abs": 9.120000000000005,
+    "median_rel": 0.000714285714285572
+   },
+   "epa.breakdown.tiebreaker_points": {
+    "n": 9575,
+    "median_abs": 0.020000000000003126,
+    "p90_abs": 0.05999999999999517,
+    "max_abs": 8.709999999999994,
+    "median_rel": 0.000674763832658555
+   },
+   "epa.breakdown.total_points": {
+    "n": 9575,
+    "median_abs": 0.020000000000003126,
+    "p90_abs": 0.05999999999999517,
+    "max_abs": 8.709999999999994,
+    "median_rel": 0.000674763832658555
+   },
+   "epa.total_points": {
+    "n": 9575,
+    "median_abs": 0.020000000000003126,
+    "p90_abs": 0.05999999999999517,
+    "max_abs": 8.709999999999994,
+    "median_rel": 0.000674763832658555
+   },
+   "epa.breakdown.teleop_fuel": {
+    "n": 9371,
+    "median_abs": 0.019999999999999574,
+    "p90_abs": 0.04999999999999716,
+    "max_abs": 9.02000000000001,
+    "median_rel": 0.0008244023083265922
+   },
+   "epa.breakdown.teleop_points": {
+    "n": 9100,
+    "median_abs": 0.019999999999999574,
+    "p90_abs": 0.03999999999999915,
+    "max_abs": 11.590000000000003,
+    "median_rel": 0.0009514747859181529
+   },
+   "epa.breakdown.second_shift_fuel": {
+    "n": 8476,
+    "median_abs": 0.010000000000000675,
+    "p90_abs": 0.02999999999999936,
+    "max_abs": 7.740000000000002,
+    "median_rel": 0.0015923566878980552
+   },
+   "epa.breakdown.first_shift_fuel": {
+    "n": 7091,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.02000000000000135,
+    "max_abs": 4.170000000000002,
+    "median_rel": 0.0012376237623762112
+   },
+   "epa.breakdown.auto_points": {
+    "n": 5972,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.019999999999999574,
+    "max_abs": 1.450000000000001,
+    "median_rel": 0.001144164759725376
+   },
+   "epa.breakdown.energized_rp": {
+    "n": 3731,
+    "median_abs": 9.999999999999593e-05,
+    "p90_abs": 0.00010000000000001674,
+    "max_abs": 0.06420000000000001,
+    "median_rel": 0.001083423618634767
+   },
+   "epa.breakdown.rp_1": {
+    "n": 3731,
+    "median_abs": 9.999999999999593e-05,
+    "p90_abs": 0.00010000000000001674,
+    "max_abs": 0.06420000000000001,
+    "median_rel": 0.001083423618634767
+   },
+   "epa.breakdown.auto_fuel": {
+    "n": 3493,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.010000000000001563,
+    "max_abs": 1.62,
+    "median_rel": 0.0009433962264150743
+   },
+   "epa.breakdown.endgame_points": {
+    "n": 1814,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.010000000000001563,
+    "max_abs": 2.8800000000000026,
+    "median_rel": 0.0008952551477170803
+   },
+   "epa.breakdown.endgame_fuel": {
+    "n": 1579,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.010000000000001563,
+    "max_abs": 2.580000000000002,
+    "median_rel": 0.0008525149190110645
+   },
+   "epa.stats.max": {
+    "n": 748,
+    "median_abs": 0.01999999999999602,
+    "p90_abs": 0.04000000000000625,
+    "max_abs": 8.709999999999994,
+    "median_rel": 0.00047709923664112643
+   },
+   "epa.stats.mean": {
+    "n": 702,
+    "median_abs": 0.010000000000005116,
+    "p90_abs": 0.030000000000001137,
+    "max_abs": 5.829999999999998,
+    "median_rel": 0.00045459711330840156
+   },
+   "epa.stats.pre_elim": {
+    "n": 619,
+    "median_abs": 0.010000000000001563,
+    "p90_abs": 0.030000000000001137,
+    "max_abs": 8.709999999999994,
+    "median_rel": 0.0004494382022472613
+   },
+   "epa.norm": {
+    "n": 551,
+    "median_abs": 1.0,
+    "p90_abs": 1.0,
+    "max_abs": 35.0,
+    "median_rel": 0.0006169031462060457
+   },
+   "epa.unitless": {
+    "n": 448,
+    "median_abs": 1.0,
+    "p90_abs": 1.0,
+    "max_abs": 26.0,
+    "median_rel": 0.0006574621959237344
+   },
+   "epa.breakdown.transition_fuel": {
+    "n": 288,
+    "median_abs": 0.010000000000000009,
+    "p90_abs": 0.18,
+    "max_abs": 0.31999999999999984,
+    "median_rel": 0.006369426751592362
+   },
+   "epa.breakdown.total_tower": {
+    "n": 197,
+    "median_abs": 0.010000000000000009,
+    "p90_abs": 0.3999999999999999,
+    "max_abs": 0.41000000000000014,
+    "median_rel": 0.009090909090908896
+   },
+   "epa.breakdown.endgame_tower": {
+    "n": 167,
+    "median_abs": 0.010000000000000009,
+    "p90_abs": 0.29999999999999993,
+    "max_abs": 0.30000000000000004,
+    "median_rel": 0.014084507042253534
+   },
+   "epa.breakdown.rp_2": {
+    "n": 98,
+    "median_abs": 0.00010000000000001674,
+    "p90_abs": 0.0010999999999999899,
+    "max_abs": 0.0011000000000000176,
+    "median_rel": 0.0004618937644341293
+   },
+   "epa.breakdown.supercharged_rp": {
+    "n": 98,
+    "median_abs": 0.00010000000000001674,
+    "p90_abs": 0.0010999999999999899,
+    "max_abs": 0.0011000000000000176,
+    "median_rel": 0.0004618937644341293
+   },
+   "epa.breakdown.auto_tower": {
+    "n": 61,
+    "median_abs": 0.1,
+    "p90_abs": 0.16999999999999993,
+    "max_abs": 0.16999999999999998,
+    "median_rel": 0.12499999999999993
+   },
+   "epa.breakdown.rp_3": {
+    "n": 31,
+    "median_abs": 0.00019999999999997797,
+    "p90_abs": 0.00030000000000002247,
+    "max_abs": 0.00030000000000002247,
+    "median_rel": 0.0005984440454816815
+   },
+   "epa.breakdown.traversal_rp": {
+    "n": 31,
+    "median_abs": 0.00019999999999997797,
+    "p90_abs": 0.00030000000000002247,
+    "max_abs": 0.00030000000000002247,
+    "median_rel": 0.0005984440454816815
+   },
+   "record.qual.rank": {
+    "n": 21,
+    "median_abs": 1,
+    "p90_abs": 6,
+    "max_abs": 12,
+    "median_rel": 0.07142857142857142
+   },
+   "record.qual.count": {
+    "n": 6,
+    "median_abs": 1,
+    "p90_abs": 1,
+    "max_abs": 1,
+    "median_rel": 0.3333333333333333
+   },
+   "record.total.count": {
+    "n": 6,
+    "median_abs": 1,
+    "p90_abs": 1,
+    "max_abs": 1,
+    "median_rel": 0.3333333333333333
+   },
+   "record.qual.rps_per_match": {
+    "n": 5,
+    "median_abs": 0.5,
+    "p90_abs": 1.1667,
+    "max_abs": 1.1667,
+    "median_rel": 0.250014999700006
+   },
+   "record.qual.winrate": {
+    "n": 5,
+    "median_abs": 0.08330000000000004,
+    "p90_abs": 0.33330000000000004,
+    "max_abs": 0.33330000000000004,
+    "median_rel": 0.2499249924992499
+   },
+   "record.total.winrate": {
+    "n": 5,
+    "median_abs": 0.08330000000000004,
+    "p90_abs": 0.33330000000000004,
+    "max_abs": 0.33330000000000004,
+    "median_rel": 0.2499249924992499
+   },
+   "record.qual.rps": {
+    "n": 3,
+    "median_abs": 4,
+    "p90_abs": 4,
+    "max_abs": 4,
+    "median_rel": 0.5
+   },
+   "record.qual.wins": {
+    "n": 3,
+    "median_abs": 1,
+    "p90_abs": 1,
+    "max_abs": 1,
+    "median_rel": 0.5
+   },
+   "record.total.wins": {
+    "n": 3,
+    "median_abs": 1,
+    "p90_abs": 1,
+    "max_abs": 1,
+    "median_rel": 0.5
+   },
+   "record.qual.losses": {
+    "n": 3,
+    "median_abs": 1,
+    "p90_abs": 1,
+    "max_abs": 1,
+    "median_rel": 0.5
+   },
+   "record.total.losses": {
+    "n": 3,
+    "median_abs": 1,
+    "p90_abs": 1,
+    "max_abs": 1,
+    "median_rel": 0.5
+   }
+  }
+ },
+ "team_years": {
+  "rows_b": 3744,
+  "changed": 3744,
+  "new": 0,
+  "gone": 14,
+  "changed_only_in_cols": 26,
+  "fields_changed_per_row_median": 12.0,
+  "body_fields_per_row_median": 56.0,
+  "kinds": {
+   "not_played": 2787,
+   "played": 957
+  },
+  "top_fields": [
+   [
+    "epa.stats.start",
+    3190
+   ],
+   [
+    "epa.stats.max",
+    2943
+   ],
+   [
+    "epa.breakdown.tiebreaker_points",
+    2920
+   ],
+   [
+    "epa.breakdown.total_points",
+    2920
+   ],
+   [
+    "epa.stats.pre_champs",
+    2920
+   ],
+   [
+    "epa.total_points",
+    2920
+   ],
+   [
+    "epa.breakdown.total_fuel",
+    2905
+   ],
+   [
+    "epa.breakdown.teleop_fuel",
+    2796
+   ],
+   [
+    "epa.breakdown.teleop_points",
+    2714
+   ],
+   [
+    "epa.breakdown.second_shift_fuel",
+    2420
+   ],
+   [
+    "epa.breakdown.first_shift_fuel",
+    1879
+   ],
+   [
+    "epa.breakdown.auto_points",
+    1673
+   ],
+   [
+    "epa.ranks.total.percentile",
+    1393
+   ],
+   [
+    "epa.ranks.total.rank",
+    1393
+   ],
+   [
+    "epa.breakdown.energized_rp",
+    1119
+   ],
+   [
+    "epa.breakdown.rp_1",
+    1119
+   ],
+   [
+    "epa.ranks.country.percentile",
+    1067
+   ],
+   [
+    "epa.ranks.country.rank",
+    1067
+   ],
+   [
+    "epa.breakdown.auto_fuel",
+    876
+   ],
+   [
+    "epa.breakdown.endgame_points",
+    549
+   ],
+   [
+    "epa.breakdown.endgame_fuel",
+    490
+   ],
+   [
+    "epa.ranks.district.percentile",
+    319
+   ],
+   [
+    "epa.ranks.district.rank",
+    319
+   ],
+   [
+    "epa.ranks.state.percentile",
+    185
+   ],
+   [
+    "epa.ranks.state.rank",
+    185
+   ],
+   [
+    "epa.norm",
+    140
+   ],
+   [
+    "epa.unitless",
+    95
+   ],
+   [
+    "epa.breakdown.transition_fuel",
+    79
+   ],
+   [
+    "epa.breakdown.total_tower",
+    55
+   ],
+   [
+    "epa.breakdown.endgame_tower",
+    44
+   ],
+   [
+    "epa.breakdown.rp_2",
+    23
+   ],
+   [
+    "epa.breakdown.supercharged_rp",
+    23
+   ],
+   [
+    "epa.breakdown.auto_tower",
+    17
+   ],
+   [
+    "epa.breakdown.rp_3",
+    6
+   ],
+   [
+    "epa.breakdown.traversal_rp",
+    6
+   ],
+   [
+    "record.count",
+    6
+   ],
+   [
+    "record.winrate",
+    5
+   ],
+   [
+    "epa.ranks.ca_half.percentile",
+    4
+   ],
+   [
+    "epa.ranks.ca_half.rank",
+    4
+   ],
+   [
+    "record.wins",
+    3
+   ]
+  ],
+  "kind_top_fields": {
+   "not_played": [
+    [
+     "epa.breakdown.total_fuel",
+     2413
+    ],
+    [
+     "epa.breakdown.tiebreaker_points",
+     2351
+    ],
+    [
+     "epa.breakdown.total_points",
+     2351
+    ],
+    [
+     "epa.stats.max",
+     2351
+    ],
+    [
+     "epa.stats.pre_champs",
+     2351
+    ],
+    [
+     "epa.stats.start",
+     2351
+    ],
+    [
+     "epa.total_points",
+     2351
+    ],
+    [
+     "epa.breakdown.teleop_fuel",
+     2351
+    ],
+    [
+     "epa.breakdown.teleop_points",
+     2265
+    ],
+    [
+     "epa.breakdown.second_shift_fuel",
+     2099
+    ],
+    [
+     "epa.breakdown.first_shift_fuel",
+     1624
+    ],
+    [
+     "epa.breakdown.auto_points",
+     1474
+    ]
+   ],
+   "played": [
+    [
+     "epa.stats.start",
+     839
+    ],
+    [
+     "epa.stats.max",
+     592
+    ],
+    [
+     "epa.breakdown.tiebreaker_points",
+     569
+    ],
+    [
+     "epa.breakdown.total_points",
+     569
+    ],
+    [
+     "epa.stats.pre_champs",
+     569
+    ],
+    [
+     "epa.total_points",
+     569
+    ],
+    [
+     "epa.ranks.total.percentile",
+     500
+    ],
+    [
+     "epa.ranks.total.rank",
+     500
+    ],
+    [
+     "epa.breakdown.total_fuel",
+     492
+    ],
+    [
+     "epa.breakdown.teleop_points",
+     449
+    ],
+    [
+     "epa.breakdown.teleop_fuel",
+     445
+    ],
+    [
+     "epa.ranks.country.percentile",
+     398
+    ]
+   ]
+  },
+  "magnitudes": {
+   "epa.stats.start": {
+    "n": 3190,
+    "median_abs": 0.019999999999999574,
+    "p90_abs": 0.05000000000000426,
+    "max_abs": 0.18999999999999773,
+    "median_rel": 0.0006884681583476617
+   },
+   "epa.stats.max": {
+    "n": 2943,
+    "median_abs": 0.01999999999999602,
+    "p90_abs": 0.04999999999999716,
+    "max_abs": 8.709999999999994,
+    "median_rel": 0.0006335128286347663
+   },
+   "epa.breakdown.tiebreaker_points": {
+    "n": 2920,
+    "median_abs": 0.01999999999999602,
+    "p90_abs": 0.04999999999999716,
+    "max_abs": 8.709999999999994,
+    "median_rel": 0.0006410256410256274
+   },
+   "epa.breakdown.total_points": {
+    "n": 2920,
+    "median_abs": 0.01999999999999602,
+    "p90_abs": 0.04999999999999716,
+    "max_abs": 8.709999999999994,
+    "median_rel": 0.0006410256410256274
+   },
+   "epa.stats.pre_champs": {
+    "n": 2920,
+    "median_abs": 0.01999999999999602,
+    "p90_abs": 0.04999999999999716,
+    "max_abs": 8.709999999999994,
+    "median_rel": 0.0006410256410256274
+   },
+   "epa.total_points": {
+    "n": 2920,
+    "median_abs": 0.01999999999999602,
+    "p90_abs": 0.04999999999999716,
+    "max_abs": 8.709999999999994,
+    "median_rel": 0.0006410256410256274
+   },
+   "epa.breakdown.total_fuel": {
+    "n": 2905,
+    "median_abs": 0.019999999999999574,
+    "p90_abs": 0.04999999999999716,
+    "max_abs": 9.120000000000005,
+    "median_rel": 0.0006677053193857364
+   },
+   "epa.breakdown.teleop_fuel": {
+    "n": 2796,
+    "median_abs": 0.019999999999999574,
+    "p90_abs": 0.04000000000000625,
+    "max_abs": 9.02000000000001,
+    "median_rel": 0.000786782061368984
+   },
+   "epa.breakdown.teleop_points": {
+    "n": 2714,
+    "median_abs": 0.010000000000001563,
+    "p90_abs": 0.030000000000001137,
+    "max_abs": 11.590000000000003,
+    "median_rel": 0.0009237875288685048
+   },
+   "epa.breakdown.second_shift_fuel": {
+    "n": 2420,
+    "median_abs": 0.010000000000000675,
+    "p90_abs": 0.02000000000000135,
+    "max_abs": 7.740000000000002,
+    "median_rel": 0.0016181229773463877
+   },
+   "epa.breakdown.first_shift_fuel": {
+    "n": 1879,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.019999999999999574,
+    "max_abs": 4.170000000000002,
+    "median_rel": 0.0012642225031605293
+   },
+   "epa.breakdown.auto_points": {
+    "n": 1673,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.010000000000001563,
+    "max_abs": 1.450000000000001,
+    "median_rel": 0.0012674271229405165
+   },
+   "epa.ranks.total.percentile": {
+    "n": 1393,
+    "median_abs": 0.00029999999999996696,
+    "p90_abs": 0.0005999999999999339,
+    "max_abs": 0.07270000000000001,
+    "median_rel": 0.0005656108597284445
+   },
+   "epa.ranks.total.rank": {
+    "n": 1393,
+    "median_abs": 1,
+    "p90_abs": 2,
+    "max_abs": 270,
+    "median_rel": 0.0008291873963515755
+   },
+   "epa.breakdown.energized_rp": {
+    "n": 1119,
+    "median_abs": 9.999999999999593e-05,
+    "p90_abs": 0.00010000000000001674,
+    "max_abs": 0.06420000000000001,
+    "median_rel": 0.0012936610608019275
+   },
+   "epa.breakdown.rp_1": {
+    "n": 1119,
+    "median_abs": 9.999999999999593e-05,
+    "p90_abs": 0.00010000000000001674,
+    "max_abs": 0.06420000000000001,
+    "median_rel": 0.0012936610608019275
+   },
+   "epa.ranks.country.percentile": {
+    "n": 1067,
+    "median_abs": 0.00039999999999995595,
+    "p90_abs": 0.0007000000000000339,
+    "max_abs": 0.0712,
+    "median_rel": 0.0006653359946774235
+   },
+   "epa.ranks.country.rank": {
+    "n": 1067,
+    "median_abs": 1,
+    "p90_abs": 2,
+    "max_abs": 209,
+    "median_rel": 0.0010193679918450561
+   },
+   "epa.breakdown.auto_fuel": {
+    "n": 876,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.010000000000001563,
+    "max_abs": 1.62,
+    "median_rel": 0.0010741138560687203
+   },
+   "epa.breakdown.endgame_points": {
+    "n": 549,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.010000000000001563,
+    "max_abs": 2.8800000000000026,
+    "median_rel": 0.0017543859649122432
+   },
+   "epa.breakdown.endgame_fuel": {
+    "n": 490,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.010000000000001563,
+    "max_abs": 2.580000000000002,
+    "median_rel": 0.001814882032667838
+   },
+   "epa.ranks.district.percentile": {
+    "n": 319,
+    "median_abs": 0.001799999999999996,
+    "p90_abs": 0.0019000000000000128,
+    "max_abs": 0.07550000000000001,
+    "median_rel": 0.0022527863410007265
+   },
+   "epa.ranks.district.rank": {
+    "n": 319,
+    "median_abs": 1,
+    "p90_abs": 1,
+    "max_abs": 40,
+    "median_rel": 0.00392156862745098
+   },
+   "epa.ranks.state.percentile": {
+    "n": 185,
+    "median_abs": 0.0019000000000000128,
+    "p90_abs": 0.006800000000000028,
+    "max_abs": 0.07550000000000001,
+    "median_rel": 0.0029618082618862243
+   },
+   "epa.ranks.state.rank": {
+    "n": 185,
+    "median_abs": 1,
+    "p90_abs": 1,
+    "max_abs": 40,
+    "median_rel": 0.006211180124223602
+   },
+   "epa.norm": {
+    "n": 140,
+    "median_abs": 1.0,
+    "p90_abs": 1.0,
+    "max_abs": 35.0,
+    "median_rel": 0.0006501950585175553
+   },
+   "epa.unitless": {
+    "n": 95,
+    "median_abs": 1.0,
+    "p90_abs": 1.0,
+    "max_abs": 26.0,
+    "median_rel": 0.0006600660066006601
+   },
+   "epa.breakdown.transition_fuel": {
+    "n": 79,
+    "median_abs": 0.010000000000000009,
+    "p90_abs": 0.010000000000000231,
+    "max_abs": 0.31999999999999984,
+    "median_rel": 0.012658227848101276
+   },
+   "epa.breakdown.total_tower": {
+    "n": 55,
+    "median_abs": 0.010000000000000009,
+    "p90_abs": 0.28,
+    "max_abs": 0.41000000000000014,
+    "median_rel": 0.013888888888888902
+   },
+   "epa.breakdown.endgame_tower": {
+    "n": 44,
+    "median_abs": 0.010000000000000009,
+    "p90_abs": 0.11000000000000001,
+    "max_abs": 0.30000000000000004,
+    "median_rel": 0.024999999999999883
+   },
+   "epa.breakdown.rp_2": {
+    "n": 23,
+    "median_abs": 0.00010000000000001674,
+    "p90_abs": 0.0010999999999999899,
+    "max_abs": 0.0011000000000000176,
+    "median_rel": 0.0004612546125462027
+   },
+   "epa.breakdown.supercharged_rp": {
+    "n": 23,
+    "median_abs": 0.00010000000000001674,
+    "p90_abs": 0.0010999999999999899,
+    "max_abs": 0.0011000000000000176,
+    "median_rel": 0.0004612546125462027
+   },
+   "epa.breakdown.auto_tower": {
+    "n": 17,
+    "median_abs": 0.010000000000000009,
+    "p90_abs": 0.16999999999999998,
+    "max_abs": 0.16999999999999998,
+    "median_rel": 0.10365853658536582
+   },
+   "epa.breakdown.rp_3": {
+    "n": 6,
+    "median_abs": 0.00028000000000000247,
+    "p90_abs": 0.00028000000000000247,
+    "max_abs": 0.00028000000000000247,
+    "median_rel": 0.0008379470297770537
+   },
+   "epa.breakdown.traversal_rp": {
+    "n": 6,
+    "median_abs": 0.00028000000000000247,
+    "p90_abs": 0.00028000000000000247,
+    "max_abs": 0.00028000000000000247,
+    "median_rel": 0.0008379470297770537
+   },
+   "record.count": {
+    "n": 6,
+    "median_abs": 1,
+    "p90_abs": 1,
+    "max_abs": 1,
+    "median_rel": 0.3333333333333333
+   },
+   "record.winrate": {
+    "n": 5,
+    "median_abs": 0.08330000000000004,
+    "p90_abs": 0.33330000000000004,
+    "max_abs": 0.33330000000000004,
+    "median_rel": 0.2499249924992499
+   },
+   "epa.ranks.ca_half.percentile": {
+    "n": 4,
+    "median_abs": 0.007099999999999995,
+    "p90_abs": 0.007099999999999995,
+    "max_abs": 0.007099999999999995,
+    "median_rel": 0.016750000000000098
+   },
+   "epa.ranks.ca_half.rank": {
+    "n": 4,
+    "median_abs": 1,
+    "p90_abs": 1,
+    "max_abs": 1,
+    "median_rel": 0.029411764705882353
+   },
+   "record.wins": {
+    "n": 3,
+    "median_abs": 1,
+    "p90_abs": 1,
+    "max_abs": 1,
+    "median_rel": 0.5
+   }
+  }
+ },
+ "teams": {
+  "rows_b": 0,
+  "changed": 0,
+  "new": 0,
+  "gone": 9527,
+  "changed_only_in_cols": 0,
+  "fields_changed_per_row_median": 0,
+  "body_fields_per_row_median": 0,
+  "kinds": {},
+  "top_fields": [],
+  "kind_top_fields": {},
+  "magnitudes": {}
+ },
+ "year": {
+  "rows_b": 1,
+  "changed": 1,
+  "new": 0,
+  "gone": 0,
+  "changed_only_in_cols": 0,
+  "fields_changed_per_row_median": 56,
+  "body_fields_per_row_median": 131,
+  "kinds": {
+   "year": 1
+  },
+  "top_fields": [
+   [
+    "breakdown.auto_fuel_mean",
+    1
+   ],
+   [
+    "breakdown.auto_points_mean",
+    1
+   ],
+   [
+    "breakdown.first_shift_fuel_mean",
+    1
+   ],
+   [
+    "breakdown.foul_mean",
+    1
+   ],
+   [
+    "breakdown.no_foul_mean",
+    1
+   ],
+   [
+    "breakdown.second_shift_fuel_mean",
+    1
+   ],
+   [
+    "breakdown.teleop_points_mean",
+    1
+   ],
+   [
+    "breakdown.tiebreaker_points_mean",
+    1
+   ],
+   [
+    "breakdown.total_points_mean",
+    1
+   ],
+   [
+    "metrics.rp_pred.season.count",
+    1
+   ],
+   [
+    "metrics.rp_pred.season.energized_rp.acc",
+    1
+   ],
+   [
+    "metrics.rp_pred.season.energized_rp.error",
+    1
+   ],
+   [
+    "metrics.score_pred.season.count",
+    1
+   ],
+   [
+    "metrics.score_pred.season.error",
+    1
+   ],
+   [
+    "metrics.score_pred.season.rmse",
+    1
+   ],
+   [
+    "metrics.win_prob.season.acc",
+    1
+   ],
+   [
+    "metrics.win_prob.season.conf",
+    1
+   ],
+   [
+    "metrics.win_prob.season.count",
+    1
+   ],
+   [
+    "metrics.win_prob.season.mse",
+    1
+   ],
+   [
+    "percentiles.auto_fuel.p90",
+    1
+   ],
+   [
+    "percentiles.auto_fuel.p99",
+    1
+   ],
+   [
+    "percentiles.auto_points.p25",
+    1
+   ],
+   [
+    "percentiles.auto_points.p75",
+    1
+   ],
+   [
+    "percentiles.auto_points.p90",
+    1
+   ],
+   [
+    "percentiles.endgame_fuel.p99",
+    1
+   ],
+   [
+    "percentiles.endgame_points.p99",
+    1
+   ],
+   [
+    "percentiles.energized_rp.p25",
+    1
+   ],
+   [
+    "percentiles.energized_rp.p75",
+    1
+   ],
+   [
+    "percentiles.energized_rp.p99",
+    1
+   ],
+   [
+    "percentiles.first_shift_fuel.p25",
+    1
+   ],
+   [
+    "percentiles.first_shift_fuel.p75",
+    1
+   ],
+   [
+    "percentiles.first_shift_fuel.p90",
+    1
+   ],
+   [
+    "percentiles.first_shift_fuel.p99",
+    1
+   ],
+   [
+    "percentiles.rp_1.p25",
+    1
+   ],
+   [
+    "percentiles.rp_1.p75",
+    1
+   ],
+   [
+    "percentiles.rp_1.p99",
+    1
+   ],
+   [
+    "percentiles.second_shift_fuel.p75",
+    1
+   ],
+   [
+    "percentiles.second_shift_fuel.p90",
+    1
+   ],
+   [
+    "percentiles.second_shift_fuel.p99",
+    1
+   ],
+   [
+    "percentiles.teleop_fuel.p25",
+    1
+   ]
+  ],
+  "kind_top_fields": {
+   "year": [
+    [
+     "breakdown.auto_fuel_mean",
+     1
+    ],
+    [
+     "breakdown.auto_points_mean",
+     1
+    ],
+    [
+     "breakdown.first_shift_fuel_mean",
+     1
+    ],
+    [
+     "breakdown.foul_mean",
+     1
+    ],
+    [
+     "breakdown.no_foul_mean",
+     1
+    ],
+    [
+     "breakdown.second_shift_fuel_mean",
+     1
+    ],
+    [
+     "breakdown.teleop_points_mean",
+     1
+    ],
+    [
+     "breakdown.tiebreaker_points_mean",
+     1
+    ],
+    [
+     "breakdown.total_points_mean",
+     1
+    ],
+    [
+     "metrics.rp_pred.season.count",
+     1
+    ],
+    [
+     "metrics.rp_pred.season.energized_rp.acc",
+     1
+    ],
+    [
+     "metrics.rp_pred.season.energized_rp.error",
+     1
+    ]
+   ]
+  },
+  "magnitudes": {
+   "breakdown.auto_fuel_mean": {
+    "n": 1,
+    "median_abs": 0.00999999999999801,
+    "p90_abs": 0.00999999999999801,
+    "max_abs": 0.00999999999999801,
+    "median_rel": 0.00042016806722680714
+   },
+   "breakdown.auto_points_mean": {
+    "n": 1,
+    "median_abs": 0.019999999999999574,
+    "p90_abs": 0.019999999999999574,
+    "max_abs": 0.019999999999999574,
+    "median_rel": 0.0008103727714748612
+   },
+   "breakdown.first_shift_fuel_mean": {
+    "n": 1,
+    "median_abs": 0.030000000000001137,
+    "p90_abs": 0.030000000000001137,
+    "max_abs": 0.030000000000001137,
+    "median_rel": 0.0010387811634349424
+   },
+   "breakdown.foul_mean": {
+    "n": 1,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.009999999999999787,
+    "max_abs": 0.009999999999999787,
+    "median_rel": 0.002518891687657377
+   },
+   "breakdown.no_foul_mean": {
+    "n": 1,
+    "median_abs": 0.0800000000000125,
+    "p90_abs": 0.0800000000000125,
+    "max_abs": 0.0800000000000125,
+    "median_rel": 0.0007042253521127861
+   },
+   "breakdown.second_shift_fuel_mean": {
+    "n": 1,
+    "median_abs": 0.0400000000000027,
+    "p90_abs": 0.0400000000000027,
+    "max_abs": 0.0400000000000027,
+    "median_rel": 0.0014347202295553337
+   },
+   "breakdown.teleop_points_mean": {
+    "n": 1,
+    "median_abs": 0.05999999999999517,
+    "p90_abs": 0.05999999999999517,
+    "max_abs": 0.05999999999999517,
+    "median_rel": 0.0009889566507333965
+   },
+   "breakdown.tiebreaker_points_mean": {
+    "n": 1,
+    "median_abs": 0.0800000000000125,
+    "p90_abs": 0.0800000000000125,
+    "max_abs": 0.0800000000000125,
+    "median_rel": 0.0007042253521127861
+   },
+   "breakdown.total_points_mean": {
+    "n": 1,
+    "median_abs": 0.09000000000000341,
+    "p90_abs": 0.09000000000000341,
+    "max_abs": 0.09000000000000341,
+    "median_rel": 0.0007655014034192686
+   },
+   "metrics.rp_pred.season.count": {
+    "n": 1,
+    "median_abs": 2,
+    "p90_abs": 2,
+    "max_abs": 2,
+    "median_rel": 0.0008928571428571428
+   },
+   "metrics.rp_pred.season.energized_rp.acc": {
+    "n": 1,
+    "median_abs": 0.00019999999999997797,
+    "p90_abs": 0.00019999999999997797,
+    "max_abs": 0.00019999999999997797,
+    "median_rel": 0.00025836455238338455
+   },
+   "metrics.rp_pred.season.energized_rp.error": {
+    "n": 1,
+    "median_abs": 0.0001999999999999988,
+    "p90_abs": 0.0001999999999999988,
+    "max_abs": 0.0001999999999999988,
+    "median_rel": 0.011173184357541832
+   },
+   "metrics.score_pred.season.count": {
+    "n": 1,
+    "median_abs": 2,
+    "p90_abs": 2,
+    "max_abs": 2,
+    "median_rel": 0.0008396305625524769
+   },
+   "metrics.score_pred.season.error": {
+    "n": 1,
+    "median_abs": 0.010200000000000209,
+    "p90_abs": 0.010200000000000209,
+    "max_abs": 0.010200000000000209,
+    "median_rel": 0.002845267650422664
+   },
+   "metrics.score_pred.season.rmse": {
+    "n": 1,
+    "median_abs": 0.008499999999997954,
+    "p90_abs": 0.008499999999997954,
+    "max_abs": 0.008499999999997954,
+    "median_rel": 0.00015368509742727448
+   },
+   "metrics.win_prob.season.acc": {
+    "n": 1,
+    "median_abs": 0.00019999999999997797,
+    "p90_abs": 0.00019999999999997797,
+    "max_abs": 0.00019999999999997797,
+    "median_rel": 0.0002649708532061181
+   },
+   "metrics.win_prob.season.conf": {
+    "n": 1,
+    "median_abs": 0.00019999999999997797,
+    "p90_abs": 0.00019999999999997797,
+    "max_abs": 0.00019999999999997797,
+    "median_rel": 0.00029616466755512806
+   },
+   "metrics.win_prob.season.count": {
+    "n": 1,
+    "median_abs": 1,
+    "p90_abs": 1,
+    "max_abs": 1,
+    "median_rel": 0.0008396305625524769
+   },
+   "metrics.win_prob.season.mse": {
+    "n": 1,
+    "median_abs": 0.00010000000000001674,
+    "p90_abs": 0.00010000000000001674,
+    "max_abs": 0.00010000000000001674,
+    "median_rel": 0.0006060606060607075
+   },
+   "percentiles.auto_fuel.p90": {
+    "n": 1,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.009999999999999787,
+    "max_abs": 0.009999999999999787,
+    "median_rel": 0.0008237232289950401
+   },
+   "percentiles.auto_fuel.p99": {
+    "n": 1,
+    "median_abs": 0.00999999999999801,
+    "p90_abs": 0.00999999999999801,
+    "max_abs": 0.00999999999999801,
+    "median_rel": 0.0004299226139294071
+   },
+   "percentiles.auto_points.p25": {
+    "n": 1,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.009999999999999787,
+    "max_abs": 0.009999999999999787,
+    "median_rel": 0.002252252252252204
+   },
+   "percentiles.auto_points.p75": {
+    "n": 1,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.009999999999999787,
+    "max_abs": 0.009999999999999787,
+    "median_rel": 0.0011025358324145299
+   },
+   "percentiles.auto_points.p90": {
+    "n": 1,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.009999999999999787,
+    "max_abs": 0.009999999999999787,
+    "median_rel": 0.0007905138339920779
+   },
+   "percentiles.endgame_fuel.p99": {
+    "n": 1,
+    "median_abs": 0.29999999999999716,
+    "p90_abs": 0.29999999999999716,
+    "max_abs": 0.29999999999999716,
+    "median_rel": 0.011227544910179535
+   },
+   "percentiles.endgame_points.p99": {
+    "n": 1,
+    "median_abs": 0.3000000000000007,
+    "p90_abs": 0.3000000000000007,
+    "max_abs": 0.3000000000000007,
+    "median_rel": 0.01081860800576995
+   },
+   "percentiles.energized_rp.p25": {
+    "n": 1,
+    "median_abs": 0.00019999999999999185,
+    "p90_abs": 0.00019999999999999185,
+    "max_abs": 0.00019999999999999185,
+    "median_rel": 0.0029154518950436133
+   },
+   "percentiles.energized_rp.p75": {
+    "n": 1,
+    "median_abs": 0.00040000000000001146,
+    "p90_abs": 0.00040000000000001146,
+    "max_abs": 0.00040000000000001146,
+    "median_rel": 0.002484472049689512
+   },
+   "percentiles.energized_rp.p99": {
+    "n": 1,
+    "median_abs": 9.999999999998899e-05,
+    "p90_abs": 9.999999999998899e-05,
+    "max_abs": 9.999999999998899e-05,
+    "median_rel": 0.000191168036704242
+   },
+   "percentiles.first_shift_fuel.p25": {
+    "n": 1,
+    "median_abs": 0.010000000000000675,
+    "p90_abs": 0.010000000000000675,
+    "max_abs": 0.010000000000000675,
+    "median_rel": 0.002044989775051263
+   },
+   "percentiles.first_shift_fuel.p75": {
+    "n": 1,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.009999999999999787,
+    "max_abs": 0.009999999999999787,
+    "median_rel": 0.0009354536950420755
+   },
+   "percentiles.first_shift_fuel.p90": {
+    "n": 1,
+    "median_abs": 0.040000000000000924,
+    "p90_abs": 0.040000000000000924,
+    "max_abs": 0.040000000000000924,
+    "median_rel": 0.002604166666666727
+   },
+   "percentiles.first_shift_fuel.p99": {
+    "n": 1,
+    "median_abs": 0.21999999999999886,
+    "p90_abs": 0.21999999999999886,
+    "max_abs": 0.21999999999999886,
+    "median_rel": 0.006817477533312639
+   },
+   "percentiles.rp_1.p25": {
+    "n": 1,
+    "median_abs": 0.00019999999999999185,
+    "p90_abs": 0.00019999999999999185,
+    "max_abs": 0.00019999999999999185,
+    "median_rel": 0.0029154518950436133
+   },
+   "percentiles.rp_1.p75": {
+    "n": 1,
+    "median_abs": 0.00040000000000001146,
+    "p90_abs": 0.00040000000000001146,
+    "max_abs": 0.00040000000000001146,
+    "median_rel": 0.002484472049689512
+   },
+   "percentiles.rp_1.p99": {
+    "n": 1,
+    "median_abs": 9.999999999998899e-05,
+    "p90_abs": 9.999999999998899e-05,
+    "max_abs": 9.999999999998899e-05,
+    "median_rel": 0.000191168036704242
+   },
+   "percentiles.second_shift_fuel.p75": {
+    "n": 1,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.009999999999999787,
+    "max_abs": 0.009999999999999787,
+    "median_rel": 0.0009541984732824223
+   },
+   "percentiles.second_shift_fuel.p90": {
+    "n": 1,
+    "median_abs": 0.019999999999999574,
+    "p90_abs": 0.019999999999999574,
+    "max_abs": 0.019999999999999574,
+    "median_rel": 0.0013623978201634586
+   },
+   "percentiles.second_shift_fuel.p99": {
+    "n": 1,
+    "median_abs": 0.21999999999999886,
+    "p90_abs": 0.21999999999999886,
+    "max_abs": 0.21999999999999886,
+    "median_rel": 0.007760141093474386
+   },
+   "percentiles.teleop_fuel.p25": {
+    "n": 1,
+    "median_abs": 0.009999999999999787,
+    "p90_abs": 0.009999999999999787,
+    "max_abs": 0.009999999999999787,
+    "median_rel": 0.0006631299734747869
+   }
+  }
+ },
+ "year_fields": {
+  "breakdown.auto_fuel_mean": [
+   23.8,
+   23.81
+  ],
+  "breakdown.auto_points_mean": [
+   24.68,
+   24.7
+  ],
+  "breakdown.first_shift_fuel_mean": [
+   28.88,
+   28.91
+  ],
+  "breakdown.foul_mean": [
+   3.97,
+   3.98
+  ],
+  "breakdown.no_foul_mean": [
+   113.6,
+   113.68
+  ],
+  "breakdown.second_shift_fuel_mean": [
+   27.88,
+   27.92
+  ],
+  "breakdown.teleop_points_mean": [
+   60.67,
+   60.73
+  ],
+  "breakdown.tiebreaker_points_mean": [
+   113.6,
+   113.68
+  ],
+  "breakdown.total_points_mean": [
+   117.57,
+   117.66
+  ],
+  "metrics.rp_pred.season.count": [
+   2240,
+   2242
+  ],
+  "metrics.rp_pred.season.energized_rp.acc": [
+   0.7741,
+   0.7739
+  ],
+  "metrics.rp_pred.season.energized_rp.error": [
+   -0.0179,
+   -0.0177
+  ],
+  "metrics.score_pred.season.count": [
+   2382,
+   2384
+  ],
+  "metrics.score_pred.season.error": [
+   -3.5849,
+   -3.5747
+  ],
+  "metrics.score_pred.season.rmse": [
+   55.3079,
+   55.2994
+  ],
+  "metrics.win_prob.season.acc": [
+   0.7548,
+   0.755
+  ],
+  "metrics.win_prob.season.conf": [
+   0.6753,
+   0.6755
+  ],
+  "metrics.win_prob.season.count": [
+   1191,
+   1192
+  ],
+  "metrics.win_prob.season.mse": [
+   0.165,
+   0.1649
+  ],
+  "percentiles.auto_fuel.p90": [
+   12.14,
+   12.15
+  ],
+  "percentiles.auto_fuel.p99": [
+   23.26,
+   23.27
+  ],
+  "percentiles.auto_points.p25": [
+   4.44,
+   4.45
+  ],
+  "percentiles.auto_points.p75": [
+   9.07,
+   9.08
+  ],
+  "percentiles.auto_points.p90": [
+   12.65,
+   12.66
+  ],
+  "percentiles.endgame_fuel.p99": [
+   26.72,
+   26.42
+  ],
+  "percentiles.endgame_points.p99": [
+   27.73,
+   27.43
+  ],
+  "percentiles.energized_rp.p25": [
+   0.0686,
+   0.0684
+  ],
+  "percentiles.energized_rp.p75": [
+   0.161,
+   0.1606
+  ],
+  "percentiles.energized_rp.p99": [
+   0.5231,
+   0.5232
+  ],
+  "percentiles.first_shift_fuel.p25": [
+   4.89,
+   4.9
+  ],
+  "percentiles.first_shift_fuel.p75": [
+   10.69,
+   10.7
+  ],
+  "percentiles.first_shift_fuel.p90": [
+   15.36,
+   15.4
+  ],
+  "percentiles.first_shift_fuel.p99": [
+   32.27,
+   32.49
+  ],
+  "percentiles.rp_1.p25": [
+   0.0686,
+   0.0684
+  ],
+  "percentiles.rp_1.p75": [
+   0.161,
+   0.1606
+  ],
+  "percentiles.rp_1.p99": [
+   0.5231,
+   0.5232
+  ],
+  "percentiles.second_shift_fuel.p75": [
+   10.48,
+   10.49
+  ],
+  "percentiles.second_shift_fuel.p90": [
+   14.68,
+   14.7
+  ],
+  "percentiles.second_shift_fuel.p99": [
+   28.35,
+   28.57
+  ],
+  "percentiles.teleop_fuel.p25": [
+   15.08,
+   15.07
+  ],
+  "percentiles.teleop_fuel.p90": [
+   45.25,
+   45.3
+  ],
+  "percentiles.teleop_fuel.p99": [
+   89.41,
+   90.53999999999999
+  ],
+  "percentiles.teleop_points.p25": [
+   10.38,
+   10.39
+  ],
+  "percentiles.teleop_points.p75": [
+   22.5,
+   22.52
+  ],
+  "percentiles.teleop_points.p90": [
+   31.81,
+   31.86
+  ],
+  "percentiles.teleop_points.p99": [
+   63.25,
+   64.11
+  ],
+  "percentiles.total_fuel.p25": [
+   19.38,
+   19.380000000000003
+  ],
+  "percentiles.total_fuel.p75": [
+   41.16,
+   41.19
+  ],
+  "percentiles.total_fuel.p90": [
+   57.29,
+   57.48
+  ],
+  "percentiles.total_fuel.p99": [
+   112.02,
+   113.06
+  ],
+  "percentiles.total_points.p75": [
+   42.14,
+   42.17
+  ],
+  "percentiles.total_points.p90": [
+   58.71,
+   58.79
+  ],
+  "percentiles.total_points.p99": [
+   114.29,
+   114.91
+  ],
+  "percentiles.transition_fuel.p75": [
+   1.47,
+   1.46
+  ],
+  "score_mean": [
+   117.57,
+   117.66
+  ],
+  "score_sd": [
+   84.54,
+   84.64
+  ]
+ },
+ "team_years_played": 957,
+ "team_years_total": 3758,
+ "team_events_played": 955,
+ "team_events_total": 11946,
+ "matches_by_status": {
+  "Completed": 1192,
+  "Upcoming": 849
+ },
+ "events_by_status": {
+  "Upcoming": 314,
+  "Ongoing": 28,
+  "Completed": 1
+ },
+ "week1_completed_matches": 1192
+}

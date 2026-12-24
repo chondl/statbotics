@@ -28,6 +28,23 @@ STARTS = cp.TEAM_PART_STARTS
 DECLARED = cp.load_declared(cp.DECLARED_PATH)
 UPCOMING = [e["path"] for e in DECLARED["files"] if e["path"].startswith("upcoming_matches")]
 RECORD_FILES = ("holders", "matches", "teams", "teams_full", "regions")
+# A season's normalised-EPA table: the points 0 to 100, the value 1500 + 5 x the point.
+TABLE = {"epa": [float(i) for i in range(101)], "norm": [1500.0 + 5 * i for i in range(101)]}
+# Two team events of each past event: inside the table (10.4 gives 1552) and above it.
+PAST_TEAM_EVENTS = [{"team": 254, "epa": {"total_points": 10.4, "norm": 1552.0}},
+                    {"team": 1, "epa": {"total_points": 250.0, "norm": 2000.0}}]
+ROW_KEYS = cp.team_row_keys()
+MARKER = "state/season_figures_filled"
+MARKER_URL = f"{DATA}/{MARKER}.bin"
+
+
+def year_of(y):
+    return {"year": y, "score_mean": 60.0}
+
+
+def row(team, y):
+    """A team's whole row of one season in `team/{n}`."""
+    return {**dict.fromkeys(ROW_KEYS), "year": y, "team": team, "norm_epa": 1600.0}
 
 
 def z(obj):
@@ -79,7 +96,10 @@ def world(teams=(1, 254, 1001, 6631, 66140), past_events=("2025ddd", "2024eee"),
     for t in teams:
         start = max(s for s in STARTS if s <= t % 65536)
         part_blobs[start][f"team/{t}"] = f"v2/team/{t}.ee"
-        put(f"v2/team/{t}.ee", {"team_years": [{"year": 2026}]})
+        # Every season's row whole but the current one's, which may keep only `year`,
+        # `team` and `ca_half` (the old fields left out).
+        put(f"v2/team/{t}.ee", {"team_years": [row(t, 2025), row(t, TRAILING),
+                                               {"year": CURR, "team": t, "ca_half": None}]})
         if trailing_live:
             part_blobs[start][f"team/{t}/{TRAILING}"] = f"v2/team/{t}/{TRAILING}.ff"
             put(f"v2/team/{t}/{TRAILING}.ff")
@@ -100,7 +120,26 @@ def world(teams=(1, 254, 1001, 6631, 66140), past_events=("2025ddd", "2024eee"),
                      f"noteworthy_matches/{y}", f"team/254/{y}"):
             put(f"hist/{e}/{path}")
     for k in past_events:
-        put(f"hist/{epoch[int(k[:4])]}/event/{k}")
+        put(f"hist/{epoch[int(k[:4])]}/event/{k}", {"key": k, "year": year_of(int(k[:4])),
+                                                    "team_events": PAST_TEAM_EVENTS})
+
+    # The season figures files: a live season's at its live copy, a past season's under its
+    # epoch; the team figures parts of each live season through the index.
+    for y in range(FIRST, CURR + 1):
+        figures = {"year": year_of(y), "norm_epa": TABLE}
+        if y in live:
+            w[f"{DATA}/live/season_figures/{y}.bin"] = (200, {}, z(figures))
+            blobs[f"season_figures/{y}"] = f"v2/season_figures/{y}.ii"
+            put(blobs[f"season_figures/{y}"], figures)
+        else:
+            put(f"hist/{epoch[y]}/season_figures/{y}", figures)
+    # The fill's marker: every season's season figures file is there (the declared list's
+    # `until_marker`).
+    w[MARKER_URL] = (200, {}, z({"filled": "2026-12-24T12:00:00+00:00"}))
+    for y in live:
+        for s in STARTS:
+            blobs[f"team_figures/{y}.part={s}"] = f"v2/team_figures/{y}.part={s}.hh"
+            put(blobs[f"team_figures/{y}.part={s}"], {"year": y, "start": s, "teams": {}})
 
     w[f"{DATA}/live/team_years/{CURR}.limit=100.metric=epa.bin"] = (200, {}, z(windows))
     for s in STARTS:
@@ -144,7 +183,7 @@ def edit_manifest(w, change):
     w[f"{DATA}/manifest.bin"] = (200, {}, z(m))
 
 
-def run(w, now=NOW):
+def run(w, now=NOW, declared=DECLARED, only=None):
     asked = []
 
     def get(url, method="GET"):
@@ -153,7 +192,7 @@ def run(w, now=NOW):
         asked.append((method, url))
         return w.get(url, w.get(url.split("?")[0], (404, {}, b"")))
     out = []
-    misses, judged = cp.check(get, DATA, CURR, now, DECLARED, first_year=FIRST, say=out.append)
+    misses, judged = cp.check(get, DATA, CURR, now, declared, first_year=FIRST, say=out.append, only=only)
     return misses, out, asked, judged
 
 
@@ -192,7 +231,14 @@ ONE_OF_EACH.update({
     # The Events order files: a past season's and the trailing season's.
     "team_to_events/{year}": f"{DATA}/team_to_events/2024.bin",
     "event_places/{year}": f"{DATA}/event_places/2026.bin",
+    # The season figures file of a past season and a live season's team figures part.
+    "season_figures/{year}": f"{DATA}/hist/3/season_figures/2024.bin",
+    "team_figures/{year}.part={start}": f"{DATA}/v2/team_figures/2027.part=4000.hh.bin",
 })
+
+
+def past_event_url(key="2025ddd", epoch=1):
+    return f"{DATA}/hist/{epoch}/event/{key}.bin"
 
 
 class CheckPrepared(unittest.TestCase):
@@ -439,6 +485,238 @@ class CheckPrepared(unittest.TestCase):
                 self.assertIn(f"a publish of its season writes them ({command})", misses[0])
 
 
+class SeasonFigures(unittest.TestCase):
+    """The season-file design's ship's check: every season's season figures file and each
+    live season's 11 team figures parts present and decoding; for the sampled event files of
+    past seasons, the season's table gives every team event's stored `epa.norm` and the
+    file's `year` is theirs; a sampled `team/{n}` holds every season's figures but the
+    current one's."""
+
+    def test_the_complete_world_compares_its_sampled_past_events(self):
+        misses, out, asked, _ = run(world())
+        self.assertEqual(misses, [])
+        self.assertIn("2 sampled event file(s) of past seasons agree with their season figures file", out)
+        # Every season figures file and team figures part is read whole.
+        self.assertIn(("GET", f"{DATA}/hist/3/season_figures/2024.bin"), asked)
+        self.assertIn(("GET", f"{DATA}/live/season_figures/{CURR}.bin"), asked)
+        self.assertIn(("GET", f"{DATA}/v2/team_figures/{TRAILING}.part=10000.hh.bin"), asked)
+
+    def test_a_live_season_s_figures_file_missing_at_its_live_copy_is_a_miss(self):
+        w = world()
+        del w[f"{DATA}/live/season_figures/{TRAILING}.bin"]
+        misses, _, _, _ = run(w)
+        self.assertEqual(misses, [f"MISS {DATA}/live/season_figures/{TRAILING}.bin: answers 404, want 200"])
+
+    def test_a_team_figures_part_the_index_does_not_name_is_a_miss(self):
+        w = world()
+        edit_manifest(w, lambda m: m["blobs"].pop(f"team_figures/{CURR}.part=0"))
+        misses, _, _, _ = run(w)
+        self.assertEqual(misses, [f"MISS team_figures/{CURR}.part=0: not in the index"])
+
+    def test_a_part_of_another_range_is_a_miss(self):
+        w = world()
+        w[f"{DATA}/v2/team_figures/{CURR}.part=4000.hh.bin"] = (200, {}, z({"year": CURR, "start": 5000, "teams": {}}))
+        misses, _, _, _ = run(w)
+        self.assertEqual(len(misses), 1, misses)
+        self.assertIn(f"team_figures/{CURR}.part=4000", misses[0])
+
+    def test_a_figures_file_that_does_not_decode_stops_the_check(self):
+        w = world()
+        w[f"{DATA}/hist/1/season_figures/2025.bin"] = (200, {}, b"not zlib")
+        with self.assertRaises(cp.Undecodable):
+            run(w)
+
+    def test_a_sampled_value_the_table_does_not_give_is_a_miss(self):
+        w = world()
+        tes = json.loads(json.dumps(PAST_TEAM_EVENTS))
+        tes[0]["epa"]["norm"] = 1553.0
+        w[past_event_url()] = (200, {}, z({"key": "2025ddd", "year": year_of(2025), "team_events": tes}))
+        misses, _, _, _ = run(w)
+        self.assertEqual(len(misses), 1, misses)
+        self.assertIn(past_event_url(), misses[0])
+        self.assertIn("team 254", misses[0])
+        self.assertIn("1553.0", misses[0])
+        self.assertIn("1552.0", misses[0])
+
+    def test_a_sampled_event_whose_year_differs_is_a_miss(self):
+        w = world()
+        w[past_event_url()] = (200, {}, z({"key": "2025ddd", "year": {**year_of(2025), "score_mean": 61.0},
+                                          "team_events": PAST_TEAM_EVENTS}))
+        misses, _, _, _ = run(w)
+        self.assertEqual(len(misses), 1, misses)
+        self.assertIn(past_event_url(), misses[0])
+        self.assertIn("`year`", misses[0])
+
+    def test_a_season_with_no_table_has_no_normalised_epa(self):
+        w = world()
+        none = [{"team": 254, "epa": {"total_points": 10.4, "norm": None}}]
+        w[f"{DATA}/hist/1/season_figures/2025.bin"] = (200, {}, z({"year": year_of(2025), "norm_epa": None}))
+        w[past_event_url()] = (200, {}, z({"key": "2025ddd", "year": year_of(2025), "team_events": none}))
+        self.assertEqual(run(w)[0], [])
+        w[past_event_url()] = (200, {}, z({"key": "2025ddd", "year": year_of(2025), "team_events": PAST_TEAM_EVENTS}))
+        misses, _, _, _ = run(w)
+        self.assertEqual(len(misses), 1, misses)
+        self.assertIn("team 254", misses[0])
+
+    def test_the_table_is_applied_as_the_pipeline_applies_it(self):
+        """`norm_epa_from_table`, then `r()`: the first value below the table, the last above
+        it, the line between the points around it, equal points never dividing by zero."""
+        table = {"epa": [0.0, 1.0, 1.0] + [float(i) for i in range(2, 100)], "norm": [float(10 * i) for i in range(101)]}
+        self.assertEqual(cp.norm_epa(table, -5.0), 0.0)
+        self.assertEqual(cp.norm_epa(table, 500.0), 1000.0)
+        self.assertEqual(cp.norm_epa(table, 1.0), 10.0)  # bisect_left: 0 < 1 <= 1
+        self.assertEqual(cp.norm_epa(table, 0.45), 5.0)  # 4.5 rounds half up
+        self.assertEqual(cp.norm_epa(TABLE, 10.4), 1552.0)
+
+    def test_the_table_is_applied_as_the_shared_vectors_say(self):
+        """The ship's check's copy of the computation is held to the shared vectors
+        (backend/tests/data/norm_epa_vectors.json), as the pipeline's and the pages' copies
+        are, so the three copies cannot drift apart."""
+        from pathlib import Path
+
+        vectors = json.loads((Path(cp.DECLARED_PATH).parent / "norm_epa_vectors.json").read_text())
+        checked = 0
+        for case in vectors["cases"]:
+            for epa, norm, *_label in case["values"]:
+                self.assertEqual(cp.norm_epa(case["table"], epa), norm, (case["name"], epa))
+                checked += 1
+        self.assertGreater(checked, 1000)
+
+    def test_a_sampled_team_file_lacking_a_past_season_s_figures_is_a_miss(self):
+        """At a season's turn every `team/{n}` is rendered whole again: the row of a season
+        other than the current one keeps every field."""
+        w = world()
+        bare = {"year": TRAILING, "team": 254, "ca_half": None}
+        w[f"{DATA}/v2/team/254.ee.bin"] = (200, {}, z({"team_years": [row(254, 2025), bare]}))
+        misses, _, _, _ = run(w)
+        self.assertEqual(len(misses), 1, misses)
+        self.assertIn(f"{DATA}/v2/team/254.ee.bin", misses[0])
+        self.assertIn(str(TRAILING), misses[0])
+
+    def test_the_row_keys_are_the_shapes_file_s(self):
+        self.assertTrue(str(cp.SHAPES_PATH).endswith("backend/tests/data/season_file_shapes.json"))
+        self.assertEqual(len(ROW_KEYS), 15)
+
+
+def without_live_figures(w, years=(CURR, TRAILING)):
+    """The data address as the writers before ship 1 leave it for these live seasons: no
+    season figures file (nor its live copy) and no team figures part, none in the index."""
+    def drop(m):
+        for y in years:
+            m["blobs"].pop(f"season_figures/{y}")
+            for s in STARTS:
+                m["blobs"].pop(f"team_figures/{y}.part={s}")
+    edit_manifest(w, drop)
+    for y in years:
+        del w[f"{DATA}/live/season_figures/{y}.bin"]
+        del w[f"{DATA}/v2/season_figures/{y}.ii.bin"]
+        for s in STARTS:
+            del w[f"{DATA}/v2/team_figures/{y}.part={s}.hh.bin"]
+
+
+FAMILIES = ("season_figures/{year}", "team_figures/{year}.part={start}")
+
+
+def ship_1_declared():
+    """The declared list as ship 1 carries it: both season-file families marked
+    `until_marker`, whatever the checkout's own list says (ship 2's drops the mark)."""
+    out = json.loads(json.dumps(DECLARED))
+    for e in out["files"]:
+        if e["path"] in FAMILIES:
+            e["until_marker"] = MARKER
+    return out
+
+
+def without_past_figures(w):
+    for key in [k for k in w if re.fullmatch(rf"{DATA}/hist/\d+/season_figures/\d{{4}}\.bin", k)]:
+        del w[key]
+
+
+class UntilTheFill(unittest.TestCase):
+    """The declared list's `until_marker` (the season-file design's ship 1): until the fill's
+    marker is at the data address, no past season's season figures file is required (they
+    exist only after the fill, which needs ship 1's image), and a live season's season
+    figures file and team figures parts are required once the index names any of them (its
+    first publish by ship 1's writers writes them all, and nothing at the ship makes that
+    publish happen). From the marker on, every one is required. An entry without
+    `until_marker` (ship 2's, whose pages read the files) is required at once."""
+
+    def test_ship_1_before_any_publish_or_fill_has_no_misses(self):
+        w = world()
+        del w[MARKER_URL]
+        without_past_figures(w)
+        without_live_figures(w)
+        misses, out, asked, _ = run(w, declared=ship_1_declared())
+        self.assertEqual(misses, [])
+        self.assertFalse([u for _, u in asked if "figures/" in u])
+        self.assertIn(f"{MARKER}: not written yet: season_figures/{{year}} is not required of a past season", out)
+        self.assertIn(f"{MARKER}: not written yet: team_figures/{{year}}.part={{start}} is not required of "
+                      f"{TRAILING}, {CURR}, not yet named by the index", out)
+
+    def test_before_the_marker_a_live_season_the_index_names_is_required_whole(self):
+        """One publish of ship 1's writers names all of a live season's files: a part or a live
+        copy missing then is a real miss."""
+        w = world()
+        del w[MARKER_URL]
+        without_past_figures(w)
+        without_live_figures(w, years=(TRAILING,))
+        edit_manifest(w, lambda m: m["blobs"].pop(f"team_figures/{CURR}.part=0"))
+        del w[f"{DATA}/live/season_figures/{CURR}.bin"]
+        misses, _, _, _ = run(w, declared=ship_1_declared())
+        self.assertEqual(sorted(misses), sorted([f"MISS team_figures/{CURR}.part=0: not in the index",
+                                                 f"MISS {DATA}/live/season_figures/{CURR}.bin: answers 404, want 200"]))
+
+    def test_after_the_marker_every_season_s_file_is_required(self):
+        w = world()
+        without_past_figures(w)
+        without_live_figures(w, years=(CURR,))
+        misses, _, _, _ = run(w, declared=ship_1_declared())
+        self.assertIn(f"MISS {DATA}/hist/3/season_figures/2024.bin: answers 404, want 200", misses)
+        self.assertIn(f"MISS {DATA}/hist/1/season_figures/2025.bin: answers 404, want 200", misses)
+        self.assertIn(f"MISS {DATA}/live/season_figures/{CURR}.bin: answers 404, want 200", misses)
+        self.assertIn(f"MISS team_figures/{CURR}.part=0: not in the index", misses)
+        self.assertEqual(len(misses), 2 + 1 + len(STARTS), misses)
+
+    def test_an_entry_without_until_marker_is_required_without_the_marker(self):
+        """Ship 2's declared list, the pages reading both families: no marker is asked, and a
+        missing file is a miss."""
+        declared = json.loads(json.dumps(DECLARED))
+        for e in declared["files"]:
+            e.pop("until_marker", None)
+        w = world()
+        del w[MARKER_URL]
+        del w[f"{DATA}/hist/1/season_figures/2025.bin"]
+        misses, _, asked, _ = run(w, declared=declared)
+        self.assertEqual(misses, [f"MISS {DATA}/hist/1/season_figures/2025.bin: answers 404, want 200"])
+        self.assertNotIn(("GET", MARKER_URL), asked)
+
+    def test_a_marker_that_answers_a_fault_is_a_miss_and_requires_every_file(self):
+        w = world()
+        w[MARKER_URL] = (503, {}, b"")
+        del w[f"{DATA}/hist/1/season_figures/2025.bin"]
+        misses, _, _, _ = run(w, declared=ship_1_declared())
+        self.assertEqual(sorted(misses), sorted([
+            f"MISS {MARKER_URL}: {cp.said(503)}, want 200 or 404",
+            f"MISS {DATA}/hist/1/season_figures/2025.bin: answers 404, want 200"]))
+
+    def test_only_checks_the_named_entries(self):
+        """`--only`, the ship's check before anything changes (`pages-precondition`): the
+        index, the marker and the named entries, nothing else."""
+        only = list(FAMILIES)
+        w = world()
+        ship1 = ship_1_declared()
+        misses, out, asked, judged = run(w, declared=ship1, only=only)
+        self.assertEqual(misses, [])
+        urls = {u for _, u in asked}
+        self.assertEqual({u for u in urls if "figures/" not in u}, {f"{DATA}/manifest.bin", MARKER_URL})
+        self.assertIn(f"{DATA}/hist/3/season_figures/2024.bin", urls)
+        self.assertEqual(judged, 2 + (CURR - FIRST + 1) + 2 * len(STARTS))
+        del w[f"{DATA}/hist/1/season_figures/2025.bin"]
+        self.assertEqual(run(w, declared=ship1, only=only)[0], [f"MISS {DATA}/hist/1/season_figures/2025.bin: answers 404, want 200"])
+        with self.assertRaises(ValueError):
+            run(w, declared=ship1, only=["no/such/{year}"])
+
+
 # --- the reads: retries, pacing and stops, through http_reads.Reader with a fake transport ---
 
 
@@ -477,7 +755,8 @@ def reader_over(w, failing=None, tries=3):
 
 def run_main(w, failing=None, tries=3):
     reader, sent, clock = reader_over(w, failing, tries)
-    a = argparse.Namespace(data_url=DATA, curr=CURR, first_year=FIRST, declared=str(cp.DECLARED_PATH), workers=4)
+    a = argparse.Namespace(data_url=DATA, curr=CURR, first_year=FIRST, declared=str(cp.DECLARED_PATH), workers=4,
+                           only=None)
     out = io.StringIO()
     with contextlib.redirect_stdout(out), mock.patch.object(cp, "load_declared", lambda p: DECLARED):
         with self_raises_exit() as code:

@@ -1,16 +1,22 @@
 """The watcher's prepared files (the details, "Writing", "Prepared files", "The purge").
 
-**Rendering by input digest.** A file is rendered when an object it is built from
-changed since the cycle before, by the renderers the tick's publish calls and the same
-rule as its change gate (`storage.write_objs`): ``teams/all`` from the teams; the
-current season's team lists and parts, ``events/{year}``, ``team_to_events``, each
-``event/{key}``, each ``team/{num}`` (`storage._team_render_set`), the Noteworthy file
-and the four Upcoming files (which follow the clock, and are rendered every cycle). A
-trailing live season's files are rendered as its trailing publish renders them
-(`storage.render_site_blobs(..., live=True)`), when any of its objects changed. Given no
-earlier objects, every file is rendered (the rebuild, and the comparison with the tick's
-whole-season publish). A file whose builder raises keeps its last copy and is
-``render-failed``, as built (`storage.Rendered`).
+**Rendering by input digest.** A file is rendered when an input it is built from moved
+since the season was last rendered, by the renderers the tick's publish calls. Which
+objects moved is read from the row store's input digests, taken once a cycle by the row
+plan (``Changes``); each file is decided from its own inputs before it is built, never by
+building it and comparing bytes: ``teams/all`` from the teams' names and whether they are
+active; the current season's team lists, season parts and team figures parts, its season
+figures file, ``events/{year}``, ``team_to_events``, each ``event/{key}`` (its event, its
+matches, its team events as the file carries them), each ``team/{num}`` (its team row and
+current team year as the file carries them), the Noteworthy file, the record and Events
+order files, ``events/all`` and the All time pair (``Memo``); the four Upcoming files and
+the home files follow the clock and are rendered every cycle. Under
+``SEASON_WIDE_FIELDS=left_out`` an event or team file holds no season-wide figure, and a
+season-wide change alone renders none. A trailing live season's files are rendered as its
+trailing publish renders them (`storage.render_site_blobs(..., live=True)`), when any of
+its objects moved. Given no earlier objects, every file is rendered (the rebuild, and the
+comparison with the tick's whole-season publish). A file whose builder raises keeps its
+last copy and is ``render-failed``, as built (`storage.Rendered`).
 
 **Writing.** A rendered file whose content differs from the one last handed over goes to
 the files writer. A batch's versioned files are uploaded through `site_store.mirror_put`
@@ -34,11 +40,11 @@ import re
 import threading
 from collections import defaultdict
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import src.constants as constants
-from src import clock, failures
+from src import clock, failures, settings
 from src.constants import HIST_EPOCH
 from src.data import trailing
 from src.data.locations import FIRST_PLACES_YEAR
@@ -48,10 +54,11 @@ from src.db.models import Team, TeamYear
 from src.google import site_store, storage
 from src.google.publish import Manifest, content_hash, plan_uploads
 from src.google.store_calls import record, subject_of
-from src.google.team_parts import TEAM_PART_STARTS
 from src.site.event import _read_event, _read_events, _read_team_to_events
 from src.site.home import _places
 from src.site.noteworthy import render_noteworthy, render_upcoming, upcoming_events
+from src.site.records_teams import AllTimeFold
+from src.site.season_figures import season_figures, season_figures_path, team_year_row
 from src.site.team import _read_all_teams, _read_team
 from src.types.enums import EventType
 from src.watcher.uploads import NO_END, Uploads
@@ -85,9 +92,8 @@ class R2Read:
 
 
 def season_paths(year: int) -> List[str]:
-    return [f"team_years/{year}", f"team_years/{year}.limit=100.metric=epa"] + [
-        f"team_years/{year}.part={s}" for s in TEAM_PART_STARTS
-    ]
+    """The season lists, season parts and team figures parts (``storage.season_lists``)."""
+    return storage.season_list_paths(year)
 
 
 def _by(items: List[Any], attr: str) -> Dict[Any, List[Any]]:
@@ -97,61 +103,274 @@ def _by(items: List[Any], attr: str) -> Dict[Any, List[Any]]:
     return out
 
 
+# --- what changed: the row store's input digests ----------------------------------------
+#
+# A season's objects are digested once a cycle by the row store's plan (`Rows.plan`,
+# `rows.input_digests`): each object's digest is over every column the row store keeps of it,
+# which are its model's fields (`tests/test_watcher_render_gates.py` holds the two equal), so
+# an object whose digest did not move did not change. The render reads which objects moved
+# from those digests and decides each file from the objects it is built from, before building
+# it; only an object whose digest moved is looked at again, and only where a file reads part
+# of it (``SEASON_WIDE_FIELDS=left_out``).
+
+# A season's digests: table -> row key -> the object's ``"d:v:g"`` tag (`rows.RowPlan.digests`;
+# in the tables' row order, not the objects', so the objects' order is read from the objects).
+Digests = Dict[str, Dict[str, str]]
+
+_OBJS_INDEX = {"year": 0, "team_years": 1, "events": 2, "team_events": 3, "matches": 4}
+SEASON_TABLES = tuple(_OBJS_INDEX)
+
+
+class Changes:
+    """What moved in one season's objects (and, for the current season, the published teams)
+    since its files were last rendered: ``prev_objs`` None is a whole render (every object
+    counts as moved). ``digests`` and ``prev_digests`` are the season's input digests now and
+    at the last render, made from ``objs`` and ``prev_objs``; a digest made from other objects
+    than these is refused."""
+
+    def __init__(
+        self,
+        objs: objs_type,
+        digests: Optional[Digests],
+        prev_objs: Optional[objs_type] = None,
+        prev_digests: Optional[Digests] = None,
+        teams: Optional[List[Team]] = None,
+        prev_teams: Optional[List[Team]] = None,
+    ) -> None:
+        self.objs, self.prev = objs, prev_objs
+        self.whole = prev_objs is None
+        self.digests: Digests = digests or {}
+        self.prev_digests: Digests = {} if prev_digests is None else prev_digests
+        self.teams, self.prev_teams = teams, prev_teams
+        if not self.whole:
+            if digests is None or prev_digests is None:
+                raise ValueError("a render against earlier objects is given both seasons' digests")
+            if "teams" in digests and (teams is None or prev_teams is None):
+                raise ValueError("a render of the teams' files is given the teams now and at the last render")
+            self._aligned(objs, digests, teams)
+            self._aligned(prev_objs, prev_digests, prev_teams)  # type: ignore[arg-type]
+        self._moved: Dict[str, Set[str]] = {}
+
+    @staticmethod
+    def _aligned(objs: objs_type, digests: Digests, teams: Optional[List[Team]]) -> None:
+        for table, i in _OBJS_INDEX.items():
+            keys = {objs[0].pk()} if i == 0 else objs[i].keys()
+            if keys != digests[table].keys():
+                raise ValueError(f"the {table} digests were not made from these objects")
+        if teams is not None and {t.pk() for t in teams} != digests["teams"].keys():
+            raise ValueError("the teams digests were not made from these teams")
+
+    def _keys(self, objs: Optional[objs_type], teams: Optional[List[Team]], table: str) -> List[str]:
+        """The table's row keys in the objects' order (the digests keep no order)."""
+        if table == "teams":
+            return [t.pk() for t in teams or []]
+        i = _OBJS_INDEX[table]
+        if objs is None:
+            return []
+        return [objs[0].pk()] if i == 0 else list(objs[i])
+
+    def rows(self, table: str) -> Set[str]:
+        """The table's row keys added, removed or whose digest moved (every key when whole)."""
+        if table not in self._moved:
+            now, before = self.digests.get(table, {}), self.prev_digests.get(table, {})
+            if self.whole:
+                self._moved[table] = set(now)
+            else:
+                self._moved[table] = {k for k, d in now.items() if before.get(k) != d} | (before.keys() - now.keys())
+        return self._moved[table]
+
+    def table(self, table: str) -> bool:
+        """Whether any row of the table moved, or the rows' order."""
+        return self.whole or bool(self.rows(table)) or self.order(table)
+
+    def membership(self, table: str) -> bool:
+        """Whether a row of the table was added or removed."""
+        return self.whole or self.digests[table].keys() != self.prev_digests[table].keys()
+
+    def order(self, table: str) -> bool:
+        """Whether a row was added or removed, or the rows' order changed."""
+        return self.whole or self._keys(self.objs, self.teams, table) != self._keys(self.prev, self.prev_teams, table)
+
+    def season(self) -> bool:
+        """Whether any object of the season moved."""
+        return any(self.table(t) for t in SEASON_TABLES)
+
+    def objects(self, table: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """The table's objects now and at the last render, by row key."""
+        if table == "teams":
+            return {t.pk(): t for t in self.teams or []}, {t.pk(): t for t in self.prev_teams or []}
+        i = _OBJS_INDEX[table]
+        if i == 0:
+            return {self.objs[0].pk(): self.objs[0]}, {self.prev[0].pk(): self.prev[0]} if self.prev else {}
+        return self.objs[i], ({} if self.prev is None else self.prev[i])
+
+    def fields(self, table: str, view: Callable[[Any], Any]) -> bool:
+        """Whether a row was added or removed, or a moved row's ``view`` (the part of it a
+        file reads) differs."""
+        if self.membership(table):
+            return True
+        now, before = self.objects(table)
+        return any(not nan_safe_eq(view(now[k]), view(before[k])) for k in self.rows(table))
+
+
+def _event_dates(e: Any) -> Any:
+    return (e.start_date, e.end_date)
+
+
+def _event_listed(e: Any) -> Any:
+    """What a season's event windows are made of (``_read_events``'s rows, ``season_windows``)."""
+    return (e.status, e.start_date, e.end_date)
+
+
+def _te_view(te: Any, left_out: bool) -> Any:
+    """What ``event/{key}`` carries of a team event."""
+    return storage._team_event_inputs([te]) if left_out else te.to_dict()
+
+
+def _ty_view(ty: Any, left_out: bool) -> Any:
+    """What ``team/{n}`` carries of its current-season team year."""
+    return storage._current_row_inputs(ty) if left_out else team_year_row(ty)
+
+
+def _team_view(team: Any, left_out: bool) -> Any:
+    """What ``team/{n}`` carries of its team row."""
+    return storage._team_file_inputs(team) if left_out else team.to_dict()
+
+
+def _event_files(changes: Changes, left_out: bool) -> Set[str]:
+    """The current season's event keys whose ``event/{key}`` reads a moved object: the event,
+    one of its matches or one of its team events (as the file carries it), or the order of
+    its matches or team events (`storage.event_inputs_changed`'s inputs)."""
+    objs, prev = changes.objs, changes.prev
+    if changes.whole or prev is None:
+        return set(objs[2])
+    keys = set(changes.rows("events"))
+    for k in changes.rows("matches"):
+        for side in (objs[4], prev[4]):
+            if k in side:
+                keys.add(side[k].event)
+    for k in changes.rows("team_events"):
+        now, before = objs[3].get(k), prev[3].get(k)
+        event = (now or before).event
+        if event in keys:
+            continue
+        # The file carries a team event as its ``to_dict``, under left_out without its
+        # normalised EPA (`storage._team_event_inputs`).
+        if now is None or before is None or not nan_safe_eq(_te_view(now, left_out), _te_view(before, left_out)):
+            keys.add(event)
+    for table, i in (("matches", 4), ("team_events", 3)):
+        if changes.order(table):
+            order_now = _keys_by_event(objs[i])
+            order_before = _keys_by_event(prev[i])
+            keys |= {e for e in order_now.keys() | order_before.keys() if order_now.get(e) != order_before.get(e)}
+    return keys
+
+
+def _keys_by_event(objects: Dict[str, Any]) -> Dict[str, List[str]]:
+    out: Dict[str, List[str]] = defaultdict(list)
+    for k, o in objects.items():
+        out[o.event].append(k)
+    return out
+
+
+def _team_files(changes: Changes, left_out: bool) -> Set[int]:
+    """The team numbers whose ``team/{n}`` reads a moved object: its team row or its
+    current-season team year, as the file carries them (under ``left_out``
+    `storage._team_file_inputs` and `storage._current_row_inputs`; ``storage._team_render_set``
+    is the tick's form of the same rule). Earlier seasons' rows change only with the trailing
+    season, which renders the current season whole."""
+    objs, prev = changes.objs, changes.prev
+    if changes.whole or prev is None:
+        return {ty.team for ty in objs[1].values()} | {t.team for t in changes.teams or []}
+    nums: Set[int] = set()
+    for k in changes.rows("team_years"):
+        now, before = objs[1].get(k), prev[1].get(k)
+        if now is None or before is None or not nan_safe_eq(_ty_view(now, left_out), _ty_view(before, left_out)):
+            nums.add((now or before).team)
+    teams_now, teams_before = changes.objects("teams")
+    for k in changes.rows("teams"):
+        now, before = teams_now.get(k), teams_before.get(k)
+        if now is None or before is None or not nan_safe_eq(_team_view(now, left_out), _team_view(before, left_out)):
+            nums.add((now or before).team)
+    return nums
+
+
+class TeamYearsByTeam:
+    """Each team's team years of every season but the current one, oldest first, as the team
+    files embed them, looked up for the teams a render builds only (a cycle builds a few):
+    past seasons from the copy, a live earlier season (the trailing one) from the watcher's
+    own computation."""
+
+    def __init__(self, inputs: "Inputs") -> None:
+        self.past = inputs.past_by_team
+        self.live = [
+            {ty.team: ty for ty in inputs.live[y][1].values()} for y in sorted(inputs.live) if y != constants.CURR_YEAR
+        ]
+
+    def get(self, num: int, default: Any = None) -> List[Any]:
+        """``num``'s team years; a team with none has an empty list (``default``, the
+        mapping's form, is not read)."""
+        out = list(self.past.get(num, []))
+        for by_team in self.live:
+            if num in by_team:
+                out.append(by_team[num])
+        return out
+
+
 def render_current(
     year: int,
     objs: objs_type,
     teams: List[Team],
-    past_by_team: Dict[int, List[Any]],
-    prev_objs: Optional[objs_type],
-    prev_teams: Optional[List[Team]],
+    past_by_team: Any,
+    changes: Changes,
     published: Dict[str, str],
     others: List[Tuple[Dict[str, Any], str]],
     out: storage.Rendered,
 ) -> None:
-    """The current season's files whose objects changed since ``prev_objs`` (every file
-    when it is None), into ``out``."""
+    """The current season's files whose inputs moved (``changes``; every file when it is a
+    whole render), into ``out``. ``past_by_team``: each team's earlier seasons' team years
+    (``get(num, [])``)."""
     year_obj = objs[0]
     team_years = list(objs[1].values())
     events = list(objs[2].values())
     team_events = list(objs[3].values())
-    whole = prev_objs is None
+    c = changes
+    left_out = settings.season_wide_left_out()
+    year_moved = c.table("year")
 
-    def changed(i: int) -> bool:
-        if whole:
-            return True
-        if i == 0:
-            return not nan_safe_eq(objs[0], prev_objs[0])  # type: ignore[index]
-        return not nan_safe_eq(list(objs[i].values()), list(prev_objs[i].values()))  # type: ignore[index]
-
-    if whole or prev_teams is None or not nan_safe_eq(teams, prev_teams):
+    # Each file's inputs, as its builder reads them.
+    # teams/all: each team's number, name and whether it is active, in the teams' order.
+    if c.order("teams") or c.fields("teams", lambda t: (t.name, t.active)):
         out.one("teams/all", lambda: _read_all_teams(teams))
-    if changed(1) or changed(2) or changed(3) or changed(0):
+    # The season lists, season parts and team figures parts: every team year whole and in
+    # order, the season object, each event's key and dates, each team's event keys.
+    if year_moved or c.table("team_years") or c.fields("events", _event_dates) or c.membership("team_events"):
         out.many(
             season_paths(year),
             lambda: storage.season_lists(year, year_obj, team_years, events, team_events),
         )
-    if changed(2) or changed(0):
+    # season_figures/{year}: the season object and the normalised-EPA table, from the EPAs of
+    # the season's teams (a team event at an event that is not an offseason one).
+    if year_moved or c.table("team_years") or c.membership("team_events") or c.fields("events", lambda e: e.type):
+        out.one(season_figures_path(year), lambda: season_figures(objs))
+    # events/{year}: the season object, every event whole (sorted by time, so their order
+    # too), and each event's place by its key.
+    if year_moved or c.table("events"):
         out.one(f"events/{year}", lambda: _read_events(year_obj, events, place=_places(year)))
-    if changed(2) or changed(3) or changed(0):
+    # team_to_events: each team's event keys in the team events' order, and the windows of the
+    # events listed (status, dates).
+    if c.order("team_events") or c.fields("events", _event_listed):
         out.one("team_to_events", lambda: _read_team_to_events(year_obj, events, team_events))
 
     matches_by_event = _by(list(objs[4].values()), "event")
     tes_by_event = _by(team_events, "event")
-    prev_events = {} if whole else prev_objs[2]  # type: ignore[index]
-    prev_matches = defaultdict(list) if whole else _by(list(prev_objs[4].values()), "event")  # type: ignore[index]
-    prev_tes = defaultdict(list) if whole else _by(list(prev_objs[3].values()), "event")  # type: ignore[index]
-    year_changed = changed(0)
+    # Under SEASON_WIDE_FIELDS=left_out an event file holds no `year` and no normalised EPA:
+    # a change of the season object alone renders none (`storage.event_inputs_changed`).
+    every_event = c.whole or (year_moved and not left_out)
+    moved_events = set(objs[2]) if every_event else _event_files(c, left_out)
     for event in events:
         path = f"event/{event.key}"
-        if (
-            whole
-            or year_changed
-            or path not in published
-            or path in out.retry
-            or not nan_safe_eq(event, prev_events.get(event.pk()))
-            or not nan_safe_eq(matches_by_event[event.key], prev_matches[event.key])
-            or not nan_safe_eq(tes_by_event[event.key], prev_tes[event.key])
-        ):
+        if event.key in moved_events or path not in published or path in out.retry:
             out.one(
                 path,
                 lambda event=event: _read_event(
@@ -160,10 +379,8 @@ def render_current(
             )
 
     curr_ty = {ty.team: ty for ty in team_years}
-    orig_ty = None if whole else {ty.team: ty for ty in prev_objs[1].values()}  # type: ignore[index]
     teams_by_num = {t.team: t for t in teams}
-    orig_teams = None if whole or prev_teams is None else {t.team: t for t in prev_teams}
-    nums = storage._team_render_set(curr_ty, orig_ty, teams_by_num, orig_teams, published) | {
+    nums = _team_files(c, left_out) | {num for num in teams_by_num if f"team/{num}" not in published} | {
         int(p[len("team/") :]) for p in out.retry if p.startswith("team/") and p.count("/") == 1
     }
     for num in sorted(nums):
@@ -173,7 +390,9 @@ def render_current(
         years = list(past_by_team.get(num, [])) + ([curr_ty[num]] if num in curr_ty else [])
         out.one(f"team/{num}", lambda team_obj=team_obj, years=years: _read_team(team_obj, years))
 
-    if changed(4) or changed(2) or changed(0):
+    # noteworthy_matches/{year}: the season's matches and events (its season number alone of
+    # the season object).
+    if c.table("matches") or c.table("events"):
         out.one(f"noteworthy_matches/{year}", lambda: render_noteworthy(objs, live=True))
     now_s = clock.now().timestamp()
     out.many(
@@ -200,18 +419,19 @@ def other_upcoming(objs: Optional[objs_type], now_s: float) -> List[Tuple[Dict[s
     return out
 
 
-def same_season(objs: objs_type, prev_objs: Optional[objs_type]) -> bool:
-    """Whether no object of the season changed since ``prev_objs``."""
-    return prev_objs is not None and all(
-        nan_safe_eq(list(objs[i].values()) if i else objs[0], list(prev_objs[i].values()) if i else prev_objs[0])
-        for i in range(5)
-    )
+def same_season(objs: objs_type, digests: Digests, last: Optional[Tuple[objs_type, Digests]]) -> bool:
+    """Whether no object of a season moved, nor their order, since ``last`` (its objects and
+    digests at the last render; None: never rendered)."""
+    if last is None:
+        return False
+    prev_objs, prev_digests = last
+    return digests == prev_digests and all(list(objs[i]) == list(prev_objs[i]) for i in range(1, 5))
 
 
-def render_trailing(year: int, objs: objs_type, teams: List[Team], prev_objs: Optional[objs_type], out: storage.Rendered) -> None:
+def render_trailing(year: int, objs: objs_type, teams: List[Team], changes: Changes, out: storage.Rendered) -> None:
     """A trailing live season's files, as its trailing publish renders them, when any of
-    its objects changed."""
-    if same_season(objs, prev_objs):
+    its objects moved."""
+    if not changes.season():
         return
     storage.render_site_blobs(year, objs, teams, live=True, out=out)
 
@@ -270,6 +490,35 @@ class Inputs:
     past_by_team: Dict[int, List[Any]]
     live: Dict[int, objs_type]
     seeds: Dict[int, Dict[int, Dict[int, TeamYear]]]
+    # The season's input digests this cycle (`rows.RowPlan.digests`) and at its last render
+    # (None: a whole render needs neither).
+    digests: Optional[Digests] = None
+    prev_digests: Optional[Digests] = None
+
+
+@dataclass
+class Memo:
+    """What the files whose inputs are not one season's objects were last built from, so a
+    cycle builds them only when those inputs moved: ``events/all`` (every season's event keys
+    and names) and the All time pair (every season's record summary and the teams' names and
+    homes); with the fold of the past seasons' summaries, made once (they do not change)."""
+
+    all_events: Optional[Tuple[Any, List[Tuple[str, str]]]] = None
+    all_time: Optional[Tuple[Any, ...]] = None
+    # season -> the content digest of its record summary as last built
+    summaries: Dict[int, str] = field(default_factory=dict)
+    # (the past seasons' copy, the seasons folded, their fold)
+    past_fold: Optional[Tuple[Any, Tuple[int, ...], AllTimeFold]] = None
+
+    def fold(self, past: Any, years: Tuple[int, ...]) -> AllTimeFold:
+        """The fold of these past seasons' summaries (oldest first), made once per copy."""
+        held = self.past_fold
+        if held is None or held[0] is not past or held[1] != years:
+            fold = AllTimeFold()
+            for y in years:
+                fold.add(past.summaries[y])
+            self.past_fold = held = (past, years, fold)
+        return held[2]
 
 
 def all_events(past: Any, live: Dict[int, objs_type]) -> List[Any]:
@@ -333,56 +582,84 @@ def previous_season(year: int, inputs: Inputs) -> Dict[str, Any]:
     return out
 
 
-def team_years_by_team(inputs: Inputs) -> Dict[int, List[Any]]:
-    """Each team's team years of every season but the current one, oldest first, as the
-    team files embed them: past seasons from the copy, a live earlier season (the trailing
-    one) from the watcher's own computation."""
-    out: Dict[int, List[Any]] = {n: list(tys) for n, tys in inputs.past_by_team.items()}
-    for y in sorted(inputs.live):
-        if y == constants.CURR_YEAR:
-            continue
-        for ty in inputs.live[y][1].values():
-            out.setdefault(ty.team, []).append(ty)
-    return out
+def _all_time_team(t: Team) -> Tuple[Any, ...]:
+    """What the All time pair reads of a team row (``records_teams.all_time``)."""
+    return (t.team, t.name, t.country, t.state, t.district, t.ca_half)
 
 
 def render_fixed(
-    year: int, objs: objs_type, prev_objs: Optional[objs_type], inputs: Inputs, stored: Dict[str, Any],
-    summaries: Dict[int, Any], out: storage.Rendered,
+    year: int, objs: objs_type, changes: Changes, inputs: Inputs, stored: Dict[str, Any],
+    summaries: Dict[int, Any], memo: Memo, out: storage.Rendered,
 ) -> None:
     """The season's fixed-name files and, for the current season, events/all and the home
-    files, into ``out``; each live season's record summary into ``summaries``."""
-    changed = not same_season(objs, prev_objs)
+    files, into ``out``, each when its inputs moved (``changes``, ``memo``); each live season's
+    record summary into ``summaries``."""
+    c = changes
     if year == constants.CURR_YEAR:
-        # Both small, and the live home file changes at every publish (``checked_at``).
-        out.one("events/all", lambda: storage._read_all_events(all_events(inputs.past, inputs.live)))
+        # events/all: every season's event keys and names, in the tables' order.
+        every = all_events(inputs.past, inputs.live)
+        listed = (inputs.past, [(e.key, e.name) for e in every[len(inputs.past.events):]])
+        held_events = memo.all_events
+        if c.whole or held_events is None or held_events[0] is not listed[0] or held_events[1] != listed[1]:
+            out.one("events/all", lambda: storage._read_all_events(every))
+            if "events/all" in out.files:
+                memo.all_events = listed
 
+        # The home files follow the clock: the live file changes at every publish (``checked_at``).
         def home_now() -> Dict[str, Any]:
             built = home_files(objs, inputs.teams, stored, previous_season(year, inputs))
             stored.update(built)
             return built
 
         out.many(HOME_PATHS, home_now)
-    if changed:
+    # The record files and the season's record summary: the season object, its team years,
+    # events and matches, which teams each event has (no other field of a team event), and
+    # its EPA seed, which does not change while it is live.
+    if any(c.table(t) for t in ("year", "team_years", "events", "matches")) or c.membership("team_events"):
         names = records_files.paths(year) + [records_files.summary_key(year)]
         out.many(names, lambda: records_files.season_files(objs, True, inputs.seeds[year]))
         if records_files.summary_key(year) in out.files:
-            summaries[year] = orjson_loads(out.files.pop(records_files.summary_key(year)))
+            data = out.files.pop(records_files.summary_key(year))
+            summaries[year] = orjson_loads(data)
+            memo.summaries[year] = content_hash(data)
+    # The Events order files: the events' keys, status and dates, and each team's event keys
+    # (both files sort what they read, so no order counts).
+    if c.membership("team_events") or c.fields("events", _event_listed):
         out.one(events_order_publish.team_to_events_path(year), lambda: events_order_publish.team_to_events_file(objs, True))
-        if year >= FIRST_PLACES_YEAR:
-            out.one(events_order_publish.event_places_path(year), lambda: events_order_publish.event_places_file(objs, True))
+    if year >= FIRST_PLACES_YEAR and c.fields("events", _event_dates):
+        out.one(events_order_publish.event_places_path(year), lambda: events_order_publish.event_places_file(objs, True))
     if inputs.past.all_time_started and year == constants.CURR_YEAR:
         held = {**inputs.past.summaries, **summaries}
         by_num = {t.team: t for t in inputs.teams}
+        years = records_publish.seasons()
+        live = [y for y in held if trailing.is_live_year(y)]
+        # The seasons folded once: the oldest ones up to the first live one or the first the
+        # watcher computes; every other season's summary is folded on top of them.
+        past_years: List[int] = []
+        for y in years:
+            if y in summaries or trailing.is_live_year(y) or y not in inputs.past.summaries:
+                break
+            past_years.append(y)
+        rest = years[len(past_years):]
+        # The pair's inputs: the summaries (the past ones by their copy), the teams' names
+        # and homes, the live seasons.
+        key = (
+            inputs.past, tuple(past_years), tuple((y, memo.summaries.get(y) if y in summaries else "copy") for y in rest),
+            [_all_time_team(t) for t in inputs.teams], live,
+        )
+        held_key = memo.all_time
+        if c.whole or held_key is None or held_key[0] is not key[0] or held_key[1:] != key[1:]:
 
-        def all_time() -> Dict[str, Any]:
-            missing = [y for y in records_publish.seasons() if y not in held]
-            if missing:
-                raise records_publish.SeasonsMissing(f"no team records for seasons {missing}")
-            live = [y for y in held if trailing.is_live_year(y)]
-            return records_files.all_time_files([held[y] for y in records_publish.seasons()], by_num, live)
+            def all_time() -> Dict[str, Any]:
+                missing = [y for y in years if y not in held]
+                if missing:
+                    raise records_publish.SeasonsMissing(f"no team records for seasons {missing}")
+                start = memo.fold(inputs.past, tuple(past_years))
+                return records_files.all_time_files([held[y] for y in rest], by_num, live, start=start)
 
-        out.many(records_files.ALL_TIME_PATHS, all_time)
+            out.many(records_files.ALL_TIME_PATHS, all_time)
+            if records_files.ALL_TIME_PATHS[0] in out.files:
+                memo.all_time = key
 
 
 def render_whole(year: int, inputs: Inputs, summaries: Dict[int, Any]) -> storage.Rendered:
@@ -390,13 +667,14 @@ def render_whole(year: int, inputs: Inputs, summaries: Dict[int, Any]) -> storag
     ``summaries`` gathers the live seasons' record summaries, rendered oldest first."""
     out = storage.Rendered(Manifest())
     objs = inputs.live[year]
+    whole = Changes(objs, None)
     if year == constants.CURR_YEAR:
         others = [o for y, o in sorted(inputs.live.items()) if y != year]
         upcoming = other_upcoming(others[0] if others else None, clock.now().timestamp())
-        render_current(year, objs, inputs.teams, team_years_by_team(inputs), None, None, {}, upcoming, out)
+        render_current(year, objs, inputs.teams, TeamYearsByTeam(inputs), whole, {}, upcoming, out)
     else:
-        render_trailing(year, objs, inputs.teams, None, out)
-    render_fixed(year, objs, None, inputs, {}, summaries, out)
+        render_trailing(year, objs, inputs.teams, whole, out)
+    render_fixed(year, objs, whole, inputs, {}, summaries, Memo(), out)
     return out
 
 
@@ -433,6 +711,8 @@ class Files:
         self.home_stored: Dict[str, Any] = {}
         # Each live season's record summary, for the All time pair.
         self.summaries: Dict[int, Any] = {}
+        # What events/all and the All time pair were last built from (``Memo``).
+        self.memo = Memo()
         self.lost = False
         self.files_written = 0
         self.class_a = 0
@@ -495,31 +775,40 @@ class Files:
             self.fixed = {p: content_hash(d) for p, d in fixed.items()}
             self.planned.update(self.fixed)
             self.home_stored = {p: orjson_loads(fixed[p]) for p in HOME_PATHS if p in fixed}
+            # Read again: what this process built before is not what is published now.
+            self.memo = Memo()
 
     def published(self) -> Dict[str, str]:
         with self._lock:
             return dict(self.manifest.blobs)
 
     def rendered(self) -> storage.Rendered:
+        """A render's collection, retrying the files the index lists as not built (it reads
+        no more of the manifest)."""
         with self._lock:
-            return storage.Rendered(deepcopy(self.manifest))
+            return storage.Rendered(self.manifest)
 
     def render(self, year: int, prev_objs: Optional[objs_type], inputs: Inputs) -> Dict[str, bytes]:
-        """The season's files whose objects changed (every file when ``prev_objs`` is
-        None), its fixed-name files, and for the current season events/all and the home
-        files: those whose content differs from the one last handed over."""
+        """The season's files whose inputs moved since ``prev_objs`` (every file when it is
+        None; ``inputs.digests`` and ``inputs.prev_digests`` say which objects moved), its
+        fixed-name files, and for the current season events/all and the home files: those
+        whose content differs from the one last handed over."""
         out = self.rendered()
         objs = inputs.live[year]
-        if year == constants.CURR_YEAR:
+        current = year == constants.CURR_YEAR
+        changes = Changes(
+            objs, inputs.digests, prev_objs, inputs.prev_digests,
+            inputs.teams if current else None, inputs.prev_teams if current else None,
+        )
+        if current:
             others = [o for y, o in sorted(inputs.live.items()) if y != year]
             upcoming = other_upcoming(others[0] if others else None, clock.now().timestamp())
             render_current(
-                year, objs, inputs.teams, team_years_by_team(inputs), prev_objs, inputs.prev_teams,
-                self.published(), upcoming, out,
+                year, objs, inputs.teams, TeamYearsByTeam(inputs), changes, self.published(), upcoming, out,
             )
         else:
-            render_trailing(year, objs, inputs.teams, prev_objs, out)
-        render_fixed(year, objs, prev_objs, inputs, self.home_stored, self.summaries, out)
+            render_trailing(year, objs, inputs.teams, changes, out)
+        render_fixed(year, objs, changes, inputs, self.home_stored, self.summaries, self.memo, out)
         return self.changed(out)
 
     def changed(self, out: storage.Rendered) -> Dict[str, bytes]:

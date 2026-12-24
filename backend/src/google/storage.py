@@ -42,6 +42,16 @@ from src.site.noteworthy import (
     upcoming_events,
     upcoming_seasons,
 )
+from src.site.season_figures import (
+    CURRENT_ROW_KEPT,
+    TEAM_EVENT_EPA_KEYS_LEFT_OUT,
+    TEAM_KEYS_LEFT_OUT,
+    season_figures,
+    season_figures_path,
+    team_figures_parts,
+    team_figures_path,
+    team_year_row,
+)
 from src.site.team import _read_all_teams, _read_team, _read_team_year
 from src.site.team_year import _read_team_years
 
@@ -354,11 +364,22 @@ def _team_render_set(
     every listed team (it follows a past season's reprocess, the one change
     an inactive team's blob can see), and the digest skip uploads only the
     blobs that changed.
+
+    Under ``SEASON_WIDE_FIELDS=left_out`` the file holds no season-wide figure, so the
+    team row and the current-year TeamYear are compared as the file carries them
+    (``_team_file_inputs``, ``_current_row_inputs``): a change of ranks, percentiles or
+    normalised EPA alone renders nothing.
     """
     unpublished = {num for num in teams_by_num if f"team/{num}" not in prev_blobs}
     if orig_ty is None:
         # Full rebuild: no baseline, render every current-year and listed team.
         return set(curr_ty) | set(teams_by_num)
+    left_out = settings.season_wide_left_out()
+
+    def differs(a: Any, b: Any, inputs: Callable[[Any], Any]) -> bool:
+        if nan_safe_eq(a, b):
+            return False
+        return not left_out or not nan_safe_eq(inputs(a), inputs(b))
 
     # Candidates span orig teams too: a team whose current-year TeamYear was
     # removed (e.g. TBA registration removal) must re-render to drop the year
@@ -375,13 +396,56 @@ def _team_render_set(
     for num in candidates:
         if (
             f"team/{num}" not in prev_blobs  # never published
-            or not nan_safe_eq(curr_ty.get(num), orig_ty.get(num))  # TY changed
-            or not nan_safe_eq(
-                teams_by_num.get(num), orig_teams_by_num.get(num)
+            or differs(curr_ty.get(num), orig_ty.get(num), _current_row_inputs)  # TY changed
+            or differs(
+                teams_by_num.get(num), orig_teams_by_num.get(num), _team_file_inputs
             )  # team row changed
         ):
             render.add(num)
     return render
+
+
+def _team_file_inputs(team: Optional[Team]) -> Any:
+    """What ``team/{n}`` carries of a team row under ``left_out``."""
+    if team is None:
+        return None
+    return {k: v for k, v in team.to_dict().items() if k not in TEAM_KEYS_LEFT_OUT}
+
+
+def _current_row_inputs(ty: Any) -> Any:
+    """What ``team/{n}`` carries of the current-year TeamYear under ``left_out``."""
+    if ty is None:
+        return None
+    row = team_year_row(ty)
+    return {k: row[k] for k in CURRENT_ROW_KEPT}
+
+
+def _team_event_inputs(team_events: List[Any]) -> List[Any]:
+    """What ``event/{key}`` of a live season carries of its team events under
+    ``left_out``: each without ``epa.norm``."""
+    return [
+        {**d, "epa": {k: v for k, v in d["epa"].items() if k not in TEAM_EVENT_EPA_KEYS_LEFT_OUT}}
+        for d in (te.to_dict() for te in team_events)
+    ]
+
+
+def event_inputs_changed(
+    event: Any, matches: List[Any], team_events: List[Any],
+    prev_event: Any, prev_matches: List[Any], prev_team_events: List[Any],
+) -> bool:
+    """Whether a current-season ``event/{key}`` must be rendered again for a change of its
+    own objects: the event, its matches or its team events (the tick's gate in
+    ``write_objs``; the watcher decides the same from its input digests,
+    ``files.Changes``). Under
+    ``SEASON_WIDE_FIELDS=left_out`` the team events are compared as the file carries them,
+    without their normalised EPA, so a season-wide change alone renders nothing."""
+    if not nan_safe_eq(event, prev_event) or not nan_safe_eq(matches, prev_matches):
+        return True
+    if nan_safe_eq(team_events, prev_team_events):
+        return False
+    if not settings.season_wide_left_out():
+        return True
+    return not nan_safe_eq(_team_event_inputs(team_events), _team_event_inputs(prev_team_events))
 
 
 def season_lists(
@@ -403,7 +467,11 @@ def season_lists(
     each event its rows name to that event's unsettled window (``event_window``;
     an event without two valid dates is left out, as from ``unsettled``), so the
     page reads an unsettled event at its live copy and a settled one through
-    the index, one request each, with no probe."""
+    the index, one request each, with no probe.
+
+    Beside them, the season's 11 team figures parts
+    ``team_figures/{year}.part={start}`` (``season_figures.team_figures_parts``),
+    versioned and named by the index with the season parts (``season_list_paths``)."""
     windows = season_windows(events)
     window_of = {e.key: event_window(e.start_date, e.end_date) for e in events}
     full = _read_team_years(year, year_obj, team_years)
@@ -433,7 +501,21 @@ def season_lists(
                 k: list(window_of[k]) for k in keys if window_of.get(k) is not None
             },
         }
+    out.update(team_figures_parts(year, team_years))
     return out
+
+
+def team_figures_paths(year: int) -> List[str]:
+    return [team_figures_path(year, s) for s in TEAM_PART_STARTS]
+
+
+def season_list_paths(year: int) -> List[str]:
+    """Every file ``season_lists`` builds for ``year``."""
+    return (
+        [f"team_years/{year}", f"team_years/{year}.limit=100.metric=epa"]
+        + [f"team_years/{year}.part={s}" for s in TEAM_PART_STARTS]
+        + team_figures_paths(year)
+    )
 
 
 class Rendered:
@@ -586,15 +668,19 @@ def write_objs(
     # teams/all
     out.one("teams/all", lambda: _read_all_teams(teams))
 
-    # team_years/{CURR_YEAR}, its top-100 file and its 11 season parts
+    # team_years/{CURR_YEAR}, its top-100 file, its 11 season parts and its 11 team
+    # figures parts
     team_years = list(objs[1].values())
     out.many(
-        [f"team_years/{year}", f"team_years/{year}.limit=100.metric=epa"]
-        + [f"team_years/{year}.part={s}" for s in TEAM_PART_STARTS],
+        season_list_paths(year),
         lambda: season_lists(
             year, year_obj, team_years, list(objs[2].values()), list(objs[3].values())
         ),
     )
+
+    # season_figures/{CURR_YEAR}: its `year` and normalised-EPA table (the digest skip
+    # uploads it only when a figure changed)
+    out.one(season_figures_path(year), lambda: season_figures(objs))
 
     # events/all, from the API's tables: retried, then the cycle stops.
     all_events = read_tables("events/all", get_events_db)
@@ -624,12 +710,9 @@ def write_objs(
 
     for event in events:
         logical = f"event/{event.key}"
-        event_changed = (
-            not nan_safe_eq(event, orig_events.get(event.pk()))
-            or not nan_safe_eq(event_to_matches[event.key], orig_matches[event.key])
-            or not nan_safe_eq(
-                event_to_team_events[event.key], orig_team_events[event.key]
-            )
+        event_changed = event_inputs_changed(
+            event, event_to_matches[event.key], event_to_team_events[event.key],
+            orig_events.get(event.pk()), orig_matches[event.key], orig_team_events[event.key],
         )
         if event_changed or logical not in prev_blobs or logical in out.retry:
             out.one(
@@ -981,6 +1064,9 @@ def render_site_blobs(
                                                known team row)
         noteworthy_matches/{year}  render_noteworthy (unfiltered, from these
                                                objects, not DuckDB)
+        season_figures/{year}  season_figures.season_figures
+        team_figures/{year}.part={start}  season_figures.team_figures_parts
+                                               (``live`` only)
 
     ``live`` (the trailing publish, while the trailing season is a live
     season): every file a page judges by its windows carries them as
@@ -1046,7 +1132,15 @@ def render_site_blobs(
             [f"noteworthy_matches/{year}"],
             lambda: {f"noteworthy_matches/{year}": render_noteworthy(objs, live=live)},
         ),
+        # The season figures file goes where its event files go: through the index while
+        # the season is live, under its year epoch once it is past (so window close and
+        # every reprocess write it there with them).
+        ([season_figures_path(year)], lambda: {season_figures_path(year): season_figures(objs)}),
     ]
+    if live:
+        # The team figures parts exist for live seasons only (the trailing season's, so a
+        # page of the previous build finds its season's part through the carry period).
+        builds.append((team_figures_paths(year), lambda: team_figures_parts(year, team_years)))
     for event in events:
         path = f"event/{event.key}"
         builds.append(

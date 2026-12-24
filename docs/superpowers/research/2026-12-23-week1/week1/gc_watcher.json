@@ -1,0 +1,57 @@
+{
+ "tracked": 767184,
+ "full_collection_cpu_s": [
+  2.209,
+  0.957,
+  1.959
+ ],
+ "runs": [
+  {
+   "plan_s": 4.26,
+   "build_s": 10.95,
+   "rows": 17624,
+   "gen2": 0,
+   "frozen": false
+  },
+  {
+   "plan_s": 3.79,
+   "build_s": 9.84,
+   "rows": 17624,
+   "gen2": 0,
+   "frozen": true
+  },
+  {
+   "plan_s": 4.01,
+   "build_s": 9.75,
+   "rows": 17624,
+   "gen2": 0,
+   "frozen": false
+  },
+  {
+   "plan_s": 4.06,
+   "build_s": 10.94,
+   "rows": 17624,
+   "gen2": 0,
+   "frozen": true
+  },
+  {
+   "plan_s": 3.88,
+   "build_s": 11.23,
+   "rows": 17624,
+   "gen2": 0,
+   "frozen": false
+  },
+  {
+   "plan_s": 4.05,
+   "build_s": 10.95,
+   "rows": 17624,
+   "gen2": 0,
+   "frozen": true
+  }
+ ],
+ "load": [
+  17.19580078125,
+  13.67333984375,
+  11.2734375
+ ]
+}

@@ -10,7 +10,7 @@ when the rehearsal disagrees). The build follows
 [the plan](../plans/2026-12-23-match-day-watcher-plan.md).
 
 Nothing is needed from the owner to build and prove this design, and no new credential.
-Five trade-offs are the owner's ([Choices for the owner](#choices-for-the-owner)); the
+Four trade-offs are the owner's ([Choices for the owner](#choices-for-the-owner)); the
 build proceeds on the option recommended for each.
 
 ## The constraints
@@ -44,7 +44,10 @@ build proceeds on the option recommended for each.
   its event, its six teams, their next events, the season lists. **Season-wide figures**
   are values computed across a season and copied into many rows and files (ranks,
   percentiles, normalised EPA, the season's prediction accuracy): through them one score
-  changes about 2,170 more files and 2,440 more rows.
+  changes about 2,440 more rows. In prepared files they are kept in files of their own, the
+  season figures file and the team figures parts of
+  [the season-file design](2026-12-23-season-file-design.md), so one score writes 45 files
+  (64 writes with the index, team part files and live copies; measured).
 - **The starter** is a small Cloudflare Worker that asks TBA when the watcher is not
   running, starts and stops the watcher, purges Cloudflare's copies of changed files, and
   grants **the write right**, which one watcher holds at a time.
@@ -81,10 +84,14 @@ flowchart TB
 - **Computing.** Every cycle computes each live season whole with the rating code the
   tick uses, unchanged, so its results are the tick's by construction: 4.2 to 9.0 s in a
   container for the recorded Saturday's season (measured).
-- **Writing.** A cycle never waits for the previous cycle's writes. It writes a score's own
-  rows and files first, then the season-wide rows, then the season-wide files; the score's
-  own rows go ahead of any season-wide rows still waiting. In week 1 of a season, when
-  every row and file changes, files go first. Only what changed is sent. The fixed
+- **Writing.** A cycle never waits for the previous cycle's writes. It hands its rows over
+  before it renders any file, in three batches: the score's own rows, the rows of teams
+  that have played, then the rows of teams with no match yet (most of week 1's rows). Then
+  it hands over the score's own files (its event's and teams' files, the season lists and
+  parts, the team figures parts, the season figures file, home, Upcoming), then the other
+  files. The season figures file goes with the event file because the score's event page
+  draws its season figures from it. A score's own rows go ahead of any other rows still
+  waiting. Only what changed is sent. The fixed
   addresses it changed (the index of files, the live copies, the fixed-name files) are
   purged at Cloudflare through the starter. A visitor therefore sees a score, its event and
   its teams first, and other teams' ranks and percentiles some seconds later.
@@ -119,27 +126,35 @@ Worst case, from the moment TBA's server has a score to the moment it can be see
 slower of the two speeds of host measured (they differ about twofold) and with R2's
 slowest measured writes (0.54 s at the median). Each link's figure and mark is in the
 [details](2026-12-23-match-day-watcher-design-details.md#how-late-a-change-can-be). The
-compute, rows and render figures are measured in containers; the upload and render with
-the two items above are believed from measured parts and must be measured by the
-rehearsal.
+compute and rows figures are measured in containers; the render of the files a score
+writes (45 files, measured locally and doubled for a slow host) and their upload (rounds of
+128 at the measured put medians) are believed from measured parts and must be measured by
+the rehearsal.
 
 | | API | Page loaded | Page reached within an open visit |
 |---|---|---|---|
 | TBA's own cache (seen) | 61 s | 61 s | 61 s |
-| The watcher: the cycle under way, asking, computing, writing | 73 s | 82 s | 82 s |
+| The watcher: the cycle under way, asking, computing, writing | 73 s | 57 s | 57 s |
 | Caches: the API Worker's 30 s (code); the page's 30 s and 30 s (the design) | 30 s | 0 s | 60 s |
-| **Weeks 2 to 8: total, margin** | **164 s, 136 s** | **143 s, 157 s** | **203 s, 97 s** |
-| **Week 1 as TBA served it (17,624 rows, 1,908 files)** | **294 s, 6 s; the score itself 140 s** | **160 s, 140 s** | **220 s, 80 s** |
-| **Week 1 if every later schedule were held (33,850 rows)** | **about 495 s, over** | **about 232 s** | **about 292 s** |
-| *As measured today, without the two items, weeks 2 to 8* | *226 s* | *279 s* | *339 s, 39 s over* |
+| **Weeks 2 to 8: total, margin** | **164 s, 136 s** | **118 s, 182 s** | **178 s, 122 s** |
+| **Week 1 as TBA served it (17,624 rows, 388 files)** | **294 s, 6 s; the score itself 140 s** | **154 s, 146 s** | **214 s, 86 s** |
+| *As measured, without the two items, weeks 2 to 8* | *226 s* | *279 s* | *339 s, 39 s over* |
 
-- **On a fast host with fast writes**: weeks 2 to 8 give 145, 118 and 178 s; week 1 198,
-  116 and 176 s. A score's own files reach the pages about 25 s before the season-wide
-  files of its cycle.
+- **On a fast host with fast writes**: weeks 2 to 8 give 145, 107 and 167 s; week 1 198,
+  112 and 172 s.
 - **Week 1's rows are the thin link**: 17,624 rows take 41 to 78 s to build and send,
   longer than a cycle, so a cycle's rows can wait for the previous cycle's; the plan tunes
-  their batching before the real rehearsal. The held case is [Choice 5](#choice-5-week-1-if-tba-holds-later-schedules);
-  postings, corrections and restarts are in Choices 2 to 4.
+  their batching before the real rehearsal. Postings, corrections and restarts are in
+  Choices 2 to 4.
+- **Week 1 holds no later week's schedule.** Match schedules are posted 24 hours or less
+  before their matches (the owner, Wed 2026-12-23), so a week-1 score rewrites the 17,624
+  rows of the season as TBA serves it, never the 33,850 a season with every later match
+  scheduled would have. Were far-off schedules ever held, updating their rows infrequently
+  until closer to match time is acceptable; it is not built.
+- **No hot loop is rewritten in another language** (the owner, Wed 2026-12-23). Most of
+  week 1's lateness is fixed waiting (TBA's cache, the cycle under way, the API Worker's
+  cache), not computing; the levers first in line if more margin is needed are a shorter
+  cycle and a shorter API Worker cache.
 
 ## Cost through the year
 
@@ -153,15 +168,18 @@ container row. [Derivations](2026-12-23-match-day-watcher-design-details.md#cost
 | The watcher's starts on other days | $2 to $8 |
 | The nightly pass, every night | $8 to $10 |
 | The starter, its asking and purges | $0, inside the plan |
-| Prepared file writes | $110 |
+| Prepared file writes | $0 to $1 |
 | Row writes | $111 to $188 |
 | Reads after purges, Durable Object time, files awaiting removal | $0 to $141 |
-| **The year** | **$469 to $818: $39 to $68 a month, $54 at the middle** |
+| **The year** | **$359 to $659: $30 to $55 a month, $42 at the middle** |
 
-The middle is over $50. Memory is billed while running: as built, at 8 GiB, the year would
-be $51 to $70 a month, which is why holding the past seasons compactly is in this build.
-Season-wide figures multiply a score's writes by about 30 (rows) to 70 (files); the
-[later improvement](#the-later-improvement) removes most of that.
+The middle is under $50. Memory is billed while running: as built, at 8 GiB, the year would
+be $42 to $61 a month, which is why holding the past seasons compactly is in this build.
+Prepared file writes are about 1.4 million a year with season-wide figures in their own
+files, 0.95 million in March, the busiest month, at R2's free million a month
+([the season-file design](2026-12-23-season-file-design.md#figures)). Season-wide figures
+multiply a score's row writes by about 30; the [later improvement](#the-later-improvement)
+removes most of that.
 
 ## Risks and what is done about each
 
@@ -190,8 +208,8 @@ Season-wide figures multiply a score's writes by about 30 (rows) to 70 (files); 
 |---|---|
 | 1. API latency | Met as built: the API Worker answers from the row store with its cache, queues a client past 4 requests in flight, answers 429 past 600 a minute, and its answers are compared with the server's for compatibility. New is only the writing every cycle, judged by the rehearsal |
 | 2. Static pages | Met: pages still read only prepared files; the purge and the 30 s copies run no Worker on a page's request |
-| 3. 5 minutes | Met in weeks 2 to 8 once the two build items are in (margins 136, 157 and 97 s on a slow host, believed from measured parts); without them, as measured, a page within an open visit is 339 s, not met. Week 1 as TBA served it: met, with only 6 s of margin for the ratings in the API on a slow host until the rows' batching is tuned. Not met in week 1 if TBA holds later schedules (Choice 5), for events far ahead and settled corrections (Choice 4), and across a host restart (Choice 3); thin on days without play (Choice 2) |
-| 4. Cost | $39 to $68 a month, $54 at the middle: over $50 at the middle; with the later improvement $26 to $55 |
+| 3. 5 minutes | Met in weeks 2 to 8 once the two build items are in (margins 136, 182 and 122 s on a slow host, believed from measured parts); without them, as measured, a page within an open visit is 339 s, not met. Week 1 (schedules are posted 24 hours or less ahead, so no later schedule is held): met, with only 6 s of margin for the ratings in the API on a slow host until the rows' batching is tuned. Not met for events far ahead and settled corrections (Choice 4), and across a host restart (Choice 3); thin on days without play (Choice 2) |
+| 4. Cost | $30 to $55 a month, $42 at the middle: under $50 at the middle; with the later improvement $25 to $50 |
 | 5. Cloudflare | The watcher, the starter, the nightly pass, the row store and the pages run on Cloudflare and use nothing at Google. Still at Google after the cutover: the daily recheck of past seasons, team details and icons, until the [server design](2026-12-16-server-on-cloudflare-design.md) moves them |
 | 6. Prompt team lists | Met: asked every day, every 30 s within 7 days of an event |
 
@@ -210,11 +228,11 @@ measured a median of 5 min 45 s and a worst of 27 min 45 s to the API.
 
 | | (a) Every cycle | (b) Every 120 s |
 |---|---|---|
-| Ranks, percentiles, normalised EPA, accuracy | as in the table above | up to 286 s in the API, 325 s in a page within a visit |
-| Writes a year; the year | $221 to $298; $39 to $68 a month, $54 middle | $132 to $243; $32 to $64 a month, $48 middle |
+| Ranks, percentiles, normalised EPA, accuracy | as in the table above | up to 286 s in the API, 300 s in a page within a visit |
+| Writes a year; the year | $111 to $189; $30 to $55 a month, $42 middle | $64 to $176; $26 to $54 a month, $40 middle |
 
-**Recommendation (a)**: it meets constraint 3, which (b) does not for pages, and the later
-improvement brings its cost under $50. **The build proceeds on (a).**
+**Recommendation (a)**: it meets constraint 3, which (b) does not for pages, and its cost is
+under $50 at the middle. **The build proceeds on (a).**
 
 ### Choice 2: days without play
 
@@ -260,31 +278,11 @@ waits for some later run.
 **Recommendation (a)**: constraint 6 is met many times a day, and (b) asks a volunteer service
 about 25 times a second for changes that come days ahead. **The build proceeds on (a).**
 
-### Choice 5: week 1 if TBA holds later schedules
-
-A week-1 score moves every starting rating, so every row is rewritten: 17,624 rows for the
-season as TBA served it on Sat 2026-03-07, 33,850 if every later match were held (both
-measured in a container). Building 33,850 rows took 57.5 s on a fast host and sending them
-is scaled to 79 to 150 s, longer than a cycle, so the ratings reach the API in about 300 s
-on a fast host and 495 s on a slow one; the score itself, its rows sent first, in about
-140 s; a page within a visit in about 292 s. **As built** the tick writes week 1 every 5
-minutes at best.
-
-| | (a) As designed | (b) Rows built in a second process on a second vCPU |
-|---|---|---|
-| Ratings in week 1 at 33,850 rows | about 300 to 495 s in the API | 7 s sooner (measured: 38.4 s against 45.6 s on 23,177 rows) |
-| Added | nothing | about 1.8 GB of memory in week 1, about $3 a year, and a second kind of process to build and prove |
-
-**Recommendation (a)**: (b) barely helps, and the case needs schedules posted a week or more
-ahead, which is believed not to happen. **Not known**: how far ahead TBA posts schedules.
-**The build proceeds on (a).**
-
 ## The later improvement
 
 Each its own feature after this one is proven, none changing what a page or client sees:
-**season-wide figures in prepared files of their own** (file writes $110 to about $8 a
-year); **ranks and normalised EPA computed by the API Worker when it reads a row** (row
-writes about $52 to $129); together about $308 to $657 a year, $26 to $55 a month. A
+**ranks and normalised EPA computed by the API Worker when it reads a row** (row writes
+about $52 to $129; the year about $300 to $600, $25 to $50 a month). A
 **saved point**, computing each cycle from the rating state at the day's start (half the
 whole season's 4.2 to 9.0 s), would shorten the cycle 2 to 5 s.
 

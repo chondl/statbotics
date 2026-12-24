@@ -34,7 +34,15 @@ and the season computed 1 s before and 1 s after each score, every file and row 
 | | Qualification 2026mibkn_qm32 | Playoff 2026tnkn_sf1m1 | 23 scores from 23 events in 5 min | Week 1, 2026miche_qm25 |
 |---|---|---|---|---|
 | Rows changed | 2,513 | 504 | 5,772 | 17,624 (every row) |
-| Prepared files changed | 2,200 (13.5 MB) | 732 (12.2 MB) | 3,674 (14.7 MB) | 1,908 (6.9 MB) |
+
+Prepared files, with season-wide figures in files of their own
+([the season-file design](2026-12-23-season-file-design-details.md#counts), measured the
+same way with the teams post-processed; its busy case is 22 scores, Sat 03-21 12:09 to
+12:14 PT; the playoff score was not measured): one qualification score 45 files and 64
+writes (2.7 MB); a busy 30 s cycle of 3 scores 91 and 117 (3.0 MB); 22 scores 337 and 384
+(5.1 MB); one week-1 score 388 and 437 (5.9 MB), every event file changing with the
+starting ratings. Writes are the files, the index, its team part files of changed team
+files and the live copies of changed live files.
 
 - **A score's own changes** (the qualification score): the event's file, the six teams'
   files, the files of the six teams' upcoming events (at most about 10), `events/2026`, the
@@ -42,10 +50,12 @@ and the season computed 1 s before and 1 s after each score, every file and row 
   the Upcoming files, and 4 record files: about 30 files, 2.0 MB. Rows: 1 match, 6 team
   years, 16 team events, 1 event, 27 later matches of the six teams, the year and 6 events'
   field figures: about 75.
-- **Season-wide figures**: 1,831 other teams' `team/{n}` files (ranks, percentiles,
-  normalised EPA for about 140) and 342 other events' `event/{e}` files, which embed the
-  year object whose `metrics` move with every scored match; 1,831 team years and 608 team
-  events in the rows.
+- **Season-wide figures**: in the rows, 1,831 team years and 608 team events. In prepared
+  files, the season figures file `season_figures/{year}` (the year object, whose `metrics`
+  move with every scored match, and the normalised-EPA table) and the 11 team figures parts
+  `team_figures/{year}.part={start}` (each team's current-season ranks, percentiles and
+  normalised EPA), which pages join with the event and team files; no other team's or
+  event's file changes for them.
 - **Week 1 is forced by the rating code**: `backend/src/data/avg.py` `process_year` takes
   the season's means and spread from the completed matches with `week == 1`, and every
   team's starting rating is made from them (`get_init_epa` divides by `score_sd`). One
@@ -57,12 +67,13 @@ and the season computed 1 s before and 1 s after each score, every file and row 
   before its start, believed to be how TBA serves unposted schedules): the figure the
   chain and the cost use; the container measurement reproduced it exactly. **33,850** is
   measured in a container for the season holding every later match unplayed, to 05-28
-  (the stand-in refuses 2026bc's matches from 05-29), the held case of Choice 5.
+  (the stand-in refuses 2026bc's matches from 05-29): a case that does not arise, since
+  match schedules are posted 24 hours or less before their matches (the owner, Wed
+  2026-12-23), kept as a bound.
   **39,916** is measured by the replay of 2026-03-07 (DEPLOY.md §3, "The replay"), which
   held every later match of the whole season: the upper bound of the row cost.
   **16,169** is 39,916 less the replay's 23,747 unposted matches, derived and no longer
-  used. Files: 1,908 measured for one week-1 score (2,154 on the held season); up to about
-  4,000 for a publish of several (believed).
+  used. Files: 388 measured for one week-1 score (above).
 
 ### Asking TBA
 
@@ -144,18 +155,43 @@ that improvement.
 
 ### Writing
 
-**The cycle**: ask; compute from the newest answers; then, on the processor, in order:
-build the score's own rows, render its own files; build the season-wide rows; render the
-season-wide files. Sends and uploads run in background threads, each starting as soon as
-its step's output is ready, so they overlap the steps after them; they release the
-interpreter's lock while waiting on the network. The next cycle starts when the
-processor's steps end (or 30 s after the cycle began, if later), without waiting for
-uploads to finish. In week 1 the two file steps go before the two row steps.
+**The cycle** (`backend/src/watcher/handover.py`, `order`): ask; compute from the newest
+answers; then, on the processor, in order: find each live season's changed rows once (the
+digests); build and hand over the score's own rows (its matches, its events, its teams'
+team years and team events); build and hand over the playing rows (every other changed row
+of teams that have played this season, with every match, event and the year, and every
+deleted row); build and hand over the start-only rows (the team years and team events of
+teams with no match yet, which move only with the season's averages: most rows in week
+1); then render each season's files and hand over its own files, then its other files.
+Each row group is one batch, so one publish and one commit: three a cycle at most. No row
+waits behind the render, in week 1 or after it.
 
-**Coalescing**: each writer (rows, files) keeps one queue of pending items by key. A newer
-cycle replaces a pending item of the same key; an item already in flight finishes, and
-the newer one follows it. So a writer never sends an older value after a newer one, and no
-cycle waits for another's writes.
+**Which files are a score's own**: its events' files, its teams' `team/{n}` (and, for the
+trailing season, `team/{n}/{year}`), and for the current season `events/{year}`,
+`team_to_events`, `noteworthy_matches/{year}`, the season lists and season parts, the team
+figures parts, home and the Upcoming files; and the season figures file of the score's
+season. The season figures file is an own file because a score moves the season object
+`year` it holds, and the score's event page draws `year` and each team event's normalised
+EPA from it beside the event file: handed over with the event file, it reaches the same
+index write. In the batch of other files it would wait behind every other event and team
+file a score rewrites while the event files embed the season figures (about 2,000), and
+the score's event page would join its new event file with an older season figures file for
+that long. Under `SEASON_WIDE_FIELDS=left_out` the batch of other files is nearly empty: a
+season-wide change alone renders no event or team file.
+
+Sends and uploads run in background threads, each starting as soon as its batch is handed
+over, so they overlap the steps after them; they release the interpreter's lock while
+waiting on the network. The next cycle starts when the processor's steps end (or 30 s after
+the cycle began, if later), without waiting for uploads to finish.
+
+**Coalescing** (`backend/src/watcher/writers.py`, `Queue`): an item already in flight
+finishes before a newer value of it follows. A newer value of a row still waiting takes the
+waiting value's place, keeping the earlier appearance, so a row waiting is written within
+one drain of what waited with it however often newer values come. A newer value of a file
+still waiting is taken out of its batch and written with the newer batch, so a batch's
+index still follows its files. A waiting item in a batch behind an own batch's place
+always moves to the own batch. So a writer never sends an older value after a newer one,
+and no cycle waits for another's writes.
 
 **Rows**: `send.plan_publish` and `send.send_plan` as built (`backend/src/row_store/send.py`):
 rows built only where the input digest changed, sent only where the answer's hash changed,
@@ -171,8 +207,9 @@ settings, tuned before the real rehearsal.
 
 **Prepared files**: rendered by the renderers `storage.write_objs` calls. Only files whose
 inputs changed are rendered, by the same digest rule the rows use: a file is rendered when
-an object it is built from changed (the changed files' share measured 6.5 to 12.1 s in
-containers, the full render 19.7 to 36.2 s). As built, any render of a team file reads
+an object it is built from changed, as the file carries it (the full render measured 19.7
+to 36.2 s in containers; a score's 45 files, season-wide figures in their own files,
+1.1 s measured locally, about 2 s on a slow host, believed). As built, any render of a team file reads
 every past season's team years as objects (`storage.py:665`): about 2.7 GB and a large part
 of the render's time, every cycle. The build holds them once, in the columns the team pages
 use, and hands them to the renderer, which keeps reading them itself when given none (the
@@ -508,18 +545,22 @@ of processor went to the 32 upload threads (request signing and TLS in Python, u
 interpreter's lock, which is also why a second vCPU in the same process changed little:
 29.9 s against 28.2 to 32.6 s). Two levers follow, each believed until the rehearsal
 measures it: uploads in a process of their own on a second vCPU, so they take no processor
-from the cycle; and 128 at a time, so 3,674 objects take 29 rounds, about 15.5 s at 0.54 s.
+from the cycle; and 128 at a time. With season-wide figures in files of their own a busy
+30 s cycle writes 117 objects, one round of 128: 0.14 to 0.54 s; 22 scores' 384 objects
+three rounds, 0.4 to 1.6 s; a week-1 score's 437 four, 0.6 to 2.2 s (believed: rounds times
+the measured put medians).
 The render as built reads every past season's team years as objects whenever it renders a
 team file (`storage.py:665`), about 2.7 GB and a large share of the full render's 19.7 to
-36.2 s; the changed files' own share of the render measured 6.5 to 12.1 s. Holding the past
-seasons' team years once, in the columns the team pages use, is believed to bring the
-render to that share and the peak near 3 GB (the measurement's estimate).
+36.2 s. Holding the past seasons' team years once, in the columns the team pages use, is
+believed to bring the render to the changed files' own share and the peak near 3 GB (the
+measurement's estimate); a score's 45 files rendered in 1.1 s locally (measured), about 2 s
+on a slow host (believed, doubled as the design doubles its local figures).
 
 **Each link, worst case, weeks 2 to 8, with both levers** (slow host, slow puts):
 
 - **TBA's own cache, 61 s** (seen): `Cache-Control: public, max-age=61, s-maxage=61` and
   `cf-cache-status: HIT` on TBA's answers, Mon 2026-12-21.
-- **The cycle under way, 30 s**: asking 3.2 + computing 14.5 + rendering 12.1 = 29.8 s,
+- **The cycle under way, 30 s**: asking 3.2 + computing 14.5 + rendering 2 = 19.7 s,
   under the 30 s interval, so the interval sets the wait.
 - **Asking, 3.2 s** (measured against the rehearsal's stand-in; TBA's own times are the
   recorder's, median 219 ms).
@@ -528,24 +569,23 @@ render to that share and the peak near 3 GB (the measurement's estimate).
 - **Rows built and sent, 25.3 s** (measured, slow host, in a thread during the render;
   16.5 s on a fast host). The score's own 75 rows go first, in their own publish, within
   about 1 to 2 s.
-- **Rendering the changed files, 12.1 s** (measured share; believed as the render's time
-  once the past seasons are held); 6.5 to 7.2 s on fast hosts.
-- **Uploads, 15.5 s** (believed: 128 at a time in their own process at a 0.54 s put
-  median); 5 s at 0.14 s.
-- **The index, live copies and purge, 7 s** (believed; not run in the measurement: about 67
-  objects, then one purge request; Cloudflare's 2024 account of instant purge gives under
-  150 ms).
+- **Rendering the changed files, 2 s** (believed: a score's 45 files, 1.1 s measured
+  locally, doubled for a slow host); 1.1 s on fast hosts.
+- **Uploads, 0.5 s** (believed: a busy cycle's 117 objects, one round of 128 in their own
+  process at a 0.54 s put median); 0.14 s at 0.14 s.
+- **The index, live copies and purge, 7 s** (believed; not run in the measurement: the
+  index, its team part files and the live copies, then one purge request of about 20
+  addresses; Cloudflare's 2024 account of instant purge gives under 150 ms).
 - **The API Worker's cache, 30 s** (code: `IN_FORCE_MAX_AGE_MS`). The timed Upcoming routes
   are cached by the minute, 60 s, and change with the clock, not with a score.
 - **The page's own index and copy, 60 s** (the design: `INDEX_TTL_MS` and `FRESH_MS` at
   30 s each): for a file read through the index; a live copy adds 30 s.
 
 **Sums, weeks 2 to 8**: API 61 + 30 + 3.2 + 14.5 + 25.3 + 30 = 164 s; page loaded 61 + 30 +
-3.2 + 14.5 + 12.1 + 15.5 + 7 = 143 s; within a visit 143 + 60 = 203 s. In the design's table
-the watcher's links are 73 s (API) and 82 s (pages). A score's own files reach the pages
-about 25 s sooner (its share of the render and of the uploads). **Fast host, fast puts**:
-API 61 + 30 + 0.6 + 7.0 + 16.5 + 30 = 145 s; loaded 61 + 30 + 0.6 + 7.0 + 7.1 + 5 + 7 = 118 s;
-within a visit 178 s.
+3.2 + 14.5 + 2 + 0.5 + 7 = 118 s; within a visit 118 + 60 = 178 s. In the design's table
+the watcher's links are 73 s (API) and 57 s (pages). **Fast host, fast puts**: API 61 + 30 +
+0.6 + 7.0 + 16.5 + 30 = 145 s; loaded 61 + 30 + 0.6 + 7.0 + 1.1 + 0.14 + 7 = 107 s; within a
+visit 167 s.
 
 **As measured, without the levers** (slow host, slow puts): the next computation slowed to
 33.8 s and the full render 36.2 s make a cycle of 3.2 + 33.8 + 36.2 = 73 s; API 61 + 73 +
@@ -554,21 +594,26 @@ within a visit 339 s. With the uploads' process alone (render as built): cycle 5
 a visit 251 s; with the held past seasons alone (uploads as built): within a visit 291 s.
 
 **The cycle's budget**: with X the processor steps after asking, a page within a visit is
-about 61 + (3.2 + X) + 3.2 + X + 22.5 + 60 = 150 + 2X; for a margin of 30 s, X at most
-60 s. With the levers X = 26.6 s.
+about 61 + (3.2 + X) + 3.2 + X + 7.5 + 60 = 135 + 2X; for a margin of 30 s, X at most
+67 s. With the levers X = 16.5 s.
 
-**Week 1 as TBA served it** (17,624 rows, 1,908 files, measured on a fast host: computing
-2.5 s, full render 18.7 s, processor steps 21.5 s, files written by 31.1 s). Rows sent at
+**Week 1 as TBA served it** (17,624 rows, measured on a fast host: computing 2.5 s, full
+render 18.7 s, processor steps 21.5 s; 388 files and 437 writes with season-wide figures in
+their own files, measured; the render believed unchanged, its event files being most of
+it). Rows sent at
 the measured rates of 430 and 226 rows a second take 41 to 78 s (scaled), longer than a
 cycle, so a cycle's season-wide rows can wait for the previous cycle's send: the worst
 rows latency is two sends. Slow host (computing and render twice the fast host's), files
 first, uploads with the levers: cycle 0.3 + 5 + 37 = 42 s. API 61 + 42 + 0.3 + 5 + 78 + 78 +
 30 = 294 s; the score itself, its rows sent ahead at the next batch, 61 + 42 + 0.3 + 5 + 2 +
-30 = 140 s; page loaded 61 + 42 + 0.3 + 5 + 37 + 8 + 7 = 160 s; within a visit 220 s. Fast
-host: API 61 + 22 + 0.3 + 2.5 + 41 + 41 + 30 = 198 s; loaded 61 + 22 + 0.3 + 2.5 + 18.7 + 4 +
-7 = 116 s; within a visit 176 s.
+30 = 140 s; page loaded 61 + 42 + 0.3 + 5 + 37 + 2.2 + 7 = 154 s; within a visit 214 s.
+Fast host: API 61 + 22 + 0.3 + 2.5 + 41 + 41 + 30 = 198 s; loaded 61 + 22 + 0.3 + 2.5 +
+18.7 + 0.6 + 7 = 112 s; within a visit 172 s.
 
-**Week 1 with every later match held** (33,850 rows, 2,154 files, measured on a fast host:
+**Week 1 with every later match held**, a bound only: schedules are posted 24 hours or less
+ahead, so week 1 holds no later week's schedule, and were far-off schedules ever held their
+rows could be updated infrequently until closer to match time (acceptable to the owner, not
+built). (33,850 rows, 2,154 files, measured on a fast host:
 computing 13.3 s, render 24.8 s, processor steps 38.4 s; rows built only 57.5 s; sending
 scaled to 79 to 150 s). Fast host: API 61 + 38 + 0.3 + 13.3 + 79 + 79 + 30 = 301 s. Slow
 host (twice the processor figures): API 61 + 77 + 0.3 + 27 + 150 + 150 + 30 = 495 s; page
@@ -578,8 +623,8 @@ more.
 
 **Batching season-wide figures cannot meet the page within a visit**: written every S
 seconds they reach the API in 61 + 30 + 3.2 + 14.5 + 2 + S + 25.3 + 30 = 166 + S and a page
-within a visit in 61 + 30 + 3.2 + 14.5 + 2 + S + 12.1 + 15.5 + 7 + 60 = 205 + S; at 120 s,
-286 s and 325 s (Choice 1, b).
+within a visit in 61 + 30 + 3.2 + 14.5 + 2 + S + 2 + 0.5 + 7 + 60 = 180 + S; at 120 s,
+286 s and 300 s (Choice 1, b).
 
 **A posted team list or schedule** on a day without play (Choice 2, b): TBA 61 + the
 starter's ask 30 + start to ready 108.5 (measured after a kill, slow host; it asks and
@@ -615,24 +660,28 @@ score): 12,296 with 41 s cycles in weeks 2 to 8 and 84 s cycles in week 1 (1,341
 73 s without) give between these: the write costs below are not sensitive to it within a
 few dollars.
 
-**Per publish** (believed between measured points): files and rows of a publish of k
-scores, interpolated linearly between the one-score figures (2,200 files, 2,513 rows) and
-the 23-score figures (3,674, 5,772), held beyond 23; a week-1 publish 1,908 files and 17,624
-rows (39,916, the replay's figure, for the upper bound of the row cost; 33,850 measured for
-the held season); 67 Class A writes for the index and live copies. Rows written per row
-sent: 680,755 for 162,046 in the replay of 2026-03-21: 4.20.
+**Per publish** (believed between measured points): rows of a publish of k scores,
+interpolated linearly between the one-score figure (2,513 rows) and the 23-score figure
+(5,772), held beyond 23; a week-1 publish 17,624 rows (39,916, the replay's figure, for the
+upper bound of the row cost; 33,850 measured for the held season). Prepared file writes
+(Class A, the index, team part files and live copies included): 64 for one score and 384
+for 22, linear between (15.2 writes an added score), and 437 for a week-1 score (measured,
+[the season-file design](2026-12-23-season-file-design-details.md#counts)). Rows written per
+row sent: 680,755 for 162,046 in the replay of 2026-03-21: 4.20.
 
 **Prices** (Cloudflare's pages, read Tue 2026-12-22): R2 Class A $4.50 a million after 1
 million a month, Class B $0.36 a million after 10 million; Durable Object rows written
 $1.00 a million after 50 million a month; containers $0.0000025 a GiB-second of memory and
 $0.00000007 a GB-second of disk while running, $0.000020 a vCPU-second of active CPU.
 
-**Writes**, a year: prepared files $110; rows $111 (week 1 at 17,624 rows), $188 at 39,916
-with its 135 s cycles. Season-wide figures every 120 s (Choice 1, b), at 30 s cycles: files
-$68, rows $64 to $175. Season-wide figures in their own files: files about $8. Ranks
-computed by the API Worker, the score's own 75 rows a score and every row in week 1: rows
-$52 to $129. At the recorded Saturday's volume on 40 event days (63,000 matches, 3.5 times
-2026's), 30 s publishes would cost $352 in files and $281 in rows.
+**Writes**, a year: prepared files about 1.4 million (weeks 2 to 8: 10,955 publishes holding
+15,971 scores, 10,955 × 64 + 5,016 × 15.2 = 0.78 million; week 1: 1,341 × 437 + 1,060 × 15.2
+= 0.60 million), 0.95 million in March, at R2's free million a month: $0 to $1; rows $111
+(week 1 at 17,624 rows), $188 at 39,916 with its 135 s cycles. Season-wide figures every
+120 s (Choice 1, b), at 30 s cycles: files $0 to $1, rows $64 to $175. Ranks computed by the
+API Worker, the score's own 75 rows a score and every row in week 1: rows $52 to $129. At
+the recorded Saturday's volume on 40 event days (63,000 matches, 3.5 times 2026's), 30 s
+publishes would cost $281 in rows.
 
 **The container**: 4,066 hours. Hourly: memory $0.009 a GiB, disk $0.002 (8 GB), CPU while
 asking believed 2% of a vCPU $0.0015. With the held past seasons, 4 to 6 GiB (a peak near
@@ -661,10 +710,10 @@ Cloudflare's unit of code with its own storage, billed by the time it is busy), 
 $2.22 a month for superseded files, the replaced versions of prepared files kept until the
 twice-yearly removal: $0 to $123. With the reads after purges, the design's "$0 to $141".
 
-**The year**: $60 + $178 to $251 + $2 to $8 + $8 to $10 + $110 + $111 to $188 + $0 to $18 +
-$0 to $123 = $469 to $818; the middle $644, $54 a month. As built (8 GiB): $60 + $324 + $2
-to $8 + $10 + $110 + $111 to $188 + $0 to $141 = $617 to $841, $51 to $70 a month. With the
-later improvement (files about $8, rows $52 to $129): $308 to $657, $26 to $55 a month.
+**The year**: $60 + $178 to $251 + $2 to $8 + $8 to $10 + $0 to $1 + $111 to $188 + $0 to
+$18 + $0 to $123 = $359 to $659; the middle $509, $42 a month. As built (8 GiB): $60 + $324 +
+$2 to $8 + $10 + $0 to $1 + $111 to $188 + $0 to $141 = $507 to $732, $42 to $61 a month.
+With the later improvement (rows $52 to $129): $300 to $600, $25 to $50 a month.
 
 ## Risks and what is done about each
 
@@ -785,17 +834,9 @@ Not needed: a Google credential in the container, a purge-only token, a GitHub s
   February, about 25 requests a second, from the starter's Durable Object. Under (a) a
   change 8 to 60 days out waits up to 270 s more than the chain, about 9 minutes on a day
   without play; further out up to 1,770 s more.
-- **Choice 5**: the figures are in "How late a change can be", week 1. The second process
-  of (b), measured on 23,177 rows, saved 7 s of 54 and needed about 1.8 GB more; memory for
-  it in week 1 (about 200 hours) is about $3.
 
 ## The later improvement
 
-- **Season-wide figures in their own files**: one file per season for every team's ranks,
-  percentiles and normalised EPA, one for the year's metrics and percentiles. Under the
-  rule that prepared files change only by adding: add the files for every season, ship
-  pages that read them, wait 7 days from that ship, then stop writing the embedded copies.
-  A cycle then renders the score's own 30 files and the season files.
 - **Ranks at read**: the public API's `team_years` and `team_events` carry `epa.ranks` and
   `epa.norm`; computing them in the API Worker from the season's EPA column, byte for byte,
   removes 2,440 of a score's 2,513 rows. Week 1 still rewrites every row.
@@ -813,6 +854,9 @@ The design's paragraph is complete. The files each difference touches:
 - Pages' 30 s: `frontend/src/api/core/reader.ts`, `frontend/src/api/core/freshness.ts`, at
   the cutover.
 - The rehearsal: `backend/matchday/`, `docs/superpowers/rig/deploy/matchday.mk`, `deploy.sh`.
+- Season-wide figures in prepared files of their own, and the writes, render and upload
+  figures above that follow from them: [the season-file design](2026-12-23-season-file-design.md)
+  and its [differences from the code as built](2026-12-23-season-file-design-details.md#differences-from-the-code-as-built).
 - Failure kinds `watcher-behind`, `watcher-differs`, `watcher-blind`, `watcher-lease-lost`,
   `purge-failed`; sources `watcher`, `watcher-nightly`, `starter`:
   `backend/src/failures/sources.json` and `backend/src/failures/`.

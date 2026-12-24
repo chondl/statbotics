@@ -172,12 +172,42 @@ def test_real_teams_are_not_synthetic():
 
 
 def test_synthetic_teams_excluded_from_year_population():
-    """The exclusion must be at the population level, not by dropping the
-    team-year: their event pages still need epa and team_matches."""
-    import src.data.epa.agg as agg
+    """A synthetic competitor at a season event counts in no year-level figure:
+    the real teams' ranks, counts and percentiles and the season's normalised-EPA
+    table are the real teams' alone. The exclusion is at the population level,
+    not by dropping the team-year: its event pages still need epa and
+    team_matches."""
+    from records_data import event, objs, team_year
+    from src.data.epa import agg
+    from src.db.models import TeamEvent
+    from src.types.enums import EventStatus
 
-    src = open(agg.__file__).read()
-    # The population is the season teams less the synthetic ones.
-    assert "population = {t for t in season_teams(objs) if not is_synthetic_team(t)}" in src
-    # The guard sits after the per-team fields are computed.
-    assert src.index("ty.team_matches = ") < src.index("if ty.team not in population:")
+    year = 2019
+    key = f"{year}casj"
+    real = list(range(1, 21))
+    synthetic = [9985, parse_team("frc604B")]
+    # The synthetic teams have the highest EPAs: counted, they would take the top ranks.
+    tys = [team_year(t, year, epa=10.0 + t) for t in real]
+    tys += [team_year(t, year, epa=500.0 + i) for i, t in enumerate(synthetic)]
+    o = objs(year, [event(key, year)], [], team_years=tys)
+    o[3].update({
+        f"{t}-{key}": TeamEvent(team=t, year=year, event=key, time=0, team_name=f"Team {t}",
+                                event_name=key, type=EventType.REGIONAL, week=1,
+                                status=EventStatus.COMPLETED, first_event=False)
+        for t in real + synthetic
+    })
+
+    agg.forget_norm_epa_tables()
+    agg.process_year(o)
+
+    assert agg.season_population(o) == set(real)
+    best = o[1][f"{real[-1]}_{year}"]
+    assert best.total_epa_rank == 1
+    assert best.total_team_count == len(real)
+    table = agg.norm_epa_table_of(o)
+    assert table == agg.norm_epa_table([10.0 + t for t in real])
+    for t in synthetic:
+        ty = o[1][f"{t}_{year}"]
+        # Kept, with the per-team fields its event pages need, but ranked nowhere.
+        assert ty.epa is not None and ty.team_matches == []
+        assert ty.total_epa_rank is None and ty.total_team_count is None

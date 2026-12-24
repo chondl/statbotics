@@ -48,12 +48,30 @@ def test_entries_are_well_formed():
         if "first_season" in entry:
             assert "yearless" not in entry["resolve"], entry["path"]
             assert isinstance(entry["first_season"], int) and entry["first_season"] > 2002, entry["path"]
+        # `until_marker`: a family a fill completes; the ship's check requires its past
+        # seasons only once the marker (a key in the site bucket) is there.
+        if "until_marker" in entry:
+            assert "yearless" not in entry["resolve"], entry["path"]
+            assert entry["until_marker"].startswith("state/"), entry["path"]
 
 
 def test_the_team_and_event_files_exist_for_every_listed_entity():
     by_path = {e["path"]: e.get("for_each") for e in DECLARED["files"]}
     assert by_path["team/{team}"] == "listed_team"
     assert by_path["event/{event}"] == "listed_event"
+
+
+def test_the_season_file_families_are_declared():
+    """The season-file build's two families (the plan's shared contract): the season figures
+    file for every season, with a live copy while live; the team figures parts for live
+    seasons only, through the index."""
+    by_path = {e["path"]: e for e in DECLARED["files"]}
+    figures = by_path["season_figures/{year}"]
+    assert figures["resolve"] == {"current": "live", "trailing": "live", "past": "hist"}
+    assert figures["pages"] == ["event", "match"]
+    parts = by_path["team_figures/{year}.part={start}"]
+    assert parts["resolve"] == {"current": "manifest", "trailing": "manifest"}
+    assert parts["pages"] == ["team", "compare"]
 
 
 def for_each_misses(mirror: Any, seasons: List[int]) -> List[str]:

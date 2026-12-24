@@ -3,8 +3,8 @@ own rules (order, coalescing, the right, lateness, the calls) runs in millisecon
 
 - ``TinyTBA``: answers by path, mounted on `src.tba.main.session`; ETags by content.
 - ``FakeRows``, ``FakeFiles``: the two sinks the watcher hands work to. A row or a file is
-  a key and a value; ``changed`` gives the keys whose value differs from what was last
-  handed over, as the real sinks do by digest. ``gate`` holds every write until set;
+  a key and a value; the rows' ``plan`` and ``build`` and the files' ``render`` give the
+  keys whose value differs from what was last handed over, as the real sinks do by digest. ``gate`` holds every write until set;
   ``failing`` makes those keys' writes fail (put back for the next cycle).
 - ``compute``: the season from the held answers: one event per key of ``events/{year}``,
   its matches from ``event/{key}/matches``, a team event and a team year per team named.
@@ -95,13 +95,15 @@ def compute(year: int, answers: Answers, teams: List[Any], seed: Any) -> Tuple[L
                 pk=m["key"], key=m["key"], event=key,
                 score=(m["alliances"]["red"]["score"], m["alliances"]["blue"]["score"]),
             )
+            played = m["alliances"]["red"]["score"] >= 0
             for t in teams_in:
                 team_events[f"{t}_{key}"] = _obj(pk=f"{t}_{key}", team=t, event=key)
-                team_years[f"{t}_{year}"] = _obj(pk=f"{t}_{year}", team=t)
+                ty = team_years.setdefault(f"{t}_{year}", _obj(pk=f"{t}_{year}", team=t, count=0))
+                ty.count += played
         for row in answers.data(f"event/{key}/teams/simple") or []:
             t = int(row["key"][3:])
             team_events[f"{t}_{key}"] = _obj(pk=f"{t}_{key}", team=t, event=key)
-            team_years[f"{t}_{year}"] = _obj(pk=f"{t}_{year}", team=t)
+            team_years.setdefault(f"{t}_{year}", _obj(pk=f"{t}_{year}", team=t, count=0))
     return teams, (SimpleNamespace(year=year), team_years, events, team_events, matches, {})
 
 
@@ -166,13 +168,27 @@ class FakeRows(_Sink):
     upserted = 0
     rows_written = 0
 
-    def changed(self, year: int, objs: Any, teams: Any) -> Dict[Any, Any]:
+    def plan(self, year: int, objs: Any, teams: Any) -> SimpleNamespace:
+        """The keys whose value differs from what was last handed over (`Rows.plan`)."""
         values = {(year, "matches", k): m.score for k, m in objs[4].items()}
         values.update({(year, "events", k): len([m for m in objs[4].values() if m.event == k]) for k in objs[2]})
         # A season-wide figure: every team year carries the season's total.
         total = season_total(objs)
         values.update({(year, "team_years", k): total for k in objs[1]})
-        return self._changed(values)
+        with self.lock:
+            keys = {k for k, v in values.items() if self.planned.get(k) != v}
+        tables: Dict[str, Dict[str, str]] = {}
+        for (_, table, k), v in values.items():
+            tables.setdefault(table, {})[k] = str(v)
+        return SimpleNamespace(values=values, keys=keys, digests=lambda: tables)
+
+    def build(self, plan: SimpleNamespace, keys: Set[Any]) -> Dict[Any, Any]:
+        """These keys of the plan, built (`Rows.build`)."""
+        return self._changed({k: plan.values[k] for k in plan.keys & set(keys)})
+
+    def changed(self, year: int, objs: Any, teams: Any) -> Dict[Any, Any]:
+        p = self.plan(year, objs, teams)
+        return self.build(p, p.keys)
 
     def hashes(self, year: int) -> Dict[str, str]:
         return {f"{t}/{k}": str(v) for (y, t, k), v in self.planned.items() if y == year}
@@ -292,8 +308,10 @@ def running(w: Watcher) -> Any:
 
 
 def world(monkeypatch: Any, answers: Dict[str, Any], s: Optional[Settings] = None, grant: Any = None,
-          files: Optional[FakeFiles] = None) -> Tuple[Watcher, TinyTBA]:
-    """A watcher over a tiny TBA and the fake sinks; the current season pinned to 2026."""
+          files: Optional[FakeFiles] = None, hold_frozen: Any = None) -> Tuple[Watcher, TinyTBA]:
+    """A watcher over a tiny TBA and the fake sinks; the current season pinned to 2026. Its
+    rebuild freezes nothing unless ``hold_frozen`` is given (a freeze lasts the process's
+    life, and the suite's process runs many watchers)."""
     import src.constants as constants
 
     monkeypatch.setattr(constants, "CURR_YEAR", YEAR)
@@ -313,5 +331,6 @@ def world(monkeypatch: Any, answers: Dict[str, Any], s: Optional[Settings] = Non
         load_teams=lambda answers: [],
         team_pages=lambda: [],
         published_teams=lambda teams, live, past: teams,
+        hold_frozen=hold_frozen or (lambda: None),
     )
     return w, tba

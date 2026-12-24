@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The season-file build's shared contract: the shapes of the season figures file and the team figures part",
+  "description": "Read by backend/tests/test_season_figures.py (the builders' output) and frontend/tests/seasonShapes.test.mjs (the TypeScript types and the page suite's fixtures). The checks support this subset of JSON Schema: type, const, enum, properties, required, additionalProperties, patternProperties, items, minItems, maxItems, $ref to #/$defs. The design: docs/superpowers/specs/2026-12-23-season-file-design-details.md.",
+  "paths": {
+    "season_figures": "season_figures/{year}",
+    "team_figures": "team_figures/{year}.part={start}"
+  },
+  "left_out": {
+    "description": "What SEASON_WIDE_FIELDS=left_out leaves out of a live season's files (the old fields): keys absent, never null. Past seasons' files keep every field under both values.",
+    "event": {
+      "file": "event/{key}",
+      "remove": ["year"],
+      "remove_in_each_team_event": ["epa.norm"]
+    },
+    "team": {
+      "file": "team/{team}",
+      "remove_in_team": ["norm_epa"],
+      "current_season_row_keeps": ["year", "team", "ca_half"]
+    }
+  },
+  "$defs": {
+    "season_figures_file": {
+      "description": "season_figures/{year}: year exactly as _read_event embeds it (Year.to_dict()), and the normalised-EPA table, null for a season with no season team.",
+      "type": "object",
+      "required": ["year", "norm_epa"],
+      "additionalProperties": false,
+      "properties": {
+        "year": { "$ref": "#/$defs/year" },
+        "norm_epa": { "$ref": "#/$defs/norm_epa_table" }
+      }
+    },
+    "norm_epa_table": {
+      "description": "unitless.norm_epa_table: the 101 season-team EPA quantiles (ascending, equal points possible) and the normalised EPA at each. A team event's norm is the interpolation at its epa.total_points, then Math.trunc(v + 0.5).",
+      "type": ["object", "null"],
+      "required": ["epa", "norm"],
+      "additionalProperties": false,
+      "properties": {
+        "epa": { "type": "array", "items": { "type": "number" }, "minItems": 101, "maxItems": 101 },
+        "norm": { "type": "array", "items": { "type": "number" }, "minItems": 101, "maxItems": 101 }
+      }
+    },
+    "year": {
+      "description": "Year.to_dict(): the top-level keys are fixed; percentiles, breakdown and metrics carry per-season names.",
+      "type": "object",
+      "required": ["year", "score_mean", "score_sd", "percentiles", "breakdown", "metrics"],
+      "additionalProperties": false,
+      "properties": {
+        "year": { "type": "integer" },
+        "score_mean": { "type": ["number", "null"] },
+        "score_sd": { "type": ["number", "null"] },
+        "percentiles": {
+          "type": "object",
+          "required": ["total_points"],
+          "additionalProperties": { "$ref": "#/$defs/percentile_set" },
+          "properties": { "total_points": { "$ref": "#/$defs/percentile_set" } }
+        },
+        "breakdown": { "type": "object", "required": ["total_points_mean"] },
+        "metrics": { "type": "object", "required": ["win_prob", "score_pred"] }
+      }
+    },
+    "percentile_set": {
+      "type": "object",
+      "required": ["p99", "p90", "p75", "p25"],
+      "additionalProperties": false,
+      "properties": {
+        "p99": { "type": ["number", "null"] },
+        "p90": { "type": ["number", "null"] },
+        "p75": { "type": ["number", "null"] },
+        "p25": { "type": ["number", "null"] }
+      }
+    },
+    "team_figures_part": {
+      "description": "team_figures/{year}.part={start}: every team year of the season whose team's part start (team_parts.team_part_start) is start, keyed by the team number as text, in ascending team order.",
+      "type": "object",
+      "required": ["year", "start", "teams"],
+      "additionalProperties": false,
+      "properties": {
+        "year": { "type": "integer" },
+        "start": { "enum": [0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000] },
+        "teams": {
+          "type": "object",
+          "patternProperties": { "^[0-9]+$": { "$ref": "#/$defs/team_figures_row" } },
+          "additionalProperties": false
+        }
+      }
+    },
+    "team_figures_row": {
+      "description": "team_year_row(ty): the team's row of team/{team}'s team_years for that season, exactly.",
+      "type": "object",
+      "required": [
+        "year", "team", "norm_epa", "unitless_epa", "epa_rank", "epa_percentile",
+        "country_epa_rank", "country_epa_percentile", "district_epa_rank", "district_epa_percentile",
+        "state_epa_rank", "state_epa_percentile", "ca_half", "ca_half_epa_rank", "ca_half_epa_percentile"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "year": { "type": "integer" },
+        "team": { "type": "integer" },
+        "norm_epa": { "type": ["number", "null"] },
+        "unitless_epa": { "type": ["number", "null"] },
+        "epa_rank": { "type": ["integer", "null"] },
+        "epa_percentile": { "type": ["number", "null"] },
+        "country_epa_rank": { "type": ["integer", "null"] },
+        "country_epa_percentile": { "type": ["number", "null"] },
+        "district_epa_rank": { "type": ["integer", "null"] },
+        "district_epa_percentile": { "type": ["number", "null"] },
+        "state_epa_rank": { "type": ["integer", "null"] },
+        "state_epa_percentile": { "type": ["number", "null"] },
+        "ca_half": { "type": ["string", "null"] },
+        "ca_half_epa_rank": { "type": ["integer", "null"] },
+        "ca_half_epa_percentile": { "type": ["number", "null"] }
+      }
+    }
+  }
+}

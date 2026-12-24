@@ -19,14 +19,40 @@ const { chromium } = require("/usr/local/lib/node_modules/@playwright/cli/node_m
 const { SCENARIOS, ACTIONS, INSITE, PROFILES } = require("./scenarios.js");
 const { summarizeTrace } = require("./trace.js");
 
-const SITE = "https://statbotics.popcornpenguins.com";
+// The target: the site and data addresses the runner loads and reads its records against.
+// The live mirror by default; PERF_SITE and PERF_DATA (both, or neither) point it elsewhere,
+// and contained.mjs points it at the page suite's fakes with setTarget. Every address the
+// runner uses comes from here: the page loads, the initiator and body names in a record, the
+// edge-warming GETs and their Origin, and the data host the semi-warm runs pick files by.
+const LIVE = { site: "https://statbotics.popcornpenguins.com", data: "https://data-statbotics.popcornpenguins.com" };
+
+function targetOf(env) {
+  const site = env.PERF_SITE;
+  const data = env.PERF_DATA;
+  if (!site && !data) return { ...LIVE };
+  if (!site || !data) throw new Error("PERF_SITE and PERF_DATA are set together: " + (site ? "PERF_DATA" : "PERF_SITE") + " is missing");
+  return { site: originOf(site, "PERF_SITE"), data: originOf(data, "PERF_DATA") };
+}
+
+function originOf(address, name) {
+  const u = new URL(address);
+  if (u.origin !== address.replace(/\/$/, "")) throw new Error(name + " must be an origin (scheme, host, port), not " + address);
+  return u.origin;
+}
+
+let T = targetOf(process.env);
+let SITE = T.site;
+const setTarget = (t) => {
+  T = { site: originOf(t.site, "site"), data: originOf(t.data, "data") };
+  SITE = T.site;
+};
+const target = () => ({ ...T, dataHost: new URL(T.data).host });
 const EXE = process.env.HOME + "/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome";
 // PERF_DATA_DIR sends the records elsewhere (the after-the-build campaign: after/data).
 const DATA = process.env.PERF_DATA_DIR || path.join(__dirname, "data");
 const INIT = fs.readFileSync(path.join(__dirname, "initscript.js"), "utf8");
 const CD_TIMEOUT_MS = 45000;
 
-fs.mkdirSync(DATA, { recursive: true });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -147,6 +173,12 @@ async function setup(profileName, spec) {
 async function setupIn(browser, profileName, spec) {
   const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
   await context.addInitScript({ content: INIT.split("__PERF_SPEC__").join(JSON.stringify(spec)) });
+  return setupPage(context, profileName);
+}
+
+// A new page (tab) in a context, with the profile's throttling and the recorders.
+async function setupPage(context, profileName) {
+  const browser = context.browser();
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await cdp.send("Network.enable");
@@ -299,7 +331,7 @@ function buildRecord(base, state, reqsRaw, origin0, extra) {
       scripts: l.scripts.map((s) => Object.assign({}, s, { start: rel(s.start, z) })),
     })),
     bins: (P.bins || []).map((b) => ({
-      url: b.url.replace("https://data-statbotics.popcornpenguins.com", ""),
+      url: b.url.replace(T.data, ""),
       bytes: b.bytes,
       chars: b.chars,
       bodyAt: rel(b.bodyAt, z),
@@ -374,7 +406,7 @@ async function warmEdge(urls) {
     try {
       const r = await fetch(u, { headers: { Origin: SITE } });
       await r.arrayBuffer();
-      out.push({ url: u.replace("https://data-statbotics.popcornpenguins.com", ""), status: r.status, cf: r.headers.get("cf-cache-status"), loc: (r.headers.get("cf-ray") || "").split("-").pop() });
+      out.push({ url: u.replace(T.data, ""), status: r.status, cf: r.headers.get("cf-cache-status"), loc: (r.headers.get("cf-ray") || "").split("-").pop() });
     } catch (e) {
       out.push({ url: u, error: String(e.message).slice(0, 100) });
     }
@@ -402,7 +434,7 @@ async function runLater(scs, profile, run, warm) {
       const primeAt = await timedLoad(env, sc, profile, run, "prime" + sfx, "goto");
       const rec = JSON.parse(fs.readFileSync(path.join(DATA, [sc.id, "prime" + sfx, profile, "r" + String(run).padStart(2, "0")].join("__") + ".json"), "utf8"));
       const warmUrls = rec.requests
-        .filter((q) => q.host === "data-statbotics.popcornpenguins.com" && q.method === "GET" && !/icon_sheets\//.test(q.url))
+        .filter((q) => q.host === target().dataHost && q.method === "GET" && !/icon_sheets\//.test(q.url))
         .map((q) => q.url);
       await env.page.goto("about:blank");
       envs.push({ sc, env, primeAt, warmUrls: [...new Set(warmUrls)] });
@@ -656,6 +688,11 @@ function pick(list, which) {
   return out;
 }
 
+// contained.mjs and its test load the runner's parts; only `node run.js …` measures.
+module.exports = { targetOf, setTarget, target, setupIn, setupPage, waitFor, pageState, buildRecord, LIVE };
+if (require.main !== module) return;
+
+fs.mkdirSync(DATA, { recursive: true });
 (async () => {
   const [cmd, which, profile, runsArg, modesArg] = process.argv.slice(2);
   const runs = Number(runsArg || 1);

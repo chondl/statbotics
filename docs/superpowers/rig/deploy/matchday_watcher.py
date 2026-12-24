@@ -138,6 +138,9 @@ def watcher_settings(s, cfg, pipeline):
         "CURRENT_SEASON": str(cfg["season"]),
         "CLOCK_PLAN": cfg["plan_text"],
         "TBA_URL": cfg["stand_in_url"] + "/api/v3/",
+        # The rehearsal's value (matchday.env), the reference publish's too (matchday_command's
+        # `pipeline_settings`); `--list watcher` names it, so the starter passes it on.
+        "SEASON_WIDE_FIELDS": s["MATCHDAY_SEASON_WIDE_FIELDS"],
     }
     if pipeline == "watcher":
         # In a container the grant sets WATCHER_GRANT, WATCHER_INSTANCE and WATCHER_DATA_URL
@@ -148,8 +151,7 @@ def watcher_settings(s, cfg, pipeline):
     secrets = {"TBA_AUTH_KEY": s["MATCHDAY_TBA_KEY_SECRET"], "R2_ACCESS_KEY_ID": s["MATCHDAY_R2_KEY_ID_SECRET"],
                "R2_SECRET_ACCESS_KEY": s["MATCHDAY_R2_SECRET_SECRET"],
                "ROW_STORE_TOKEN": s["MATCHDAY_ROW_STORE_TOKEN_SECRET"]}
-    listed = set(b.REQUIRED_WATCHER + b.WATCHER_TUNABLES)
-    lacking = sorted(listed - set(env) - set(secrets))
+    lacking = sorted(set(b.WATCHER_PASSED) - set(env) - set(secrets))
     if lacking:
         raise Refused(f"the watcher's settings lack {', '.join(lacking)} (src.settings --list watcher)")
     return env, secrets

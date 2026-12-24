@@ -237,6 +237,10 @@ def pipeline_settings(revision, s, cfg):
         # Where the rehearsal's watcher runs, so its failure check judges the watcher's
         # sources there and nowhere else (backend/src/settings.py, WATCHER_RUNS).
         "WATCHER_RUNS": WATCHER_RUNS[pipeline_of(cfg)],
+        # The rehearsal's value (matchday.env), the watcher's too (matchday_watcher's
+        # `watcher_settings`): the fill job, which runs the reference publish, writes the files
+        # the watcher's are compared with as the watcher writes them.
+        "SEASON_WIDE_FIELDS": s["MATCHDAY_SEASON_WIDE_FIELDS"],
     })
     rehearsal_secrets = {
         "TBA_AUTH_KEY": s["MATCHDAY_TBA_KEY_SECRET"] + ":latest",

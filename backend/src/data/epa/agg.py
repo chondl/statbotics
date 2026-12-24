@@ -1,12 +1,18 @@
 import statistics
-from collections import defaultdict
+import threading
+from collections import OrderedDict, defaultdict
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from src.breakdown import derived_breakdown, key_to_name
 from src.data.match_order import season_order
 from src.data.utils import objs_type, season_teams
 from src.db.models import Match, TeamEvent, TeamYear
-from src.models.epa.unitless import epa_to_unitless_epa, get_epa_to_norm_epa_func
+from src.models.epa.unitless import (
+    NormEpaTable,
+    epa_to_unitless_epa,
+    norm_epa_from_table,
+    norm_epa_table,
+)
 from src.tba.clean_data import is_synthetic_team
 from src.types.enums import EventType
 from src.utils.utils import r
@@ -74,6 +80,55 @@ def set_ca_half_ranks(
             ty.ca_half_team_count = count
 
 
+def season_population(objs: objs_type) -> Set[int]:
+    """The teams every season figure counts: the season teams (a team event at a season
+    event), without synthetic teams."""
+    return {t for t in season_teams(objs) if not is_synthetic_team(t)}
+
+
+# The tables last built, by their season teams' EPAs in ascending order (the only input
+# ``norm_epa_table`` reads; it sorts them itself). Building one fits two distributions,
+# 0.4 to 0.7 s whatever the season's size; ``process_year`` builds a season's table and the
+# season figures file's builder, called by every publishing and watcher cycle after it,
+# asks for the same one. Keyed by the inputs themselves, a season whose EPAs changed since
+# gets a new table, never an older one. Four entries: two live seasons, each computed and
+# then published, with room for a past season's reprocess between.
+_TABLES: "OrderedDict[Tuple[float, ...], NormEpaTable]" = OrderedDict()
+_TABLES_KEPT = 4
+_TABLES_LOCK = threading.Lock()
+
+
+def forget_norm_epa_tables() -> None:
+    """Empty the tables kept (tests that count the fits)."""
+    with _TABLES_LOCK:
+        _TABLES.clear()
+
+
+def norm_epa_table_of(objs: objs_type) -> Optional[NormEpaTable]:
+    """The season's normalised-EPA table, from its season teams' EPAs (``ty.epa``, set by
+    ``process_year`` before it computes any normalised EPA); None for a season with no
+    season team. ``process_year`` computes every stored ``norm_epa`` from it and the season
+    figures file (``src/site/season_figures.py``) carries it: the table is built once per
+    computation of the season's EPAs (``_TABLES``). A copy is returned, so no caller can
+    change the one kept."""
+    population = season_population(objs)
+    epas = [ty.epa for ty in objs[1].values() if ty.team in population]
+    if not epas:
+        return None
+    key = tuple(sorted(epas))
+    with _TABLES_LOCK:
+        table = _TABLES.get(key)
+        if table is not None:
+            _TABLES.move_to_end(key)
+    if table is None:
+        table = norm_epa_table(epas)
+        with _TABLES_LOCK:
+            _TABLES[key] = table
+            while len(_TABLES) > _TABLES_KEPT:
+                _TABLES.popitem(last=False)
+    return {"epa": list(table["epa"]), "norm": list(table["norm"])}
+
+
 def process_year(objs: objs_type) -> objs_type:
     year = objs[0]
 
@@ -97,7 +152,7 @@ def process_year(objs: objs_type) -> objs_type:
             team_matches_dict[team].append(match)
 
     # TEAM YEARS
-    population = {t for t in season_teams(objs) if not is_synthetic_team(t)}
+    population = season_population(objs)
     epa_list: List[float] = []
     total_epas: List[Tuple[int, float]] = []
     country_epas: Dict[str, List[Tuple[int, float]]] = defaultdict(list)
@@ -141,10 +196,12 @@ def process_year(objs: objs_type) -> objs_type:
     state_sorted_teams = {k: epa_tups_to_teams(v) for k, v in state_epas.items()}
     district_sorted_teams = {k: epa_tups_to_teams(v) for k, v in district_epas.items()}
 
-    # norm_epa places an EPA among the season teams' EPAs. A season with no
-    # season team yet (its only rosters are offseason events') has none to
-    # place it among: norm_epa, like every season figure, is absent then.
-    epa_to_norm_epa = get_epa_to_norm_epa_func(epa_list) if epa_list else None
+    # norm_epa places an EPA among the season teams' EPAs, through the season's
+    # normalised-EPA table, which the season figures file carries. A season with no
+    # season team yet (its only rosters are offseason events') has none to place it
+    # among: norm_epa, like every season figure, is absent then.
+    table = norm_epa_table_of(objs)
+    epa_to_norm_epa = (lambda epa: norm_epa_from_table(table, epa)) if table else None
     for ty in objs[1].values():
         unitless_epa: float = epa_to_unitless_epa(ty.epa, mean, sd)
         ty.unitless_epa = r(unitless_epa)

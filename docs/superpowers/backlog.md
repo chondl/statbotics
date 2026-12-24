@@ -193,16 +193,22 @@ of the chain. The work stands at a clean stopping point in draft pull request 15
 equivalence tests ([the design details](specs/2026-12-23-match-day-watcher-design-details.md),
 "The later improvement").
 
-### Season-wide figures in their own files
-
-A later improvement ([the design details](specs/2026-12-23-match-day-watcher-design-details.md),
-"The later improvement"): one file per season for every team's ranks, percentiles and
-normalised EPA, and one for the year's metrics and percentiles, so a score renders its own
-files and the season files instead of about 1,831 other teams' files. Under the rule that
-prepared files change only by adding: add the files for every season, ship pages that read
-them, wait 7 days, then stop writing the embedded copies.
-
 ## Ideas to revisit
+
+### Season-wide figures derived by the row store when an answer is built
+
+Filed by the owner Wed 2026-12-23, from the investigation of that day; not to be done now.
+The API's row store would keep each team year's and team event's own values and derive its
+ranks, percentiles and normalised EPA when an answer is built, from a small table per season
+and a stored tie order, instead of storing them in every row.
+
+- **What it gains**: a busy cycle writes about 1,600 rows instead of 5,772, and a score
+  reaches the API about 18 s sooner. It saves time, not money.
+- **What is known**: the derivation was exact on all 15,305 team-year and team-event values
+  of 2025 once ties were ordered as the pipeline orders them.
+- **What it does not fix**: week 1, when every score changes every rating and so every row.
+- Its counterpart for the prepared files, season-wide figures in files of their own, is
+  [the season-file design](specs/2026-12-23-season-file-design.md).
 
 ### Multi-event live cast
 

@@ -125,6 +125,29 @@ def _collector_frozen() -> Iterator[None]:
             gc.unfreeze()
 
 
+# Whether hold_frozen holds one level of _frozen_depth for the rest of the process.
+_held_frozen = [False]
+
+
+def hold_frozen() -> None:
+    """Everything the process holds now kept out of the garbage collector's passes for the
+    rest of its life: the match-day watcher's, at the end of its rebuild. The watcher holds
+    about 2 GB for its whole life (the past seasons, TBA's answers, the row records); a full
+    pass walks every object tracked, so one fell due in whichever step allocated and held it
+    for up to 12.8 CPU s locally. Collected once first, so nothing dead is frozen; frozen,
+    a cycle's passes walk only what was made since. An object frozen and later let go is
+    freed by its count as usual; one in a reference cycle stays until the next call, which
+    gives back what the last one froze before collecting. A publish step's own
+    ``_collector_frozen`` then leaves the freeze in place."""
+    if _held_frozen[0]:
+        gc.unfreeze()
+    gc.collect()
+    gc.freeze()
+    if not _held_frozen[0]:
+        _held_frozen[0] = True
+        _frozen_depth[0] += 1
+
+
 @dataclass
 class TablePlan:
     """One table of a publish: every key the table holds after it (``keys``), the keys

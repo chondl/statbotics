@@ -1,0 +1,169 @@
+{
+ "encoders_on_reference_bodies": {
+  "identical": {
+   "orjson": 17624,
+   "pydantic_to_json": 17624,
+   "json": 17624,
+   "n": 17624
+  },
+  "seconds": {
+   "orjson": 0.214,
+   "pydantic_to_json": 0.433,
+   "json": 0.908
+  }
+ },
+ "base": {
+  "tables": {
+   "year": {
+    "rows": 1,
+    "s": 0.019,
+    "ms_per_row": 19.0,
+    "identical": 1
+   },
+   "events": {
+    "rows": 343,
+    "s": 0.063,
+    "ms_per_row": 0.184,
+    "identical": 343
+   },
+   "team_years": {
+    "rows": 3744,
+    "s": 1.502,
+    "ms_per_row": 0.401,
+    "identical": 3744
+   },
+   "team_events": {
+    "rows": 11495,
+    "s": 6.044,
+    "ms_per_row": 0.526,
+    "identical": 11495
+   },
+   "matches": {
+    "rows": 2041,
+    "s": 3.147,
+    "ms_per_row": 1.542,
+    "identical": 2041
+   }
+  },
+  "total_s": 10.78,
+  "ms_per_row": 0.611,
+  "all_identical": true
+ },
+ "enc_pydantic_dump": {
+  "tables": {
+   "year": {
+    "rows": 1,
+    "s": 0.009,
+    "ms_per_row": 9.103,
+    "identical": 1
+   },
+   "events": {
+    "rows": 343,
+    "s": 0.061,
+    "ms_per_row": 0.178,
+    "identical": 343
+   },
+   "team_years": {
+    "rows": 3744,
+    "s": 1.282,
+    "ms_per_row": 0.342,
+    "identical": 3744
+   },
+   "team_events": {
+    "rows": 11495,
+    "s": 2.211,
+    "ms_per_row": 0.192,
+    "identical": 11495
+   },
+   "matches": {
+    "rows": 2041,
+    "s": 2.541,
+    "ms_per_row": 1.245,
+    "identical": 2041
+   }
+  },
+  "total_s": 6.1,
+  "ms_per_row": 0.346,
+  "all_identical": true
+ },
+ "enc_orjson_only": {
+  "tables": {
+   "year": {
+    "rows": 1,
+    "s": 0.013,
+    "ms_per_row": 12.75,
+    "identical": 1
+   },
+   "events": {
+    "rows": 343,
+    "s": 0.042,
+    "ms_per_row": 0.122,
+    "identical": 343
+   },
+   "team_years": {
+    "rows": 3744,
+    "s": 0.972,
+    "ms_per_row": 0.26,
+    "identical": 3744
+   },
+   "team_events": {
+    "rows": 11495,
+    "s": 1.827,
+    "ms_per_row": 0.159,
+    "identical": 11495
+   },
+   "matches": {
+    "rows": 2041,
+    "s": 2.581,
+    "ms_per_row": 1.265,
+    "identical": 2041
+   }
+  },
+  "total_s": 5.44,
+  "ms_per_row": 0.308,
+  "all_identical": true
+ },
+ "enc_orjson_shared_model": {
+  "tables": {
+   "year": {
+    "rows": 1,
+    "s": 0.007,
+    "ms_per_row": 7.138,
+    "identical": 1
+   },
+   "events": {
+    "rows": 343,
+    "s": 0.045,
+    "ms_per_row": 0.13,
+    "identical": 343
+   },
+   "team_years": {
+    "rows": 3744,
+    "s": 1.032,
+    "ms_per_row": 0.276,
+    "identical": 3744
+   },
+   "team_events": {
+    "rows": 11495,
+    "s": 1.747,
+    "ms_per_row": 0.152,
+    "identical": 11495
+   },
+   "matches": {
+    "rows": 2041,
+    "s": 1.66,
+    "ms_per_row": 0.813,
+    "identical": 2041
+   }
+  },
+  "total_s": 4.49,
+  "ms_per_row": 0.255,
+  "all_identical": true
+ },
+ "nan_guard_ms_per_match": 0.0715,
+ "load": [
+  16.31201171875,
+  12.85888671875,
+  10.84375
+ ]
+}

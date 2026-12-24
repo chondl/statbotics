@@ -58,19 +58,26 @@ matchday-fetch: ## Copy the recording and production's past seasons' tables into
 	  --recordings $(MATCHDAY_INPUTS)/$(MATCHDAY_RECORDINGS_PREFIX)/ \
 	  --production gs://$(BUCKET_NAME) --into $(MATCHDAY_LOCAL)/$(DAY)
 
-matchday-local: ## The whole day contained, from matchday-fetch's folder: the tick's volume figures against their bounds, or with PIPELINE=watcher the real watcher (the shortened plan) judged by the watcher's rules and compared with the tick's publish every hour and at the day's end, with PIPELINE=watcher-cloudflare the stub behind the stand-in starter (unit H; the watcher plan's unit 5). Usage: make matchday-local DAY=<day> [PIPELINE=google]
+matchday-local: ## The whole day contained, from matchday-fetch's folder: the tick's volume figures against their bounds, or with PIPELINE=watcher the real watcher (the shortened plan) judged by the watcher's rules and compared with the tick's publish every hour and at the day's end, with PIPELINE=watcher-cloudflare the stub behind the stand-in starter (unit H; the watcher plan's unit 5). Usage: make matchday-local DAY=<day> [PIPELINE=google] [SEASON_WIDE_FIELDS=embedded|left_out, with PIPELINE=watcher]
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
+	@test -z "$(SEASON_WIDE_FIELDS)" -o "$(PIPELINE)" = watcher || { echo "ERROR: SEASON_WIDE_FIELDS is the real watcher's: give PIPELINE=watcher" >&2; exit 1; }
 	@case "$(or $(PIPELINE),google)" in \
 	  google) $(MATCHDAY_PY) matchday.contained --day $(DAY) --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ \
 	    --production $(MATCHDAY_LOCAL)/$(DAY)/production/ --release $$(git -C $(MAIN_DIR) rev-parse HEAD) --no-second-run ;; \
 	  watcher) $(MATCHDAY_PY) matchday.contained_watcher --day $(DAY) --fast \
 	    --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ --production $(MATCHDAY_LOCAL)/$(DAY)/production/ \
-	    --pipeline watcher --out $(MATCHDAY_LOCAL)/$(DAY)/watcher-run \
+	    --pipeline watcher --out $(MATCHDAY_LOCAL)/$(DAY)/watcher-run $(if $(SEASON_WIDE_FIELDS),--season-wide-fields $(SEASON_WIDE_FIELDS)) \
 	  && $(MATCHDAY_PY) matchday.contained_watcher --day $(DAY) --compare $(MATCHDAY_LOCAL)/$(DAY)/watcher-run ;; \
 	  watcher-cloudflare) $(MATCHDAY_PY) matchday.contained_watcher --day $(DAY) \
 	    --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ --pipeline $(PIPELINE) ;; \
 	  *) echo "ERROR: PIPELINE=$(PIPELINE) is not google, watcher or watcher-cloudflare" >&2; exit 1 ;; \
 	esac
+
+.PHONY: season-file-volume
+season-file-volume: ## The season-file design's four write counts on matchday-fetch's folder: the real watcher under SEASON_WIDE_FIELDS=left_out, a process a case, each case's files and writes against the design's. Usage: make season-file-volume DAY=2026-03-21
+	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
+	$(MATCHDAY_PY) matchday.season_file_volume --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ \
+	  --production $(MATCHDAY_LOCAL)/$(DAY)/production/ --out $(MATCHDAY_LOCAL)/$(DAY)/season-file-volume
 
 matchday-report: ## Each pass rule's verdict and the reported figure of a run (unit R). Usage: make matchday-report RUN=<run>
 	@test -n "$(RUN)" || { echo "ERROR: set RUN=<run>, e.g. 2026-03-21-20270105T1600Z" >&2; exit 1; }
