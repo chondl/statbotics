@@ -48,6 +48,11 @@ def test_entries_are_well_formed():
         if "first_season" in entry:
             assert "yearless" not in entry["resolve"], entry["path"]
             assert isinstance(entry["first_season"], int) and entry["first_season"] > 2002, entry["path"]
+        # `until_marker`: a family a fill completes; the ship's check requires its past
+        # seasons only once the marker (a key in the site bucket) is there.
+        if "until_marker" in entry:
+            assert "yearless" not in entry["resolve"], entry["path"]
+            assert entry["until_marker"].startswith("state/"), entry["path"]
 
 
 def test_the_team_and_event_files_exist_for_every_listed_entity():

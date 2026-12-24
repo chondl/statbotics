@@ -24,6 +24,19 @@ events), without recomputing the season:
 ``--check-only`` checks every season and writes nothing. Every season is checked (and,
 passing, written) before the job fails, so one run names every season that fails; the run
 then ends with ``SeasonsNotReproduced`` (``run-failed``), naming them.
+
+3. **The marker** (a run over every past season, without ``--year``): once every past
+   season passed, the run looks in the index (``manifest.json``) for each live season's
+   season figures file and 11 team figures parts, which the season's first publish by the
+   writers of the season-file design's ship 1 writes (nothing at the ship makes that publish
+   happen). With all of them named, it writes ``FILLED_MARKER``,
+   ``state/season_figures_filled``, to the site bucket (``no-store``), where the ship's check
+   (``check_prepared.py``) reads it at the data address: from then on the check requires
+   every season's season figures file and each live season's parts, as the declared list's
+   ``until_marker`` says. A live season whose files the index does not name is named, with
+   the command whose publish writes them, and the run ends with ``LiveSeasonsNotPublished``,
+   writing no marker (a dry run says the same and writes nothing). The marker is written
+   once all are there, as ``records_publish.fill_seasons`` writes the All time pair's.
 """
 
 import argparse
@@ -32,7 +45,8 @@ import hashlib
 import sys
 from typing import Any, List, Tuple
 
-from src import failures
+import src.constants as constants
+from src import clock, failures
 from src.constants import HIST_EPOCH
 from src.data import trailing
 from src.data.epa.agg import norm_epa_table_of
@@ -49,11 +63,19 @@ from src.utils.utils import r
 
 SOURCE = "job-season-figures-fill"
 SHOWN = 5  # differing values printed per failing season
+# In the site bucket (R2), at the data address as `state/season_figures_filled.bin`; the
+# declared list's `until_marker` of both families names it.
+FILLED_MARKER = "state/season_figures_filled"
 
 
 class SeasonsNotReproduced(Exception):
     """Seasons whose stored normalised EPAs the table does not reproduce, or whose file under
     the epoch holds other bytes: none of them was written."""
+
+
+class LiveSeasonsNotPublished(Exception):
+    """Live seasons whose season figures file or team figures parts the index does not name
+    yet: no marker was written."""
 
 
 def seasons() -> List[int]:
@@ -156,13 +178,61 @@ def fill_one(year: int, check_only: bool) -> bool:
     return True
 
 
-def fill(years: List[int], check_only: bool) -> None:
+def live_seasons() -> List[int]:
+    """The live seasons: the current one, and the trailing one while its window is open."""
+    return [y for y in (constants.CURR_YEAR - 1, constants.CURR_YEAR) if trailing.is_live_year(y)]
+
+
+def unpublished_live_files() -> List[Tuple[int, str]]:
+    """(season, path) of each live season's season figures file and team figures part the
+    index does not name."""
+    bucket = storage._bucket()
+    try:
+        manifest = storage.read_manifest(bucket) or Manifest()
+    except storage.ManifestReadError:
+        record("read-failed", "manifest.json")
+        raise
+    out = []
+    for y in live_seasons():
+        for p in [season_figures_path(y)] + storage.team_figures_paths(y):
+            if p not in manifest.blobs:
+                out.append((y, p))
+    return out
+
+
+def mark_filled(years: List[int], check_only: bool) -> None:
+    """The marker, once every live season's files are named by the index (module text,
+    step 3); a dry run only says whether it would be written."""
+    missing = unpublished_live_files()
+    for y, p in missing:
+        command = "make reprocess-curr-year" if y == constants.CURR_YEAR else f"make reprocess-year YEAR={y}"
+        print(f"season-figures-fill {y} live: the index does not name {p}; {command} publishes it")
+    if missing:
+        raise LiveSeasonsNotPublished(
+            f"live seasons not yet published with their season figures files: {sorted({y for y, _ in missing})}; "
+            "no marker written")
+    if check_only:
+        print("season-figures-fill: every live season's files are named by the index")
+        return
+    body = storage.compress({"filled": clock.now().isoformat(), "seasons": years})
+    try:
+        site_store.mirror_put(FILLED_MARKER, body, "no-store")
+    except Exception:
+        record("write-failed", FILLED_MARKER)
+        raise
+    print(f"season-figures-fill: marker written {FILLED_MARKER}")
+
+
+def fill(years: List[int], check_only: bool, whole: bool = False) -> None:
     """Every season of ``years``; raises ``SeasonsNotReproduced`` naming those that failed,
-    after all were done."""
+    after all were done. ``whole``: ``years`` is every past season, so the run ends with the
+    marker (``mark_filled``)."""
     failed = [y for y in years if not fill_one(y, check_only)]
     if failed:
         raise SeasonsNotReproduced(f"seasons not written: {failed}")
     print(f"season-figures-fill: {len(years)} season(s) {'checked' if check_only else 'filled'}")
+    if whole:
+        mark_filled(years, check_only)
 
 
 def main(argv: List[str]) -> int:
@@ -178,7 +248,7 @@ def main(argv: List[str]) -> int:
         years = [args.year]
     sentry.init()
     with failures.run(SOURCE, long=True, season=args.year):
-        fill(years, args.check_only)
+        fill(years, args.check_only, whole=args.year is None)
     return 0
 
 

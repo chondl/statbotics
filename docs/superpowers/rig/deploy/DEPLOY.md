@@ -86,6 +86,11 @@ first step that fails:
 2. `archive-check`: `site_static.py check` reads `builds.json` from
    `SITE_ARCHIVE` and from `SITE_ARCHIVE_ALSO` (read-only), and stops the ship
    when either has none or cannot be read (§10, "An archive without its list").
+   Then `pages-precondition`: `check_prepared.py --only` over the declared paths the
+   Makefile's `PAGES_READ_FIRST` names (the season figures file and the team figures
+   parts), by this release's declared list, at the data address (read-only): a file this
+   release's pages read first that is missing stops the ship before anything is built or
+   changed (§1, "The season-file ships").
 3. `build-api`: builds the backend image (`statbotics-api:latest`) with Cloud Build.
 4. `export-site`: builds the static export from the deploy checkout
    (`yarn export` with `BUCKET_URL=https://data-statbotics.popcornpenguins.com`,
@@ -374,25 +379,49 @@ three ships, by the rule that prepared files change only by adding (the root
 
 | Ship | Contains | Must be true before |
 |---|---|---|
-| 1, writers | both families written by the tick, the watcher and its nightly pass; the old fields still written; the declared list, path grammar, live set and the ship's check with them; the fill | `make test`; the contained day under `embedded` prints every publish equal |
-| 2, pages | the event, match, Summary view and Compare reads of the new files; the head script's season figures read | ship 1 shipped, the fill run and `make check-prepared` passing on production; `make page-load-contained` passing |
+| 1, writers | both families written by the tick, the watcher and its nightly pass; the old fields still written; the declared list (both families with `until_marker`), path grammar, live set and the ship's check with them; the fill and its marker; `pages-precondition` | `make test`; the contained day under `embedded` prints every publish equal |
+| 2, pages | the event, match, Summary view and Compare reads of the new files; the head script's season figures read; `until_marker` removed from both families in the declared list | `make page-load-contained` passing; the files being there is the ship's own `pages-precondition` |
 | 3, the old fields leave | `_read_event`, `_read_team` and the render gate as under `SEASON_WIDE_FIELDS=left_out`; the setting, its guard and `matchday.env`'s line removed | 7 days from ship 2's `shipped` line with no ship of pages reading the old fields since |
+
+**How the ship's check reads the two families.** Both entries of the declared list carry
+`"until_marker": "state/season_figures_filled"`, the marker the fill writes in the site bucket
+once every season's season figures file is there. Until the marker answers at the data
+address, `check-prepared` requires no past season's season figures file (the fill writes
+them, and the fill runs on ship 1's image, so they cannot exist at ship 1), and requires a
+live season's season figures file and 11 team figures parts once the index names any of
+them. From the marker on, it requires every season's file, and a missing one is a real
+miss. Ship 2 removes `until_marker` from both entries: its pages read the files, so they
+are required whatever the marker says.
 
 **Ship 1.** Before it: `make test`, and the contained whole day under `embedded`, `make
 matchday-local DAY=2026-03-21 PIPELINE=watcher SEASON_WIDE_FIELDS=embedded`, printing
 `season-figures: <n> publishes equal` (the values computed from the new files equal the
-same publish's old fields at every publish). The ship's own `check-prepared` then names
-each past season's season figures file as missing, and each live season's season figures
-file and team figures parts until that season publishes with the new code: these misses
-and no others are expected, and the ship ends `ship: failed (check-prepared)` with
-`shipped` passed. Then, in order:
+same publish's old fields at every publish). What its checks verify:
 
-1. The live seasons' files: `make reprocess-curr-year`, and, while the trailing window is
-   open (until Dec 28 00:00 PT), `make reprocess-year YEAR=<trailing season>`; or wait for
-   each season's next cycle.
+- `pages-precondition`, before anything changes: no marker, so nothing past is required;
+  the index of the release before names no season figures file, so no live one is either.
+  It passes with only the index read.
+- `check-prepared`, minutes after the roll: every file it checked before, as before. A live
+  season's season figures file and team figures parts exist from that season's first
+  publish by ship 1's code: the current season's next cycle (`write_objs` writes both at
+  every cycle) and the trailing season's next trailing cycle. Nothing at the ship starts
+  one: the tick starts a cycle only when its probe sees a change at The Blue Alliance (the
+  first tick after the roll probes, the process being new), so in a quiet week the check
+  usually runs before either. A season the index does not yet name is printed as waiting,
+  not a miss; a season the index names must have all 12 files, since one publish writes
+  them all, and a missing one fails the ship. A healthy ship 1 ends `ship: ok`.
+
+**Between ship 1 and ship 2**, in order (each a make target in this folder):
+
+1. **Each live season published by ship 1's code.** `make reprocess-curr-year`, and, while
+   the trailing window is open (until Mon 12-28 00:00 PT), `make reprocess-year
+   YEAR=<trailing season>`; or wait for each season's next cycle. Then `make check-prepared`
+   no longer prints a live season as waiting.
 2. **The fill's dry run**, a precondition of the fill: `make fill-season-figures
    CHECK_ONLY=1` checks every past season and writes nothing; its log names each season
-   whose stored `norm_epa` values the season's table does not reproduce. Measured on
+   whose stored `norm_epa` values the season's table does not reproduce, and each live
+   season whose files the index does not name yet (with the command of step 1 that
+   publishes it), and the job fails on either. Measured on
    production's stored tables as copied Mon 2026-12-21: 154,357 of 154,357 values
    reproduced, none failing. A season that fails is not filled: `make reprocess-year
    YEAR=<season>` advances its year epoch and writes its season figures file with every
@@ -405,13 +434,16 @@ and no others are expected, and the ship ends `ship: failed (check-prepared)` wi
    without 2021, and 2026 when run after Mon 2026-12-28 00:00 PT; before then window close
    writes 2026's) under the season's current year epoch, only where absent, R2 first: a
    name no page has read, so no epoch moves and no index is written. It pauses no scheduled
-   job (no pipeline lock, no index write). The make command returns when the job has ended
-   and fails when it failed, naming each season not written.
-4. `make check-prepared` finds every season's season figures file and each live season's
-   11 team figures parts, and `make failure-check` passes.
+   job (no pipeline lock, no index write). A run over every season (no `YEAR`) then looks in
+   the index for each live season's season figures file and team figures parts and, all
+   named, writes the marker `state/season_figures_filled` to the site bucket (log line
+   `season-figures-fill: marker written state/season_figures_filled`). The make command
+   returns when the job has ended and fails when it failed, naming each season not written
+   and each live season not yet published; either way no marker is written.
+4. `make check-prepared`: from the marker on it requires every season's season figures
+   file and each live season's 11 team figures parts, and passes.
 
-**Ship 2.** Before it: ship 1's steps above done, `make check-prepared` passing on
-production, and the contained page-load measurement passing:
+**Ship 2.** Before it: the contained page-load measurement passing:
 `make page-load-contained EARLIER=<ship 1's commit> NEW=<ship 2's commit>` (or `NEW_OUT=<a
 test export's folder>`) builds each commit's test export once into
 `.git/page-load-exports/<commit>/out`, runs both builds over the page suite's fakes on the
@@ -422,6 +454,11 @@ the earlier build's median plus the larger of the two builds' interquartile rang
 cell, and the page suite shows no added stage. It needs an otherwise idle processor; a
 failing cell is run again on one, and if it still fails, ship 2 waits for its cause to be
 fixed. Method and traps: [the page-load measurement](../../research/2026-12-23-season-file/page-load.md).
+What its checks verify: `pages-precondition`, before anything is built or changed, reads
+every season's season figures file and each live season's 11 team figures parts by ship
+2's declared list, which no longer carries `until_marker`: a missing one (the fill not run,
+or a file gone since) ends `ship: failed (pages-precondition)` with production untouched.
+Then `check-prepared` after the upload checks them again with everything else.
 Record ship 2's `site_static: build … shipped` line: ship 3's date counts from it.
 
 **Ship 3** ships 7 days after ship 2's `shipped` line, provided no ship since has carried
@@ -670,7 +707,7 @@ Deploying code does **not** re-ingest data. Choose the smallest rebuild:
 | The **trailing year** (`CURR_YEAR − 1`) while the trailing window is open (until Dec 28 00:00 PT) | Nothing — the gate runs trailing cycles and window close | The five-minute tick refreshes it like the current year ([DATA-REFRESH.md §3](../DATA-REFRESH.md#c-the-trailing-year--trailing-cycles)). `make reprocess-year` of it runs a full trailing cycle instead of the past-year path. `make verify-trailing YEAR= EVENT=` checks one event's file at the data address against the API. |
 | Past seasons' **record files** absent (once, after the deploy that first writes them) | `make fill-records YEAR=2019`, then `make fill-records YEAR=all` | Cloud Run job writing the record files from the stored Parquet, recomputing nothing ("Filling the record files" below). |
 | Past seasons' **Events order files** absent (once, after the deploy that first writes them) | `make fill-events-order YEAR=2019`, then `make fill-events-order YEAR=all` | Cloud Run job writing `team_to_events/<season>` and `event_places/<season>` from the stored Parquet, recomputing nothing ("Filling the Events order files" below). |
-| Past seasons' **season figures files** absent (once, after the deploy that first writes them) | `make fill-season-figures CHECK_ONLY=1`, then `make fill-season-figures` | Cloud Run job checking each past season's stored values against its table, then writing `hist/{epoch}/season_figures/<season>` where absent, recomputing nothing (§1, "The season-file ships"). |
+| Past seasons' **season figures files** absent (once, after the deploy that first writes them) | `make fill-season-figures CHECK_ONLY=1`, then `make fill-season-figures` | Cloud Run job checking each past season's stored values against its table, then writing `hist/{epoch}/season_figures/<season>` where absent, recomputing nothing, and, every live season's files named by the index, the marker `state/season_figures_filled` from which the ship's check requires every season's file (§1, "The season-file ships"). |
 | Full history from scratch | [historical-backfill.md](../../deliverables/historical-backfill.md) | Db-less `reset_all_years`: one pass emits every year's Parquet + site blobs under its year epoch + the current-year publish. No DB build/reseed. |
 
 The hourly cron **does** pick up genuinely new TBA events on its own (the

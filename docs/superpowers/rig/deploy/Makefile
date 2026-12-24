@@ -240,6 +240,12 @@ UPLOAD_PAGES_CMD = $(SITE_DEPLOY) $(FRONTEND_DIR)/out \
 SHIP_CHECK_CMD = python3 -u $(RIG_DIR)/ship_check.py --site https://$(SITE_DOMAIN) \
   --api-host $(API_DOMAIN) --data-url https://$(DATA_DOMAIN) --archive $(SITE_ARCHIVE) --workers
 CHECK_PREPARED_CMD = python3 -u $(RIG_DIR)/check_prepared.py --data-url https://$(DATA_DOMAIN) --curr $(CURR_YEAR)
+# The files a release's pages read first that an earlier release's writers and fill write,
+# checked by the release's own declared list before anything changes (DEPLOY.md §1, "The
+# season-file ships"): until the fill's marker their past seasons are not required, so ship
+# 1 passes; ship 2's list drops `until_marker`, so ship 2 stops here while any is missing.
+PAGES_READ_FIRST = season_figures/{year} team_figures/{year}.part={start}
+PAGES_PRECONDITION_CMD = $(CHECK_PREPARED_CMD) $(foreach p,$(PAGES_READ_FIRST),--only $(p))
 SENTRY_RUN = $(SENTRY_REPORT) run --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE)
 SHIP_LOG_DIR ?= $(RIG_DIR)/ship-logs
 
@@ -337,7 +343,8 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # service holds every setting it must; read-only), proxy-permissions, proxy-secrets
 # (both proxies and the API Worker hold the copy token; read-only), archive-check (each build
 # archive's builds.json reads; an archive without its list stops the ship
-# before anything is built or written), build-api, export-site,
+# before anything is built or written), pages-precondition (check_prepared.py
+# --only over PAGES_READ_FIRST by this release's declared list; read-only), build-api, export-site,
 # upload-tool (fetches wrangler), api-worker-deps and deploy-api-worker (the API
 # Worker), upload-proxies (both accounts' proxy Workers with COPY_REQUESTS and the
 # routing switch, then the primary's log export), legacy-forward-check (the legacy API
@@ -387,6 +394,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  first proxy-permissions $(PROXY_PERMISSIONS_CMD); \
 	  first proxy-secrets $(PROXY_SECRETS_CMD); \
 	  first archive-check $(ARCHIVE_CHECK_CMD); \
+	  first pages-precondition $(PAGES_PRECONDITION_CMD); \
 	  first build-api $(BUILD_API_CMD); \
 	  first export-site bash -c '$(EXPORT_CMD)'; \
 	  first upload-tool $(WRANGLER) --version; \
@@ -603,7 +611,10 @@ fill-events-order: require-YEAR ## Write past seasons' Events order files from t
 # (every stored normalised EPA reproduced from the table built from the stored
 # EPAs); a season that passes gets hist/<epoch>/season_figures/<season> under its
 # current year epoch where absent, a season that fails is named and not written,
-# and the job then fails. CHECK_ONLY=1 checks and writes nothing.
+# and the job then fails. A run without YEAR then writes the marker
+# state/season_figures_filled to the site bucket once the index names every live season's
+# season figures file and team figures parts (else it names the season and fails); from the
+# marker on, check-prepared requires every season's file. CHECK_ONLY=1 checks and writes nothing.
 #
 # No pause: the fill takes no pipeline lock and writes neither manifest.json,
 # manifest.bin nor any year epoch, and writes only names no page has read. A

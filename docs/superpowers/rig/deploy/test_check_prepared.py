@@ -34,6 +34,8 @@ TABLE = {"epa": [float(i) for i in range(101)], "norm": [1500.0 + 5 * i for i in
 PAST_TEAM_EVENTS = [{"team": 254, "epa": {"total_points": 10.4, "norm": 1552.0}},
                     {"team": 1, "epa": {"total_points": 250.0, "norm": 2000.0}}]
 ROW_KEYS = cp.team_row_keys()
+MARKER = "state/season_figures_filled"
+MARKER_URL = f"{DATA}/{MARKER}.bin"
 
 
 def year_of(y):
@@ -127,8 +129,13 @@ def world(teams=(1, 254, 1001, 6631, 66140), past_events=("2025ddd", "2024eee"),
         figures = {"year": year_of(y), "norm_epa": TABLE}
         if y in live:
             w[f"{DATA}/live/season_figures/{y}.bin"] = (200, {}, z(figures))
+            blobs[f"season_figures/{y}"] = f"v2/season_figures/{y}.ii"
+            put(blobs[f"season_figures/{y}"], figures)
         else:
             put(f"hist/{epoch[y]}/season_figures/{y}", figures)
+    # The fill's marker: every season's season figures file is there (the declared list's
+    # `until_marker`).
+    w[MARKER_URL] = (200, {}, z({"filled": "2026-12-24T12:00:00+00:00"}))
     for y in live:
         for s in STARTS:
             blobs[f"team_figures/{y}.part={s}"] = f"v2/team_figures/{y}.part={s}.hh"
@@ -176,7 +183,7 @@ def edit_manifest(w, change):
     w[f"{DATA}/manifest.bin"] = (200, {}, z(m))
 
 
-def run(w, now=NOW):
+def run(w, now=NOW, declared=DECLARED, only=None):
     asked = []
 
     def get(url, method="GET"):
@@ -185,7 +192,7 @@ def run(w, now=NOW):
         asked.append((method, url))
         return w.get(url, w.get(url.split("?")[0], (404, {}, b"")))
     out = []
-    misses, judged = cp.check(get, DATA, CURR, now, DECLARED, first_year=FIRST, say=out.append)
+    misses, judged = cp.check(get, DATA, CURR, now, declared, first_year=FIRST, say=out.append, only=only)
     return misses, out, asked, judged
 
 
@@ -577,6 +584,111 @@ class SeasonFigures(unittest.TestCase):
         self.assertEqual(len(ROW_KEYS), 15)
 
 
+def without_live_figures(w, years=(CURR, TRAILING)):
+    """The data address as the writers before ship 1 leave it for these live seasons: no
+    season figures file (nor its live copy) and no team figures part, none in the index."""
+    def drop(m):
+        for y in years:
+            m["blobs"].pop(f"season_figures/{y}")
+            for s in STARTS:
+                m["blobs"].pop(f"team_figures/{y}.part={s}")
+    edit_manifest(w, drop)
+    for y in years:
+        del w[f"{DATA}/live/season_figures/{y}.bin"]
+        del w[f"{DATA}/v2/season_figures/{y}.ii.bin"]
+        for s in STARTS:
+            del w[f"{DATA}/v2/team_figures/{y}.part={s}.hh.bin"]
+
+
+def without_past_figures(w):
+    for key in [k for k in w if re.fullmatch(rf"{DATA}/hist/\d+/season_figures/\d{{4}}\.bin", k)]:
+        del w[key]
+
+
+class UntilTheFill(unittest.TestCase):
+    """The declared list's `until_marker` (the season-file design's ship 1): until the fill's
+    marker is at the data address, no past season's season figures file is required (they
+    exist only after the fill, which needs ship 1's image), and a live season's season
+    figures file and team figures parts are required once the index names any of them (its
+    first publish by ship 1's writers writes them all, and nothing at the ship makes that
+    publish happen). From the marker on, every one is required. An entry without
+    `until_marker` (ship 2's, whose pages read the files) is required at once."""
+
+    def test_ship_1_before_any_publish_or_fill_has_no_misses(self):
+        w = world()
+        del w[MARKER_URL]
+        without_past_figures(w)
+        without_live_figures(w)
+        misses, out, asked, _ = run(w)
+        self.assertEqual(misses, [])
+        self.assertFalse([u for _, u in asked if "figures/" in u])
+        self.assertIn(f"{MARKER}: not written yet: season_figures/{{year}} is not required of a past season", out)
+        self.assertIn(f"{MARKER}: not written yet: team_figures/{{year}}.part={{start}} is not required of "
+                      f"{TRAILING}, {CURR}, not yet named by the index", out)
+
+    def test_before_the_marker_a_live_season_the_index_names_is_required_whole(self):
+        """One publish of ship 1's writers names all of a live season's files: a part or a live
+        copy missing then is a real miss."""
+        w = world()
+        del w[MARKER_URL]
+        without_past_figures(w)
+        without_live_figures(w, years=(TRAILING,))
+        edit_manifest(w, lambda m: m["blobs"].pop(f"team_figures/{CURR}.part=0"))
+        del w[f"{DATA}/live/season_figures/{CURR}.bin"]
+        misses, _, _, _ = run(w)
+        self.assertEqual(sorted(misses), sorted([f"MISS team_figures/{CURR}.part=0: not in the index",
+                                                 f"MISS {DATA}/live/season_figures/{CURR}.bin: answers 404, want 200"]))
+
+    def test_after_the_marker_every_season_s_file_is_required(self):
+        w = world()
+        without_past_figures(w)
+        without_live_figures(w, years=(CURR,))
+        misses, _, _, _ = run(w)
+        self.assertIn(f"MISS {DATA}/hist/3/season_figures/2024.bin: answers 404, want 200", misses)
+        self.assertIn(f"MISS {DATA}/hist/1/season_figures/2025.bin: answers 404, want 200", misses)
+        self.assertIn(f"MISS {DATA}/live/season_figures/{CURR}.bin: answers 404, want 200", misses)
+        self.assertIn(f"MISS team_figures/{CURR}.part=0: not in the index", misses)
+        self.assertEqual(len(misses), 2 + 1 + len(STARTS), misses)
+
+    def test_an_entry_without_until_marker_is_required_without_the_marker(self):
+        """Ship 2's declared list, the pages reading both families: no marker is asked, and a
+        missing file is a miss."""
+        declared = json.loads(json.dumps(DECLARED))
+        for e in declared["files"]:
+            e.pop("until_marker", None)
+        w = world()
+        del w[MARKER_URL]
+        del w[f"{DATA}/hist/1/season_figures/2025.bin"]
+        misses, _, asked, _ = run(w, declared=declared)
+        self.assertEqual(misses, [f"MISS {DATA}/hist/1/season_figures/2025.bin: answers 404, want 200"])
+        self.assertNotIn(("GET", MARKER_URL), asked)
+
+    def test_a_marker_that_answers_a_fault_is_a_miss_and_requires_every_file(self):
+        w = world()
+        w[MARKER_URL] = (503, {}, b"")
+        del w[f"{DATA}/hist/1/season_figures/2025.bin"]
+        misses, _, _, _ = run(w)
+        self.assertEqual(sorted(misses), sorted([
+            f"MISS {MARKER_URL}: {cp.said(503)}, want 200 or 404",
+            f"MISS {DATA}/hist/1/season_figures/2025.bin: answers 404, want 200"]))
+
+    def test_only_checks_the_named_entries(self):
+        """`--only`, the ship's check before anything changes (`pages-precondition`): the
+        index, the marker and the named entries, nothing else."""
+        only = ["season_figures/{year}", "team_figures/{year}.part={start}"]
+        w = world()
+        misses, out, asked, judged = run(w, only=only)
+        self.assertEqual(misses, [])
+        urls = {u for _, u in asked}
+        self.assertEqual({u for u in urls if "figures/" not in u}, {f"{DATA}/manifest.bin", MARKER_URL})
+        self.assertIn(f"{DATA}/hist/3/season_figures/2024.bin", urls)
+        self.assertEqual(judged, 2 + (CURR - FIRST + 1) + 2 * len(STARTS))
+        del w[f"{DATA}/hist/1/season_figures/2025.bin"]
+        self.assertEqual(run(w, only=only)[0], [f"MISS {DATA}/hist/1/season_figures/2025.bin: answers 404, want 200"])
+        with self.assertRaises(ValueError):
+            run(w, only=["no/such/{year}"])
+
+
 # --- the reads: retries, pacing and stops, through http_reads.Reader with a fake transport ---
 
 
@@ -615,7 +727,8 @@ def reader_over(w, failing=None, tries=3):
 
 def run_main(w, failing=None, tries=3):
     reader, sent, clock = reader_over(w, failing, tries)
-    a = argparse.Namespace(data_url=DATA, curr=CURR, first_year=FIRST, declared=str(cp.DECLARED_PATH), workers=4)
+    a = argparse.Namespace(data_url=DATA, curr=CURR, first_year=FIRST, declared=str(cp.DECLARED_PATH), workers=4,
+                           only=None)
     out = io.StringIO()
     with contextlib.redirect_stdout(out), mock.patch.object(cp, "load_declared", lambda p: DECLARED):
         with self_raises_exit() as code:

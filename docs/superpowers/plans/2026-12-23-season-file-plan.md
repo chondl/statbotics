@@ -231,8 +231,12 @@ of production's stored tables, printing `rows-equal <season> <table> <n> of <n>`
 - **Builds** `python -m src.site.season_figures_fill [--year] [--check-only]` (source
   `job-season-figures-fill`): the seasons of `records_publish.seasons()`, plus 2026 when
   run after Mon 2026-12-28 00:00 PT; per season the check, then
-  `hist/{epoch}/season_figures/{year}` where absent, no index write; its deploy function;
-  the ship's check as the details give it.
+  `hist/{epoch}/season_figures/{year}` where absent, no index write; then, in a run over
+  every season with every live season's files named by the index, the marker
+  `state/season_figures_filled` in the site bucket; its deploy function; the ship's check as
+  the details give it, the declared list's `until_marker` holding past seasons' files
+  unrequired until the marker and a live season's until the index names it; `check_prepared.py
+  --only` and the ship's step `pages-precondition` before anything changes.
 - **Owns** `backend/src/site/season_figures_fill.py` (new), the fill's function in
   `docs/superpowers/rig/deploy/deploy.sh`, `check_prepared.py`; tests
   `test_season_figures_fill.py` (new), `test_check_prepared.py`.
@@ -328,8 +332,8 @@ times in the pull request; then [Before the real rehearsal](#before-the-real-reh
 
 | Ship | Contains | Must be true before | Now? |
 |---|---|---|---|
-| 1, writers | Units 1, 2, 3, 7: both families written, old fields still written | `make test`; the fill's check without writing passes every past season on the local copy of production's stored tables; the contained day under `embedded` prints every publish equal. After `shipped`: `make fill-season-figures`, then the ship's check finds every season's file | yes |
-| 2, pages | Units 4, 5 | the ship's check passes on production after the fill; the page-load measurement and the compatibility pass pass | yes, after ship 1 and the fill |
+| 1, writers | Units 1, 2, 3, 7: both families written, old fields still written; both declared with `until_marker`; the fill's marker; `pages-precondition` | `make test`; the fill's check without writing passes every past season on the local copy of production's stored tables; the contained day under `embedded` prints every publish equal. Its own checks pass: no past season's file is required before the marker, and a live season's once the index names it | yes |
+| 2, pages | Units 4, 5; `until_marker` removed from both families' entries in the declared list | between the ships: each live season published by ship 1's code (`make reprocess-curr-year`, and `make reprocess-year YEAR=2026` before window close), `make fill-season-figures CHECK_ONLY=1`, `make fill-season-figures` (which writes the marker once every season's file is there); the page-load measurement and the compatibility pass pass. Ship 2's `pages-precondition` stops it before anything changes while any season's file is missing | yes, after ship 1 and the fill |
 | 3, old fields leave | `_read_event`, `_read_team` and the gate as under `left_out`; the setting, guard and `matchday.env` line removed | 7 days from ship 2's `shipped` line with no ship of pages reading old fields | dated: ship 2's day plus 7 |
 | Unit 8 | the three watcher changes | `make test`; `make row-encoding-check` prints every row equal | ships when merged |
 

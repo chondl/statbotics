@@ -268,7 +268,8 @@ def test_slice_volume_figures(run):
     # The morning's full cycle: every row of the season (five events, their 232 matches,
     # 137 team events, 121 team years, the 128 teams the season's rosters and district list
     # name, the year) in one publish; its calls: the opening, a batch per table (none over
-    # ROW_STORE_BATCH_ROWS), the commit; its prepared files: every file of a full cycle.
+    # ROW_STORE_BATCH_ROWS), the commit; its prepared files: every file of a full cycle, the
+    # season figures file and the 11 team figures parts among them.
     # 2026txman, which starts the week after the day, adds an event, its 27 team events, the
     # team years and teams of its teams seen at no other event of the slice, and no match (its
     # schedule is `[]` before its start).
@@ -276,7 +277,7 @@ def test_slice_volume_figures(run):
         "year": 1, "events": 5, "team_years": 121, "team_events": 137, "matches": 232, "teams": 128}
     assert sum(v["deletes"] for v in morning["tables"].values()) == 0
     assert morning["calls"] == 8
-    assert files[morning["tick"]][0]["files_written"] == 168
+    assert files[morning["tick"]][0]["files_written"] == 180
 
     # The day (`contained.per_publish`, which `make matchday-local` prints): one publish per
     # cycle a tick started (the slice's 20 on the suite's plan), none deleting a row (no match
@@ -308,9 +309,10 @@ def test_slice_volume_figures(run):
     assert sorted({f["calls"] for f in figures}) == [2, 6, 7]
 
     # Prepared files written per cycle: the event's, its matches' and its teams' files, the
-    # season files, the index; at most 155.
+    # season files (the season figures file and the team figures parts whose rows moved among
+    # them), the index; at most 167.
     written = [f["files"] for f in figures]
-    assert sum(written) == 1_886 and max(written) == 155
+    assert sum(written) == 2_089 and max(written) == 167
 
 
 # ----------------------------------------------------------------------------- the empty state

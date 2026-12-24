@@ -209,6 +209,84 @@ def test_a_season_with_no_season_team_has_no_table_and_no_values(bucket, mirror,
     assert body(bucket.objects[path(1, PAST)])["norm_epa"] is None
 
 
+MARKER_KEY = f"{fill.FILLED_MARKER}.bin"
+
+
+def live_blobs():
+    """The index entries of both live seasons' season figures files and team figures parts,
+    as the publishes of the writers of ship 1 leave them."""
+    paths = [p for y in (2026, CURR) for p in [f"season_figures/{y}"] + storage.team_figures_paths(y)]
+    return {p: f"v2/{p}.aa" for p in paths}
+
+
+def test_a_whole_fill_writes_its_marker_once_every_season_s_file_is_there(
+    bucket, mirror, tables, monkeypatch, capsys  # noqa: F811
+):
+    """The marker (``state/season_figures_filled`` in the site bucket, which the ship's check
+    reads at the data address) is written by a run over every past season that leaves every
+    one written and finds each live season's files named by the index: from it on, the
+    ship's check requires every season's file."""
+    seed_manifest(bucket, hist_epoch=1, blobs=live_blobs())
+    for y in (OLD, PAST):
+        _write_tables(tables, season(y))
+    monkeypatch.setattr(fill, "seasons", lambda: [OLD, PAST])
+    assert fill.main([]) == 0
+    assert body(mirror.objects[MARKER_KEY])["seasons"] == [OLD, PAST]
+    assert path(1, OLD) in bucket.objects and path(1, PAST) in bucket.objects
+    assert f"season-figures-fill: marker written {fill.FILLED_MARKER}" in capsys.readouterr().out
+
+
+def test_no_marker_from_one_season_a_dry_run_or_a_failing_season(
+    bucket, mirror, tables, monkeypatch  # noqa: F811
+):
+    seed_manifest(bucket, hist_epoch=1, blobs=live_blobs())
+    good, bad = season(OLD), season(PAST)
+    next(x for x in bad[3].values() if x.team == 7).norm_epa += 1
+    for o in (good, bad):
+        _write_tables(tables, o)
+    monkeypatch.setattr(fill, "seasons", lambda: [OLD, PAST])
+    fill.main(["--year", str(OLD)])
+    fill.main(["--check-only", "--year", str(OLD)])
+    with pytest.raises(fill.SeasonsNotReproduced):
+        fill.main([])
+    assert MARKER_KEY not in mirror.objects
+
+
+def test_no_marker_while_a_live_season_has_not_published_its_files(
+    bucket, mirror, tables, monkeypatch, capsys  # noqa: F811
+):
+    """A live season's files are written by its first publish with the writers of ship 1,
+    which nothing makes happen at the ship: until each live season has published them, the
+    fill writes the past seasons' files and no marker, names the season and the command
+    whose publish writes it, and fails. A dry run says the same and writes nothing."""
+    blobs = live_blobs()
+    del blobs["team_figures/2026.part=3000"]
+    seed_manifest(bucket, hist_epoch=1, blobs=blobs)
+    _write_tables(tables, season(PAST))
+    monkeypatch.setattr(fill, "seasons", lambda: [PAST])
+    with pytest.raises(fill.LiveSeasonsNotPublished, match="2026"):
+        fill.main(["--check-only"])
+    assert mirror.objects == {}
+    with pytest.raises(fill.LiveSeasonsNotPublished, match="2026"):
+        fill.main([])
+    assert path(1, PAST) in bucket.objects
+    assert MARKER_KEY not in mirror.objects
+    out = capsys.readouterr().out
+    assert ("season-figures-fill 2026 live: the index does not name team_figures/2026.part=3000; "
+            "make reprocess-year YEAR=2026 publishes it") in out
+
+
+def test_the_marker_is_the_declared_list_s():
+    """The ship's check reads the marker the declared list names on the two families."""
+    import json
+    from pathlib import Path
+
+    declared = json.loads((Path(__file__).parent / "data" / "prepared_files.json").read_text())
+    gated = {e["path"]: e.get("until_marker") for e in declared["files"] if "until_marker" in e}
+    assert gated == {"season_figures/{year}": fill.FILLED_MARKER,
+                     "team_figures/{year}.part={start}": fill.FILLED_MARKER}
+
+
 def test_the_seasons_are_every_past_season_with_matches(monkeypatch):
     """Before window close: 2002 to 2025 without 2021. After Mon 2026-12-28 00:00 PT the
     trailing season 2026 is past too."""
