@@ -31,7 +31,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "../../../../..");
 const PAGES = join(REPO, "frontend/tests/pages");
 const RUN = require("./run.js");
-const { CONTAINED, CONTAINED_MOVES, OPEN_CASE, PROFILES, STORED_BEFORE } = require("./scenarios.js");
+const { CONTAINED, CONTAINED_MOVES, DWELL_MS, OPEN_CASE, PROFILES, STORED_BEFORE } = require("./scenarios.js");
 
 const { DATA_ORIGIN, startFakeData } = await import(join(PAGES, "fakeData.mjs"));
 const { SITE_ORIGIN, SITE_RELEASE, startFakeSite } = await import(join(PAGES, "fakeSite.mjs"));
@@ -40,7 +40,18 @@ const { launchBrowser } = await import(join(PAGES, "browser.mjs"));
 const { T0, makeFixtures, stateName } = await import(join(PAGES, "makeFixtures.mjs"));
 
 export const RUNS = 7;
-export const BUILD_STATE = { earlier: stateName("A", "embedded"), new: stateName("A", "left_out") };
+// The two named file states the new build is timed over. `embedded`: the files as production
+// serves them from ship 2 until ship 3 (every event and team file carries the old fields, and
+// past seasons' always will). `left_out`: the files after ship 3 (live seasons' event files
+// without them). The earlier build always reads `embedded` files: it cannot draw the others.
+export const FILE_STATES = { embedded: stateName("A", "embedded"), left_out: stateName("A", "left_out") };
+// The state each build is checked over by default (the page suite's request checks).
+export const BUILD_STATE = { earlier: FILE_STATES.embedded, new: FILE_STATES.left_out };
+// Run by run: a cell whose new build was slower in at least this share of the paired runs,
+// by a median difference above CONSISTENT_MS, is a consistent cost whatever the pass rule
+// says (a spread as large as the cost widens the rule's bound past it).
+export const CONSISTENT_SHARE = 6 / 7;
+export const CONSISTENT_MS = 5;
 // The files the earlier build reads today: state A without the two new families.
 export const BASE_STATE = "A.base";
 const NEW_FAMILIES = /(^|\/)(season_figures|team_figures)\//;
@@ -70,6 +81,19 @@ export function judge(earlier, next) {
   if (e.notDrawn || n.notDrawn || e.median === null || n.median === null) return { earlier: e, new: n, bound: null, pass: false };
   const bound = e.median + Math.max(e.iqr, n.iqr);
   return { earlier: e, new: n, bound, pass: n.median <= bound };
+}
+
+// The paired runs of a cell: `earlier` and `next` map a run's number to its time; a run
+// pairs the two builds' loads of that number (taken in the same round). `slower`: the runs
+// in which the new build was slower; `medianDiff`: the median of new minus earlier.
+export function paired(earlier, next) {
+  const runs = Object.keys(earlier).filter((r) => next[r] !== undefined);
+  const d = runs.map((r) => Math.round(next[r] - earlier[r]));
+  return { runs: d.length, slower: d.filter((x) => x > 0).length, medianDiff: d.length ? median(d) : null };
+}
+
+export function consistentCost(p) {
+  return p.runs > 0 && p.slower >= Math.ceil(p.runs * CONSISTENT_SHARE) && p.medianDiff > CONSISTENT_MS;
 }
 
 // --- expected requests ---
@@ -121,8 +145,20 @@ export function compareRequests(seen, tokens, resolve) {
 // optional: when the store has not answered within its head start the read goes to the
 // network too (the store and the network race, frontend/CLAUDE.md), which a loaded or
 // throttled processor makes common.
-export function expectedOf(spec, build, raced = null) {
-  const pick = (s) => (build === "earlier" ? s.earlier : { before: [...s.earlier.before, ...s.added.before], after: [...s.earlier.after, ...s.added.after] });
+// `files`: the file state the new build reads (FILE_STATES; the tables are written for
+// `left_out`). Over `embedded` files the event file carries the old fields, so the season
+// figures file the new build asks for in the event file's stage is not waited for: it may come
+// either side of content drawn, or not at all for a stored copy (the page suite's
+// seasonFigures.test.mjs holds those requests exactly).
+export function expectedOf(spec, build, raced = null, files = "left_out") {
+  const pickOne = (s) => (build === "earlier" ? s.earlier : { before: [...s.earlier.before, ...s.added.before], after: [...s.earlier.after, ...s.added.after] });
+  const isSf = (t) => /season_figures/.test(t);
+  const pick = (s) => {
+    const p = pickOne(s);
+    if (!(build === "new" && files === "embedded")) return p;
+    const optional = [...new Set([...p.before, ...p.after].filter(isSf).flatMap((t) => t.replace(/^\?/, "").split("|").map((a) => "?" + a)))];
+    return { before: [...p.before.filter((t) => !isSf(t)), ...optional], after: [...p.after.filter((t) => !isSf(t)), ...optional] };
+  };
   const e = pick(spec);
   if (!raced) return e;
   const cold = pick(raced);
@@ -373,6 +409,17 @@ async function step(page, mv, begin = () => {}) {
       },
       { spec: atPath(mv.step.to, mv.pred), to: mv.step.to }
     );
+  } else if (mv.step.kind === "link") {
+    // In the main column, as a visitor's pointer: it rests on the link, then clicks it.
+    const link = page.locator(`#__next .min-h-screen > :nth-child(2) ${mv.step.sel}`).first();
+    await link.hover();
+    await sleep(DWELL_MS);
+    begin();
+    await page.evaluate((spec) => {
+      window.__perfArm(spec);
+      window.__perfStartNow();
+    }, atPath(mv.step.to, mv.pred));
+    await link.click();
   } else if (mv.step.kind === "year") await chooseInMenu(page, "year-select", mv.step.label, mv.pred, begin);
   else if (mv.step.kind === "team") await chooseInMenu(page, "team-select", mv.step.team, mv.pred, begin);
   else throw new Error(`unknown step ${mv.step.kind}`);
@@ -488,7 +535,7 @@ export async function exportFor(commit, { cpus } = {}) {
 // --- the campaign ---
 
 function parseArgs(argv) {
-  const a = { runs: RUNS, profiles: ["broadband", "phone"], cells: null, compatOnly: false };
+  const a = { runs: RUNS, profiles: ["broadband", "phone"], cells: null, compatOnly: false, states: Object.keys(FILE_STATES) };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const v = () => argv[++i];
@@ -500,17 +547,37 @@ function parseArgs(argv) {
     else if (k === "--cells") a.cells = v().split(",");
     else if (k === "--export-cpus") a.cpus = v();
     else if (k === "--compat-only") a.compatOnly = true;
+    else if (k === "--states") a.states = v().split(",");
     else throw new Error(`unknown argument ${k}`);
   }
   for (const p of a.profiles) if (!PROFILES[p]) throw new Error(`no profile ${p}`);
+  for (const s of a.states) if (!FILE_STATES[s]) throw new Error(`no file state ${s} (${Object.keys(FILE_STATES).join(", ")})`);
   return a;
+}
+
+// The round of one run: the earlier build over `embedded` files, and the new build over each
+// file state asked for, the earlier build between them.
+export function seriesOf(builds, states) {
+  const earlier = { build: "earlier", files: "embedded" };
+  if (!builds.includes("new")) return [earlier];
+  const news = states.map((files) => ({ build: "new", files }));
+  return [news[0], earlier, ...news.slice(1)];
 }
 
 const fmt = (v) => (v === null || v === undefined ? "-" : String(Math.round(v)));
 
-function cellTimes(records, cell, mode, profile, build) {
-  const rs = records.filter((r) => r.cell === cell && r.mode === mode && r.profile === profile && r.build === build);
+function cellRecords(records, cell, mode, profile, build, files) {
+  return records.filter((r) => r.cell === cell && r.mode === mode && r.profile === profile && r.build === build && (build === "earlier" || r.files === files));
+}
+
+function cellTimes(records, cell, mode, profile, build, files = "embedded") {
+  const rs = cellRecords(records, cell, mode, profile, build, files);
   return { times: rs.filter((r) => r.ok).map((r) => r.cd), notDrawn: rs.filter((r) => !r.ok).length };
+}
+
+// A cell's times by run, for the paired comparison.
+function byRun(records, cell, mode, profile, build, files) {
+  return Object.fromEntries(cellRecords(records, cell, mode, profile, build, files).filter((r) => r.ok).map((r) => [r.run, r.cd]));
 }
 
 function machineLine() {
@@ -526,13 +593,14 @@ function requestLines(records, fx, cells) {
     const modes = cells.get(r.cell);
     const spec = modes?.[r.mode];
     if (!spec) continue;
-    const exp = expectedOf(spec, r.build, r.mode === "inside" || r.mode === "after" ? modes.cold : null);
-    const state = BUILD_STATE[r.build];
+    const files = r.files ?? "embedded";
+    const exp = expectedOf(spec, r.build, r.mode === "inside" || r.mode === "after" ? modes.cold : null, files);
+    const state = FILE_STATES[files];
     const resolve = (t) => resolveToken(t, state, fx);
     for (const phase of ["before", "after"]) {
       const d = compareRequests(r.requests[phase], exp[phase], resolve);
       if (d.missing.length || d.unexpected.length) {
-        lines.push(`requests ${r.build} ${r.cell} ${r.mode} ${phase} content drawn: missing [${d.missing.join(", ")}] not in the design [${d.unexpected.join(", ")}]`);
+        lines.push(`requests ${r.build} (${files} files) ${r.cell} ${r.mode} ${phase} content drawn: missing [${d.missing.join(", ")}] not in the design [${d.unexpected.join(", ")}]`);
       }
     }
   }
@@ -579,7 +647,7 @@ async function main() {
   const keep = (rs) => {
     for (const r of rs) {
       records.push(r);
-      writeFileSync(join(dir, `${r.build}__${r.cell}__${r.mode}__${r.profile}__r${r.run}.json`), JSON.stringify(r, null, 1));
+      writeFileSync(join(dir, `${r.build}__${r.files}__${r.cell}__${r.mode}__${r.profile}__r${r.run}.json`), JSON.stringify(r, null, 1));
     }
   };
   console.log(`contained page-load measurement: earlier ${earlier.sha.slice(0, 12)}, new ${next ? next.sha.slice(0, 12) : "none"}; ${machineLine()}`);
@@ -613,29 +681,39 @@ async function main() {
           console.log(`earlier build over the left_out files: ${sc.id} ${r.ok ? "drawn" : "not drawn"}`);
         }
       }
+      // One round a run: the earlier build between the new build's two file states, the order
+      // turned round every other run, so neither state sits always further from the earlier
+      // build's loads it is paired with.
+      const series = seriesOf(builds, args.states);
       for (let run = 1; run <= args.runs; run++) {
-        for (const build of builds) {
+        for (const { build, files } of run % 2 ? series : [...series].reverse()) {
           await useBuild(build);
-          data.use(BUILD_STATE[build]);
+          data.use(FILE_STATES[files]);
+          const tag = (rs) => keep(rs.map((r) => ({ ...r, files })));
           for (const profile of args.profiles) {
-            for (const sc of pick(CONTAINED)) keep(await runLoad(env, sc, { profile, build, run }));
-            for (const mv of pick(CONTAINED_MOVES)) keep(await runMove(env, mv, { profile, build, run }));
-            if (!args.cells || args.cells.includes(OPEN_CASE.scenario)) {
-              data.waitMs(OPEN_CASE.key, OPEN_CASE.waitMs);
-              try {
-                const sc = CONTAINED.find((s) => s.id === OPEN_CASE.scenario);
-                const rs = await runLoad(env, sc, { profile, build, run, modes: [OPEN_CASE.mode] });
-                keep(rs.map((r) => ({ ...r, cell: "open-case" })));
-              } finally {
-                data.waitMs(OPEN_CASE.key, 0);
+            for (const sc of pick(CONTAINED)) tag(await runLoad(env, sc, { profile, build, run }));
+            for (const mv of pick(CONTAINED_MOVES)) tag(await runMove(env, mv, { profile, build, run }));
+            // The open case holds the season figures file a joined page waits for: over
+            // `embedded` files the new build waits for none.
+            if (files === "left_out" || build === "earlier") {
+              if (!args.cells || args.cells.includes(OPEN_CASE.scenario)) {
+                data.waitMs(OPEN_CASE.key, OPEN_CASE.waitMs);
+                try {
+                  const sc = CONTAINED.find((s) => s.id === OPEN_CASE.scenario);
+                  const rs = await runLoad(env, sc, { profile, build, run, modes: [OPEN_CASE.mode] });
+                  tag(rs.map((r) => ({ ...r, cell: "open-case" })));
+                } finally {
+                  data.waitMs(OPEN_CASE.key, 0);
+                }
               }
             }
-            if (!args.cells || args.cells.includes(STORED_BEFORE.id)) {
+            // A browser that visited before ship 2 reads `embedded` files whatever the state.
+            if (files === "embedded" && (!args.cells || args.cells.includes(STORED_BEFORE.id))) {
               try {
-                keep(await runStoredBefore(env, useBuild, { profile, build, run }));
+                tag(await runStoredBefore(env, useBuild, { profile, build, run }));
               } finally {
                 await useBuild(build);
-                data.use(BUILD_STATE[build]);
+                data.use(FILE_STATES[files]);
               }
             }
           }
@@ -658,40 +736,56 @@ function report({ records, compat, fx, args, builds, dir }) {
   lines.push(`Contained page-load measurement, ${machineLine()}.`);
   lines.push("Timings are evidence only from an otherwise idle processor; on a loaded machine they are not.");
   lines.push("Content drawn in ms (median, interquartile range in brackets); pass: new median <= earlier median + the larger IQR.");
-  lines.push("");
+  lines.push(`Run by run: slower, the paired runs in which the new build was slower; diff, their median difference in ms; COST: slower in at least ${Math.round(CONSISTENT_SHARE * 7)} of 7 runs by a median above ${CONSISTENT_MS} ms, a consistent cost whatever the pass rule says.`);
   const cells = [];
   for (const sc of CONTAINED) for (const mode of Object.keys(sc.modes)) cells.push([sc.id, mode]);
   for (const mv of CONTAINED_MOVES) cells.push([mv.id, mv.warm ? "warm" : "move"]);
   cells.push([STORED_BEFORE.id, STORED_BEFORE.mode]);
-  const head = ["cell", "mode", "profile", "earlier", "new", "bound", "verdict"];
-  const rows = [];
-  let failed = 0;
-  for (const profile of args.profiles) {
-    for (const [cell, mode] of cells) {
-      const e = cellTimes(records, cell, mode, profile, "earlier");
-      if (!e.times.length && !e.notDrawn) continue;
-      if (builds.includes("new")) {
-        const j = judge(e, cellTimes(records, cell, mode, profile, "new"));
-        if (!j.pass) failed += 1;
-        rows.push([cell, mode, profile, `${fmt(j.earlier.median)} (${fmt(j.earlier.iqr)})${j.earlier.notDrawn ? ` ${j.earlier.notDrawn} not drawn` : ""}`, `${fmt(j.new.median)} (${fmt(j.new.iqr)})${j.new.notDrawn ? ` ${j.new.notDrawn} not drawn` : ""}`, fmt(j.bound), j.pass ? "pass" : "FAIL"]);
-      } else {
-        rows.push([cell, mode, profile, `${fmt(median(e.times))} (${fmt(iqr(e.times))})${e.notDrawn ? ` ${e.notDrawn} not drawn` : ""}`, "-", "-", "-"]);
+  const states = builds.includes("new") ? args.states : [null];
+  const summary = [];
+  for (const files of states) {
+    lines.push("");
+    lines.push(files ? `The new build over the ${files} files (the earlier build over the embedded files):` : "The earlier build alone:");
+    const head = ["cell", "mode", "profile", "earlier", "new", "bound", "verdict", "slower", "diff", ""];
+    const rows = [];
+    let failed = 0;
+    const costs = [];
+    for (const profile of args.profiles) {
+      for (const [cell, mode] of cells) {
+        const e = cellTimes(records, cell, mode, profile, "earlier");
+        if (!e.times.length && !e.notDrawn) continue;
+        if (files) {
+          const n = cellTimes(records, cell, mode, profile, "new", files);
+          if (!n.times.length && !n.notDrawn) continue;
+          const j = judge(e, n);
+          const p = paired(byRun(records, cell, mode, profile, "earlier"), byRun(records, cell, mode, profile, "new", files));
+          const cost = consistentCost(p);
+          if (!j.pass) failed += 1;
+          if (cost) costs.push(`${cell} ${mode} ${profile} (${p.slower} of ${p.runs}, ${fmt(p.medianDiff)} ms)`);
+          rows.push([cell, mode, profile, `${fmt(j.earlier.median)} (${fmt(j.earlier.iqr)})${j.earlier.notDrawn ? ` ${j.earlier.notDrawn} not drawn` : ""}`, `${fmt(j.new.median)} (${fmt(j.new.iqr)})${j.new.notDrawn ? ` ${j.new.notDrawn} not drawn` : ""}`, fmt(j.bound), j.pass ? "pass" : "FAIL", `${p.slower}/${p.runs}`, (p.medianDiff > 0 ? "+" : "") + fmt(p.medianDiff), cost ? "COST" : ""]);
+        } else {
+          rows.push([cell, mode, profile, `${fmt(median(e.times))} (${fmt(iqr(e.times))})${e.notDrawn ? ` ${e.notDrawn} not drawn` : ""}`, "-", "-", "-", "-", "-", ""]);
+        }
       }
     }
+    const widths = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
+    const line = (r) => r.map((c, i) => c.padEnd(widths[i])).join("  ").trimEnd();
+    lines.push(line(head));
+    for (const r of rows) lines.push(line(r));
+    if (files) {
+      lines.push(`${files} files: ${rows.length - failed} of ${rows.length} cells pass the rule; consistent cost in ${costs.length}${costs.length ? ": " + costs.join("; ") : ""}.`);
+      summary.push(`${files}: ${failed} failing the rule, ${costs.length} with a consistent cost`);
+    }
   }
-  const widths = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
-  const line = (r) => r.map((c, i) => c.padEnd(widths[i])).join("  ").trimEnd();
-  lines.push(line(head));
-  for (const r of rows) lines.push(line(r));
   lines.push("");
-  if (builds.includes("new")) lines.push(`${rows.length - failed} of ${rows.length} cells pass; a failing cell is run again on an idle processor (--cells <id>).`);
+  if (summary.length) lines.push(`Summary: ${summary.join("; ")}. A failing or costly cell is run again on an idle processor (--cells <id>).`);
   for (const r of records.filter((r) => r.error)) lines.push(`not measured: ${r.build} ${r.cell} ${r.mode} ${r.profile} run ${r.run}: ${r.error}`);
   lines.push("");
   lines.push(`The open case (not judged): the season figures file held ${OPEN_CASE.waitMs} ms on ${OPEN_CASE.scenario} ${OPEN_CASE.mode}.`);
   for (const profile of args.profiles) {
     for (const build of builds) {
-      const held = cellTimes(records, "open-case", OPEN_CASE.mode, profile, build);
-      const plain = cellTimes(records, OPEN_CASE.scenario, OPEN_CASE.mode, profile, build);
+      const held = cellTimes(records, "open-case", OPEN_CASE.mode, profile, build, "left_out");
+      const plain = cellTimes(records, OPEN_CASE.scenario, OPEN_CASE.mode, profile, build, "left_out");
       if (!held.times.length && !held.notDrawn) continue;
       lines.push(`  ${build} ${profile}: held ${fmt(median(held.times))} (${fmt(iqr(held.times))}), not held ${fmt(median(plain.times))} (${fmt(iqr(plain.times))})`);
     }

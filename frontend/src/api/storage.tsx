@@ -156,10 +156,18 @@ export function startIntentRead(destination: Destination, gate: Gate): Promise<u
     followsTeam: followsTeam(),
   };
   if (isHeader(destination)) return readPageFirst(destination, deps);
-  return import("./intentPageReads").then((m) => {
+  return prepareIntentReads().then((m) => {
     m.installSeasonFigures();
     return readPageFirst(destination, { ...deps, readEventFile: m.readEventFile });
   });
+}
+
+// The readers an intent read toward a team, event or match page needs (intentPageReads.ts,
+// a chunk no page's HTML names), loaded ahead once the first page is drawn and the browser is
+// idle (intentReads.ts), so that intent read does not first wait for their code. webpack
+// keeps a loaded chunk; a chunk that failed to load is asked for again at the next call.
+export function prepareIntentReads() {
+  return import("./intentPageReads");
 }
 
 // Installs the store's companion reads (core/companions.ts), once: by the fetchers that

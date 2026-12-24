@@ -52,6 +52,29 @@ test("a lazily loaded tab whose script is not served shows the status line and r
   }
 });
 
+// An intent read toward a team, event or match page loads its readers' chunk first
+// (api/intentPageReads.ts, storage.tsx's startIntentRead). A chunk not served is a fault of
+// the intent reads, caught there and reported as a caught error, like a tab's missing code;
+// the visitor's click then reads as without an intent read.
+test("an intent read whose readers' code is not served reports the error", async () => {
+  S.data.use("A");
+  const pg = await S.open();
+  let report = null;
+  try {
+    await pg.load("/teams", { clock: T0 });
+    // The collector has loaded Sentry's library (a chunk too) before no script is served.
+    await pg.page.waitForFunction(() => !!window.__SENTRY__, null, { timeout: LIMIT_MS });
+    await pg.context.route(/\/_next\/static\/chunks\//, notFound);
+    report = S.sentry.received((e) => e.tags?.kind === "caught-error", LIMIT_MS, S.sentry.mark());
+    await pg.page.locator('#__next .min-h-screen > :nth-child(2) a[href="/team/254/2027"]').first().hover();
+    const { event } = await report;
+    assert.equal(event.exception?.values?.[0]?.type, "ChunkLoadError");
+  } finally {
+    await report?.catch(() => {});
+    await pg.close();
+  }
+});
+
 test("a simulation worker whose script is not served shows the status line and reports it", async () => {
   S.data.use("A");
   const pg = await S.open();

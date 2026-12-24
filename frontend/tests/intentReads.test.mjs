@@ -59,7 +59,7 @@ const filesOf = (key) => {
   return [[header[key] ?? key]];
 };
 
-function intents({ shown = "/event/2024casj", connection = null, read } = {}) {
+function intents({ shown = "/event/2024casj", connection = null, read, prepare = () => Promise.resolve() } = {}) {
   const clock = { t: T0 };
   let timers = [];
   const reads = [];
@@ -80,6 +80,7 @@ function intents({ shown = "/event/2024casj", connection = null, read } = {}) {
     shownPath: () => shown,
     connection: () => connection,
     warn: (message, error) => warnings.push([message, error]),
+    prepare,
     read:
       read ??
       (async (dest, gate) => {
@@ -159,8 +160,9 @@ test("a sweep across links starts nothing", () => {
   w.advance(10 * INTENT_DWELL_MS);
   assert.deepEqual(w.reads, []);
   assert.deepEqual(w.timers(), []);
-  // A link merely in view is not intent: only hover, press and focus start a read.
-  assert.deepEqual(Object.keys(w.intent).sort(), ["fault", "focus", "hover", "press"]);
+  // A link merely in view is not intent: only hover, press and focus start a read (prepare
+  // loads code, and reads no data).
+  assert.deepEqual(Object.keys(w.intent).sort(), ["fault", "focus", "hover", "prepare", "press"]);
 });
 
 test("a press starts at once; a press while the dwell runs starts the read once", async () => {
@@ -372,6 +374,24 @@ test("an unexpected error in the intent path is reported once per visit", async 
   assert.equal(w.warnings.length, 1);
   assert.match(w.warnings[0][0], /Intent reads/);
   assert.equal(w.warnings[0][1].message, "thrown");
+});
+
+// The destination pages' readers (a chunk of their own) load ahead when the browser asks
+// (intentReads.ts: the first page drawn, the browser idle), so an intent read does not first
+// wait for their code; never under save-data or 2g; a failure to load them is a fault.
+test("the destination pages' readers load ahead when asked, never when saving data, and a failure is a fault", async () => {
+  let loads = 0;
+  const w = intents({ prepare: () => (loads += 1, Promise.resolve()) });
+  w.intent.prepare();
+  assert.equal(loads, 1);
+  const saving = intents({ connection: { saveData: true }, prepare: () => (loads += 1, Promise.resolve()) });
+  saving.intent.prepare();
+  assert.equal(loads, 1);
+  const failing = intents({ prepare: () => Promise.reject(new Error("Loading chunk 8333 failed.")) });
+  failing.intent.prepare();
+  await tick();
+  assert.equal(failing.warnings.length, 1);
+  assert.equal(failing.warnings[0][1].message, "Loading chunk 8333 failed.");
 });
 
 test("addresses that show no data page start nothing", () => {
@@ -736,11 +756,14 @@ test("the page's fetchers and intent reads use the one function per page kind", 
   assert.match(text("api/storage.tsx"), /export function startIntentRead[\s\S]*?readPageFirst\(/);
   // An event page's first reads are one function, loaded only where event files are read:
   // intent reads toward a team, event or match page load it and weigh its companion read
-  // beside its file.
+  // beside its file. The same load, ahead, once the first page is drawn and the browser idle.
   assert.deepEqual(callers(/\bfunction readEventFile\(/), ["api/core/seasonFigures.ts"]);
   assert.match(
     text("api/storage.tsx"),
-    /export function startIntentRead[\s\S]*?freshness\.kind === "of" \? freshness\.path : undefined[\s\S]*?import\("\.\/intentPageReads"\)[\s\S]*?installSeasonFigures\(\);[\s\S]*?readEventFile: m\.readEventFile/
+    /export function startIntentRead[\s\S]*?freshness\.kind === "of" \? freshness\.path : undefined[\s\S]*?prepareIntentReads\(\)[\s\S]*?installSeasonFigures\(\);[\s\S]*?readEventFile: m\.readEventFile/
   );
+  assert.match(text("api/storage.tsx"), /export function prepareIntentReads\(\) \{\s*return import\("\.\/intentPageReads"\);/);
+  assert.match(text("api/intentReads.ts"), /prepare: prepareIntentReads/);
+  assert.match(text("api/intentReads.ts"), /whenContentDrawn\(\(start\) => \{\s*if \(start === "drawn"\) whenQuiet\(\(\) => intent\.prepare\(\)\);/);
   assert.match(text("api/intentPageReads.ts"), /export \{ readEventFile \} from "\.\/core\/seasonFigures";/);
 });

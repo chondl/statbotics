@@ -27,6 +27,18 @@ async function chooseSummary(pg) {
   await pg.waitQuiet();
 }
 
+// The All Time tab's own team select. The header's search box carries the same id
+// (navbar.tsx), and the tab's code loads lazily: until the tab is drawn the search box is
+// the only visible element with the id, and text typed there navigates to the team page.
+// The tab's select is the one visible in the main column (the This Year tab's is hidden
+// once All Time is chosen); waitFor fails if more than one matches.
+async function allTimeSelect(pg) {
+  await pg.page.getByText("All Time", { exact: true }).click();
+  const input = pg.page.locator("#__next .min-h-screen > :nth-child(2) #react-select-team-select-input:visible");
+  await input.waitFor({ timeout: LIMIT_MS });
+  return input;
+}
+
 const summaryText = (pg) =>
   pg.page.evaluate(() => document.querySelector("#__next .min-h-screen > :nth-child(2)")?.textContent ?? "");
 
@@ -65,10 +77,7 @@ for (const value of SEASON_WIDE_VALUES) {
       // The Compare page has no "content drawn" of its own before a team is chosen.
       await pg.setClock(T0);
       await pg.page.goto(`${SITE_ORIGIN}/compare`, { waitUntil: "load" });
-      await pg.page.getByText("All Time", { exact: true }).click();
-      // The This Year tab's select shares the id; the All Time tab's comes after it.
-      const input = pg.page.locator("#react-select-team-select-input:visible").last();
-      await input.waitFor({ timeout: LIMIT_MS });
+      const input = await allTimeSelect(pg);
       const mark = S.data.mark();
       await input.fill("254");
       await input.press("Enter");
@@ -83,11 +92,10 @@ for (const value of SEASON_WIDE_VALUES) {
       // Warm: both stored copies drawn, settled.
       await pg.setClock(await pg.later(61_000));
       await pg.page.reload({ waitUntil: "load" });
-      await pg.page.getByText("All Time", { exact: true }).click();
-      await input.waitFor({ timeout: LIMIT_MS });
+      const inputAgain = await allTimeSelect(pg);
       const again = S.data.mark();
-      await input.fill("254");
-      await input.press("Enter");
+      await inputAgain.fill("254");
+      await inputAgain.press("Enter");
       await pg.page.waitForFunction(() => document.querySelector("svg path") !== null, null, { timeout: LIMIT_MS });
       await pg.waitQuiet();
       const warm = S.data
@@ -114,9 +122,7 @@ test("Compare: the status line of a team whose read failed goes when the team is
     );
     await pg.setClock(T0);
     await pg.page.goto(`${SITE_ORIGIN}/compare`, { waitUntil: "load" });
-    await pg.page.getByText("All Time", { exact: true }).click();
-    const input = pg.page.locator("#react-select-team-select-input:visible").last();
-    await input.waitFor({ timeout: LIMIT_MS });
+    const input = await allTimeSelect(pg);
     const status = () => pg.page.evaluate(() => /Could not load this page's data/.test(document.body.innerText));
     const until = (want) =>
       pg.page.waitForFunction((w) => /Could not load this page's data/.test(document.body.innerText) === w, want, { timeout: LIMIT_MS });

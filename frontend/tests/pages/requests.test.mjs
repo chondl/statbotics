@@ -302,6 +302,25 @@ test("a page holding the season's windows, all closed, probes no event", async (
   }
 });
 
+// The current-season team page reads its team figures part only once its own content is
+// drawn and painted, on a click inside a visit too (where the visit's first page has long
+// been painted), so the part never competes with the team page's first reads.
+test("on a click inside a visit the team figures part is asked after the team page's content is drawn", async () => {
+  for (const state of ["A", "A.left_out"]) {
+    S.data.use(state);
+    const pg = await S.open();
+    try {
+      await pg.load("/teams", { clock: T0 });
+      const team = await pg.inSite("/team/254");
+      const part = S.fx.keyOf(state, "team_figures/2027.part=0");
+      assert.ok(!listed(team.before).includes(part), `${state}: the part was asked before content drawn`);
+      assert.ok(listed(team.after).includes(part), `${state}: the part was not asked after content drawn`);
+    } finally {
+      await pg.close();
+    }
+  }
+});
+
 test("a past-season team page of a team with no current-season record draws its season", async () => {
   // The fixture holds the team's team-year file and no team/{n}: the page reads only its
   // team-year file, so it draws whatever team/{n} holds. Only a real page shows that it
@@ -948,7 +967,9 @@ test("a missing `teams/all` shows the status line in search", async () => {
     const before = await pg.page.evaluate(() => document.body.innerText);
     assert.ok(!before.includes("Could not load"), "the status line was shown before search was used");
     S.data.fail(`${k("teams/all")}.bin`);
-    await pg.page.locator("input#react-select-team-select-input").first().fill("254");
+    // The header's search box shown at this width (the header is the layout's first child),
+    // by place, not by its id alone.
+    await pg.page.locator("#__next .min-h-screen > :nth-child(1) #react-select-team-select-input:visible").fill("254");
     await pg.page.waitForFunction(() => document.body.innerText.includes("Could not load"), null, {
       timeout: LIMIT_MS,
     });

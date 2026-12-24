@@ -15,12 +15,22 @@ import { readTeam } from "./team";
 
 // The current-season team page reads its team's team figures part once its content is
 // drawn, not awaited and under its season part's windows (as team/{n} is read there), so a
-// click to the Summary view finds it in memory and sends no request.
+// click to the Summary view finds it in memory and sends no request. Called from the team
+// page's effect after the draw that shows its data; the read starts at the paint after it:
+// on a first load once the page's content is drawn and painted (whenContentDrawn), on a click
+// inside a visit (the visit's first page long painted) at the next paint.
 export function readTeamFiguresWhenDrawn(team: number, year: number): void {
-  whenContentDrawn(async () => {
-    const part = (await peekStored<SeasonPart>(paths.seasonPart(year, teamPartStart(team))))?.data;
-    void readFreshOrSettled(teamFiguresPartPath(year, team), teamFreshness(part));
-  });
+  whenContentDrawn(() =>
+    afterPaint(async () => {
+      const part = (await peekStored<SeasonPart>(paths.seasonPart(year, teamPartStart(team))))?.data;
+      void readFreshOrSettled(teamFiguresPartPath(year, team), teamFreshness(part));
+    })
+  );
+}
+
+// Runs fn in the frame after the next paint (the paint ends the next frame).
+function afterPaint(fn: () => void): void {
+  window.requestAnimationFrame(() => window.requestAnimationFrame(() => fn()));
 }
 
 // team/{n} for the Summary view and the Compare chart: its current season's row from the

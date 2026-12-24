@@ -411,3 +411,51 @@ test("no page reads an old field but from a file that carries them: other event 
   // team.norm_epa: read by no page.
   assert.deepEqual(where(/\bteam\??\.norm_epa\b/), []);
 });
+
+// The store reads an event file only once its companion reads are installed
+// (installSeasonFigures, api/seasonFiguresReads.ts); a read before that throws outside the
+// read's own catch, and the page would stay on "Loading" with no status line. So the
+// freshness that marks an event file (and its season figures file's) is named only by the
+// import-free readers of event files in core/, and outside core/ those readers are called
+// only by entry points that install first, in the same function, before the call.
+const EVENT_FILE_READERS = /\b(readEventFile|readTeamPage|readCurrentTeamYear|readPageFirst)!?\(/g;
+// A header destination reads no event file (readPageFirst reads its pageFiles).
+const READS_NO_EVENT_FILE = ["if (isHeader(destination)) return readPageFirst(destination, deps);"];
+
+// The calls of an event file's reader, outside core/, with no install before them in their
+// function (the text from the function's start: the last top-level declaration before).
+function readsWithoutInstall(file) {
+  const out = [];
+  for (const m of file.text.matchAll(EVENT_FILE_READERS)) {
+    if (/^\s*(export\s+)?(async\s+)?function\s+$/.test(file.text.slice(Math.max(0, m.index - 30), m.index).split("\n").pop())) continue;
+    const lineStart = file.text.lastIndexOf("\n", m.index) + 1;
+    const line = file.text.slice(lineStart, file.text.indexOf("\n", m.index)).trim();
+    if (READS_NO_EVENT_FILE.includes(line)) continue;
+    const before = file.text.slice(0, m.index);
+    const fnStart = Math.max(before.lastIndexOf("\nexport "), before.lastIndexOf("\nfunction "), before.lastIndexOf("\nasync function "));
+    if (!/\binstallSeasonFigures\(\)/.test(before.slice(fnStart))) out.push(`${file.rel}: ${line}`);
+  }
+  return out;
+}
+
+test("every read of an event file goes through an entry point that installs the store's companion reads first", () => {
+  const where = (re) => files.filter((f) => re.test(f.text)).map((f) => f.rel).sort();
+  assert.deepEqual(where(/\b(eventFreshness|seasonFiguresFreshness)\b/), [
+    "api/core/seasonFigures.ts",
+    "api/core/seasonFiguresReads.ts",
+    "api/core/store.ts",
+    "api/core/teamYear.ts",
+  ]);
+  const outside = files.filter((f) => !f.rel.startsWith("api/core/") && new RegExp(EVENT_FILE_READERS.source).test(f.text));
+  assert.deepEqual(outside.map((f) => f.rel).sort(), ["api/event.tsx", "api/storage.tsx", "api/team.tsx"]);
+  assert.deepEqual(outside.flatMap(readsWithoutInstall), []);
+  // The rule sees what it must: a new fetcher reading an event file with no install.
+  const breach = {
+    rel: "api/newPage.tsx",
+    text: code(`import { readEventFile } from "./core/seasonFigures";\nexport async function getThing(key: string) {\n  // installSeasonFigures() is not called here\n  return readEventFile(key, readFreshOrSettled);\n}\n`),
+  };
+  assert.deepEqual(readsWithoutInstall(breach), ["api/newPage.tsx: return readEventFile(key, readFreshOrSettled);"]);
+  // An install in another function does not count.
+  const elsewhere = { rel: "api/x.tsx", text: "export function a() {\n  installSeasonFigures();\n}\nexport function b() {\n  return readTeamPage(1, 2027, deps);\n}\n" };
+  assert.equal(readsWithoutInstall(elsewhere).length, 1);
+});

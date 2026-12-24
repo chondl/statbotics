@@ -51,6 +51,41 @@ test("the pass rule: the new median within the earlier median plus the larger in
   assert.equal(C.judge(e, { ...e, notDrawn: 1 }).pass, false);
 });
 
+test("run by run: a cell slower in nearly every paired run by more than a few ms is a consistent cost", () => {
+  const e = { 1: 100, 2: 110, 3: 120, 4: 100, 5: 105, 6: 130, 7: 100 };
+  // Slower in 6 of 7 runs, median difference 12 ms: a consistent cost whatever the pass rule.
+  const n = { 1: 112, 2: 122, 3: 140, 4: 106, 5: 117, 6: 120, 7: 113 };
+  const p = C.paired(e, n);
+  assert.deepEqual(p, { runs: 7, slower: 6, medianDiff: 12 });
+  assert.equal(C.consistentCost(p), true);
+  // Slower in every run but by a median of 5 ms: within the measurement's grain.
+  assert.equal(C.consistentCost({ runs: 7, slower: 7, medianDiff: 5 }), false);
+  // A median of 20 ms but slower in only 5 of 7 runs.
+  assert.equal(C.consistentCost({ runs: 7, slower: 5, medianDiff: 20 }), false);
+  // Only the runs both builds drew are paired.
+  assert.deepEqual(C.paired({ 1: 100, 2: 100 }, { 2: 90, 3: 300 }), { runs: 1, slower: 0, medianDiff: -10 });
+});
+
+test("the new build is timed over two named file states: as served until ship 3, and after it", async () => {
+  const S = await suite();
+  assert.deepEqual(Object.keys(C.FILE_STATES), ["embedded", "left_out"]);
+  for (const state of Object.values(C.FILE_STATES)) assert.ok(S.fx.states[state], state);
+  // The earlier build always reads the files as served now.
+  assert.equal(C.BUILD_STATE.earlier, C.FILE_STATES.embedded);
+  // Over `embedded` files the event file carries the old fields: the new build asks for the
+  // season figures file in the event file's stage and does not wait for it, so it may come
+  // either side of content drawn; every other request is as over `left_out` files.
+  const spec = CONTAINED.find((s) => s.id === "team-254").modes.cold;
+  const left = C.expectedOf(spec, "new", null, "left_out");
+  const carried = C.expectedOf(spec, "new", null, "embedded");
+  const plain = (list) => list.filter((t) => !/season_figures/.test(t));
+  assert.deepEqual(plain(carried.before), plain(left.before));
+  assert.deepEqual(plain(carried.after), plain(left.after));
+  for (const t of [...carried.before, ...carried.after].filter((t) => /season_figures/.test(t))) assert.ok(t.startsWith("?"), t);
+  const live = C.expectedOf(CONTAINED.find((s) => s.id === "event-live").modes.cold, "new", null, "embedded");
+  assert.ok(live.before.includes("?live/season_figures/2027") && live.after.includes("?live/season_figures/2027"));
+});
+
 test("requests compared with the design's tokens", () => {
   const id = (t) => t;
   assert.deepEqual(C.compareRequests(["a", "b 404", "c"], ["a", "b 404", "?c", "?d"], id), { missing: [], unexpected: [] });
@@ -62,7 +97,7 @@ test("requests compared with the design's tokens", () => {
 
 test("every entry path of the design's table is a cell, and the open case holds the season figures file", async () => {
   const ids = [...CONTAINED.map((s) => s.id), ...CONTAINED_MOVES.map((m) => m.id)];
-  for (const id of ["event-live", "match-live", "event-settled", "event-past", "match-past", "team-254", "ev-ev", "ev-match", "match-ev", "team-ev", "team-summary", "teams-compare", "compare", "compare-warm", "home", "teams", "events", "records", "team-254-2024"]) {
+  for (const id of ["event-live", "match-live", "event-settled", "event-past", "match-past", "team-254", "ev-ev", "ev-match", "match-ev", "team-ev", "teams-team", "team-summary", "teams-compare", "compare", "compare-warm", "home", "teams", "events", "records", "team-254-2024"]) {
     assert.ok(ids.includes(id), `no cell ${id}`);
   }
   for (const id of ["event-live", "match-live", "team-254"]) {
