@@ -781,9 +781,10 @@ test("the Summary view and the Compare chart read team/{n} only with its team fi
   // Compare shows the status line, never an empty list.
   assert.match(src("pagesContent/compare/multiYear.tsx"), /<DataStatus result=\{failed\} \/>/);
   assert.match(src("api/teamFigures.ts"), /export function getTeamWithFigures[\s\S]*?readTeamWithFigures\(/);
-  // The current-season team page reads the part after its content is drawn.
-  assert.match(src("api/teamFigures.ts"), /whenContentDrawn\([\s\S]*?teamFiguresPartPath\(year, team\), teamFreshness\(part\)/);
-  assert.match(src("pagesContent/team/main.tsx"), /if \(year === CURR_YEAR\) readTeamFiguresWhenDrawn\(team, year\);/);
+  // The current-season team page reads the part after its content is drawn and painted, from
+  // an effect after the draw that shows the current season.
+  assert.match(src("api/teamFigures.ts"), /whenContentDrawn\(\(\) =>\s*afterPaint\([\s\S]*?teamFiguresPartPath\(year, team\), teamFreshness\(part\)/);
+  assert.match(src("pagesContent/team/main.tsx"), /useEffect\(\(\) => \{\s*if \(currentShown\) readTeamFiguresWhenDrawn\(team, CURR_YEAR\);\s*\}, \[team, currentShown\]\);/);
 });
 
 test("the current season's team page is built, not read: no such file is declared", () => {

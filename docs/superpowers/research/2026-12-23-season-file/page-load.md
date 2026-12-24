@@ -5,14 +5,21 @@ The [season-file design](../../specs/2026-12-23-season-file-design.md) ships its
 container: the page-load harness's runner
 ([run.js](../2026-12-11-page-load-performance/harness/run.js)) loads the page suite's test
 export from its fake site and data address (`frontend/tests/pages`), the earlier build's
-pages over the fixture files written under `embedded`, against the new build's pages over the
-files written under `left_out`, for every entry path of
+pages over the fixture files written under `embedded`, against the new build's pages over
+each of the two file states, for every entry path of
 [the design's table](../../specs/2026-12-23-season-file-design-details.md#every-entry-path-seen-in-the-readers-after-the-design).
 It sees added stages and held draws. It cannot see the edge: after ship 2 the live harness
 measures the same cells against the real data address.
 
 ## Terms
 
+- **File states** (`FILE_STATES` in `contained.mjs`): `embedded`, the files as production
+  serves them from ship 2 until ship 3 (every event and team file carries the old fields;
+  past seasons' always will), where the new build draws an event file from its own fields;
+  and `left_out`, the files after ship 3, where it joins each live season's event file with
+  its season figures file. The earlier build always reads `embedded` files (it cannot draw
+  the others). Each run times the earlier build between the new build's two states, the
+  order turned round every other run.
 - **Cell**: an entry path, a load mode and a network profile.
 - **Load modes**: `cold` (a new browser context, the page clock at the fixtures' T0);
   `inside` (a reload with the clock 30 s on: the fresh period, the hint current); `after` (a
@@ -40,6 +47,7 @@ measures the same cells against the real data address.
 | `team-254` | `/team/254` | cold, inside, after | current-season team page, any load |
 | `ev-ev`, `ev-match`, `match-ev` | from `/event/2027aaa` or `/match/2027aaa_qm1` | move | clicks between event and match pages |
 | `team-ev` | `/team/254` to `/event/2027bbb` | move | team page to event |
+| `teams-team` | `/teams` to `/team/254/2027`, the pointer resting 150 ms on the link, then a click (timed from the click) | move | a click from a page that loads none of the event file readers: the intent read needs the readers' chunk |
 | `team-summary` | `/team/254`, season menu "Summary" | move | team page to the Summary view |
 | `compare`, `compare-warm` | `/compare#all-time`, team 254 chosen | move, warm | Compare chart, cold and warm |
 | `teams-compare` | `/teams` to `/compare#all-time`, team 254 chosen | move | Compare by a click |
@@ -67,6 +75,12 @@ whose content was not drawn fails its cell. The open case is reported with its h
 judged. A failing cell is run again on an idle processor (`--cells <id>`); if it still fails,
 ship 2 waits for the cause to be fixed.
 
+Run by run as well: the two builds' loads of one run number are a pair, and the table gives
+for each cell the pairs in which the new build was slower and their median difference. A cell
+slower in at least 6 of 7 pairs by a median above 5 ms is a **consistent cost** (`COST`,
+`consistentCost`), whatever the pass rule says: a spread as large as the cost widens the
+rule's bound past it. Both file states are judged; a consistent cost in either holds ship 2.
+
 ## Running it
 
 From the repository root, once the readers are merged into the joined branch:
@@ -92,7 +106,7 @@ node docs/superpowers/research/2026-12-11-page-load-performance/harness/containe
   `yarn test:pages` cannot run at once.
 - Records, one JSON file a run and mode, go to `harness/data/contained/<time>/` (not kept in
   the repository).
-- `--runs`, `--profiles` and `--cells` narrow a run.
+- `--runs`, `--profiles`, `--cells` and `--states` (`embedded`, `left_out`) narrow a run.
 
 ## Traps
 

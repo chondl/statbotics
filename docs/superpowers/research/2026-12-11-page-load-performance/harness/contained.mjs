@@ -1,14 +1,16 @@
 // The contained page-load measurement of the season-file build
 // (docs/superpowers/research/2026-12-23-season-file/page-load.md): the runner (run.js) pointed
 // at the page suite's fake site and data address (frontend/tests/pages), the earlier build's
-// pages over the `embedded` fixture files against the new build's over the `left_out` files,
-// every entry path of the design's table, `broadband` and `phone`, 7 runs a cell; then one
-// table of medians and interquartile ranges with each cell's verdict under the plan's pass
-// rule, the open case apart, and the compatibility pass.
+// pages over the `embedded` fixture files against the new build's over each named file state
+// (FILE_STATES: `embedded`, as served until ship 3, and `left_out`, after it), every entry
+// path of the design's table, `broadband` and `phone`, 7 runs a cell; then a table per file
+// state of medians and interquartile ranges with each cell's verdict under the plan's pass
+// rule and its paired runs (a consistent cost marked), the open case apart, and the
+// compatibility pass.
 //
 //   node contained.mjs [--earlier <commit>] [--new <commit> | --new-out <dir>] [--runs 7]
-//                      [--profiles broadband,phone] [--cells id,id] [--export-cpus 0,1]
-//                      [--compat-only]
+//                      [--profiles broadband,phone] [--cells id,id] [--states embedded,left_out]
+//                      [--export-cpus 0,1] [--compat-only]
 //
 // --earlier defaults to the merge base of origin/cph-staging and HEAD (the build without the
 // readers). Each commit's test export is built once into .git/page-load-exports/<sha>/out
