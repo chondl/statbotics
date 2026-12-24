@@ -136,8 +136,8 @@ what is named here.
 
 - **Risky because** it is the most intricate code, in the store every page reads through: a
   wrong window shows another visit's values or a false status line, a missed co-read leaves
-  a stored season figures file older than a stored event file, and the head script has one
-  byte to spare (1,199 of 1,200).
+  a stored season figures file older than a stored event file, and the head script is at its
+  bound (1,200 of 1,200 bytes as built: the next byte fails `earlyReads.test.mjs`).
 - **Builds** `joinSeasonFigures` and `normEpa` in the new import-free `seasonFigures.ts`; in
   `readEventFile` the season figures file at its live copy, through the index beside the
   versioned or epoch file, and in the probe both, the first 200 taken; `{kind: "given"}`

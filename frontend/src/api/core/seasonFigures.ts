@@ -48,6 +48,20 @@ export function normEpa(table: NormEpaTable, epa: number): number {
   return Math.trunc(v + 0.5);
 }
 
+// Whether an event file carries the season figures itself: written while the old fields
+// were embedded (every past season's file, a live season's until ship 3, and any copy a
+// browser stored before), it holds `year` and each team event's `epa.norm`, the very values
+// the join would compute, from the same publish. Such a file is drawn from its own fields and
+// needs no season figures file; only a file written without them (`left_out`) does. This is
+// the file's own data, not a second address: nothing is read in its place, and a file
+// without the fields is joined or is the status line. The keys are present or absent as a
+// whole (the writer's `event_file_left_out`); `norm` may be null (a season with no table).
+export function carriesSeasonFigures(data: unknown): boolean {
+  const d = data as { year?: unknown; team_events?: { epa?: object | null }[] } | null;
+  if (!d || d.year === undefined || !Array.isArray(d.team_events)) return false;
+  return d.team_events.every((te) => !!te.epa && "norm" in te.epa);
+}
+
 // The event's data as the page draws it. Both files must be in hand: a missing event file
 // is the event's status line (or not_found), a missing season figures file the status line
 // naming that file; there is no fallback to the event file's own old fields. A season with

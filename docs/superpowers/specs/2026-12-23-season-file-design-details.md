@@ -116,17 +116,28 @@ around the close, it does to the season figures file, which resolves by the same
   through the index once the index arrives, the first 200 taken (as the probe treats the
   event file). `joinSeasonFigures` in a new import-free `src/api/core/seasonFigures.ts` sets
   `year` and each `epa.norm`; the result is `ok` only when both are, and a `missing` of
-  either is the status line with that file's path. Until ship 3 the join replaces the old
-  fields, so no page of ship 2 reads them.
+  either is the status line with that file's path. **An event file that carries the old
+  fields** (`carriesSeasonFigures`: `year` and every team event's `epa.norm` present, as
+  every file written under `embedded` has them: past seasons' files always, live seasons'
+  until ship 3, and every copy a browser stored before ship 2) **is drawn from its own
+  fields** as soon as it is in hand: they are the values the join would compute, from the
+  same publish. It is the file's own data, not a second address: nothing is read in its
+  place. The store then reads no season figures file for a copy drawn with no request
+  (`carries` on `eventFreshness`), and the page does not wait for the one a network read
+  asked for in its stage. Only an event file without the old fields (`left_out`) needs the
+  season figures file, and for it a missing one is the status line.
 - **Freshness** (`store.ts`): the season figures file is read with `{kind: "given"}` windows:
   the held event file's window (`peekStored`, as the current-season team page peeks its
   season part), else the event's window from data the page holds (a season part's
   `event_windows`, the season's event list), else none (fresh). Never the season's windows,
   so a settled event's first view cannot take a copy stored days earlier under another event:
   with none known it is fresh and read. **Co-reading**: every network read of an event file
-  (any page, intent reads, the current-season team page's event reads) and every background
-  check of one reads its season's season figures file in the same stage, one shared request;
-  so its stored copy is never older than a stored event copy of that season. The head script
+  (any page, intent reads, the current-season team page's event reads) reads its season's
+  season figures file in the same stage, one shared request; so its stored copy is never
+  older than a stored event copy of that season. A stored event copy drawn with no request
+  has its season figures file drawn or read on its own, judged by the event's window, and a
+  settled one's is then checked in the background on its own, as every settled copy is (the
+  event file's own check does not read it). The head script
   decides by the event file's hint alone; the season figures file's hint is rewritten under
   the event it was read for (`rehint`).
 - **Summary view and Compare chart**: one reader replaces the current season's row of
@@ -138,12 +149,14 @@ around the close, it does to the season figures file, which resolves by the same
   the part read once more from the network, `readNow`; still absent, the status line.
 - **The head script** (`earlyReads.ts`): the live-year branch of the event and match route
   adds the season figures file's live copy wherever it asks for the event's. Measured with
-  the production data address: 1,199 bytes of the 1,200 allowed, after three savings in the
+  the production data address: 1,200 bytes of the 1,200 allowed, after three savings in the
   same text: the hint reader returns the stored number without `||null`, `C` tests `v>n`
   alone, and the route tests `v?` for a hint present (an absent or unreadable hint is
-  `undefined`, `NaN` or `0`, all falsy and none greater than now). The existing tests pass but
-  the two whose expected URLs gain the file (run against the changed text). No route is
-  added; the Summary view and Compare use none.
+  `undefined`, `NaN` or `0`, all falsy and none greater than now). The bound is held by
+  `frontend/tests/earlyReads.test.mjs`, which fails on the next byte, so a change that adds
+  one fails the suite and with it the ship; nothing at export measures it. The existing
+  tests pass but the two whose expected URLs gain the file (run against the changed text).
+  No route is added; the Summary view and Compare use none.
 
 ## What a visitor sees
 
@@ -159,10 +172,12 @@ of the page-load measurement (scenario, load mode, profile).
 | The same, hint expired | live event copy | season figures live copy, same stage | repeat after the fresh period |
 | The same, hint current, store current | none | none | repeat inside the fresh period |
 | Settled event of a live season, cold, hint absent | probe (live copy, index); then versioned event | season figures live copy in the first stage, versioned after the index, first taken | `event-settled`, cold |
-| Settled event, warm | stored event drawn; background check later | stored season figures drawn; checked with it | semi-warm, reloads |
+| Any event or match whose event file carries the old fields (written under `embedded`), cold or after the fresh period | as above | the season figures file in the same stage as above, not waited for: drawn when the event file is | the page suite (`embedded` files) |
+| Settled event, warm, event file without the old fields | stored event drawn; background check later | stored season figures drawn; after content drawn its own background check, which after a cold load whose probe took the live copy reads the versioned file (2.2 KB) | `event-settled`, after |
+| Settled or past event, warm, stored event file with the old fields and no stored season figures file (a browser that visited before ship 2) | stored event drawn; background check later | none: drawn from the event file's own fields, no season figures file read | `stored-before`, after |
 | Past season's event or match, cold | index; then epoch file | season figures epoch file beside it | `event-past`, cold |
 | Past season, warm | stored copy drawn | stored copy drawn | semi-warm, reloads |
-| Click: event to event, event to match, match to event | memo, or the event's read (live copy or index) | memo, or in the same stage | moves `ev-ev`, `ev-match`, `match-ev` |
+| Click: event to event, event to match, match to event | memo, or the event's read (live copy or index) | memo for the same event; for another event of the season the season figures file read again in the event's stage (a probe asks its live copy and versioned file), though the memo holds a copy inside its fresh period | moves `ev-ev`, `ev-match`, `match-ev` |
 | Click: team page to event | the event's read, `knownFresh` from the season part | season figures in the same stage, by the same rule | move `team-ev` |
 | Current-season team page, any load | season part; event files; `team/{n}` and index beside | team figures part after content drawn; season figures file with the event files, neither awaited | `team-254`, every mode |
 | Click: team page to Summary view | `team/{n}` from memory: no request | team figures part from memory: no request | move `team-summary` |
@@ -172,6 +187,12 @@ of the page-load measurement (scenario, load mode, profile).
 
 The page suite opens each context with the idle set already run (as it does now) and with
 the store holding what the path's earlier steps stored.
+
+Two rows add a request that does not delay content. The settled event's warm load reads the
+versioned season figures file in a background check after content is drawn, like every
+settled copy's check. The click to another event reads the season figures file again in the
+event file's own stage, so content waits for it only when it answers after the event file:
+the open case, and only for an event file without the old fields.
 
 ### Edge misses, and the open case
 
@@ -381,7 +402,7 @@ addresses a cycle to about 20.
 | H1: `team/{n}` carries `team.norm_epa`, which `post_process` sets every cycle, and the measurement left `post_process` out | measured again with `post_process` and the prune; `team.norm_epa` joined the old fields (no page reads it); the scoring teams' files and team part files are in the forced set; counts, year and cost restated (45 files a score, about 1.4 million writes a year) |
 | H2: the Summary view is reached only from the team page, where today the click makes no request | the team page reads the part after its content is drawn; the click reads nothing; the move `team-summary` is in both measurements; no head script route |
 | H3: past seasons' and settled events' pages would gain a short-lived file missing at the edge | the season figures file is versioned: under the epoch for past seasons, through the index beside the event file for settled events; window close moves it with its event files |
-| H4: the head script had 9 bytes left | the change fits: 1,199 of 1,200 bytes, measured, with three savings named |
+| H4: the head script had 9 bytes left | the change fits: 1,200 of 1,200 bytes as built, measured, with three savings named; the next byte fails `earlyReads.test.mjs` |
 | M1: the companion's freshness was not expressible, and shared settled copies could show another visit's values or a false status line | windows from the held event or the page's data, else fresh; co-reading in one stage; the part settled only after the team page read it; a missing row re-reads the part once |
 | M2: the mixed case was not measured and relaxes the requirement | measured in four cases; its own choice (Choice 3) |
 | M3: the fill's range | every past season with matches, from the record files' list, without 2021, with 2026 after Mon 2026-12-28 00:00 PT |

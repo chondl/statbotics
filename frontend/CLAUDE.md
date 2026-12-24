@@ -485,19 +485,30 @@ read from two families of files beside the files they complete, and no component
   (written by `backend/scripts/make_norm_epa_vectors.py`); a change to the computation on
   either side writes the vectors again. The join is `ok` only when both reads are; a
   `missing` of either is the status line naming that file's path. The page draws once,
-  with both files in hand. The join replaces the event file's own `year` and `epa.norm`,
-  so no page reads those fields (`tests/guards.test.mjs`), which leave live seasons' event
-  files at ship 3 (DEPLOY.md §1, "The season-file ships").
+  with both files in hand. **An event file that carries the old fields** (`year` and every
+  team event's `epa.norm`: `carriesSeasonFigures`, every file written under `embedded`,
+  past seasons' always and live seasons' until ship 3, and every copy a browser stored
+  before ship 2) is drawn from its own fields as soon as it is in hand: the same values, from
+  the same publish, the file's own data and not a second address. A stored copy of such a
+  file reads no season figures file (`carries` on `eventFreshness`), and the one a network
+  read asked for in its stage is not waited for. No page reads those fields from any other
+  file (`tests/guards.test.mjs`); they leave live seasons' event files at ship 3 (DEPLOY.md
+  §1, "The season-file ships"), after which every live season's event page joins.
 - **Its address and freshness follow the event file's.** The season figures file is the
   event file's companion (`eventFreshness.companion`; `seasonFiguresFreshness`, kind `of`):
   read at its live copy when the event file is (unsettled, or `knownFresh`), through the
   index beside the event's versioned or epoch file when the event file is read through the
   index, and in the probe both ways at once, the first 200 taken. It is judged by its event's
   window (the held event file, else the page's data, else fresh), never by the season's
-  windows. **Co-reading**: every network read and every background check of an event file,
-  by any page (intent reads and the current-season team page's event reads included), reads
-  its season's season figures file in the same stage, one shared request, so a stored season
-  figures file is never older than a stored event file of its season. Its hint is rewritten
+  windows. **Co-reading**: every network read of an event file, by any page (intent reads
+  and the current-season team page's event reads included), reads its season's season
+  figures file in the same stage, one shared request, so a stored season figures file is
+  never older than a stored event file of its season. A stored event copy drawn with no
+  request has its season figures file drawn or read on its own (unless the copy carries the
+  old fields), and a settled one's copy is checked in the background on its own: the event
+  file's own check does not read it. A click to another event of the season reads the
+  season figures file again beside that event file (a read in flight is shared; a memo copy
+  is not taken). Its hint is rewritten
   under the event it was read for (`rehint`). The head script's live-year branch of the event
   and match routes asks for its live copy wherever it asks for the event's.
 - **The current-season team page** reads its team's team figures part

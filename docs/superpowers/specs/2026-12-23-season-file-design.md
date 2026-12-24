@@ -72,10 +72,18 @@ only. Once pages have moved, the old fields leave live seasons' files; past ones
   `year` in the event's data and computes each team event's normalised EPA from the table
   exactly as the pipeline does, and the page draws once both are in hand
   ([Choice 1](#choice-1-what-an-event-page-draws-before-the-season-figures-file-arrives)).
+- **An event file that carries the old fields is drawn from its own fields** as soon as it
+  is in hand: every file written while they are embedded (past seasons' always, live
+  seasons' until ship 3) and every copy a browser stored before ship 2 holds every value the
+  page shows, from the same publish. It is the file's own data, not a second address. A
+  stored copy of such a file needs no season figures file, so a browser that visited before
+  ship 2 draws its stored event pages with no request, as before; only an event file
+  without the old fields needs the season figures file.
 - **Its freshness follows the event's**: it is judged by the event's window (from the held
-  event file or data the page holds; fresh when neither is known), and every network read or
-  background check of an event file, by any page, reads it in the same stage. So a warm load
-  that draws the event file from the store draws the season figures file too.
+  event file or data the page holds; fresh when neither is known), and every network read of
+  an event file, by any page, reads it in the same stage. So a warm load that draws an event
+  file without the old fields from the store draws the season figures file too; a settled
+  one's copy is checked in the background on its own.
 - **The Summary view** (the team page's table of every season, reached only by a click from
   the team page) **and the Compare chart** (the Compare page's multi-season chart) take the
   current season's row from the team's team figures part. The current-season team page reads
@@ -83,8 +91,9 @@ only. Once pages have moved, the old fields leave live seasons' files; past ones
   as today; both are judged as `team/{n}` is there. A team with a current-season row and none
   in the part has the part read once more from the network, then the status line.
 
-A missing season figures file or team figures part is a defect: the status line names it and
-the ship's check fails. There is no fallback to the old fields.
+A missing season figures file (for an event file without the old fields) or team figures
+part is a defect: the status line names it and the ship's check fails. There is no fallback
+to the old fields.
 
 ## What a visitor sees
 
@@ -96,7 +105,10 @@ Every entry path, its requests and its measurement are in
 | Event, match: unsettled event, cold | live copy of the season figures file, at the event file's moment | equal when both hit or the event file misses; the open case is Choice 1 |
 | Event, match: settled event of a live season, cold | the season figures file at its live copy at once and through the index beside the event file, the first taken | its versioned copy changes exactly when today's event file did (`year` moves with every score) and every event of the season shares it |
 | Event, match: past season, cold | the season figures file under the epoch, beside the event file | both immutable, after the same index read |
-| Event, match: warm load or click | requested exactly when the event file is | the shared stage above |
+| Event, match: event file with the old fields, any load | the season figures file as above, not waited for | drawn when the event file is in hand |
+| Event, match: warm load of a stored event file with the old fields and no stored season figures file (visited before ship 2) | none | drawn from the stored event file's own fields, as today |
+| Event, match: warm load or click | requested exactly when the event file is; a click to another event of the season reads it again beside that event file | the shared stage above |
+| Settled event, warm, event file without the old fields | its versioned copy, in a background check after content drawn | after content |
 | Summary view (a click from the team page) | none at the click | the part was read after the team page was drawn |
 | Compare chart, cold | the team figures parts through the index | two steps beside `team/{n}`'s three (index, team part file, file) |
 | Current-season team page | its part and season figures file, not awaited | its content waits for neither |
@@ -104,8 +116,8 @@ Every entry path, its requests and its measurement are in
 
 - **Bytes**: an event page about 1.4 KB more (2.2 KB added, `year` gone from the event file);
   the current-season team page 13 to 23 KB more after it is drawn.
-- **The open case** remains only for unsettled events, whose two live copies expire at the
-  edge on their own 60 s clocks. Under the watcher a publish purges the season figures file
+- **The open case** remains only for unsettled events whose event file lacks the old fields
+  (from ship 3), whose two live copies expire at the edge on their own 60 s clocks. Under the watcher a publish purges the season figures file
   where today it purges every live event's file: misses after a publish are no more frequent.
 - **Values**: exactly today's for files of one publish; a page can join two publishes' files
   for up to about two minutes, a choice put to the owner
@@ -191,6 +203,7 @@ flowchart TB
 | Season figures file | `season_figures/{year}`, every season with matches; R2 keys `v2/…`, `live/…`, `hist/{epoch}/…` like an event file's | one per season, never removed; versions collected like every versioned file | the path grammar and its shared vectors, the declared list |
 | Team figures part | `team_figures/{year}.part={start}`, the season parts' 11 starts | while its season is live; no longer named after window close | the same |
 | Setting `SEASON_WIDE_FIELDS` | `embedded` or `left_out` | from ship 1 to ship 3, then removed | `backend/src/settings.py` and its check |
+| The fill's marker | `state/season_figures_filled` in the site bucket (`no-store`) | written once by the fill; read by the ship's check at the data address; a 404 the edge cached only delays the stricter check | `season_figures_fill.py`, the declared list's `until_marker` |
 
 Both follow the existing grammar of a season's files; no name is derived, so none is renamed.
 
@@ -249,8 +262,8 @@ Each finding of the review of Wed 2026-12-23 is folded into the body; the list w
 changed is in [the details](2026-12-23-season-file-design-details.md#adversarial-review-folded-in).
 H1: counts measured again with the teams post-processed; `team.norm_epa` joined the old
 fields. H2: the Summary view's part is read after the team page draws. H3: the season figures
-file is versioned, under the epoch for past seasons. H4: the head script fits, 1,199 of 1,200
-bytes. M1 to M4 and L1 to L6: freshness, missing rows, mixed values (Choice 3), the fill's
+file is versioned, under the epoch for past seasons. H4: the head script fits: 1,200 of 1,200
+bytes as built (1,199 as first measured), and the next byte fails its test. M1 to M4 and L1 to L6: freshness, missing rows, mixed values (Choice 3), the fill's
 range and check, terms, marks.
 
 ## Differences from the code as built

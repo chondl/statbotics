@@ -13,7 +13,7 @@ import type { Freshness } from "./store";
 import { LIVE_LIST, OWN_WINDOWS, SEASON_FILE, SETTLED, eventFreshness, homeListingFreshness, seasonEventsFreshness, seasonFiguresFreshness } from "./store.ts";
 import type { SeasonFiguresFile } from "../../types/seasonFigures";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { joinSeasonFigures, seasonFiguresPathOf } from "./seasonFigures.ts";
+import { carriesSeasonFigures, joinSeasonFigures, seasonFiguresPathOf } from "./seasonFigures.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { eventPlacesPath, hasEventPlaces, teamEventsFreshness, teamEventsPath } from "./teamEvents.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
@@ -209,12 +209,18 @@ export function destinationKey(d: Destination): string {
 // An event page's and a match page's data: the event file, fresh inside the event's own
 // window, joined with its season's season figures file, read with it in the same stage
 // (store.ts, "Companions") and judged by the event's window. The page draws once, when
-// both are in hand; either missing is the status line naming it.
+// both are in hand; either missing is the status line naming it. An event file that
+// carries the season figures itself (`carriesSeasonFigures`: written with the old fields
+// embedded) is drawn from its own fields as soon as it is in hand: the store reads no
+// season figures file for such a copy drawn with no request, and the one a network read
+// asked for in its stage is not waited for.
 export async function readEventFile(key: string, read: Read): Promise<Fetched<EventData>> {
   const path = paths.event(key);
   const event = read<EventData>(path, eventFreshness as Freshness<EventData>);
   const figures = read<SeasonFiguresFile>(seasonFiguresPathOf(path), seasonFiguresFreshness(path) as Freshness<SeasonFiguresFile>);
-  return joinSeasonFigures(await event, await figures);
+  const e = await event;
+  if (e.status === "ok" && carriesSeasonFigures(e.data)) return e;
+  return joinSeasonFigures(e, await figures);
 }
 
 // A team page's season: the current season is built from its season part, event files and

@@ -46,15 +46,17 @@ function paths(value) {
       warm: ["live/event/2027aaa", SF],
     },
     {
-      // The probe: the season figures file's live copy at once (the first 200 taken); the
-      // warm load draws both stored copies and checks both after content drawn.
+      // The probe: the season figures file's live copy at once (the first 200 taken). The
+      // warm load draws the stored event file; one without the old fields draws the stored
+      // season figures file with it and checks both after content drawn, one with them
+      // (`embedded`) needs no season figures file and checks the event file alone.
       id: "settled event of a live season",
       path: "/event/2027bbb",
       was: ["live/event/2027bbb 404", "manifest", k("event/2027bbb")],
       cold: ["live/event/2027bbb 404", SF, "manifest", k("event/2027bbb")],
       inside: [],
       warm: [],
-      warmAfter: ["manifest", k("season_figures/2027")],
+      warmAfter: value === "embedded" ? ["manifest"] : ["manifest", k("season_figures/2027")],
     },
     {
       id: "trailing season's unsettled event",
@@ -197,9 +199,25 @@ test("the season figures file is requested in the event file's stage, not after 
 });
 
 // Choice 1 (a): the page draws once, when both files are in hand. The open case: the event
-// file answers and the season figures file's live copy is slow (an edge miss).
+// file answers and the season figures file's live copy is slow (an edge miss). It exists
+// only for an event file without the old fields (`left_out`); one with them is drawn from
+// its own fields as soon as it is in hand.
 test("the open case: the page draws nothing until the season figures file arrives, then draws once", async () => {
+  // With the old fields embedded: drawn while the season figures file is still held.
   S.data.use("A");
+  const now = await S.open();
+  const holdIt = S.data.hold(`${SF}.bin`);
+  try {
+    const asked = S.data.received((p) => p === `${SF}.bin`, LIMIT_MS);
+    await now.setClock(T0);
+    await now.page.goto(`${SITE_ORIGIN}/event/2027aaa`, { waitUntil: "commit" });
+    await asked;
+    await now.page.waitForFunction(() => /Marker A/.test(document.body.innerText), null, { timeout: LIMIT_MS });
+  } finally {
+    holdIt();
+    await now.close();
+  }
+  S.data.use("A.left_out");
   const pg = await S.open();
   const release = S.data.hold(`${SF}.bin`);
   try {
@@ -230,30 +248,125 @@ test("the open case: the page draws nothing until the season figures file arrive
   }
 });
 
-// No fallback to the old fields: a season figures file that cannot be read is the status
-// line naming it, also when the event file carries the old fields.
-test("a missing season figures file is the status line naming it, reported with its path", async () => {
-  for (const value of SEASON_WIDE_VALUES) {
-    S.data.use(stateName("A", value));
+// An event file without the old fields needs its season figures file: one that cannot be
+// read is the status line naming it, never a fallback. An event file with them carries every
+// value the page shows and is drawn from its own fields.
+test("a missing season figures file is the status line naming it, reported with its path, for an event file without the old fields", async () => {
+  S.data.use(stateName("A", "left_out"));
+  const pg = await S.open();
+  try {
+    await pg.context.route(`${DATA_ORIGIN}/**/season_figures/**`, (route) =>
+      route.fulfill({ status: 404, contentType: "text/html", body: "Not Found" })
+    );
+    const report = S.sentry.received((e) => e.tags?.subject === "season_figures/2027", LIMIT_MS, S.sentry.mark());
+    await pg.setClock(T0);
+    await pg.page.goto(`${SITE_ORIGIN}/event/2027aaa`, { waitUntil: "commit" });
+    const { event } = await report;
+    assert.equal(event.tags.kind, "status-line");
+    assert.equal(event.tags.status, "404");
+    const text = await pg.page
+      .waitForFunction(() => (/Could not load this page's data/.test(document.body.innerText) ? document.body.innerText : null), null, {
+        timeout: LIMIT_MS,
+      })
+      .then((h) => h.jsonValue());
+    assert.ok(!/Marker A/.test(text), "the event was drawn without its season figures file");
+  } finally {
+    await pg.close();
+  }
+  S.data.use(stateName("A", "embedded"));
+  const with404 = await S.open();
+  try {
+    await with404.context.route(`${DATA_ORIGIN}/**/season_figures/**`, (route) =>
+      route.fulfill({ status: 404, contentType: "text/html", body: "Not Found" })
+    );
+    await with404.load("/event/2027aaa", { clock: T0 });
+    const text = await lastText(with404);
+    assert.match(text, /Marker A/);
+    assert.doesNotMatch(text, /Could not load/);
+  } finally {
+    await with404.close();
+  }
+});
+
+// A browser that visited before ship 2 holds stored event files written with the old fields
+// and no season figures file. Emulated: a cold load stores both, then the stored season
+// figures copy is deleted from the browser's store, as the earlier build never wrote one.
+async function forgetStored(pg, path) {
+  await pg.page.evaluate(
+    (key) =>
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open("keyval-store");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const tx = open.result.transaction("keyval", "readwrite");
+          tx.objectStore("keyval").delete(key);
+          tx.oncomplete = () => {
+            open.result.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+    `v7_${path}`
+  );
+}
+
+test("a stored event file with the old fields and no stored season figures file draws with no request, past the minute", async () => {
+  for (const [path, figures] of [
+    ["/event/2027bbb", "season_figures/2027"],
+    ["/event/2024casj", "season_figures/2024"],
+  ]) {
+    S.data.use(stateName("A", "embedded"));
     const pg = await S.open();
     try {
-      await pg.context.route(`${DATA_ORIGIN}/**/season_figures/**`, (route) =>
-        route.fulfill({ status: 404, contentType: "text/html", body: "Not Found" })
-      );
-      const report = S.sentry.received((e) => e.tags?.subject === "season_figures/2027", LIMIT_MS, S.sentry.mark());
-      await pg.setClock(T0);
-      await pg.page.goto(`${SITE_ORIGIN}/event/2027aaa`, { waitUntil: "commit" });
-      const { event } = await report;
-      assert.equal(event.tags.kind, "status-line", value);
-      assert.equal(event.tags.status, "404", value);
-      const text = await pg.page
-        .waitForFunction(() => (/Could not load this page's data/.test(document.body.innerText) ? document.body.innerText : null), null, {
-          timeout: LIMIT_MS,
-        })
-        .then((h) => h.jsonValue());
-      assert.ok(!/Marker A/.test(text), `${value}: the event was drawn without its season figures file`);
+      await pg.load(path, { clock: T0 });
+      const text = await lastText(pg);
+      await forgetStored(pg, figures);
+      const warm = await pg.load(path, { clock: await pg.later(61_000), how: "reload" });
+      assert.deepEqual(listed(warm.before), [], `${path}: before content drawn`);
+      // The event file's own check, and nothing of the season figures file.
+      assert.deepEqual(listed(warm.after), ["manifest"], `${path}: after content drawn`);
+      assert.equal(await lastText(pg), text, `${path}: other values`);
     } finally {
       await pg.close();
     }
+  }
+});
+
+test("a stored event file without the old fields and no stored season figures file reads the season figures file", async () => {
+  const k = (path) => S.fx.keyOf(stateName("A", "left_out"), path);
+  S.data.use(stateName("A", "left_out"));
+  const pg = await S.open();
+  try {
+    await pg.load("/event/2027bbb", { clock: T0 });
+    const text = await lastText(pg);
+    await forgetStored(pg, "season_figures/2027");
+    const warm = await pg.load("/event/2027bbb", { clock: await pg.later(61_000), how: "reload" });
+    assert.ok(listed(warm.before).includes(k("season_figures/2027")), listed(warm.before).join());
+    assert.equal(await lastText(pg), text);
+  } finally {
+    await pg.close();
+  }
+});
+
+test("offline, a stored event file with the old fields and no stored season figures file still draws", async () => {
+  S.data.use(stateName("A", "embedded"));
+  const pg = await S.open();
+  try {
+    await pg.load("/event/2027aaa", { clock: T0 });
+    await forgetStored(pg, "season_figures/2027");
+    // Past the event's minute, so the page asks the data address, which answers nothing.
+    await pg.context.route(`${DATA_ORIGIN}/**`, (route) => route.abort("internetdisconnected"));
+    await pg.setClock(await pg.later(61_000));
+    await pg.page.reload({ waitUntil: "commit" });
+    const text = await pg.page
+      .waitForFunction(() => (/Marker A|Could not load/.test(document.body.innerText) ? document.body.innerText : null), null, {
+        timeout: LIMIT_MS,
+      })
+      .then((h) => h.jsonValue());
+    assert.match(text, /Marker A/);
+    assert.doesNotMatch(text, /Could not load this page's data/);
+  } finally {
+    await pg.close();
   }
 });
