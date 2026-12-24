@@ -10,7 +10,7 @@ Written Wed 12-23 12:30 PT. The question is the owner's: what can be done about 
    - Hand over the score's own rows first, and all other rows before the render.
    - Encode JSON with orjson. It gave byte-identical output on all 17,624 week-1 rows and builds rows about 2.4 times faster.
    - Result: **180 s worst case on a slow host (120 s of margin)**. The score's own rows take about 155 s.
-4. **The held case** (33,850 rows, with every later schedule already posted) is believed not to happen. A qualification schedule is made at the event itself, so TBA holds schedules only for events already under way. If it did happen: 346 s as built, 274 s with the fix, 243 s if the send is also made about four times faster (an estimate).
+4. **The held case** (33,850 rows, with every later schedule already posted) does not happen: match schedules are posted 24 hours or less before their matches (the owner, Wed 2026-12-23), so TBA holds schedules only for events already under way. Were far-off schedules ever held, updating their rows infrequently until closer to match time is acceptable to the owner; it is not built. If it did happen: 346 s as built, 274 s with the fix, 243 s if the send is also made about four times faster (an estimate).
 5. **Product option, the owner's to decide:** 64% of week-1 rows belong to teams that have not played yet. These rows could be refreshed every few minutes instead of every cycle. After 10 minutes such a row is off by a median of 0.14 EPA points (largest 0.71). With the fix this is not needed.
 6. **Not known until a real run:** the real send rate of a week-1 cycle to the row store, and API read latency while sends run faster.
 
@@ -117,7 +117,7 @@ The other **6,323 rows** cannot be derived that way: 957 played team years, 2,98
 - **What the recording can show.** It holds every answer as finally recorded, with `post_result_time` for scores, but no time when each event's schedule first appeared. The stand-in serves an event's matches as `[]` before its start date (`stand_in/timeline.py`), which is an assumption.
 - **What is believed (not measured).** A qualification schedule is generated at the event by the field system after practice, and posted the evening before or the morning of qualification. Playoff matches appear as alliances are picked.
 - **So on a week-1 Saturday,** TBA holds schedules only for that weekend's events, which are already in the 17,624. Team lists of later events are posted weeks ahead, and those rows (the 8,514 start-only team events) are already counted.
-- **Conclusion.** The held case needs schedules posted a week or more ahead, which is **believed not to happen**.
+- **Conclusion.** The held case needs schedules posted a week or more ahead, which does not happen: the owner stated on Wed 2026-12-23 that match schedules are posted 24 hours or less before their matches.
 - **The first real check:** the watcher's `seen` journal (or the starter's digests) in week 0 and week 1 of 2027 shows when each `event/{key}/matches` first stopped being empty.
 
 ## 3. Remedies
@@ -155,11 +155,11 @@ These runs keep the as-built build of 0.58 ms a row. Adding orjson takes about 1
   - **Every one of the 17,624 rows (columns, body and hash) is byte-identical** to the pipeline's.
   - Re-encoding the reference bodies alone was also identical for orjson, for pydantic's Rust `dump_json` and for `json`.
   - Time: **0.611 → 0.308 ms a row** (CPU, best of 3, same process; 2.0 times faster). With the match model shared between row and boards, **0.255 ms a row (2.4 times faster)**.
-- **Not a free swap.** orjson writes NaN as `null` where `json` raises. A check for non-finite numbers before encoding keeps the refusal: 0.07 ms a match row, much less for the others (**M**).
+- **Not a free swap.** orjson writes NaN as `null` where `json` raises. A check for non-finite numbers before encoding keeps each encoding's own rule: the refusal in the hash's columns and the board rows, `null` in the answer as the route's pydantic step writes it: 0.07 ms a match row, much less for the others (**M**).
 - **Cost.** The change sits in shared code (`row_store/answer.py`, `boards.py`, `rows.py`), so the tick changes too. `inputs_version` moves, and the next release rebuilds every row, owed as a release rebuild, as any code change does.
 - **Building straight from Arrow columns, and DuckDB or Polars writing bodies column-wise: not tried.** The bodies are nested objects from each model's `to_dict` (the 2026 game's breakdown included), with Python's float notation. Reproducing that column-wise is a second implementation of every `to_dict`, with high exactness risk, for a step that is no longer binding.
-- **A Rust extension.** What remains after orjson is Python walking objects (`to_dict`, `to_row`, `from_row`). Only a port of every model's `to_dict`, with pydantic's JSON-mode rules, would remove it. It would save at most about 4 s twice on a slow host (build 4.3 s → about 0). It is not needed, and exactness would rest on a second implementation.
-- **The same reasoning for finding changed rows.** A Rust or Arrow digest could take it from about 5.4 s to about 1 s on a slow host (**E**, from the 1.7 s of `to_row` in its profile). That saves about 4 s twice. It is a later option.
+- **A Rust extension.** What remains after orjson is Python walking objects (`to_dict`, `to_row`, `from_row`). Only a port of every model's `to_dict`, with pydantic's JSON-mode rules, would remove it. It would save at most about 4 s twice on a slow host (build 4.3 s → about 0). It is not needed, and exactness would rest on a second implementation. The owner decided on Wed 2026-12-23 that no hot loop is rewritten in Rust: most of week 1's lateness is fixed waiting, and the levers first in line if more margin is needed are a shorter cycle and a shorter API Worker cache.
+- **The same reasoning for finding changed rows.** A Rust or Arrow digest could take it from about 5.4 s to about 1 s on a slow host (**E**, from the 1.7 s of `to_row` in its profile). That saves about 4 s twice. Not built, by the owner's decision above (no hot loop rewritten in Rust).
 - **The rating code** stays unchanged in Python by requirement. In week 1 the saved point cannot help, because every week-1 score forces the whole season.
 
 **(b) Several processes, or a larger container.**

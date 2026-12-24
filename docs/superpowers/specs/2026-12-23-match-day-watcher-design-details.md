@@ -67,7 +67,9 @@ files and the live copies of changed live files.
   before its start, believed to be how TBA serves unposted schedules): the figure the
   chain and the cost use; the container measurement reproduced it exactly. **33,850** is
   measured in a container for the season holding every later match unplayed, to 05-28
-  (the stand-in refuses 2026bc's matches from 05-29), the held case of Choice 5.
+  (the stand-in refuses 2026bc's matches from 05-29): a case that does not arise, since
+  match schedules are posted 24 hours or less before their matches (the owner, Wed
+  2026-12-23), kept as a bound.
   **39,916** is measured by the replay of 2026-03-07 (DEPLOY.md §3, "The replay"), which
   held every later match of the whole season: the upper bound of the row cost.
   **16,169** is 39,916 less the replay's 23,747 unposted matches, derived and no longer
@@ -608,7 +610,10 @@ first, uploads with the levers: cycle 0.3 + 5 + 37 = 42 s. API 61 + 42 + 0.3 + 5
 Fast host: API 61 + 22 + 0.3 + 2.5 + 41 + 41 + 30 = 198 s; loaded 61 + 22 + 0.3 + 2.5 +
 18.7 + 0.6 + 7 = 112 s; within a visit 172 s.
 
-**Week 1 with every later match held** (33,850 rows, 2,154 files, measured on a fast host:
+**Week 1 with every later match held**, a bound only: schedules are posted 24 hours or less
+ahead, so week 1 holds no later week's schedule, and were far-off schedules ever held their
+rows could be updated infrequently until closer to match time (acceptable to the owner, not
+built). (33,850 rows, 2,154 files, measured on a fast host:
 computing 13.3 s, render 24.8 s, processor steps 38.4 s; rows built only 57.5 s; sending
 scaled to 79 to 150 s). Fast host: API 61 + 38 + 0.3 + 13.3 + 79 + 79 + 30 = 301 s. Slow
 host (twice the processor figures): API 61 + 77 + 0.3 + 27 + 150 + 150 + 30 = 495 s; page
@@ -829,9 +834,6 @@ Not needed: a Google credential in the container, a purge-only token, a GitHub s
   February, about 25 requests a second, from the starter's Durable Object. Under (a) a
   change 8 to 60 days out waits up to 270 s more than the chain, about 9 minutes on a day
   without play; further out up to 1,770 s more.
-- **Choice 5**: the figures are in "How late a change can be", week 1. The second process
-  of (b), measured on 23,177 rows, saved 7 s of 54 and needed about 1.8 GB more; memory for
-  it in week 1 (about 200 hours) is about $3.
 
 ## The later improvement
 
