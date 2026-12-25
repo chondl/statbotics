@@ -4,7 +4,8 @@
 // legacy slice's headers, and the summary line, the run file and the exit status.
 import { describe, expect, it } from "vitest";
 import schemaJson from "../../../backend/src/row_store/schema.json";
-import { judgeBursts, MIN_PAUSE_MS, run, slowness, slownessKey, summarise, type RunLine, type RunnerIo } from "../../scripts/synthetic-test";
+import { judgeBursts, MIN_PAUSE_MS, overLimitWaiting, run, slowness, slownessKey, summarise, type RunLine, type RunnerIo } from "../../scripts/synthetic-test";
+import { ClientLimits, type Clock } from "../../src/limits";
 import productionCatalogue from "../../scripts/synthetic/catalogue.json";
 import { generate, type Catalogue, type RequestLine, type Schema } from "../../src/synthetic";
 import { burstRole } from "../../src/synthetic/generate";
@@ -381,9 +382,11 @@ describe("the synthetic test's runner", () => {
       expect(by(`statbotics-synthetic-test/1 app-client-${k}`).length).toBe(10);
       expect(s.most.get(`statbotics-synthetic-test/1 app-client-${k}`)).toBe(4);
     }
-    expect(by("statbotics-synthetic-test/1 over-limit-client").length).toBe(29);
+    // A test address that never refuses: the over-limit client goes on to the end of its supply,
+    // half its budget, and no further.
+    expect(by("statbotics-synthetic-test/1 over-limit-client").length).toBe(300);
     expect(s.most.get("statbotics-synthetic-test/1")).toBe(4);
-    expect(s.most.get("statbotics-synthetic-test/1 over-limit-client")).toBe(29);
+    expect(s.most.get("statbotics-synthetic-test/1 over-limit-client")).toBeGreaterThanOrEqual(29);
     expect(s.most.get("statbotics-synthetic-test/1 second-client")).toBe(1);
     // The app burst: the four app clients' requests in flight together, 4 each.
     expect(s.mostApps()).toBe(16);
@@ -414,6 +417,146 @@ describe("the synthetic test's runner", () => {
     expect(bursting.some((c) => firstBurst.has(`${c.path}?${c.query}`))).toBe(false);
   });
 
+  // The test address modelled on a clock the test moves: every client's requests pass the API
+  // Worker's own queue (`ClientLimits`, acting: 4 in flight, 30 s in the queue, 600 a minute),
+  // then take the time `ms` gives them; the row store reads whole-table sorts one at a time
+  // (its turn). So each burst is judged as production's limits would treat it, at any speed.
+  function limitsFake(ms: (path: string, query: string) => number) {
+    let now = INSIDE;
+    let seq = 0;
+    let moves = 0;
+    let timers: { at: number; seq: number; fn: () => void }[] = [];
+    const clock: Clock = {
+      now: () => now,
+      after: (wait, fn) => {
+        moves += 1;
+        const t = { at: now + wait, seq: seq++, fn };
+        timers.push(t);
+        return () => {
+          timers = timers.filter((x) => x !== t);
+        };
+      },
+    };
+    const wait = (t: number) => new Promise<void>((resolve) => clock.after(t, resolve));
+    const queues = new Map<string, ClientLimits>();
+    const minutes = new Map<string, { minute: number; n: number }>();
+    const refused = { budget: 0, queue: 0 };
+    let turnFree = 0;
+    const files: Record<string, string> = { "catalogue.json": JSON.stringify(sampleCatalogue) };
+    const out: string[] = [];
+    const io: RunnerIo = {
+      readFile: async (name) => files[name],
+      appendFile: async (name, text) => {
+        files[name] = (files[name] ?? "") + text;
+      },
+      writeFile: async (name, text) => {
+        files[name] = text;
+      },
+      secret: async () => "a-token",
+      print: (line) => out.push(line),
+      now: () => now,
+      mono: () => now,
+      sleep: wait,
+      fetch: async (input, init) => {
+        moves += 1;
+        const url = new URL(String(input));
+        if (url.pathname === "/v3/" && init?.method === undefined) return new Response("{}", { headers: { "x-statbotics-release": RELEASE } });
+        const agent = new Headers(init?.headers).get("user-agent") as string;
+        const queue = queues.get(agent) ?? new ClientLimits(clock, () => undefined);
+        queues.set(agent, queue);
+        const minute = Math.floor(now / 60_000);
+        const m = minutes.get(agent);
+        const perMinute = m !== undefined && m.minute === minute ? m.n + 1 : 1;
+        minutes.set(agent, { minute, n: perMinute });
+        const entered = await queue.enter({ client: agent, perMinute, acting: true, userAgent: agent, country: "US", asOrg: "none" });
+        if (entered.outcome !== "go") {
+          refused[entered.outcome === "refused-budget" ? "budget" : "queue"] += 1;
+          return new Response('{"detail":"Too Many Requests"}', { status: 429 });
+        }
+        const query = url.search.slice(1);
+        let took = ms(url.pathname, query);
+        // A whole-table sort (a metric and no filter) waits for the row store's turn.
+        if (/^metric=/.test(query)) {
+          turnFree = Math.max(now, turnFree) + took;
+          took = turnFree - now;
+        }
+        await wait(took);
+        queue.leave(entered.ticket as string, { durationMs: took, storeWaitMs: took, bulk: /limit=1000(&|$)/.test(query), storeRetries: 0 });
+        moves += 1;
+        return new Response("[]", { status: 200, headers: { "content-type": "application/json", "x-row-store-rows-read": "1" } });
+      },
+    };
+    // Runs `p` to its end: lets every turn of work run, then moves the clock to the next timer.
+    async function drive<T>(p: Promise<T>): Promise<T> {
+      let settled = false;
+      p.then(
+        () => (settled = true),
+        () => (settled = true),
+      );
+      for (;;) {
+        let still = 0;
+        for (let turns = 0; !settled && turns < 10_000; turns++) {
+          const before = moves;
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          still = moves === before ? still + 1 : 0;
+          if (still >= 3 && timers.length > 0) break;
+        }
+        if (settled) return p;
+        timers.sort((a, b) => a.at - b.at || a.seq - b.seq);
+        const due = timers[0];
+        if (due === undefined) throw new Error("the run waits on nothing");
+        now = Math.max(now, due.at);
+        for (const t of timers.filter((x) => x.at <= now)) {
+          timers = timers.filter((x) => x !== t);
+          t.fn();
+        }
+      }
+    }
+    return { io, out, files, refused, drive };
+  }
+
+  const recordsOfBursts = (files: Record<string, string>) =>
+    recordsOf(files[runFileOf(files)]).filter((r) => r.part === "bursts") as RunLine[];
+
+  it("against the limits on a fast row store, every burst lasts long enough to be judged and the over-limit client is refused by the queue alone", async () => {
+    // Pages 150 ms, a team's matches 60 ms, a whole-table sort 400 ms: the app burst's own
+    // requests end in about 0.3 s and the over-limit burst's first 29 within 5 s, which once left
+    // the second client 2 lookups and the over-limit client no refusal.
+    const f = limitsFake((path, query) => (/^metric=/.test(query) ? 400 : /limit=1000/.test(query) ? 150 : 60));
+    const code = await f.drive(run([...ARGS, "--part", "bursts"], f.io));
+    expect(f.out.filter((l) => l.includes("not passed")), f.out.filter((l) => l.startsWith("synthetic-test: bursts: ")).join("\n")).toEqual([]);
+    expect(code).toBe(0);
+    expect(f.out.at(-1)).toContain("bursts 7/7 hold;");
+    expect(f.refused.budget).toBe(0);
+    const records = recordsOfBursts(f.files);
+    const role = (r: RunLine) => burstRole(Number(r.id.split("/")[1]));
+    // The app burst went on from its supply until the second client had 5 lookups.
+    const appSecond = records.filter((r) => role(r).burst === 5 && role(r).client === "second");
+    expect(appSecond.length).toBeGreaterThanOrEqual(5);
+    expect(records.some((r) => role(r).client === "app" && role(r).more)).toBe(true);
+    // The over-limit client sent more than its 29 as its answers came, and each refusal came
+    // after its 30 s in the queue.
+    const over = records.filter((r) => role(r).client === "over-limit");
+    expect(over.length).toBeGreaterThan(29);
+    expect(over.length).toBeLessThanOrEqual(300);
+    const refusals = over.filter((r) => r.b.status === 429);
+    expect(refusals.length).toBeGreaterThan(0);
+    expect(refusals.every((r) => r.b.end_ms >= 30_000)).toBe(true);
+  });
+
+  it("against the limits on a slow row store too: the bursts hold by the same rules", async () => {
+    // Pages 900 ms, a team's matches 300 ms, a whole-table sort 3 s (as on Thu 2026-12-24).
+    const f = limitsFake((path, query) => (/^metric=/.test(query) ? 3_000 : /limit=1000/.test(query) ? 900 : 300));
+    const code = await f.drive(run([...ARGS, "--part", "bursts"], f.io));
+    expect(f.out.filter((l) => l.includes("not passed"))).toEqual([]);
+    expect([code, f.refused.budget]).toEqual([0, 0]);
+  });
+
+  it("the over-limit client keeps more waiting than its queue can let through in 30 s at the rate its answers come", () => {
+    expect(overLimitWaiting(2.5)).toBe(150);
+    expect(overLimitWaiting(0.9)).toBe(54);
+  });
+
   describe("the bursts part's verdict", () => {
     const allLines = generate("production", sampleCatalogue as unknown as Catalogue, schemaJson as unknown as Schema);
     const burstLines = allLines.filter((l) => l.part === "bursts");
@@ -434,7 +577,9 @@ describe("the synthetic test's runner", () => {
       const out: RunLine[] = [];
       const seen = new Map<string, number>();
       for (const l of burstLines) {
-        const { burst, client } = role(l);
+        const { burst, client, more } = role(l);
+        // The own clients' supplies not needed: not asked.
+        if (more) continue;
         const j = seen.get(`${burst} ${client}`) ?? 0;
         seen.set(`${burst} ${client}`, j + 1);
         if (client === "second") {
@@ -463,7 +608,7 @@ describe("the synthetic test's runner", () => {
         "bursts: page burst 1: bursting client 33 pages within its limit of 4 in flight, 33 as stated, 33 from the row store, pages median 1.20 s, max 1.20 s, 0 over 5.00 s; " +
           "second client 80 lookups, 80 from the row store, max 0.30 s, 99th 0.30 s, 0 refused, the last ending at 31.90 s of 3.60 s; holds",
       );
-      expect(v.report[6]).toContain("over-limit client 29 requests at once, 15 × 200 (median 12.00 s, max 12.00 s, not judged), 14 × 429 after 30.40 s to 30.40 s;");
+      expect(v.report[6]).toContain("over-limit client 29 requests (29 at once, 0 more as its answers came), 15 × 200 (median 12.00 s, max 12.00 s, not judged), 14 × 429 after 30.40 s to 30.40 s;");
       const s = summarise(good(), allLines, ["bursts"]);
       expect([s.pass, s.failures]).toEqual([true, []]);
       expect(s.line).toContain("bursts 7/7 hold;");
@@ -537,7 +682,7 @@ describe("the synthetic test's runner", () => {
       expect(judge(changed(good(), (_c, _b, x) => x.id === o.id, 429, 30_000)).failures).toEqual([]);
       expect(judge(changed(good(), (_c, _b, x) => x.id === o.id, 429, 29_500)).failures).toEqual([`the over-limit burst: the over-limit client's ${o.id} was refused after 29.50 s, before its 30.00 s in the limits' queue`]);
       // Every request answered, however slowly: not judged by its time, but nothing was refused.
-      expect(judge(changed(good(), (c) => c === "over-limit", 200, 20_000)).failures).toEqual(["the over-limit burst: no request of the over-limit client was refused"]);
+      expect(judge(changed(good(), (c) => c === "over-limit", 200, 20_000)).failures).toEqual(["the over-limit burst: no request of the over-limit client was refused (29 sent, at most 300, half its budget)"]);
       expect(judge(changed(good(), (_c, _b, x) => x.id === o.id, 503, 1_000)).failures).toEqual([`the over-limit burst: the over-limit client's ${o.id} answered 503, neither 200 nor 429`]);
     });
 

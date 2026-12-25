@@ -499,11 +499,13 @@ function httpLegacy(out: Lines, httpLines: RequestLine[]): void {
   }
 }
 
-// The limits on one client (api-worker/src/limits/index.ts, CAP_IN_FLIGHT and QUEUE_WAIT_MS;
-// test/s1/generator.test.ts holds them equal): at most 4 requests in flight, a request past
-// them queued for up to 30 s and then answered 429.
+// The limits on one client (api-worker/src/limits/index.ts, CAP_IN_FLIGHT, QUEUE_WAIT_MS and
+// BUDGET_PER_MINUTE; test/s1/generator.test.ts holds them equal): at most 4 requests in
+// flight, a request past them queued for up to 30 s and then answered 429, and past 600
+// requests a minute a request answered 429 at once.
 export const CLIENT_IN_FLIGHT = 4;
 export const QUEUE_WAIT_MS = 30_000;
+export const BUDGET_PER_MINUTE = 600;
 
 // The bursts part (the synthetic test document, "The parts" and "The bursts and the limits"):
 // seven bursts. Five page bursts: 33 bulk pages of the bursting client (the runner's own user
@@ -512,47 +514,74 @@ export const QUEUE_WAIT_MS = 30_000;
 // of a team's matches, as the heaviest real burst of several clients (`Scouty/0.1`, 4 client
 // ids, Fri 2026-12-18 10:18 PT: 4 bulk pages of team years and about 30 of a team's matches).
 // The over-limit burst: 9 whole-table sorts and 20 bulk pages of the over-limit client at once,
-// past its limit. Beside every burst the second client asks one lookup at a time for as long
-// as the burst's own clients are asking; its lines are a supply the runner draws on.
+// past its limit, then further whole-table sorts as its answers come, until one is refused.
+// Beside every burst the second client asks one lookup at a time for as long as the burst's
+// own clients are asking; its lines are a supply the runner draws on.
+//
+// A burst's own lines are its fixed lines, every one asked, then a supply the runner draws on
+// by the burst's own measure (scripts/synthetic-test.ts, `bursts`):
+// - a page burst's bursting client and each app client go on from their supply while the
+//   second client has fewer than SECOND_FROM_ROW_STORE_MIN lookups from the row store, so a
+//   burst the row store answers fast still lasts long enough to judge the second client by;
+// - the over-limit client keeps more requests waiting than the queue can let through in its
+//   30 s at the rate its answers come, until one is refused.
+// The supplies' sizes: the bursting client and an app client ask at most CLIENT_IN_FLIGHT at a
+// time while the second client asks one, waiting SECOND_CLIENT_EVERY_MS after each answer, so
+// for each lookup of the second client one of them asks at most 4 × (1 + 100 ms / its own
+// answer's time); PAGE_MORE covers bulk pages of 50 ms or more, APP_MORE lookups of 25 ms or
+// more, five lookups over. The over-limit client sends at most half its budget in all
+// (OVER_LIMIT_MOST), so its budget never refuses it and every refusal is the queue's.
 export const PAGE_BURSTS = 5;
 export const APP_BURST = 5;
 export const OVER_LIMIT_BURST = 6;
 export const BURSTS = 7;
 export const BURST_PAGES = 33;
+export const PAGE_MORE = 60;
 export const APP_CLIENTS = 4;
 export const APP_PAGES = 1;
 export const APP_LOOKUPS = 9;
+export const APP_MORE = 100;
 export const OVER_LIMIT_SORTS = 9;
 export const OVER_LIMIT_PAGES = 20;
+export const OVER_LIMIT_MOST = BUDGET_PER_MINUTE / 2;
+export const OVER_LIMIT_MORE = OVER_LIMIT_MOST - OVER_LIMIT_SORTS - OVER_LIMIT_PAGES;
 // The second client's supply of lookups: one about every 0.15 s covers a page burst or the
-// app burst of 45 s and the over-limit burst of 60 s, well past what each took on Mon 12-21.
+// app burst of 45 s, and the over-limit burst of two minutes (its last request sent up to
+// about 30 s in, refused 30 s later).
 export const SECOND_LOOKUPS = 300;
-export const SECOND_LOOKUPS_OVER_LIMIT = 400;
+export const SECOND_LOOKUPS_OVER_LIMIT = 800;
 export const SECOND_CLIENT_AGENT = "statbotics-synthetic-test/1 second-client";
 export const OVER_LIMIT_CLIENT_AGENT = "statbotics-synthetic-test/1 over-limit-client";
 export const appClientAgent = (k: number): string => `statbotics-synthetic-test/1 app-client-${k + 1}`;
 
 export type BurstClient = "bursting" | "app" | "over-limit" | "second";
 
-// Each burst's own lines (its own clients'), then the second client's supply.
+// Each burst's own lines (its own clients': fixed, then supply), then the second client's supply.
+const APP_BLOCK = APP_PAGES + APP_LOOKUPS + APP_MORE;
 function burstSizes(n: number): { own: number; second: number } {
-  if (n < PAGE_BURSTS) return { own: BURST_PAGES, second: SECOND_LOOKUPS };
-  if (n === APP_BURST) return { own: APP_CLIENTS * (APP_PAGES + APP_LOOKUPS), second: SECOND_LOOKUPS };
-  return { own: OVER_LIMIT_SORTS + OVER_LIMIT_PAGES, second: SECOND_LOOKUPS_OVER_LIMIT };
+  if (n < PAGE_BURSTS) return { own: BURST_PAGES + PAGE_MORE, second: SECOND_LOOKUPS };
+  if (n === APP_BURST) return { own: APP_CLIENTS * APP_BLOCK, second: SECOND_LOOKUPS };
+  return { own: OVER_LIMIT_MOST, second: SECOND_LOOKUPS_OVER_LIMIT };
 }
+
+export type BurstRole = { burst: number; client: BurstClient; app?: number; more?: true };
 
 /**
  * A line of the bursts part by its position in the part: its burst (0 to 4 the page bursts,
- * APP_BURST, OVER_LIMIT_BURST), its client, and for an app client which one (0 to 3).
+ * APP_BURST, OVER_LIMIT_BURST), its client, for an app client which one (0 to 3), and `more`
+ * for a line of an own client's supply (asked by the burst's own measure, not every time).
  */
-export function burstRole(index: number): { burst: number; client: BurstClient; app?: number } {
+export function burstRole(index: number): BurstRole {
   let at = index;
   for (let n = 0; n < BURSTS; n++) {
     const { own, second } = burstSizes(n);
     if (at < own) {
-      if (n < PAGE_BURSTS) return { burst: n, client: "bursting" };
-      if (n === APP_BURST) return { burst: n, client: "app", app: Math.floor(at / (APP_PAGES + APP_LOOKUPS)) };
-      return { burst: n, client: "over-limit" };
+      if (n < PAGE_BURSTS) return at < BURST_PAGES ? { burst: n, client: "bursting" } : { burst: n, client: "bursting", more: true };
+      if (n === APP_BURST) {
+        const app = Math.floor(at / APP_BLOCK);
+        return at % APP_BLOCK < APP_PAGES + APP_LOOKUPS ? { burst: n, client: "app", app } : { burst: n, client: "app", app, more: true };
+      }
+      return at < OVER_LIMIT_SORTS + OVER_LIMIT_PAGES ? { burst: n, client: "over-limit" } : { burst: n, client: "over-limit", more: true };
     }
     if (at < own + second) return { burst: n, client: "second" };
     at -= own + second;
@@ -574,29 +603,44 @@ function bursts(out: Lines, c: Catalogue, run: number): void {
   // Team numbers for the lookups, each used once in the part, starting where `run` says.
   let k = 0;
   const team = (): number => 1 + ((run * 131 + k++) % 9999);
+  // The app clients' teams, each used once: a run's APP_CLIENTS × (APP_LOOKUPS + APP_MORE)
+  // teams in a row, the next run's starting past them.
+  const APP_TEAMS = APP_CLIENTS * (APP_LOOKUPS + APP_MORE);
+  let j = 0;
+  const appTeam = (): number => 1 + ((run * (APP_TEAMS + 1) + j++) % 9999);
   const second = (n: number): void => {
     for (let i = 0; i < burstSizes(n).second; i++) {
       const parts: [string, Sent][] = [["team", String(team())], ["year", String(years[i % years.length])]];
       out.add("bursts", "/v3/matches", q(parts), { sides: "worker", headers: [["user-agent", SECOND_CLIENT_AGENT]], status: 200 });
     }
   };
+  // The page bursts' supplies: the season's matches by key, ascending (an order no fixed page
+  // asks), the five bursts' pages interleaved on one spread so no two pages of the part, nor of
+  // two runs, are one request.
+  const moreSpacing = Math.floor(rows / (PAGE_BURSTS * PAGE_MORE));
   for (let b = 0; b < PAGE_BURSTS; b++) {
     for (let i = 0; i < BURST_PAGES; i++) {
       const offset = Math.floor((i * rows) / BURST_PAGES) + shift(Math.floor(rows / BURST_PAGES));
       const parts: [string, Sent][] = [["year", enc(c.seasons.previous)], ...sorts[b], ["limit", "1000"], ["offset", String(offset)]];
       out.add("bursts", "/v3/matches", q(parts), { sides: "worker", status: 200 });
     }
+    for (let i = 0; i < PAGE_MORE; i++) {
+      const offset = (i * PAGE_BURSTS + b) * moreSpacing + shift(moreSpacing);
+      const parts: [string, Sent][] = [["year", enc(c.seasons.previous)], ["metric", "key"], ["ascending", "true"], ["limit", "1000"], ["offset", String(offset)]];
+      out.add("bursts", "/v3/matches", q(parts), { sides: "worker", status: 200 });
+    }
     second(b);
   }
-  // The app burst: each app client's bulk page of team years, then its team's matches.
+  // The app burst: each app client's bulk page of team years, then its team's matches, then
+  // its supply of further teams' matches.
   for (let a = 0; a < APP_CLIENTS; a++) {
     const agent: [string, string] = ["user-agent", appClientAgent(a)];
     for (let i = 0; i < APP_PAGES; i++) {
       const parts: [string, Sent][] = [["year", enc(c.seasons.previous)], ["metric", "epa"], ["limit", "1000"], ["offset", String(1000 * (a * APP_PAGES + i) + shift(1000))]];
       out.add("bursts", "/v3/team_years", q(parts), { sides: "worker", headers: [agent], status: 200 });
     }
-    for (let i = 0; i < APP_LOOKUPS; i++) {
-      const parts: [string, Sent][] = [["team", String(team())], ["year", enc(c.seasons.previous)], ["metric", "time"], ["limit", "15"]];
+    for (let i = 0; i < APP_LOOKUPS + APP_MORE; i++) {
+      const parts: [string, Sent][] = [["team", String(appTeam())], ["year", enc(c.seasons.previous)], ["metric", "time"], ["limit", "15"]];
       out.add("bursts", "/v3/matches", q(parts), { sides: "worker", headers: [agent], status: 200 });
     }
   }
@@ -614,6 +658,13 @@ function bursts(out: Lines, c: Catalogue, run: number): void {
   for (let i = 0; i < OVER_LIMIT_PAGES; i++) {
     const offset = Math.floor((i * rows) / OVER_LIMIT_PAGES) + shift(Math.floor(rows / OVER_LIMIT_PAGES));
     const parts: [string, Sent][] = [["year", enc(c.seasons.previous)], ["metric", "key"], ["ascending", "false"], ["limit", "1000"], ["offset", String(offset)]];
+    out.add("bursts", "/v3/matches", q(parts), { sides: "worker", headers: [over] });
+  }
+  // The supply: further whole-table sorts, each seconds long at the row store, which reads
+  // such sorts one at a time (stepped.ts, `takesTurn`), so the queue lets few through in its
+  // 30 s; a limit of 99 keeps them apart from the fixed sorts.
+  for (let i = 0; i < OVER_LIMIT_MORE; i++) {
+    const parts: [string, Sent][] = [["metric", sortBy[i % sortBy.length]], ["ascending", Math.floor(i / sortBy.length) % 2 === 0 ? "true" : "false"], ["limit", "99"], ["offset", String(1000 + ((i * 7919) % 200_000) + shift(997))]];
     out.add("bursts", "/v3/matches", q(parts), { sides: "worker", headers: [over] });
   }
   second(OVER_LIMIT_BURST);

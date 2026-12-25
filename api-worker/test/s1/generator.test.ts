@@ -9,8 +9,8 @@ import fixtureCatalogue from "../../scripts/synthetic/fixture-catalogue.json";
 import { ROUTES } from "../../src/routes";
 import { generate, partCounts, type Catalogue, type RequestLine, type Schema } from "../../src/synthetic";
 import { isPipelinePath, SYNTHETIC_ROUTES } from "../../src/synthetic/routes";
-import { appClientAgent, burstRole, CLIENT_IN_FLIGHT, OVER_LIMIT_CLIENT_AGENT, QUEUE_WAIT_MS, SECOND_CLIENT_AGENT } from "../../src/synthetic/generate";
-import { CAP_IN_FLIGHT, QUEUE_WAIT_MS as LIMITS_QUEUE_WAIT_MS } from "../../src/limits";
+import { appClientAgent, BUDGET_PER_MINUTE, burstRole, CLIENT_IN_FLIGHT, OVER_LIMIT_CLIENT_AGENT, QUEUE_WAIT_MS, SECOND_CLIENT_AGENT } from "../../src/synthetic/generate";
+import { BUDGET_PER_MINUTE as LIMITS_BUDGET_PER_MINUTE, CAP_IN_FLIGHT, QUEUE_WAIT_MS as LIMITS_QUEUE_WAIT_MS } from "../../src/limits";
 import sampleCatalogue from "./sample-catalogue.json";
 
 const schema = schemaJson as unknown as Schema;
@@ -37,7 +37,7 @@ const DOCUMENT: Record<string, number> = {
   entities: 60,
   http: 270,
   "http-legacy": 260,
-  bursts: 2434,
+  bursts: 3805,
   idle: 6,
   publish: 26,
 };
@@ -63,7 +63,7 @@ describe("the synthetic test's generator", () => {
       entities: 46,
       http: 268,
       "http-legacy": 264,
-      bursts: 2434,
+      bursts: 3805,
       idle: 6,
       publish: 26,
     });
@@ -213,8 +213,8 @@ describe("the synthetic test's generator", () => {
     const agent = (l: RequestLine) => l.headers.find(([k]) => k === "user-agent")?.[1];
     const count = new Map<string, number>();
     bursts.forEach((l, i) => {
-      const { burst, client, app } = burstRole(i);
-      const key = `${burst} ${client}${app === undefined ? "" : ` ${app}`}`;
+      const { burst, client, app, more } = burstRole(i);
+      const key = `${burst} ${client}${app === undefined ? "" : ` ${app}`}${more ? " more" : ""}`;
       count.set(key, (count.get(key) ?? 0) + 1);
       if (client === "bursting") {
         // The runner's own user agent; each page states 200.
@@ -229,14 +229,26 @@ describe("the synthetic test's generator", () => {
         expect([agent(l), l.status], l.id).toEqual([OVER_LIMIT_CLIENT_AGENT, undefined]);
       }
     });
-    for (let n = 0; n < 5; n++) expect([count.get(`${n} bursting`), count.get(`${n} second`)]).toEqual([33, 300]);
-    for (let a = 0; a < 4; a++) expect(count.get(`5 app ${a}`)).toBe(10);
-    expect([count.get("5 second"), count.get("6 over-limit"), count.get("6 second")]).toEqual([300, 29, 400]);
-    const app = bursts.filter((_, i) => burstRole(i).client === "app");
+    // Each own client's fixed lines, then its supply (`more`), then the second client's supply.
+    for (let n = 0; n < 5; n++) expect([count.get(`${n} bursting`), count.get(`${n} bursting more`), count.get(`${n} second`)]).toEqual([33, 60, 300]);
+    for (let a = 0; a < 4; a++) expect([count.get(`5 app ${a}`), count.get(`5 app ${a} more`)]).toEqual([10, 100]);
+    expect([count.get("5 second"), count.get("6 over-limit"), count.get("6 over-limit more"), count.get("6 second")]).toEqual([300, 29, 271, 800]);
+    const fixed = (i: number) => burstRole(i).more === undefined;
+    const app = bursts.filter((_, i) => burstRole(i).client === "app" && fixed(i));
     expect([app.filter((l) => l.path === "/v3/team_years").length, app.filter((l) => l.path === "/v3/matches").length]).toEqual([4, 36]);
-    const over = bursts.filter((_, i) => burstRole(i).client === "over-limit");
+    const appMore = bursts.filter((_, i) => burstRole(i).client === "app" && !fixed(i));
+    expect(appMore.every((l) => l.path === "/v3/matches" && /metric=time&limit=15$/.test(l.query))).toBe(true);
+    const over = bursts.filter((_, i) => burstRole(i).client === "over-limit" && fixed(i));
     expect(over.filter((l) => /limit=100&/.test(l.query) && !/year=/.test(l.query)).length).toBe(9);
     expect(over.filter((l) => /limit=1000&/.test(l.query)).length).toBe(20);
+    // The over-limit client's supply: whole-table sorts (a metric, no filter), and at most half
+    // its budget in all, so its budget never refuses it.
+    const overMore = bursts.filter((_, i) => burstRole(i).client === "over-limit" && !fixed(i));
+    expect(overMore.every((l) => /^metric=[a-z_]+&ascending=(true|false)&limit=99&offset=\d+$/.test(l.query))).toBe(true);
+    expect(over.length + overMore.length).toBe(BUDGET_PER_MINUTE / 2);
+    // A page burst's supply: bulk pages of the burst's own sort, within the table.
+    const pagesMore = bursts.filter((_, i) => burstRole(i).client === "bursting" && !fixed(i));
+    expect(pagesMore.every((l) => /(^|&)limit=1000&offset=\d+$/.test(l.query) && Number(/offset=(\d+)$/.exec(l.query)?.[1]) < sample.bulk.matches)).toBe(true);
     // No request of the bursts part is asked twice, nor by another part, so within a run the
     // cache holds none of them.
     const asked = (ls: RequestLine[]) => ls.map((l) => `${l.path}?${l.query}`);
@@ -258,6 +270,7 @@ describe("the synthetic test's generator", () => {
   it("the limits the bursts part is built around are the API Worker's", () => {
     expect(CLIENT_IN_FLIGHT).toBe(CAP_IN_FLIGHT);
     expect(QUEUE_WAIT_MS).toBe(LIMITS_QUEUE_WAIT_MS);
+    expect(BUDGET_PER_MINUTE).toBe(LIMITS_BUDGET_PER_MINUTE);
   });
 
   it("isPipelinePath sees a pipeline path however it is written", () => {
