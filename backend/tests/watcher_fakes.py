@@ -212,6 +212,10 @@ class FakeFiles(_Sink):
         """The live copies (interface 10): the fake holds none, so none changes."""
         return []
 
+    def unwritten_index(self) -> Dict[str, Any]:
+        """An index batch whose write failed: the fake's writes never fail."""
+        return {}
+
     def take_slowest_put(self) -> float:
         return 0.0
 

@@ -85,7 +85,8 @@
       "instance": "past-{year}-{serial}",
       "size": "NIGHTLY_INSTANCE_TYPE",
       "settings": "a watcher's (WATCHER_SETTING_NAMES), WATCHER_GRANT=starter, WATCHER_INSTANCE, WATCHER_DATA_URL",
-      "lines": ["PAST <year> <serial> unchanged|advanced epoch=<e>", "PAST <year> <serial> done rows=true|whole"]
+      "lines": ["PAST <year> <serial> unchanged|gap_filled|advanced epoch=<e>", "PAST <year> <serial> done rows=true|whole"],
+      "outcomes": {"unchanged": "every file under the season's epoch e holds the bytes rendered: nothing written, epoch e", "gap_filled": "nothing under e (a season never published under its epoch, as 2026 at its window close): every file written under e, which no index resolves for the season yet, epoch e", "advanced": "a file under e missing or different: every file written under e + 1, epoch e + 1", "rule": "year_epoch.publish_past_year's, so a window close by a past-season run equals the tick's"}
     }
   },
   "keys": {

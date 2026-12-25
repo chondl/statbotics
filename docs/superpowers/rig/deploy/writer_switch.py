@@ -199,7 +199,6 @@ class Switch:
         self.record = None
         self.etag = None
         self.adopted_code = None
-        self._starter_attempted = False
 
     # ------------------------------------------------------------------ the record
     def _load(self):
@@ -302,7 +301,6 @@ class Switch:
         self.ops.set_holder("required")
         self._done("holder", "the holder")
         requests_list.add(self.api, requests_list.request("resync", None, "writer-switch", _now()))
-        self._starter_attempted = True
         self.ops.deploy_starter()
         self._done("starter", "the starter's deploy")
         since = _at(self.record["at"])
@@ -318,9 +316,8 @@ class Switch:
             return True
 
         self._wait("the first cycle", cycled)
-        code = self._row_code()
         self.say(f"writer-switch: first cycle files_written={figures['files_written']} "
-                 f"rows_written={figures['rows_written']} row_code={code} adopted={self.adopted_code}")
+                 f"rows_written={figures['rows_written']} row_code={figures['row_code']} adopted={self.adopted_code}")
         self._move("first-cycle")
         self.ops.judged_since("watcher")
         self._move("settled")
@@ -351,9 +348,10 @@ class Switch:
         return finished is not None and _at(finished) >= since
 
     def _row_code(self):
-        """The row code version the private bucket's last-sent record of the teams table holds,
-        `<inputs_version>/<digest_version>` (the most common among its rows): the adoption's
-        copy before the first cycle, the watcher's after it once its code differs."""
+        """The row code version the private bucket's last-sent record of the teams table holds
+        after the adoption, `<inputs_version>/<digest_version>` (the most common among its
+        rows): the tick's, whose records the adoption copied. The watcher's own is its cycle
+        line's `row_code` (backend/src/watcher/lines.py)."""
         raw = self.api.get(TEAMS_RECORD_KEY)
         if raw is None:
             raise StepFailed(f"{TEAMS_RECORD_KEY} is absent from the private bucket")
@@ -367,14 +365,8 @@ class Switch:
     def _put_back(self, reason, rolled_by_ship):
         r = self.record
         self.say(f"writer-switch: put back from {r['writer']} {r['step']}: {reason}")
-        unrecorded_starter = r["writer"] == "switching" and r["step"] == "holder" and self._starter_attempted
         if r["writer"] != "returning":
             self._move("begun")
-        if unrecorded_starter:
-            # The starter's deploy was begun and did not complete: the record (set only by a
-            # completed step) names no starter, yet one may exist; it is removed and its
-            # instances waited out. No watcher of it ran, since it never held all its settings.
-            self._remove_starter()
         self._return(rolled_by_ship)
 
     def _remove_starter(self):
@@ -404,6 +396,13 @@ class Switch:
             elif step == "returned":
                 self.ops.run_return(self._left_s())
             elif step == "holder-none":
+                if self.record["step"] == "begun":
+                    # The holder was made required and no starter's deploy completed (else
+                    # `starter-removed` came first): the deploy, the step after `holder`, may
+                    # have begun, in this process or in one that died, and left a starter the
+                    # record cannot name. Read from the record alone, it is removed and its
+                    # instances waited out before the holder goes back to none.
+                    self._remove_starter()
                 self.ops.set_holder("none")
             elif step == "rolled":
                 if not rolled_by_ship:
@@ -553,11 +552,11 @@ class CloudOps:
             print(line)
 
     def cycle_figures(self, release, since):
-        """files_written and rows_written of this release's first cycle line at Sentry (the
-        watcher's cycle lines, backend/src/watcher/lines.py), or None while none is readable.
-        BELIEVED, not yet seen: Sentry's log search takes a line's attributes (`source`,
-        `event`, `release`) as query terms and answers `files_written` and `rows_written` as
-        fields, as it does the run lines' attributes for `make runs`."""
+        """files_written, rows_written and row_code of this release's first cycle line at
+        Sentry (the watcher's cycle lines, backend/src/watcher/lines.py), or None while none is
+        readable. BELIEVED, not yet seen: Sentry's log search takes a line's attributes
+        (`source`, `event`, `release`) as query terms and answers them as fields, as it does
+        the run lines' attributes for `make runs`."""
         import sentry_setup as ss
 
         if "SENTRY_AUTH_TOKEN" not in self.environ or not self.environ["SENTRY_AUTH_TOKEN"]:
@@ -568,14 +567,15 @@ class CloudOps:
         if mirror is None:
             raise StepFailed(f"Sentry: {why}")
         status, body = ss._log_rows(sentry, mirror, None, query=f"source:watcher event:cycle release:{release}",
-                                    fields=ss.LOG_FIELDS + ["files_written", "rows_written"], sort="timestamp",
+                                    fields=ss.LOG_FIELDS + ["files_written", "rows_written", "row_code"], sort="timestamp",
                                     per_page=1, period=(since, _now()))
         if status != 200:
             raise StepFailed(f"Sentry's log lines answered {status}")
         rows = body.get("data") or []
         if not rows:
             return None
-        return {"files_written": int(rows[0]["files_written"]), "rows_written": int(rows[0]["rows_written"])}
+        return {"files_written": int(rows[0]["files_written"]), "rows_written": int(rows[0]["rows_written"]),
+                "row_code": str(rows[0]["row_code"])}
 
 
 def add_arguments(ap):

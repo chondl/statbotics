@@ -427,22 +427,27 @@ def _full_due(last: Optional[str], night: str) -> bool:
     return last is None or (Date.fromisoformat(night) - Date.fromisoformat(last[:10])).days >= FULL_FETCH_DAYS
 
 
-def icons(store: Any, computed: Dict[int, objs_type], night: str, fetch: Optional[avatars.Fetch] = None) -> Dict[str, Any]:
+def icons(
+    store: Any, computed: Dict[int, objs_type], night: str, fetch: Optional[avatars.Fetch] = None,
+    full: Optional[bool] = None,
+) -> Dict[str, Any]:
     """Each live season's avatars from TBA and its icon files and sheets, oldest season first
     (a current-season team without an avatar takes the trailing season's icon), as the icon
     update does for the live seasons (`avatars.update_live_icons`, `update_icons`), the
     season's events and teams from the season the check computed; then the sheets of any
     season with icon files and no sheet index of some part, and the deletion of sheet images
     no index names after their grace. A full fetch every `FULL_FETCH_DAYS` nights; otherwise
-    each answer asked with the ETag of the last."""
+    each answer asked with the ETag of the last. ``full=True``: a full fetch whatever the last
+    (a past-season run's own season, as the reprocess job's `avatars.write_past_icons`)."""
     fetch = fetch or _media
     bucket = SheetBucket()
     last_full, last_full_etag = _read_state(store, LAST_FULL_KEY)
     last_full = last_full or {}
     out: Dict[str, Any] = {"years": []}
+    forced = full
     for year in sorted(computed):
         objs = computed[year]
-        full = _full_due(last_full.get(str(year)), night)
+        full = _full_due(last_full.get(str(year)), night) if forced is None else forced
         state, etag = _read_state(store, avatars_key(year))
         old_paths: Dict[str, Any] = (state or {"paths": {}})["paths"]
         new_paths: Dict[str, Any] = {}

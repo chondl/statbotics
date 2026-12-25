@@ -78,7 +78,9 @@ class World:
         self.watcher_never_ready = False
         self.google_index = dict(CLOSED_INDEX)
         self.listed = list(LISTED)
-        self.figures = {"files_written": 7, "rows_written": 0}
+        # The first cycle's line: the watcher's own row code, here another image's than the
+        # adopted records'.
+        self.figures = {"files_written": 7, "rows_written": 0, "row_code": "cccc44445555/bbbb3333"}
         self.refused_sends = []
         self.roll_takes_s = 0
         self._scheduled = []
@@ -328,7 +330,7 @@ class TickToWatcher(SwitchCase):
             self.assertTrue(any(__import__("re").fullmatch(p, line) for p in patterns), line)
         first = [line for line in self.lines if line.startswith("writer-switch: first cycle ")]
         self.assertEqual(first, ["writer-switch: first cycle files_written=7 rows_written=0 "
-                                 "row_code=aaaa11112222/bbbb3333 adopted=aaaa11112222/bbbb3333"])
+                                 "row_code=cccc44445555/bbbb3333 adopted=aaaa11112222/bbbb3333"])
 
     def test_a_watcher_settled_ship_under_watcher_changes_nothing(self):
         self.assertIsNone(self.ship("watcher"))
@@ -394,8 +396,10 @@ class PutBack(SwitchCase):
         bounds = (("pause", "paused", "WRITER_SWITCH_STEP_S"), ("adopt", "adopted", "WRITER_SWITCH_ADOPT_S"),
                   ("holder:required", "holder", "WRITER_SWITCH_STEP_S"),
                   ("starter-deploy", "starter", "WRITER_SWITCH_STEP_S"))
+        # From the step holder on, a starter is removed whatever the record names: the deploy,
+        # the step after holder, may have begun in a process that died.
         failures += [(f"{op} past its bound", (lambda op, s: lambda w: w.slow.__setitem__(op, s))(
-            op, writer_state.BOUNDS[bound] + 1), step, op == "starter-deploy", op == "starter-deploy")
+            op, writer_state.BOUNDS[bound] + 1), step, step in ("holder", "starter"), op == "starter-deploy")
             for op, step, bound in bounds]
         for name, configure, step, removed, written in failures:
             with self.subTest(name):
@@ -449,6 +453,23 @@ class PutBack(SwitchCase):
         calls = [c for c in self.world.calls if c not in ("starter-present",)]
         self.assertEqual(calls, ["deploy-api-worker:required", "starter-remove", "return", "holder:none", "roll-tick",
                                  "resume", "full-cycle", "judged-since:tick"])
+
+    def test_record_left_at_holder_removes_a_starter_it_does_not_name(self):
+        # A ship whose process died during the starter's deploy: the record is still at the
+        # step holder and names no starter, yet a starter was partly deployed. The next ship's
+        # put-back removes it before the record moves, then takes the way back's steps that
+        # apply (no return job: no watcher of it wrote).
+        self.plant("switching", "holder", holder="required", starter="absent", index_last_written_by="tick")
+        self.world.starter, self.world.holder, self.world.paused, self.world.server_runs = \
+            "deployed", "required", True, "starter"
+        self.world.deploy_api_worker(self.api)
+        self.switch().prepare("tick")
+        self.assert_tick_writes()
+        calls = [c for c in self.world.calls if c not in ("starter-present",)]
+        self.assertEqual(calls, ["deploy-api-worker:required", "starter-remove", "holder:none", "roll-tick",
+                                 "resume", "judged-since:tick"])
+        steps = [line.split()[2:4] for line in self.record_lines()]
+        self.assertEqual(steps[0], ["returning", "begun"])
 
     def test_record_left_returning_is_finished_first(self):
         # A way back that died after the return job: the rest of it, then the declared state.

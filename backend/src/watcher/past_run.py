@@ -40,9 +40,9 @@ rows=true|whole``. The run is recorded in the source ``past-season-run``; an exc
 leaves the process non-zero having sent no result, which the grant records as
 ``past-run-ended``.
 
-Icons: a past season's icons are not written here; their state moves to the private bucket
-with the nightly pass (``watcher/avatars/``), and a past-season run writes them once that
-code exists.
+Icons: step 4 also writes the season's icon files and sheets from a full fetch of its
+avatars (``nightly.icons``, its state under ``watcher/avatars/`` in the private bucket), as
+the reprocess job does; they are fixed-name files no index names.
 """
 
 import argparse
@@ -169,8 +169,9 @@ def _fixed(path: str, data: bytes, cache: str) -> None:
         site_store.mirror_put(path, data, cache)
 
 
-def run(year: int, serial: int, close: bool, store: Any) -> Dict[str, Any]:
-    """Steps 1 to 4; the result to report (``rows: true``)."""
+def run(year: int, serial: int, close: bool, store: Any, icons_fetch: Any = None) -> Dict[str, Any]:
+    """Steps 1 to 4; the result to report (``rows: true``). ``icons_fetch``: the avatars'
+    reader (`nightly.icons`), TBA's by default."""
     if year >= constants.CURR_YEAR or trailing.is_live_year(year):
         raise NotThisRun(f"{year} is a live season")
     past = Past.read(store)
@@ -223,6 +224,13 @@ def run(year: int, serial: int, close: bool, store: Any) -> Dict[str, Any]:
         "team_event_teams": sorted({te.team for te in objs[3].values()}),
     }
     _write(store, own + "part.json", json.dumps(part, sort_keys=True).encode("utf-8"))
+
+    # The season's icon files and sheets from a full fetch of its avatars, as the reprocess
+    # job writes them (`avatars.write_past_icons`), the state in the private bucket as the
+    # nightly pass keeps it; fixed-name files no index names, so they need no install.
+    from src.watcher import nightly
+
+    nightly.icons(store, {year: objs}, clock.now().date().isoformat(), fetch=icons_fetch, full=True)
 
     from src.data.invariants import run_invariants
 

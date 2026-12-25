@@ -556,8 +556,9 @@ From `tick` to `watcher` (W2: `DATA_WRITER=watcher` merged and shipped):
 4. The step waits until the grant's calendar names a ready watcher of this release and the
    source `watcher` has finished a cycle (bounded by 900 s), prints `writer-switch: first
    cycle files_written=<n> rows_written=<n> row_code=<v>/<g> adopted=<v>/<g>` (the cycle's
-   figures from its line at Sentry; the row code versions from the teams table's last-sent
-   record in the private bucket, after the adoption and after the cycle), records
+   figures and the watcher's own row code from its cycle line at Sentry; the adopted records'
+   row code, the tick's, from the teams table's last-sent record in the private bucket after
+   the adoption; when the two differ the first cycle sends every row once), records
    `first-cycle`, writes the judging starts of the watcher's group (`failure_check.py
    --judged-since watcher`), and settles the record at `watcher`.
 
@@ -565,8 +566,11 @@ From `tick` to `watcher` (W2: `DATA_WRITER=watcher` merged and shipped):
 same step: `writer-switch: put back from <writer> <step>: <reason>`, then the steps of the
 way back that apply (below), each recorded, and the ship ends `ship: failed (writer-switch)` with the
 tick writing production. A step whose operation completed past its bound is recorded first, so
-the put-back undoes what it did (a holder made `required`, a starter deployed). A starter
-deploy that failed part way is removed all the same, though the record names none. The next
+the put-back undoes what it did (a holder made `required`, a starter deployed). A record
+whose holder is `required` and that names no starter (a put-back from `holder`) has the
+starter removed before the holder goes back to `none`: the starter's deploy, the step after
+`holder`, may have begun and failed part way, in this ship or in one whose process died,
+and the record names only completed steps. The next
 ship starts again from the beginning with no step by hand. A ship whose process died
 mid-switch leaves the record `switching`; the failure check answers 503 once `bound_at`
 passes (source `writer-switch`), and the next ship's `writer-switch-prepare` puts the tick

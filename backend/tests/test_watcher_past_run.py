@@ -49,9 +49,14 @@ def _december(monkeypatch, tmp_path, row_store):
     return sl, w
 
 
+def _media(path, etag):
+    """TBA's avatars for the run's icons: the recording holds none, so every path is a 404."""
+    return False, None
+
+
 def _run(year=SEASON, serial=1, close=False):
     with failures.run(past_run.SOURCE, long=True, season=year):
-        return past_run.run(year, serial, close, store)
+        return past_run.run(year, serial, close, store, icons_fetch=_media)
 
 
 def _index():
@@ -80,11 +85,22 @@ def test_writes_only_its_own_keys(monkeypatch, tmp_path, row_store):
     assert _private(read) == {k: v for k, v in private_before.items() if k.startswith(read)}
     added = {k for k, v in site_store.PRIVATE_FAKE.objects.items() if private_before.get(k) != v}
     added -= {failures._key(past_run.SOURCE)}  # the run's own failure record
+    # The icons' state, as the nightly pass keeps it (`nightly.icons`).
+    icon_state = {nightly.avatars_key(SEASON), nightly.LAST_FULL_KEY}
+    assert icon_state <= added
+    added -= icon_state
     assert added and all(k.startswith(past_run.prefix(SEASON, 1)) for k in added)
     assert site_store.read_index() == index_before
     changed = {k for k, v in site_store.FAKE.objects.items() if site_before.get(k) != v}
     hist = f"{historical_key(result['epoch'], '')}"
-    assert changed and all(k.startswith(hist) or k.startswith((f"records/{SEASON}/", f"event_places/{SEASON}", f"team_to_events/{SEASON}")) for k in changed)
+    fixed = (f"records/{SEASON}/", f"event_places/{SEASON}", f"team_to_events/{SEASON}",
+             f"icons/{SEASON}/", f"icon_sheets/{SEASON}/")
+    assert changed and all(k.startswith(hist) or k.startswith(fixed) for k in changed)
+    # The season's icon files and sheets, as the reprocess job writes them (a full fetch).
+    from src.google.team_parts import TEAM_PART_STARTS
+
+    for start in TEAM_PART_STARTS:
+        assert f"icons/{SEASON}/{start}.bin" in changed and f"icon_sheets/{SEASON}/{start}.bin" in changed
     assert str(SEASON) not in _index()["hist_epochs"] or _index()["hist_epochs"][str(SEASON)] != result["epoch"]
 
 
@@ -124,6 +140,31 @@ def test_changed_season_named_after_install(monkeypatch, tmp_path, row_store):
     assert header["hist_epochs"][str(SEASON)] == epoch and w.past.index_header == header
     for p in (f"events/{SEASON}", f"season_figures/{SEASON}", "event/2026arli"):
         assert site_store.mirror_get(historical_key(epoch, p)) is not None, p
+
+
+def test_a_failed_forced_index_write_is_handed_over_again_without_a_render():
+    """An install's forced index batch (the index written though no file changed, then the
+    window close's fixed-name files) that fails is taken again by the next cycle whether or
+    not it renders, and only once while it is in flight; no render carries it."""
+    from src.google import storage
+    from src.watcher import files as files_mod
+    from src.watcher.grant import Alone
+    from src.watcher.uploads import Uploads
+    from src.watcher.writers import SEASON as SEASON_BATCH, Batch
+
+    f = files_mod.Files(store, Alone(), None, Uploads(1, separate=False))
+    items = f.index_batch({"team_to_events/2026": b"t"})
+    batch = Batch(SEASON_BATCH, 1, items)
+    with failures.run("watcher", long=True):
+        f._settle(batch, set(), set(items), {})  # the write failed
+    assert f.changed(storage.Rendered(None)) == {}  # a render does not carry it
+    assert f.unwritten_index() == items
+    assert f.unwritten_index() == {}  # in flight: not taken twice
+    with failures.run("watcher", long=True):
+        f._settle(batch, set(), set(items), {})  # failed again: kept for the next cycle
+        assert f.unwritten_index() == items
+        f._settle(batch, set(items), set(), {})  # written
+    assert f.unwritten_index() == {}
 
 
 def test_unchanged_season_writes_nothing(monkeypatch, tmp_path, row_store):

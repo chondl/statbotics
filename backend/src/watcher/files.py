@@ -755,16 +755,29 @@ class Files:
         # `year_epoch.publish_past_year` removes them; with window close, the season the
         # watcher stopped computing, an event TBA dropped from it among them).
         self.drop_years: Set[int] = set()
+        # The items index batches handed over (`index_batch`), which no render makes.
+        self.index_items: Set[str] = set()
 
     def index_batch(self, fixed: Dict[str, bytes]) -> Dict[str, bytes]:
         """A batch's items that write the index though no file changed, then ``fixed`` after
-        it. Kept as handed over like any file: a write that fails is handed over again at
-        every next cycle until the index is written."""
+        it. No render makes these items, so a write that fails is handed over again by
+        `unwritten_index` at every next cycle until it is written, whether or not the cycle
+        renders anything."""
         with self._lock:
             self.planned[INDEX_ONLY] = content_hash(b"")
             for path, data in fixed.items():
                 self.planned[path] = content_hash(data)
+            self.index_items |= {INDEX_ONLY, *fixed}
         return {INDEX_ONLY: b"", **fixed}
+
+    def unwritten_index(self) -> Dict[str, bytes]:
+        """The items of an index batch whose write failed, taken to be handed over again: a
+        write that fails again keeps them (`_settle`), one that succeeds is done with them."""
+        with self._lock:
+            taken = {p: d for p, d in self.unwritten.items() if p in self.index_items}
+            for p in taken:
+                del self.unwritten[p]
+        return taken
 
     def drop_season(self, year: int) -> None:
         """The season's entries (all but its tables, which the index never names here) leave
@@ -890,6 +903,8 @@ class Files:
                     changed[path] = data
                     self.planned[path] = digest
             for path, data in self.unwritten.items():
+                if path in self.index_items:
+                    continue  # handed over again by `unwritten_index`, every cycle
                 if path not in changed and self.planned.get(path) == content_hash(data):
                     changed[path] = data
         return changed

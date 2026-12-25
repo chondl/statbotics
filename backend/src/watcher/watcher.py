@@ -591,6 +591,11 @@ class Watcher:
         if self._past_files is not None:
             self.files_writer.submit(Batch(SEASON, n, self.files.index_batch(self._past_files)))
             self._past_files = None
+        else:
+            # An index batch whose write failed, again at every cycle until written.
+            left = self.files.unwritten_index()
+            if left:
+                self.files_writer.submit(Batch(SEASON, n, left))
         for year, whole in self._past_rows:
             items = self.rows.past_season(year, self.store, whole)
             if items:

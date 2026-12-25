@@ -24,6 +24,18 @@ def test_keys_already_built_are_the_code_s():
     assert writer_state.KEY in keys
 
 
+def test_a_past_season_run_s_outcomes_are_the_contract_s():
+    """The epoch decision's three outcomes (the tick's rule, `year_epoch.publish_past_year`)
+    are the contract's line and table, so a reader of the lines meets no unnamed value."""
+    from src.watcher import past_run
+
+    p = PRODUCTION["jobs"]["past_run"]
+    named = re.search(r"PAST <year> <serial> ([a-z_|]+) epoch=<e>", p["lines"][0]).group(1).split("|")
+    code = [past_run.UNCHANGED, past_run.GAP_FILLED, past_run.ADVANCED]
+    assert named == code
+    assert sorted(k for k in p["outcomes"] if k != "rule") == sorted(code)
+
+
 def test_the_production_container_s_settings_are_the_watcher_s_and_never_a_rehearsal_s():
     """What the starter passes every container is exactly what `--check watcher` requires;
     none of the settings that make a process a rehearsal's, or that the grant sets itself."""
