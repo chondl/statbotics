@@ -21,6 +21,7 @@ import type { Answered } from "./routes";
 import { percentDecode } from "./params";
 import { carriesCopyToken, requestClass } from "./request_class";
 import { SORT_VALUES_PATH, sortValues } from "./sort_values";
+import { retriesOf } from "./store_read";
 import type { Env } from "./types";
 
 export { RowStore } from "./row_store";
@@ -87,11 +88,11 @@ async function answered(request: Request, env: Env, ctx: ExecutionContext, where
   const url = new URL(request.url);
   if (where.atTest && url.pathname.startsWith("/_row-store/")) {
     const response = await handlePublish(request, env);
-    return { response, family: "row_store", cached: false, storeMs: null, timing: null, inForceMs: null };
+    return { response, family: "row_store", cached: false, storeMs: null, timing: null, inForceMs: null, storeRetries: 0 };
   }
   if (where.atTest && url.pathname === SORT_VALUES_PATH) {
     const response = await sortValues(request, env);
-    return { response, family: "compare", cached: false, storeMs: null, timing: null, inForceMs: null };
+    return { response, family: "compare", cached: false, storeMs: null, timing: null, inForceMs: null, storeRetries: 0 };
   }
   // At an API address both are paths of no route: the server's 404 (the plan's decision 25).
   return route(request, env, ctx, where.host);
@@ -105,7 +106,8 @@ async function orServerError(url: URL, path: string, where: Where, work: () => P
   } catch (err) {
     const family = familyFor(url, where);
     lines.error(err, { path, family });
-    return { response: json(500, SERVER_ERROR), family, cached: false, storeMs: null, timing: null, inForceMs: null, queueMs: null };
+    // A read that failed at each of its tries still counts its retries (store_read.ts).
+    return { response: json(500, SERVER_ERROR), family, cached: false, storeMs: null, timing: null, inForceMs: null, queueMs: null, storeRetries: retriesOf(err) };
   }
 }
 
@@ -144,7 +146,7 @@ async function answeredAndCompared(request: Request, env: Env, ctx: ExecutionCon
   if (response !== undefined) {
     if (held.made === null) {
       // Refused before any answer was made: a copy with an invalid token (401).
-      return { response, family: familyFor(url, where), cached: false, storeMs: null, timing: null, inForceMs: null, queueMs: null };
+      return { response, family: familyFor(url, where), cached: false, storeMs: null, timing: null, inForceMs: null, queueMs: null, storeRetries: 0 };
     }
     return { ...held.made, response };
   }
@@ -188,6 +190,7 @@ async function answeredUnderLimits(
         timing: null,
         inForceMs: null,
         queueMs: admission.queueMs,
+        storeRetries: 0,
       };
     }
     leave();
@@ -225,7 +228,7 @@ export default {
         : answeredUnderLimits(request, env, ctx, url, path, where, named, latencyKnown),
     );
     const durationMs = performance.now() - started;
-    answeredIn({ durationMs, storeWaitMs: storeWaitMs(got), bulk: counted.size === "bulk" });
+    answeredIn({ durationMs, storeWaitMs: storeWaitMs(got), bulk: counted.size === "bulk", storeRetries: got.storeRetries });
     // A client the limits could not name is their failure, reported by their observer; the
     // line then goes without a client.
     const [client] = named === null ? [null] : await Promise.allSettled([named]);

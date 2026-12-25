@@ -136,9 +136,9 @@ export function cacheKey(workerName: string, inForceNumber: number, path: string
   return `${CACHE_ORIGIN}/${workerName}/${inForceNumber}${minute}${path}?${parts.query}`;
 }
 
-// An answer made for a request: its status, its body, its headers, and the row store's
-// account of the read that made it.
-export type Made = { status: number; body: string; headers: Record<string, string>; timing: StoreTiming };
+// An answer made for a request: its status, its body, its headers, the row store's account
+// of the read that made it, and how many times that read was tried again (store_read.ts).
+export type Made = { status: number; body: string; headers: Record<string, string>; timing: StoreTiming; retries: number };
 
 // What a public route's request reports of its answer: whether the cache held it, the time
 // it waited for the publish number, and, for one the cache did not hold, the time it waited
@@ -150,6 +150,9 @@ export type CachedAnswer = {
   inForceMs: number;
   storeMs: number | null;
   timing: StoreTiming | null;
+  // The retries of the read the answer waited for (its own, or the identical one in flight);
+  // 0 for one the cache held.
+  storeRetries: number;
 };
 
 // The answer to a public route's request: from the cache when it holds it, else made by
@@ -175,7 +178,7 @@ export async function answerCached(
     const status = Number(headers.get(STATUS_HEADER));
     // The answer as the server gives it (interfaces 16.3): none of what the cache adds.
     for (const name of [STATUS_HEADER, "cache-control", ...CACHE_HEADERS, ...OWN_HEADERS]) headers.delete(name);
-    return { response: new Response(hit.body, { status, headers }), cached: true, inForceMs: n.waitedMs, storeMs: null, timing: null };
+    return { response: new Response(hit.body, { status, headers }), cached: true, inForceMs: n.waitedMs, storeMs: null, timing: null, storeRetries: 0 };
   }
   const started = performance.now();
   let shared = inFlight.get(key);
@@ -213,6 +216,7 @@ export async function answerCached(
     inForceMs: n.waitedMs,
     storeMs: performance.now() - started,
     timing: made.timing,
+    storeRetries: made.retries,
   };
 }
 

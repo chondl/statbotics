@@ -9,9 +9,10 @@ export const flush = vi.fn();
 export const copyLine = vi.fn();
 export const clientLimits = vi.fn();
 export const observeFailed = vi.fn();
+export const storeRetry = vi.fn();
 
 export function clearLines(): void {
-  for (const f of [request, error, sentryTest, flush, copyLine, clientLimits, observeFailed]) {
+  for (const f of [request, error, sentryTest, flush, copyLine, clientLimits, observeFailed, storeRetry]) {
     f.mockClear();
   }
 }

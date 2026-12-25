@@ -13,8 +13,8 @@ import type { Made } from "./cache";
 import { docsAnswer } from "./docs";
 import type { Param, ParamSpec } from "./params";
 import { canonicalQuery, percentDecode } from "./params";
-import { rowStore } from "./row_store";
 import { passThrough, SERVER_PATHS } from "./server_paths";
+import { readStore } from "./store_read";
 import type { Env, StoreTiming } from "./types";
 
 export type RouteKind = "one" | "list" | "site";
@@ -236,6 +236,9 @@ export type Answered = {
   timing: StoreTiming | null;
   // The time the request waited for the publish number; null for a path that needs none.
   inForceMs: number | null;
+  // How many times the read that made the answer was tried again (store_read.ts); 0 for an
+  // answer no read made (the cache's, a fixed answer).
+  storeRetries: number;
 };
 
 export function json(status: number, body: string, extra: Record<string, string> = {}): Response {
@@ -373,7 +376,7 @@ async function routed(asked: Request, env: Env, ctx: ExecutionContext, host: str
   const request = url.href === asked.url ? asked : new Request(url.href, asked);
   const path = percentDecode(url.pathname);
   const family = familyOf(path);
-  const plain = (response: Response): Answered => ({ response, family, cached: false, storeMs: null, timing: null, inForceMs: null });
+  const plain = (response: Response): Answered => ({ response, family, cached: false, storeMs: null, timing: null, inForceMs: null, storeRetries: 0 });
 
   if (isPreflight(request)) return plain(preflight(request));
   if (path === "/") return plain(request.method === "GET" ? json(200, HELLO) : notAllowed(request.method));
@@ -395,11 +398,13 @@ async function routed(asked: Request, env: Env, ctx: ExecutionContext, host: str
 
   const { def, pathValues } = found;
   const fromStore = async (): Promise<Made> => {
-    const answer = await rowStore(env, "main").read({ route: def.name, params: { path: pathValues, query: url.search } });
+    const read = { route: def.name, params: { path: pathValues, query: url.search } };
+    const { value: answer, retries } = await readStore(env, "main", `${url.pathname}${url.search}`, (stub) => stub.read(read));
     return {
       status: answer.status,
       body: answer.body,
       timing: answer.timing,
+      retries,
       headers: {
         "content-type": JSON_TYPE,
         "x-row-store-rows-read": String(answer.timing.rows_read),
@@ -408,9 +413,9 @@ async function routed(asked: Request, env: Env, ctx: ExecutionContext, host: str
       },
     };
   };
-  // A read the row store fails, or cannot be reached for, raises: index.ts answers it 500
-  // with one Sentry error (interfaces 7.1).
+  // A read the row store fails, or cannot be reached for at any of its tries (store_read.ts),
+  // raises: index.ts answers it 500 with one Sentry error (interfaces 7.1).
   const parts = { query: canonicalQuery(def.query, url.search), timed: def.name === "upcoming" };
   const got = await answerCached(request, env, ctx, fromStore, family, parts);
-  return { response: got.response, family, cached: got.cached, storeMs: got.storeMs, timing: got.timing, inForceMs: got.inForceMs };
+  return { response: got.response, family, cached: got.cached, storeMs: got.storeMs, timing: got.timing, inForceMs: got.inForceMs, storeRetries: got.storeRetries };
 }

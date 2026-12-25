@@ -551,6 +551,24 @@ export function copyLine(message: string, attributes: Record<string, string | nu
   safely("copy", () => log(message, attributes));
 }
 
+/**
+ * A read of the row store tried again after a failure Cloudflare marks retryable
+ * (store_read.ts): one `store-retry` line per retry, with the request's path, which try
+ * failed, the tries allowed, the time since the first try and the error's message.
+ */
+export function storeRetry(e: { path: string; attempt: number; tries: number; elapsedMs: number; error: string }): void {
+  safely("store-retry", () =>
+    log(`Row store read tried again: ${cut(e.path, PATH_BYTES)}, try ${e.attempt} of ${e.tries} failed after ${Math.round(e.elapsedMs)} ms (${cut(e.error, 200)})`, {
+      event: "store-retry",
+      path: cut(e.path, PATH_BYTES),
+      attempt: e.attempt,
+      tries: e.tries,
+      elapsed_ms: Math.round(e.elapsedMs),
+      error: cut(e.error, 200),
+    }),
+  );
+}
+
 /** The `client-limits` line of one client's interval (interfaces 8.4), written by its queue. */
 export function clientLimits(message: string, attributes: Record<string, string | number | boolean>): void {
   safely("client-limits", () => log(message, attributes));

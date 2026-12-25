@@ -84,10 +84,11 @@ export type ClientLimitsLine = { message: string; attributes: Record<string, str
 export type Identity = { ip: string; userAgent: string; copy: boolean };
 
 /**
- * An answered request's latency at the Worker, its time waiting on the row store, and
- * whether it was a bulk page (its line's `size`, interfaces 16.7).
+ * An answered request's latency at the Worker, its time waiting on the row store, whether it
+ * was a bulk page (its line's `size`, interfaces 16.7), and how many times the row store's
+ * read for it was tried again (store_read.ts).
  */
-export type Latency = { durationMs: number; storeWaitMs: number; bulk: boolean };
+export type Latency = { durationMs: number; storeWaitMs: number; bulk: boolean; storeRetries: number };
 
 export type Admission = {
   client: string;
@@ -273,6 +274,9 @@ export type Figures = {
   answeredBulk: number;
   latencyBulk: number[];
   latencyBulkMaxMs: number;
+  // The times the row store's reads for the interval's answered requests were tried again
+  // (store_read.ts): each also a `store-retry` line.
+  storeRetries: number;
 };
 
 /** Who the figures are of, as the client's last enter gave it. */
@@ -289,14 +293,17 @@ const LAT_BULK_BUCKETS = BUCKETS.map((b) => `lat_bulk_${b}`);
 
 type SizeKeys = "answeredOrdinary" | "answeredBulk" | "latencyBulk" | "latencyBulkMaxMs";
 type LatencyKeys = "answered" | "latency" | "latencyMaxMs" | "slow" | "storeWaitMsMax" | "storeWaitMsTotal";
+type RetryKeys = "storeRetries";
 
 function noSizes(): Pick<Figures, SizeKeys> {
   return { answeredOrdinary: 0, answeredBulk: 0, latencyBulk: new Array<number>(LAT_BULK_BUCKETS.length).fill(0), latencyBulkMaxMs: 0 };
 }
 
-function noLatency(): Pick<Figures, LatencyKeys | SizeKeys> {
-  return { answered: 0, latency: new Array<number>(LAT_BUCKETS.length).fill(0), latencyMaxMs: 0, slow: 0, storeWaitMsMax: 0, storeWaitMsTotal: 0, ...noSizes() };
+function noLatency(): Pick<Figures, LatencyKeys | SizeKeys | RetryKeys> {
+  return { answered: 0, latency: new Array<number>(LAT_BUCKETS.length).fill(0), latencyMaxMs: 0, slow: 0, storeWaitMsMax: 0, storeWaitMsTotal: 0, ...noSizes(), storeRetries: 0 };
 }
+
+type OlderFigures = Omit<Figures, RetryKeys> | Omit<Figures, SizeKeys | RetryKeys> | Omit<Figures, LatencyKeys | SizeKeys | RetryKeys>;
 
 /**
  * Figures kept by a release before latency was counted carry none: their interval goes on
@@ -304,10 +311,13 @@ function noLatency(): Pick<Figures, LatencyKeys | SizeKeys> {
  * release measured. Figures kept before the split by size count those requests in
  * `answered` and in neither size, so the line's `answered` exceeds `answered_ordinary` +
  * `answered_bulk` by them, and the readers leave such a line out of a verdict by size.
+ * Figures kept before the row store's retries were counted carry none: that release tried
+ * no read again.
  */
-export function keptFigures(saved: Figures | Omit<Figures, SizeKeys> | Omit<Figures, LatencyKeys | SizeKeys>): Figures {
-  if ("answeredBulk" in saved) return saved;
-  if ("latency" in saved) return { ...saved, ...noSizes() };
+export function keptFigures(saved: Figures | OlderFigures): Figures {
+  if ("storeRetries" in saved) return saved;
+  if ("answeredBulk" in saved) return { ...saved, storeRetries: 0 };
+  if ("latency" in saved) return { ...saved, ...noSizes(), storeRetries: 0 };
   return { ...saved, ...noLatency() };
 }
 
@@ -384,6 +394,7 @@ export function lineOf(f: Figures): ClientLimitsLine {
     answered_bulk: f.answeredBulk,
     lat_bulk_max_s: Math.round(f.latencyBulkMaxMs) / 1000,
     ...Object.fromEntries(LAT_BULK_BUCKETS.map((b, i) => [b, f.latencyBulk[i]])),
+    store_retries: f.storeRetries,
   };
   const message =
     `Client limits: ${f.client}, ${f.requests} request${f.requests === 1 ? "" : "s"} in 5 min,` +
@@ -506,6 +517,9 @@ export class ClientLimits {
     if (seconds >= API_SLOW_S) f.slow += 1;
     f.storeWaitMsMax = Math.max(f.storeWaitMsMax, latency.storeWaitMs);
     f.storeWaitMsTotal += latency.storeWaitMs;
+    // A leave sent by an isolate of the release before (during a deploy) carries no retries:
+    // that release tried no read again.
+    if (latency.storeRetries !== undefined) f.storeRetries += latency.storeRetries;
     if (latency.bulk) {
       f.answeredBulk += 1;
       f.latencyBulk[bucketOf(BOUNDS, seconds)] += 1;

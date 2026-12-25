@@ -13,6 +13,7 @@ import {
   clientId,
   identify,
   KeptLimits,
+  keptFigures,
   lineOf,
   _resetForTests,
   type Figures,
@@ -35,7 +36,7 @@ const T0 = Date.UTC(2026, 11, 17, 18, 0, 0);
 const IP = "203.0.113.7";
 const UA = "scouting-app/2.1";
 // An answered request's latency, as the Worker gives it when the request leaves its queue.
-const ANSWERED: Latency = { durationMs: 40, storeWaitMs: 10, bulk: false };
+const ANSWERED: Latency = { durationMs: 40, storeWaitMs: 10, bulk: false, storeRetries: 0 };
 
 type World = { clock: FakeClock; lines: ClientLimitsLine[]; cores: Map<string, ClientLimits>; env: LimitsEnv };
 
@@ -224,7 +225,7 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
       wouldWaitMsTotal: 0, wouldRefuseQueue: 0, wouldRefuseBudget: 0, ticketsDropped: 0, acting: true, userAgent: UA,
       country: "US", asOrg: "none", answered: 10, latency: new Array<number>(12).fill(0), latencyMaxMs: 0, slow: 0,
       storeWaitMsMax: 0, storeWaitMsTotal: 0, answeredOrdinary: 10, answeredBulk: 0,
-      latencyBulk: new Array<number>(12).fill(0), latencyBulkMaxMs: 0,
+      latencyBulk: new Array<number>(12).fill(0), latencyBulkMaxMs: 0, storeRetries: 0,
     };
     const states = [
       f,
@@ -357,6 +358,8 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
       ...Object.fromEntries(
         ["b_0_05", "b_0_1", "b_0_25", "b_0_5", "b_1", "b_2", "b_5", "b_10", "b_30", "b_60", "b_300", "b_inf"].map((b) => [`lat_bulk_${b}`, 0]),
       ),
+      // The row store's reads tried again for its answers (store_read.ts): none.
+      store_retries: 0,
     });
     expect(new TextEncoder().encode(String(b?.user_agent)).length).toBe(120);
     for (const line of w.lines) {
@@ -367,6 +370,23 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
     for (const c of w.cores.values()) c.close();
     endInterval(w);
     expect(w.lines).toHaveLength(2);
+  });
+
+  it("the row store's reads tried again for a client's answers are `store_retries` on its line; figures kept before they were counted carry 0", async () => {
+    const w = world("0");
+    await (await admitted(w, own())).done({ ...ANSWERED, storeRetries: 2 });
+    await (await admitted(w, own())).done({ ...ANSWERED, storeRetries: 1 });
+    await (await admitted(w, own())).done(ANSWERED);
+    endInterval(w);
+    expect(only(w).store_retries).toBe(3);
+    const { storeRetries: _left, ...older } = keptFigures({
+      client: "c1", start: T0, requests: 1, maxInFlight: 1, maxPerMinute: 1, wouldWait: 0, wouldWaitMsMax: 0, wouldWaitMsTotal: 0,
+      wouldRefuseQueue: 0, wouldRefuseBudget: 0, ticketsDropped: 0, acting: true, userAgent: UA, country: "US", asOrg: "Example",
+      answered: 1, latency: new Array<number>(12).fill(0), latencyMaxMs: 0, slow: 0, storeWaitMsMax: 0, storeWaitMsTotal: 0,
+      answeredOrdinary: 1, answeredBulk: 0, latencyBulk: new Array<number>(12).fill(0), latencyBulkMaxMs: 0, storeRetries: 0,
+    });
+    expect(keptFigures(older).storeRetries).toBe(0);
+    expect(lineOf(keptFigures(older)).attributes.store_retries).toBe(0);
   });
 
   it("a request of a later interval first closes the earlier one, and requests still in flight count in the next", async () => {
