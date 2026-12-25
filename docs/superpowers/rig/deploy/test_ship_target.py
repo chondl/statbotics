@@ -1328,6 +1328,26 @@ class Phase3Targets(MakeCase):
         self.assertIn("does not hold", out + err)
         self.assertFalse(self.calls("node"))
 
+    def test_window_override_reads_quiet_hours_and_runs_the_runner_with_the_owner_s_note(self):
+        # The owner's word overrides a refused window: quiet-hours is still read and printed,
+        # and the runner is given the note, which it writes to the run file.
+        fakes.fake_bin(self.bin, "node")
+        self.answer("sentry_setup", ["quiet-hours"], "quiet-hours: the window 11:00 to 17:00 PT does not hold\n", 1)
+        run_file = os.path.join(self.tmp, "run.jsonl")
+        with open(run_file, "w") as f:
+            f.write('{"window": "11-17", "time": "2026-12-22T19:00:00.000Z"}\n')
+        note = "the owner, Fri 2026-12-25 09:50 PT: run now"
+        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup", f"RESUME={run_file}", f"WINDOW_OVERRIDE={note}")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [["quiet-hours", "--days", "7", "--window", "11-17"] + QUIET_LOGS])
+        self.assertIn(f"quiet-hours refused the window 11-17; the owner overrode it: {note}", out)
+        pairs = self.pairs(self.calls("node")[-1]["args"])
+        self.assertEqual((pairs["--window"], pairs["--window-override"]), ("11-17", note))
+        # Without it the same refusal stops the run before the runner.
+        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup", f"RESUME={run_file}")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(len(self.calls("node")), 1)
+
     def test_synthetic_catalogue_runs_the_script_against_the_server_s_own_address(self):
         fakes.fake_bin(self.bin, "node")
         rc, out, err = self.make("synthetic-catalogue")
