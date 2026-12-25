@@ -38,6 +38,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from src.failures import figures, run_lines, sentry
 from src.failures import open_runs
+from src import writer_state
 
 # The API's leading indicator (src/failures/api_lines.py), a note recorded
 # outside any run (``record_note``) against the source ``api``.
@@ -220,6 +221,8 @@ def check_title(item: "Item") -> str:
     src = SOURCES.get(item.source)
     if item.reason == "late" and src is not None:
         late = src.late
+        if late["rule"] == "switch-bound":
+            return "Writer switch late: the switch record has not moved past its step by its bound"
         if late["rule"] == "calendar-age":
             return f"Starter late: the grant has written no calendar for {late['seconds']} s"
         if late["rule"] == "watch-day":
@@ -240,9 +243,11 @@ def check_title(item: "Item") -> str:
         )
     if item.reason == "failed" and item.kind is not None:
         return f"Failure check failing: {title(item.source, item.kind, item.subject)}"
-    key = {"_started": STARTED_KEY, "pause": PAUSE_KEY, "calendar": CALENDAR_KEY}.get(
-        item.source, _key(item.source)
-    )
+    if item.reason == "no-start":
+        return f"Judging not started: {item.source} has no judging start in {STARTED_KEY}"
+    key = {
+        "_started": STARTED_KEY, "pause": PAUSE_KEY, "calendar": CALENDAR_KEY, SWITCH_RECORD: writer_state.KEY
+    }.get(item.source, _key(item.source))
     return f"Failure record unreadable: {key}"
 SUBJECT_PATTERNS = (r"\d{4}", r"\d{4}[a-z0-9]+", r"[a-z_]+(/[A-Za-z0-9_.=\-]+)*")
 
@@ -415,6 +420,46 @@ def judged_sources() -> Dict[str, Source]:
     return {n: s for n, s in SOURCES.items() if s.where is None or runs in s.where}
 
 
+# The item's source of a switch record that does not parse (``record-unreadable``).
+SWITCH_RECORD = "writer_state"
+
+
+def judged_by_record() -> bool:
+    """Whether this process judges by the switch record (the watcher-in-production design,
+    "Failures, the judging of sources"): production, the server and its jobs given
+    ``PROD=True`` and none of the rehearsal's settings. A rehearsal process and a local run
+    judge by ``sources.json``'s ``where`` as before (``judged_sources``)."""
+    from src import settings
+
+    return settings.mode() == "production" and not settings.rehearsal()
+
+
+def _switch_record() -> Tuple[str, Optional[Dict[str, Any]]]:
+    """``("ok", record)``, an absent record read as a settled tick (``writer_state.ABSENT``), or
+    ``("unreadable", None)``."""
+    state, record = _state(writer_state.KEY, writer_state.parse)
+    if state == "absent":
+        return "ok", dict(writer_state.ABSENT)
+    return state, record
+
+
+def checked_sources() -> Tuple[Dict[str, Source], Optional[Dict[str, Any]], bool]:
+    """``(sources, switch record, unreadable)``: the sources the failure check and ``/info``
+    judge and show, the switch record read (for the rule ``switch-bound``), and whether it
+    could not be read. In production the group the record names
+    (``writer_state.GROUPS[writer_state.judged_group(record)]``): the tick's sources under
+    ``tick``, the starter's and the watcher's under ``watcher``, ``writer-switch`` alone under
+    ``switching`` and ``returning``; a record that does not parse judges none (its own item
+    makes the check 503). Elsewhere ``judged_sources()``."""
+    state, record = _switch_record()
+    if judged_by_record():
+        if record is None:
+            return {}, None, True
+        group = writer_state.GROUPS[writer_state.judged_group(record)]
+        return {n: s for n, s in SOURCES.items() if n in group}, record, False
+    return judged_sources(), record, state == "unreadable"
+
+
 @dataclass(frozen=True)
 class Item:
     source: str
@@ -523,8 +568,17 @@ def _parse_record(raw: bytes, source: str) -> Dict[str, Any]:
 
 
 def _parse_started(raw: bytes) -> Dict[str, Any]:
+    """``{"schema": 1, "started": iso, "sources": {name: iso}}``; ``sources`` (each source's
+    judging start, the watcher-in-production plan, interface 3) may be absent in a file written
+    before it."""
     obj = _json(raw, STARTED_KEY)
-    if not (isinstance(obj, dict) and obj.get("schema") == SCHEMA and _is_iso(obj.get("started"))):
+    if not (
+        isinstance(obj, dict)
+        and obj.get("schema") == SCHEMA
+        and _is_iso(obj.get("started"))
+        and isinstance(obj.get("sources", {}), dict)
+        and all(isinstance(k, str) and _is_iso(v) for k, v in obj.get("sources", {}).items())
+    ):
         raise RecordUnreadable(f"{STARTED_KEY}: not a schema {SCHEMA} object")
     return obj
 
@@ -693,6 +747,12 @@ def _blank(source: str) -> Dict[str, Any]:
 
 def _later(a: Optional[str], b: str) -> str:
     return b if a is None or b > a else a
+
+
+def _latest(*times: Optional[datetime]) -> Any:
+    """The latest of the times given that are not None; None when every one is."""
+    present = [t for t in times if t is not None]
+    return max(present) if present else None
 
 
 # --- a run ---------------------------------------------------------------------
@@ -1473,7 +1533,10 @@ def _curr_year() -> int:
 
 def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
     """The failure check's answer; never raises (an object it cannot read is
-    ``record-unreadable``)."""
+    ``record-unreadable``). The sources judged are ``checked_sources()``'s: in production
+    the group the switch record names, each rule counting from the later of its own time and
+    the source's judging start (``_started.json``'s ``sources``), a judged source without one
+    the item ``no-start``, and ``writer-switch`` late past the record's ``bound_at``."""
     failing: List[Item] = []
     standing: List[Item] = []
 
@@ -1495,7 +1558,12 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
     elif pause is not None and parse_iso(pause["until"]) > now:
         paused_until = pause["until"]
 
-    judged = judged_sources()
+    by_record = judged_by_record()
+    judged, switch, switch_unreadable = checked_sources()
+    if switch_unreadable:
+        failing.append(Item(SWITCH_RECORD, "record-unreadable", None, None, None))
+    # Each source's judging start (interface 3), read only where the switch record decides.
+    starts: Dict[str, str] = {} if st is None else dict(st.get("sources", {}))
     records: Dict[str, Optional[Dict[str, Any]]] = {}
     for name in judged:
         state, obj = _state(_key(name), lambda raw, n=name: _parse_record(raw, n))
@@ -1543,18 +1611,38 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
             if _visible(src, e, now, ok_by_season):
                 add(Item(name, "failed", e["kind"], e["subject"], e["last"]), e["first"])
 
+        if rule == "switch-bound":
+            # The switch record in progress past its step's bound: a ship that died mid-switch
+            # or a step that hangs. Judged from the record alone, never held by a pause window
+            # (the switch pauses the scheduler jobs with none, so nothing is hidden).
+            if switch is not None and writer_state.late(switch, now):
+                add(Item(name, "late", None, None, switch["bound_at"]), switch["bound_at"])
+            continue
+
+        # Where the switch record decides, every rule counts from the later of its own time
+        # and the source's judging start, which each move of the record writes for the group
+        # it starts judging; a judged source without one is failing. Elsewhere, as before:
+        # the global start for a source that never finished, and no start otherwise.
+        entry: Optional[datetime] = None
+        if by_record:
+            if name not in starts:
+                add(Item(name, "no-start", None, None, None), None)
+                continue
+            entry = parse_iso(starts[name])
+        finished_t = None if finished is None else parse_iso(finished)
+
         if rule != "never" and start is not None and (finished is None or finished < start):
-            at = parse_iso(start) + timedelta(minutes=src.late["minutes"])
+            at = _latest(parse_iso(start), entry) + timedelta(minutes=src.late["minutes"])
             if now > at:
                 add(Item(name, "not-finished", None, None, iso(at)), iso(at))
 
         if paused_until is not None:
             continue
-        late_at: Optional[datetime] = None
+        ref: Optional[datetime] = None
         if rule == "no-finish":
-            since_t = parse_iso(finished) if finished is not None else base
-            if since_t is not None:
-                late_at = since_t + timedelta(minutes=src.late["minutes"])
+            ref = _latest(finished_t, entry) if by_record else (finished_t if finished_t is not None else base)
+            if ref is not None:
+                ref += timedelta(minutes=src.late["minutes"])
         elif rule == "change-seen":
             seasons = [curr] if name == "cycle-current" else [s for s in tick_seen if s != curr]
             pending = [
@@ -1563,16 +1651,22 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
                 if s in tick_seen and (finished is None or finished < tick_seen[s])
             ]
             if pending:
-                late_at = min(pending) + timedelta(minutes=src.late["minutes"])
-        elif rule == "calendar-age" and calendar_written is not None:
+                ref = _latest(min(pending), entry) + timedelta(minutes=src.late["minutes"])
+        elif rule == "calendar-age":
             # The grant writes the calendar at every cycle, on the wall clock: one older than
-            # the rule's seconds is a grant that stopped cycling. No calendar is no starter.
-            late_at = calendar_written + timedelta(seconds=src.late["seconds"])
-        elif rule == "watch-day" and finished is not None and watch_day(now):
-            # The watcher's run finishes a step at every cycle (``Run.checkpoint``).
-            late_at = parse_iso(finished) + timedelta(seconds=src.late["seconds"])
-        if late_at is not None and now > late_at:
-            add(Item(name, "late", None, None, iso(late_at)), iso(late_at))
+            # the rule's seconds is a grant that stopped cycling. Where the record decides, no
+            # calendar is a starter late from its judging start; elsewhere, not judged.
+            ref = _latest(calendar_written, entry)
+            if ref is not None:
+                ref += timedelta(seconds=src.late["seconds"])
+        elif rule == "watch-day" and watch_day(now):
+            # The watcher's run finishes a step at every cycle (``Run.checkpoint``). Where the
+            # record decides, a watcher with no cycle yet is late from its judging start.
+            ref = _latest(finished_t, entry)
+            if ref is not None:
+                ref += timedelta(seconds=src.late["seconds"])
+        if ref is not None and now > ref:
+            add(Item(name, "late", None, None, iso(ref)), iso(ref))
 
     return Verdict(
         ok=not failing,
@@ -1637,7 +1731,10 @@ def public_record() -> dict:
     object that cannot be read; never raises."""
     out: Dict[str, Any] = {}
     at = now()
-    for name, src in judged_sources().items():
+    judged, _, switch_unreadable = checked_sources()
+    if switch_unreadable:
+        out[SWITCH_RECORD] = {"unreadable": True}
+    for name, src in judged.items():
         state, obj = _state(_key(name), lambda raw, n=name: _parse_record(raw, n))
         if state == "unreadable":
             out[name] = {"unreadable": True}

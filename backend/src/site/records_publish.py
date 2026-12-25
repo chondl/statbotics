@@ -36,7 +36,7 @@ from typing import Any, Dict, List, Optional
 import orjson
 
 import src.constants as constants
-from src import clock, failures
+from src import clock, failures, settings
 from src.data import trailing
 from src.data.utils import objs_type
 from src.db.models import Team
@@ -259,7 +259,9 @@ def read_earlier_seasons(year: int) -> EarlierSeasons:
 def fill_season(year: int) -> None:
     """Rollout step 2, one season: its five record files and summary from
     the stored tables, without recomputing the season. Leaves the All time
-    pair to ``fill_seasons``. Runs as job-reprocess."""
+    pair to ``fill_seasons``. Runs as job-reprocess. Refuses first while the watcher
+    writes production's data (``settings.refuse_when_watcher_writes``)."""
+    settings.refuse_when_watcher_writes("records_fill_season")
     sentry.init()
     with failures.run("job-reprocess", long=True, season=year):
         publish_records(
@@ -272,7 +274,9 @@ def fill_seasons() -> None:
     """Rollout step 2, every season before the current one (the current
     season's files are written by its cycles), then the All time pair from
     every season's summary, after its marker (``ALL_TIME_STARTED``), so every
-    later publish keeps the pair. Runs as job-reprocess."""
+    later publish keeps the pair. Runs as job-reprocess. Refuses first while the watcher
+    writes production's data (``settings.refuse_when_watcher_writes``)."""
+    settings.refuse_when_watcher_writes("records_fill_seasons")
     sentry.init()
     with failures.run("job-reprocess", long=True):
         teams = _read_teams()

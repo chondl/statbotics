@@ -528,7 +528,10 @@ def reprocess_year(year_num: int) -> None:
 
     Runs as job-reprocess with its season (joining the sweep's run when the
     sweep calls it). In a Cloud Run job this is the entry point, so it
-    starts the Sentry reporting first."""
+    starts the Sentry reporting first. Before anything, it refuses while the watcher writes
+    production's data (``settings.refuse_when_watcher_writes``): the job ends non-zero with
+    ``WATCHER WRITES: reprocess_year refused``, having written nothing."""
+    settings.refuse_when_watcher_writes("reprocess_year")
     sentry.init()
     with failures.run("job-reprocess", long=True, season=year_num):
         _reprocess_year(year_num)

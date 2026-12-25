@@ -117,6 +117,9 @@ def fill(year: Optional[int], store: str, check_only: bool) -> bool:
 
 
 def main(argv: List[str]) -> int:
+    """The job's entry. Refuses first while the watcher writes production's data
+    (``settings.refuse_when_watcher_writes``), before its arguments are read."""
+    settings.refuse_when_watcher_writes("row_store_fill")
     parser = argparse.ArgumentParser(prog="python -m src.row_store.fill")
     parser.add_argument("--year", type=int, default=None)
     parser.add_argument("--store", choices=("main", "replay"), default="main")
