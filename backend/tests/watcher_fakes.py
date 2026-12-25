@@ -113,6 +113,9 @@ def season_total(objs: Any) -> int:
 
 class FakePast:
     index_header = {"hist_epoch": 1, "hist_epochs": {}}
+    # Every season the copy holds (none of their team years): a trailing season is live only
+    # while its window is open (`past.live_years`).
+    by_year: Dict[int, Dict[int, Any]] = {y: {} for y in range(2002, 2100)}
 
     def seed(self, year: int, live: Any) -> Dict[int, Any]:
         return {}

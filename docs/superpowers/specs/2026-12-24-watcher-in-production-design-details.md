@@ -76,7 +76,9 @@ The contract is `backend/tests/data/writer_state_contract.json`.
   `prepared`, `refusing`, `paused`, `drained`, `adopted`, `holder`, `starter`,
   `first-cycle`; of `returning`: `begun` (written before the first step of a way back or a
   put-back, so the failure check judges `writer-switch` from its start), `starter-removed`,
-  `returned`, `holder-none`, `rolled`, `resumed`, `full-cycle`.
+  `returned`, `holder-none`, `rolled`, `full-cycle`, `resumed` (the full cycle before the
+  scheduler jobs resume: a tick before it would publish the index from Google's state at the
+  switch, older than the watcher's).
 - `holder` and `starter` are recorded, not inferred from the step: the step `holder` sets
   `holder` `required` and `holder-none` sets it `none`; the step `starter` sets `starter`
   `deployed` and `starter-removed` sets it `absent`. A put-back takes only the steps that
@@ -190,8 +192,8 @@ starter removed and its instances gone (if `starter` is `deployed` or the index 
 written by a watcher, that is from step 5 on); the return job (if the index was last
 written by a watcher); the holder `none` (if `holder` is `required`);
 the server rolled again with `WATCHER_RUNS=none` (the roll's own command with the tick's
-settings, inside the ship); the five jobs resumed; a full current-season cycle (if the
-return job ran); the judging starts of the tick's group, then the record `tick`. The ship
+settings, inside the ship); a full current-season cycle (if the return job ran); the five
+jobs resumed; the judging starts of the tick's group, then the record `tick`. The ship
 ends `ship: failed (writer-switch)`, naming the step that failed and printing each step of
 the put-back. A put-back step that itself fails leaves the record at `returning` with that
 step, the failure check judging `writer-switch` late at its bound, and the next ship
@@ -228,17 +230,40 @@ starter's removal. Every ship under a settled `tick` deploys `none`, as today.
   in Google's storage (`state/avatars/`); it takes no lock and writes no index (derived from
   `src/google/icons.py`). It moves into the nightly pass for the live seasons, its state in
   `watcher/avatars/`; a past season's icons are written by its past-season run. The icon
-  update's own deletion of old sheet images (`gc_sheets`) moves with it.
+  update's own deletion of old sheet images (`gc_sheets`) moves with it. A past-season run
+  and a nightly pass may each record a full fetch in `watcher/avatars/last_full` at once
+  (each its own season): the record is read just before its write and written over the ETag
+  read, read again on a lost write (`nightly._record_full_fetch`, five tries), so neither
+  fails after its work.
 - **The TBA sweep.** It visits one past season a day, serially (one request in flight, the
   owner's rule of 2026-07-21), and reprocesses the season when a path answered 200
   (`sweep.py`; derived). The nightly pass does the same visit after its check, its cursor in
   `watcher/sweep.json`, each path's ETag and body digest in `watcher/past/{year}/answers.json`
   (seeded by the adoption from the TBA cache's archives, renewed by each installed
-  past-season result). A 304 changes nothing; a 200 whose body digest differs queues a
-  past-season run for the season; a fault is a note naming the season, as the sweep records
-  it. A season with no stored answers (none expected after the adoption) is queued for a
-  past-season run. Row debts the sweep paid are the watcher's own: it sends until nothing is
-  pending.
+  past-season result). The stored paths are the season's own, those the TBA cache keeps in
+  the season's archive (`cache.archive_for`): a past-season run asks TBA's team list too, but
+  stores only its season's paths, since the team list changes all year and would queue every
+  season once run at each of its visits. A 304 changes nothing; a 200 whose body digest
+  differs queues a past-season run for the season; a fault is a note naming the season, as
+  the sweep records it. A season with no stored answers (none expected after the adoption) is
+  queued for a past-season run. The cursor moves on after every visit, so a season that
+  cannot be visited does not hold the others, but not past a changed season whose request
+  could not be written (the request list refused whole, or changed under every try): the
+  pass fails and the next night visits the season again. Row debts the sweep paid are the
+  watcher's own: it sends until nothing is pending.
+- **The nightly pass on a night with no watcher running** (every night from the writer
+  switch to the first watch day, and every night between watch days): the grant starts the
+  pass without a freeze, and the pass compares the frozen set the last watcher wrote at its
+  stop. A watcher's loop freezes at its stop, after its last writes and before it gives up
+  the right (`Watcher.finish`), unless it lost the right or stops with an install half done
+  (whose result the grant hands to the next watcher, which freezes at its own stop); so the
+  frozen set is always the state the last writer published, as the match-day watcher's
+  details say ("the frozen set is the one it wrote when it last stopped"). A watcher whose
+  container ended uncleanly (a host restart, a crash) froze nothing: the grant then queues a
+  resynchronisation, so the next watcher, started at once on a day without play, reads the
+  records again, writes the difference and freezes at its stop. The pass computes the
+  seasons the watcher computes (`past.live_years`, from the past copy), so the two never
+  differ by a season.
 - **Past seasons' reprocesses, the fills, window close**: past-season runs, below.
 - **The season figures fill** (SFD). It wrote every past season's file and its marker
   `state/season_figures_filled` before season-file ship 2, whose `pages-precondition` reads
@@ -304,7 +329,33 @@ touches:
 
 The grant hands the result to the watcher (`POST /past` to the container) with the
 resynchronisation it sends once the nightly pass's check has finished, or at once on a day
-without play when no check runs, starting a watcher if none runs.
+without play when no check runs, starting a watcher if none runs. The watcher first checks
+that every object the install reads is present (the run's `part.json` matching the result,
+its tables, answers, record summary and fixed-name files; for `rows: "whole"`, the season's
+installed tables) and refuses the result 409 otherwise: the grant keeps it, the failure
+`past-refused`, offered again each cycle.
+
+**A result is kept until it is installed whole.** The grant keeps each result in its own
+storage, noting the watcher it was handed to, until that watcher reports the install
+finished: the grant asks `GET /past` at each cycle while a result handed to the running
+watcher is unreported, and lets go of each the answer names `finished`. Finished means
+everything the install owes is written: the private bucket's keys (below), the season's
+rows acknowledged by the row store, the index write that names the new epoch and drops the
+season's entries, and the settled Events order files after it. When the watcher a result was
+handed to ends first (it stopped for the day, a deploy replaced it, its host restarted, an
+install raised), the grant hands the result to the next watcher, starting one on a day
+without play; the install writes only what differs, so a second install of a result is the
+first's remainder. Inside a watcher, an install's rows not acknowledged are built and
+handed over again at the next cycle, against the record as the row store then holds it, and
+its index write is handed over again until written, including after a right lost and given
+again or a resynchronisation (both of which read the records again). A watcher started for a
+change or a result stops by itself only once each result it was handed is installed and
+reported, and never before a cycle that began after the grant saw it ready, so what the
+grant hands it in the alarm that found it ready is taken first. While a result of a season
+is kept, the grant starts no run of that season: a second run reads the season's epoch at
+its start, and run before the first's install it would write its files under the epoch the
+install then names, the names pages read as immutable.
+
 The watcher then, at its next cycle and holding the right: **installs** the result (copies
 the run's tables to `watcher/parquet/{Y}/`, its answers to `watcher/past/{Y}/answers.json`,
 and merges its part into the past copy and `watcher/index_header.json`), reads the past copy
@@ -323,20 +374,30 @@ the watcher sends every row of the season (the fill).
 
 **A run that ends without a result** (its container ended, killed or out of memory, with no
 `/past-done`) is recorded by the grant as the failure `past-run-ended` in the source
-`past-season-run`, subject the season, when it sees the instance gone. The request stays
-queued and runs once more at the next start the grant would give it; a second such end
-leaves the failure standing and the request dropped, until a new request asks again. The
+`past-season-run`, subject the season, when it sees the instance gone. A run still going an
+hour after its container started (`PAST_RUN_LIMIT_MS`, the reprocess job's hour its run
+lines are judged against) is stopped by the grant and counts as such an end. The request
+stays queued and runs once more at the next start the grant would give it; a second such end
+leaves the failure standing and the request dropped, until a new request asks again. A
+window close dropped so leaves its season unretired, the failure standing and the season
+owed a close (`close_owed`): the season's next run (`make reprocess-year`) is a window close,
+so its Events order files are written settled after the index write that retires it. The
 partial files it wrote are under names nothing reads (`hist/{e+1}` before an install, its
 own prefix), and the next run overwrites them, as `publish_past_year` does after a crashed
 advance.
 
-**Window close from 2027's on.** At Dec 28 00:00 PT the watcher stops computing the trailing
-season (`watcher.years`, `trailing.is_live_year`; derived) and its `trailing_year` and
-`trailing_windows` empty in the next index (`watcher._header`; derived). Its `manifest.blobs`
-entries stay, so pages keep reading its files. The grant queues `past_run --year Y --close`
-at that moment; its result removes the entries in the same index write that names the new
-epoch, and the watcher then writes the season's Events order files settled, after that index
-write, as window close does today (backend CLAUDE.md, "The Events order files").
+**Window close from 2027's on.** At Dec 28 00:00 PT the trailing window closes, and the
+grant queues `past_run --year Y --close`. The watcher keeps computing the trailing season as
+a live season until the past copy holds it (`past.live_years`): so a watcher started between
+the close's date and the install of its result (on a day without play, which Dec 28 is; at a
+deploy; after a restart) holds what a watcher already running holds, never dropping the
+season's rows or its teams from the teams table and files, and the nightly pass, which reads
+the seasons by the same rule, computes them too. The index keeps the season's
+`manifest.blobs` entries and its `trailing_year` until the install: the close's result
+removes the entries, empties `trailing_year` and `trailing_windows` and names the new epoch
+in one index write, and the watcher then writes the season's Events order files settled,
+after that index write, as window close does today (backend CLAUDE.md, "The Events order
+files").
 
 ### The request list
 
@@ -347,7 +408,10 @@ the S3 key the rig derives in memory from the Cloudflare token it holds (Cloudfl
 interface ignores conditions; "Outside systems" below).
 The grant reads it at each alarm (one Class B read every 30 s, about 1.05 million a year,
 inside R2's free 10 million a month), moves each request into its own storage and writes the
-list back without them, conditional on the ETag it read. The make targets: `make
+list back without them, conditional on the ETag it read. A past-season request that asks what
+one already queued and not yet running asks (the same season, close and rows-only: the
+recheck and a make target the same night) is taken and dropped, with a line; one of a season
+whose run is running is queued, since TBA may have changed since that run asked. The make targets: `make
 reprocess-year YEAR=Y` (past-season), `make reprocess-curr-year` and `make update-curr-year`
 (resync), `make row-store-fill YEAR=Y` (resync for a live season, past-season with
 `rows_only` for a past one). Under a settled `tick` they run as today. No new credential and
@@ -487,9 +551,16 @@ same ship, has deployed `required` (the record is `watcher`).
 2. **The return job** (Cloud Run job, `python -m src.watcher.return_to_tick`):
    - every object under `state/row_store/main/` from the private bucket to Google's storage
      (the watcher's records are newer than Google's);
+   - each past season's record summary (`watcher/records/{year}`, renewed by every result the
+     watcher installed) to `state/records/{year}`, from which the tick's publishes rebuild the
+     All time pair, so the corrections made under the watcher stay in it (and a second W2's
+     adoption copies them back);
    - for each past season whose result the watcher installed since the switch, its tables
      into Google's storage and `manifest.json`'s Parquet entries, and its epoch into
-     `manifest.json`'s `hist_epochs` (the higher of the two), through `update_manifest`;
+     `manifest.json`'s `hist_epochs` (the higher of the two), through `update_manifest` with
+     `index=False`: Google's index only. The index pages read (`manifest.bin`, its team
+     parts, the live copies) stays the watcher's, newer than Google's of the switch, until
+     the full cycle (step 5) publishes the tick's own;
    - one line per object.
    Every file Google's index names is still in R2, since nothing deletes superseded files
    before G1.
@@ -497,11 +568,13 @@ same ship, has deployed `required` (the record is `watcher`).
 4. Roll the server with `WATCHER_RUNS=none` (refusal off); on the way back by the ship's own
    `roll`, which has already run with the declared `tick`; on a put-back by the roll's
    command inside the step.
-5. Resume the five scheduler jobs.
-6. Run `reprocess-curr-year`'s full cycle and wait for it; its index replaces the watcher's,
-   naming the tick's versions, all present in R2, and prepared files change only by adding.
-   Write the judging starts of the tick's group, then the record `tick` with the index last
-   written by the tick.
+5. Run `reprocess-curr-year`'s full cycle (at the server, the jobs still paused) and wait for
+   it; its index replaces the watcher's, naming the tick's versions, all present in R2, and
+   prepared files change only by adding. No tick runs before it: a tick's cycle from Google's
+   snapshot of the switch would publish the index from Google's state at the switch, and
+   pages would read every live season as then.
+6. Resume the five scheduler jobs. Write the judging starts of the tick's group, then the
+   record `tick` with the index last written by the tick.
 
 ## The point of no return
 
@@ -603,7 +676,7 @@ version of the switch record.
 | A past-season run | instance name `past-{year}-{serial}`, beside `watcher-{release 12}-{n}` and `nightly-{date}` | per run | WDD "Interfaces" (extended) | ends with its container |
 | A past-season run's result | `watcher/past_runs/{year}-{serial}/…` | durable | this design | kept, as everything is kept at first |
 | The request list | `watcher/requests.json`, entries by `id` (a UUID the make target or `writer-switch` makes) | entries live until the grant takes them | this design | taken entries leave the list |
-| The past-season result | grant route `POST /past-done`, container route `POST /past` | as the routes | the grant contract file | — |
+| The past-season result | grant route `POST /past-done`, container routes `POST /past` and `GET /past` (the installs' report) | kept by the grant until reported installed | the grant contract file | — |
 | The watcher's manifest object | `watcher/manifest.json` (was `watcher/{year}/manifest.json`) | durable | this design | the adoption writes it |
 | Adopted and new keys | `watcher/parquet/{year}/{table}.parquet` (as WDD), `watcher/avatars/…`, `watcher/sweep.json`, `watcher/past/{year}/answers.json`, `watcher/index/{date}.json`, `watcher/{year}/frozen/{date}.json.zst` | durable | this design | the removal of dated copies is not planned; kept, as everything is kept at first |
 | Sources | `writer-switch`, `past-season-run`; per-source starts in `failures/_started.json` | durable | `sources.json` | — |
@@ -729,6 +802,73 @@ replaced by the put-back (H1).
 - **Unit 7** (pages' 30 s copies): not needed for the switch, which meets the 5-minute
   requirement at 60 s; moved to [the backlog](../backlog.md).
 - **Rejected otherwise**: nothing. The note that W3 need not precede kickoff is taken.
+
+### Findings of the second review of the build (the part that runs from W2), verified, and what the design now says
+
+The review read the past-season runs, the install, the return job, the nightly additions,
+the recheck and the starter's past-season queue against the code (verdict "not ready for
+W2": three High, four Medium, six Low). Each was reproduced by a contained test that failed
+before its fix (a watcher started fresh, a night with no watcher), named here.
+
+- **H1. A past-season result handed to the watcher could be lost with nothing recorded.**
+  The grant let go of a result at the watcher's 200, while the watcher held it and what its
+  install owed (rows, the index write, the settled files) in memory; a watcher that stopped
+  by itself (`done` did not look at the result), ended, or lost its right dropped it. Now the
+  grant keeps the result until the watcher it was handed to reports the install finished
+  (`GET /past`), hands it to every next watcher meanwhile, and the watcher stops by itself
+  only once every result is installed and reported, and not before a cycle that began after
+  the grant saw it ready; inside a watcher an install's unwritten rows and index write are
+  handed over again, a right regained or a resynchronisation included; a result whose objects
+  are absent is refused (`past-refused`). Tests: `test_watcher_past_run.py::test_a_result_handed_to_a_fresh_watcher_is_installed_whole_and_reported`,
+  `::test_a_result_whose_rows_failed_is_not_finished_until_they_are_sent`,
+  `::test_a_runs_season_paths_stored_and_a_result_that_cannot_be_installed_refused`; `past.test.ts` "keeps a handed
+  result until a watcher reports it finished…".
+- **H2. On a night with no watcher, the nightly pass failed before any of its jobs** (no
+  frozen set: only `/freeze` wrote one). Now a watcher freezes at its stop, after its last
+  writes (`Watcher.finish`); a watcher that ended uncleanly makes the grant queue a
+  resynchronisation, whose watcher freezes at its stop; the pass reads its seasons from the
+  past copy, as the watcher does. Test: `test_watcher_nightly.py::test_a_night_with_no_watcher_finds_the_last_watcher_equal`
+  (the watcher stopped through its loop); `past.test.ts` "a watcher that ended uncleanly is
+  followed by a resynchronisation".
+- **H3. A watcher started between a window close's date and its install dropped the retiring
+  season** (its rows, its teams, from what is published). Now the trailing season stays a
+  live season of the watcher and of the pass until the past copy holds it
+  (`past.live_years`), and the index keeps `trailing_year` until the install. Test:
+  `test_watcher_past_run.py::test_a_watcher_started_after_the_close_keeps_the_retiring_season`.
+- **M1. The return job replaced the pages' index with Google's of W2.** Now it writes
+  Google's `manifest.json` only (`update_manifest(..., index=False)`), and the way back runs
+  the full cycle before the scheduler jobs resume, so no tick publishes from Google's state of
+  the switch first. Tests: `test_watcher_return.py::test_return_leaves_the_pages_index_and_returns_the_record_summaries`,
+  `test_writer_switch.py::test_no_tick_runs_before_the_full_cycle_has_published` and the
+  way back's order tests.
+- **M2. The return job left Google's record summaries old.** Now it returns each past
+  season's summary to `state/records/{year}` (the same test as M1).
+- **M3. A season once run was queued again at every visit of the recheck**, its stored
+  answers holding TBA's team list. Now a run stores only its season's own paths. Test:
+  `test_watcher_past_run.py::test_a_runs_season_paths_stored_and_a_result_that_cannot_be_installed_refused`.
+- **M4. Two runs of one season could write different bytes under one epoch pages read.** Now
+  the grant starts no run of a season while a result of it is kept. Test: `past.test.ts`
+  "starts no run of a season while a result of that season is kept…".
+- **L1** `last_full` written by a run and a pass at once: read again on a lost write
+  (`test_watcher_nightly.py::test_a_past_season_run_and_a_pass_at_once_keep_each_others_full_fetch`).
+  **L2** the recheck's cursor no longer moves past a season whose request could not be
+  written (`::test_a_season_whose_request_could_not_be_written_is_visited_again`). **L3**
+  `/freeze` drains the writers before it computes the digests, and answers 409 while an
+  install's writes are not all done. **L4** a run past an hour is stopped and counts as ended
+  without a result (`past.test.ts` "a run that passes its time limit…"). **L5** a dropped
+  window close makes the season's next run a window close ("a window close dropped after
+  its tries…"). **L6** a request equal to one queued and not running is dropped ("takes and
+  drops a request equal…").
+- **Found while fixing, in the same lens (state held per process): the records of one
+  season forgotten at every season's load.** `Rows.load` forgot every record held, so with
+  two live seasons (Nov 6 to Dec 28 each year, and now after a close until its install), and
+  at every past season's rows, the next record write of another season was made as for an
+  absent record and refused as another writer's (`watcher-lease-lost`). Now a load forgets
+  only its season's records. Test: `test_watcher_past_run.py::test_records_read_again_with_two_live_seasons_are_written_over_their_own_versions`.
+- **The files the review did not reach** (`instance.ts`, `lease.ts`, `record.ts`, the rig's
+  `requests_list.py`), read with the same attack: no defect verified. The instance records an
+  end once and reports it to the grant; the right is freed with its holder's end; the record's
+  failure kinds are the backend's; the rig's additions are conditional and checked whole.
 
 ### Per-lens disposition
 

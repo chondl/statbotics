@@ -18,7 +18,8 @@ from src import failures
 from src.google import site_store
 from src.google.publish import historical_key
 from src.google.year_path import year_from_path
-from src.watcher import nightly, past_run, seed_copy, store
+from src.watcher import nightly, past_run, seed_copy, server, store, sweep
+from src.watcher.config import GRANT_NONE, Settings
 from tests.watcher_harness import SEASON, Slice
 
 CURR = SEASON + 1
@@ -220,6 +221,153 @@ def test_nightly_check_equal_around_past_run(monkeypatch, tmp_path, row_store, f
     w.past_result(result)
     check()
     assert not [f for f in failures_seen if f[2] == "watcher-differs"]
+
+
+def _teams_rows(row_store):
+    return dict(row_store.stores["main"].rows.get("teams", {}))
+
+
+def _season_rows(row_store, year=SEASON):
+    held = row_store.stores["main"].rows
+    return {(t, k): r["h"] for t, rows in held.items() for k, r in rows.items() if r["cols"].get("year") == year}
+
+
+def test_a_watcher_started_after_the_close_keeps_the_retiring_season(monkeypatch, tmp_path, row_store):
+    """A watcher started between a trailing window's close and the install of its result (a
+    day without play, a deploy, a restart: never the watcher that held the season) holds what
+    a running watcher holds: the retiring season stays computed, its rows and the teams' rows
+    stay in the row store and its files stay named, until the install."""
+    sl, w = _december(monkeypatch, tmp_path, row_store)
+    teams_before, season_before = _teams_rows(row_store), _season_rows(row_store)
+    entries_before = _season_entries(_index(), SEASON)
+    assert teams_before and season_before and entries_before
+    fresh = sl.watcher()
+    with sl.running(fresh):
+        fresh.rebuild()
+        assert SEASON in fresh.years()
+        fresh.cycle()
+        fresh.drain()
+    # The season is computed afresh, as the close's run computes it (on the slice, whose
+    # events were mid-play on the recorded day, a past season drops its unplayed events):
+    # every team of the season keeps its row and its team year, and every file stays named.
+    objs = fresh.objs[SEASON]
+    season_teams = {str(te.team) for te in objs[3].values()}
+    assert season_teams and season_teams <= set(_teams_rows(row_store))
+    held = _season_rows(row_store)
+    assert {("team_years", ty.pk()) for ty in objs[1].values()} <= set(held)
+    assert {("events", k) for k in objs[2]} <= set(held)
+    assert _season_entries(_index(), SEASON) == entries_before
+    assert _index()["trailing_year"] == SEASON  # retired only in the index write of the install
+
+
+def test_records_read_again_with_two_live_seasons_are_written_over_their_own_versions(
+    monkeypatch, tmp_path, row_store, failures_seen
+):
+    """With two live seasons (the trailing season in its window, or after its close until the
+    install), reading the records again (a resynchronisation, a right given again, a past
+    season's rows) keeps the version held of every other season's records: the next write of
+    the trailing season's records is made over it, never refused as another writer's."""
+    sl, w = _december(monkeypatch, tmp_path, row_store)
+    sl.shift_by -= CLOSED - DECEMBER
+    sl.at(DECEMBER)
+    path = "event/2026arli/matches"
+    matches = json.loads(w.answers.held[path].raw)
+    scored = next(m for m in matches if (m["alliances"]["red"]["score"] or -1) >= 0)
+    scored["alliances"]["red"]["score"] += 1
+    sl.stand_in.posted[path] = json.dumps(matches).encode()
+    before = _season_rows(row_store)
+    with sl.running(w):
+        w.resync()
+        w.changed_paths({path: "0" * 64})
+        w.cycle()
+        w.drain()
+    assert not [f for f in failures_seen if f[2] == "watcher-lease-lost"]
+    assert not w.lost() and _season_rows(row_store) != before
+
+
+def _finished(w):
+    return [(r["year"], r["serial"]) for r in w.past_report()["finished"]]
+
+
+def test_a_result_handed_to_a_fresh_watcher_is_installed_whole_and_reported(monkeypatch, tmp_path, row_store):
+    """The grant keeps a result until a watcher reports it finished and hands it to every new
+    watcher (a watcher that ended with it waiting, a restart, a deploy): a fresh watcher given
+    the window close's result installs it whole (the season's entries leave the index, the
+    copy holds it, its rows are the run's) and reports it finished only once all of that is
+    written; until then it does not stop by itself."""
+    sl, w = _december(monkeypatch, tmp_path, row_store)
+    result = _run(close=True)
+    with sl.running(w):
+        assert w.past_result(result) is None  # taken; the process then ends before its install
+    fresh = sl.watcher(s=Settings(grant=GRANT_NONE))
+    with sl.running(fresh):
+        fresh.rebuild()
+        fresh.ready_seen()
+        assert fresh.past_result(result) is None
+        assert not fresh.done(False)  # a result waits
+        fresh.cycle()
+        # Installed in the private bucket, its writes not yet all done: no freeze meanwhile.
+        assert server.answer(fresh, server.Calls(), "POST", "/freeze", b"")[0] == 409
+        fresh.drain()
+        assert not fresh.installing()
+        assert _season_entries(_index(), SEASON) == [] and _index()["trailing_year"] is None
+        assert SEASON in fresh.past.by_year and SEASON not in fresh.years()
+        assert not fresh.done(False)  # finished, not yet reported to the grant
+        assert _finished(fresh) == [(SEASON, 1)]
+        assert _finished(fresh) == [(SEASON, 1)]  # again, until the grant lets it go
+        fresh.cycle()
+        fresh.drain()
+        assert fresh.done(False)
+    assert _season_rows(row_store)
+
+
+def test_a_result_whose_rows_failed_is_not_finished_until_they_are_sent(monkeypatch, tmp_path, row_store):
+    """An install whose row send the row store refused is sent again at the next cycle; the
+    result is reported finished only once its rows are in."""
+    from src.row_store import send
+    from src.row_store.client import PublishStepFailed
+
+    sl, w = _december(monkeypatch, tmp_path, row_store)
+    result = _run(close=True)
+    real = send.send_plan
+    refused = []
+
+    def once(year, *a, **kw):
+        if year == SEASON and not refused:
+            refused.append(year)
+            raise PublishStepFailed("the row store did not answer")
+        return real(year, *a, **kw)
+
+    monkeypatch.setattr(send, "send_plan", once)
+    with sl.running(w):
+        w.ready_seen()
+        w.past_result(result)
+        w.cycle()
+        w.drain()
+        assert refused and w.installing() and _finished(w) == []
+        w.cycle()
+        w.drain()
+        assert not w.installing() and _finished(w) == [(SEASON, 1)]
+
+
+def test_a_runs_season_paths_stored_and_a_result_that_cannot_be_installed_refused(monkeypatch, tmp_path, row_store):
+    """A result whose run's objects are not all there is refused when handed over (the grant
+    keeps it and records ``past-refused``), never taken and then lost."""
+    from src.google import site_store
+    from src.watcher import server
+
+    from src.tba.cache import archive_for
+
+    sl, w = _december(monkeypatch, tmp_path, row_store)
+    result = _run()
+    # (M3) The run stores only its season's own paths for the recheck, as the tick's cache
+    # keeps a season's archive: TBA's team list, which changes all year, never queues it.
+    stored = json.loads(store.read(past_run.prefix(SEASON, 1) + "answers.json").body)["paths"]
+    assert stored and all(archive_for(p) == str(SEASON) for p in stored)
+    del site_store.PRIVATE_FAKE.objects[past_run.prefix(SEASON, 1) + "answers.json"]
+    status, body = server.answer(w, server.Calls(), "POST", "/past", json.dumps(result).encode())
+    assert status == 409 and "answers.json" in body["detail"]
+    assert w.past_waiting == []
 
 
 def test_rows_only_sends_whole_season(monkeypatch, tmp_path, row_store):

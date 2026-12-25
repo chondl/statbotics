@@ -82,6 +82,9 @@ def loop(w: Watcher, calls: Calls, s: Settings, wait: Any, monotonic: Any = time
             w.drain()
             if w.stopping:
                 calls.run_waiting()
+                # Frozen after the last writes, before the right is given up: what the nightly
+                # pass compares on a night with no watcher running.
+                w.finish()
                 w.keeper.stop()
                 w.grant.release()
     w.keeper.stop()
@@ -98,11 +101,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     from src.watcher import store  # unit 3's store over the private bucket in R2
 
     if args.nightly:
-        years = [constants.CURR_YEAR - 1, constants.CURR_YEAR]
-        from src.data import trailing
-
-        years = [y for y in years if trailing.is_live_year(y)]
-        nightly.run_pass(store, years, constants.CURR_YEAR, clock.now())
+        nightly.run_pass(store, constants.CURR_YEAR, clock.now())
         return 0
     s = Settings.from_environment()
     instance = args.instance or settings.required("WATCHER_INSTANCE")

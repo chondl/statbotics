@@ -6,7 +6,8 @@ to the season before the current one, 2021 (cancelled) and a live trailing seaso
 over, as the tick's daily sweep does (``src/data/sweep.py``). The cursor is
 ``watcher/sweep.json`` in the private bucket: ``{"schema": 1, "year": <the season to visit
 next>}``, moved on after every visit, so a season that cannot be visited does not hold the
-others.
+others; but not past a changed season whose request could not be written (the pass fails,
+and the next night visits the season again).
 
 The season's paths and what is stored for each are ``watcher/past/{year}/answers.json``,
 written by the adoption (from the TBA cache's archives) and renewed by the watcher when it
@@ -184,48 +185,59 @@ def _fault(year: int, fault: tba_main.TBAFault) -> None:
 
 def recheck(store: Any, now: datetime, get: Optional[Get] = None) -> Visit:
     """Visit the cursor's season (the module's text); move the cursor on whatever the visit
-    met. ``now``: the calendar time a queued request is stamped with."""
+    met, but not past a season whose request could not be written (the request list refused
+    whole, or changed under every try): that raises, and the next night visits the season
+    again. ``now``: the calendar time a queued request is stamped with."""
     ask = get or answers_mod.get
     stored_cursor, etag = _read_cursor(store)
     year = normalize(stored_cursor)
     visit = Visit(year=year)
     try:
-        stored = read_answers(store, year)
-        if stored is None:
-            print(f"WATCHER SWEEP {year}: no stored answers; queued for a past-season run")
-        else:
-            for path in sorted(p for p in stored if p not in tba_main.SETTLED):  # serial, by rule
-                held_etag, held_sha = stored[path]
-                visit.checked += 1
-                failures.count("paths_checked")
-                try:
-                    data, _, _ = ask(path, held_etag)
-                except tba_main.TBAFault as fault:
-                    _fault(year, fault)
-                    failures.count("paths_unanswered")
-                    visit.unanswered.append(path)
-                    if isinstance(fault, tba_main.TBARejected):
-                        break
-                    continue
-                if data is False:
-                    tba_main.gone(path)
-                    failures.count("paths_gone")
-                    visit.gone.append(path)
-                    continue
-                tba_main.answered_again(path)
-                if data is not True and answer_digest(data) != held_sha:
-                    failures.count("paths_changed")
-                    visit.changed.append(path)
-        if stored is None or visit.changed:
-            queue_past_season(store, year, now)
-            visit.queued = True
-    finally:
-        _advance(store, year, etag)
+        stored = _visit(store, year, visit, ask)
+    except BaseException:
+        _advance(store, year, etag)  # a season that cannot be visited does not hold the others
+        raise
+    if stored is None or visit.changed:
+        queue_past_season(store, year, now)
+        visit.queued = True
+    _advance(store, year, etag)
     print(
         f"WATCHER SWEEP {year} checked={visit.checked} changed={len(visit.changed)} "
         f"unanswered={len(visit.unanswered)} gone={len(visit.gone)} queued={'yes' if visit.queued else 'no'}"
     )
     return visit
+
+
+def _visit(store: Any, year: int, visit: Visit, ask: Get) -> Optional[Dict[str, Tuple[Optional[str], str]]]:
+    """The season's stored paths asked (the module's text) into ``visit``; the stored answers,
+    None when the season has none."""
+    stored = read_answers(store, year)
+    if stored is None:
+        print(f"WATCHER SWEEP {year}: no stored answers; queued for a past-season run")
+        return None
+    for path in sorted(p for p in stored if p not in tba_main.SETTLED):  # serial, by rule
+        held_etag, held_sha = stored[path]
+        visit.checked += 1
+        failures.count("paths_checked")
+        try:
+            data, _, _ = ask(path, held_etag)
+        except tba_main.TBAFault as fault:
+            _fault(year, fault)
+            failures.count("paths_unanswered")
+            visit.unanswered.append(path)
+            if isinstance(fault, tba_main.TBARejected):
+                break
+            continue
+        if data is False:
+            tba_main.gone(path)
+            failures.count("paths_gone")
+            visit.gone.append(path)
+            continue
+        tba_main.answered_again(path)
+        if data is not True and answer_digest(data) != held_sha:
+            failures.count("paths_changed")
+            visit.changed.append(path)
+    return stored
 
 
 # --- the request list --------------------------------------------------------------------

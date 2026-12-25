@@ -147,11 +147,18 @@ def ask_season(year: int, now_ms: int) -> Answers:
 
 
 def stored_answers(year: int, answers: Answers) -> bytes:
-    """Each path's ETag and answer digest, as the nightly pass's recheck reads them
-    (`sweep.answers_body`, `sweep.answer_digest`), for its conditional asks."""
+    """Each of the season's own paths with its ETag and answer digest, as the nightly pass's
+    recheck reads them (`sweep.answers_body`, `sweep.answer_digest`), for its conditional
+    asks. A path of the season is one the TBA cache keeps in the season's archive
+    (`cache.archive_for`), as the adoption seeds the stored answers: TBA's team list, which the
+    run asks too and which changes all year, is no path of the season, or every season once
+    run would be queued again at each visit of the recheck."""
+    from src.tba.cache import archive_for
     from src.watcher import sweep
 
-    paths = {p: (h.etag, sweep.answer_digest(h.data)) for p, h in answers.held.items()}
+    paths = {
+        p: (h.etag, sweep.answer_digest(h.data)) for p, h in answers.held.items() if archive_for(p) == str(year)
+    }
     return sweep.answers_body(year, paths)
 
 

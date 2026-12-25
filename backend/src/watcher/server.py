@@ -1,7 +1,8 @@
 """The calls the grant makes to the watcher's container, on port 8080 (the interface of
 units 4 and 6): ``GET /ready`` (200 once rebuilt), ``POST /stop``, ``POST /freeze``,
-``POST /resync``, ``POST /changed`` (``{"paths": {path: sha256}}``) and ``POST /past`` (a
-past-season run's result, ``{"year", "serial", "epoch", "close", "rows"}``).
+``POST /resync``, ``POST /changed`` (``{"paths": {path: sha256}}``), ``POST /past`` (a
+past-season run's result, ``{"year", "serial", "epoch", "close", "rows"}``) and ``GET /past``
+(the installs of those results: ``{"finished": [{"year", "serial"}], "installing": […]}``).
 
 A call that changes the watcher's state is handed to the cycle's thread (`Calls`) and
 done between two cycles, so it never meets a cycle half done; the answer waits for it.
@@ -58,7 +59,14 @@ def is_past_result(body: Any) -> bool:
 def answer(watcher: Any, calls: Calls, method: str, path: str, body: bytes, wait_s: float = CALL_WAIT_S) -> Tuple[int, Dict[str, Any]]:
     """One call's status and JSON answer."""
     if method == "GET" and path == "/ready":
-        return (200, {"ready": True}) if watcher.ready else (503, {"ready": False})
+        if not watcher.ready:
+            return 503, {"ready": False}
+        watcher.ready_seen()
+        return 200, {"ready": True}
+    if method == "GET" and path == "/past":
+        # The installs of the results handed over: those finished (rows sent, index written,
+        # files settled), which the grant then lets go, and those still installing.
+        return 200, watcher.past_report()
     if method != "POST":
         return 404, {"detail": f"no {method} {path}"}
     if path == "/stop":
@@ -78,19 +86,22 @@ def answer(watcher: Any, calls: Calls, method: str, path: str, body: bytes, wait
     if path == "/past":
         # A past-season run's result, which the grant hands over once the nightly pass's
         # check has ended (the watcher-in-production plan, interface 6): taken now,
-        # installed at the next cycle holding the right.
+        # installed at the next cycle holding the right; refused when an object its install
+        # reads is absent (the grant keeps it, ``past-refused``).
         parsed = json.loads(body or b"{}")
         if not is_past_result(parsed):
             return 400, {"detail": "a past-season result is {year, serial, epoch, close, rows: true | \"whole\"}"}
-        watcher.past_result(parsed)
+        problem = watcher.past_result(parsed)
+        if problem is not None:
+            return 409, {"detail": f"the result cannot be installed: {problem}"}
         return 200, {"taken": True}
     if path == "/freeze":
         if not watcher.ready:
             return 503, {"ready": False}
         if watcher.installing():
-            # A past-season result taken and not yet installed: the pass would compare the
-            # copy before it with a watcher that holds the season as last computed (a false
-            # watcher-differs between a window close and its install). The grant asks again.
+            # A past-season result taken and its install's writes not all done: the pass
+            # would compare a copy, an index or rows the install is still changing. The
+            # grant asks again.
             return 409, {"detail": "a past-season result waits to be installed"}
         written = calls.put(watcher.freeze).result(timeout=wait_s)
         if written is None:

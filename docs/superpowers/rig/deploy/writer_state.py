@@ -31,7 +31,9 @@ STEPS = {
     "tick": ("settled",),
     "watcher": ("settled",),
     "switching": ("prepared", "refusing", "paused", "drained", "adopted", "holder", "starter", "first-cycle"),
-    "returning": ("begun", "starter-removed", "returned", "holder-none", "rolled", "resumed", "full-cycle"),
+    # The full cycle before the scheduler jobs resume: a tick before it would publish the index
+    # from Google's state at the switch, older than the watcher's.
+    "returning": ("begun", "starter-removed", "returned", "holder-none", "rolled", "full-cycle", "resumed"),
 }
 SETTLED = {
     "tick": {"index_last_written_by": "tick", "holder": "none", "starter": "absent"},

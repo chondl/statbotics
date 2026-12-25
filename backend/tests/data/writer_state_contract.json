@@ -24,7 +24,7 @@
     "tick": ["settled"],
     "watcher": ["settled"],
     "switching": ["prepared", "refusing", "paused", "drained", "adopted", "holder", "starter", "first-cycle"],
-    "returning": ["begun", "starter-removed", "returned", "holder-none", "rolled", "resumed", "full-cycle"]
+    "returning": ["begun", "starter-removed", "returned", "holder-none", "rolled", "full-cycle", "resumed"]
   },
   "step_effects": {
     "about": "Fields a step sets when it completes, beyond writer, step, release, at and bound_at. `applies` is when a step of the way back is taken at all, read from the record as it stands; a step that does not apply is passed over in order.",
@@ -163,13 +163,16 @@
        "from": {"writer": "returning", "step": "returned", "index_last_written_by": "watcher", "holder": "required", "starter": "absent"},
        "step": "holder-none", "expect": {"writer": "returning", "step": "holder-none", "holder": "none", "bound": "WRITER_SWITCH_ROLL_S"}},
       {"case": "the full cycle records that the tick wrote the index last",
-       "from": {"writer": "returning", "step": "resumed", "index_last_written_by": "watcher", "holder": "none", "starter": "absent"},
+       "from": {"writer": "returning", "step": "rolled", "index_last_written_by": "watcher", "holder": "none", "starter": "absent"},
        "step": "full-cycle", "expect": {"writer": "returning", "step": "full-cycle", "index_last_written_by": "tick", "bound": "WRITER_SWITCH_STEP_S"}},
+      {"case": "the scheduler jobs resume only after the full cycle, which applies",
+       "from": {"writer": "returning", "step": "rolled", "index_last_written_by": "watcher", "holder": "none", "starter": "absent"},
+       "step": "resumed", "expect": "refused"},
       {"case": "the way back settles at tick after its last applicable step",
-       "from": {"writer": "returning", "step": "full-cycle", "index_last_written_by": "tick", "holder": "none", "starter": "absent"},
+       "from": {"writer": "returning", "step": "resumed", "index_last_written_by": "tick", "holder": "none", "starter": "absent"},
        "step": "settled", "expect": {"writer": "tick", "step": "settled", "bound": null}},
       {"case": "a way back never settles while a step applies",
-       "from": {"writer": "returning", "step": "resumed", "index_last_written_by": "watcher", "holder": "none", "starter": "absent"},
+       "from": {"writer": "returning", "step": "full-cycle", "index_last_written_by": "tick", "holder": "none", "starter": "absent"},
        "step": "settled", "expect": "refused"},
       {"case": "a put-back of a switch that reached the starter begins returning",
        "from": {"writer": "switching", "step": "starter", "index_last_written_by": "watcher", "holder": "required", "starter": "deployed"},
@@ -186,13 +189,13 @@
     ],
     "remaining": [
       {"record": {"writer": "returning", "step": "begun", "index_last_written_by": "watcher", "holder": "required", "starter": "deployed"},
-       "expect": ["starter-removed", "returned", "holder-none", "rolled", "resumed", "full-cycle"]},
+       "expect": ["starter-removed", "returned", "holder-none", "rolled", "full-cycle", "resumed"]},
       {"record": {"writer": "returning", "step": "begun", "index_last_written_by": "tick", "holder": "none", "starter": "absent"},
        "expect": ["rolled", "resumed"]},
       {"record": {"writer": "returning", "step": "begun", "index_last_written_by": "tick", "holder": "required", "starter": "absent"},
        "expect": ["holder-none", "rolled", "resumed"]},
       {"record": {"writer": "returning", "step": "holder-none", "index_last_written_by": "watcher", "holder": "none", "starter": "absent"},
-       "expect": ["rolled", "resumed", "full-cycle"]}
+       "expect": ["rolled", "full-cycle", "resumed"]}
     ]
   }
 }

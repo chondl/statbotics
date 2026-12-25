@@ -224,7 +224,7 @@ def _read_manifest_pinned(bucket: Any) -> Optional[Tuple[Manifest, int]]:
 
 
 def update_manifest(
-    mutate: Callable[[Manifest], None], bucket: Any = None
+    mutate: Callable[[Manifest], None], bucket: Any = None, index: bool = True
 ) -> Manifest:
     """The only way manifest.json is written. Reads one pinned generation,
     applies ``mutate`` (must be idempotent: it is re-applied to a fresh copy
@@ -271,8 +271,11 @@ def update_manifest(
         state_objects.wrote(MANIFEST_OBJECT, blob.generation)
         # The R2 index (manifest.bin and its team parts) follows the Google
         # index it is built from, so it never names an object R2 lacks; the
-        # live copies follow manifest.bin.
-        site_store.publish_index(manifest, bucket)
+        # live copies follow manifest.bin. Not with ``index=False`` (the way
+        # back's return job: the R2 index is the watcher's, newer than this one
+        # until the tick's full cycle publishes its own).
+        if index:
+            site_store.publish_index(manifest, bucket)
         failures.gauge("index_entries", len(manifest.blobs))
         return manifest
     else:

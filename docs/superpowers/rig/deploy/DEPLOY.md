@@ -620,11 +620,14 @@ record `returning` at the last step completed; the next ship finishes it first.
 removes the starter and its container application and waits until none is listed and the
 watcher's write right has lapsed (`starter-removed`, bounded by 300 s); runs the return job
 `statbotics-return` (`python -m src.watcher.return_to_tick`, source `writer-switch-jobs`;
-`returned`); sets the holder `none` (`holder-none`); rolls the server with `WATCHER_RUNS=none`
-(`rolled`: the refusal goes off only now, after the starter is gone, so no writing route
-writes while a watcher may); resumes the five jobs (`resumed`); runs `reprocess-curr-year`'s
-full cycle at the server's own address and waits for it (`full-cycle`); writes the tick's
-judging starts and settles at `tick`. Until the starter is gone every row send of the running
+`returned`: the records, the past seasons' record summaries, tables and epochs into Google's
+storage, and Google's `manifest.json` only, the index pages read left as the watcher wrote it);
+sets the holder `none` (`holder-none`); rolls the server with `WATCHER_RUNS=none` (`rolled`:
+the refusal goes off only now, after the starter is gone, so no writing route writes while a
+watcher may); runs `reprocess-curr-year`'s full cycle at the server's own address and waits
+for it (`full-cycle`), the jobs still paused, so no tick publishes from Google's state of the
+switch first; resumes the five jobs (`resumed`); writes the tick's judging starts and settles
+at `tick`. Until the starter is gone every row send of the running
 watcher is accepted.
 
 **Every later ship under the watcher** hands the write right over: `starter-deploy` deploys

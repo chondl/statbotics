@@ -119,7 +119,7 @@ reports it.
     "required", "starter": "absent" | "deployed", "release": commit, "at": iso, "bound_at":
     iso | null}`. The steps of `switching` are `prepared`, `refusing`, `paused`, `drained`,
     `adopted`, `holder`, `starter`, `first-cycle`; of `returning` `begun`, `starter-removed`,
-    `returned`, `holder-none`, `rolled`, `resumed`, `full-cycle`; a settled record's step is
+    `returned`, `holder-none`, `rolled`, `full-cycle`, `resumed`; a settled record's step is
     `settled`. The step `holder` sets `holder: required`, `starter` sets `starter: deployed` and
     `index_last_written_by: watcher`, `starter-removed`, `holder-none` and `full-cycle` undo
     them; a step of `returning` that does not apply (`step_effects.applies`) is passed over.
@@ -271,7 +271,7 @@ recorders, `test_fakes.py`); Sentry (`sentry_sent`, `run_lines`).
 | A ship whose process died mid-switch is finished by the next ship from the record | `test_writer_switch.py::test_record_left_switching_is_put_back_first`, `::test_record_left_returning_is_finished_first` | `make test-deploy` |
 | The holder follows the switch record; on the way back every row send of the running watcher is accepted until the starter is removed; a put-back begun before the step `holder` never deploys `required` | `test_writer_switch.py::test_holder_follows_switch_record`, `::test_way_back_never_refuses_the_watchers_sends`, `::test_put_back_before_holder_keeps_none` | `make test-deploy` |
 | A ship at the declared state changes nothing; a later ship hands the right over and waits for the new release, behind an open handover too | `test_ship_target.py::test_converged_ship_does_nothing`, `::test_handover_check_waits_for_release`, `::test_handover_check_waits_behind_open_handover` | `make test-deploy` |
-| The way back runs in order: starter removed, return job, holder, roll, resume, full cycle, starts, record `tick` | `test_writer_switch.py::test_way_back_order` | `make test-deploy` |
+| The way back runs in order: starter removed, return job, holder, roll, full cycle, resume, starts, record `tick` | `test_writer_switch.py::test_way_back_order`, `::test_no_tick_runs_before_the_full_cycle_has_published` | `make test-deploy` |
 | The production deploy accepts production names only and checks the container's settings first; the rehearsal's refuses production names | `test_ship_target.py::test_production_watcher_deploy_names`, `::test_production_container_settings_checked_first`, `test_matchday_rig.py::test_rehearsal_deploy_refuses_production_names` | `make test-deploy` |
 | The adoption copies the index, the records, the past copy and tables, and the sweep's ETags and digests; it writes nothing unless the record says the tick wrote last | `test_watcher_adopt.py::test_adopt_copies_every_key`, `::test_adopt_carries_sweep_etags`, `::test_adopt_refuses_unless_tick_wrote_last` | `make test-watcher` |
 | After the adoption the first cycle writes only real differences | `test_watcher_adopt.py::test_first_cycle_after_adoption_writes_only_clock_files` (the tick publishes the slice to the fake buckets, the adoption runs, the watcher's first cycle writes no rows and only home and Upcoming files) | `make test-watcher` |
