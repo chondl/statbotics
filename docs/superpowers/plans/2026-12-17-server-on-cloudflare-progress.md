@@ -213,6 +213,81 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Thu 2026-12-24 afternoon: the cutover not made, the synthetic test's bursts not judged
+
+The owner decided on Thu 2026-12-24 to make the cutover without the match-day rehearsal; that
+decision waives the rehearsal alone (conditions 1 and 15, which the rehearsal had replaced).
+Release `bbcd0dc2` in production (ship log `20261224T231941Z-bbcd0dc214ab.log`, Thu 12-24
+15:19 PT, `legacy-forward-check: ok`, `api-routes: … names statbotics-proxy (unchanged)`, last
+line `ship: ok`). Nothing shipped, `ship.env` unchanged.
+
+**The synthetic test.** `make quiet-hours` Thu 12-24 15:47 PT: `the window 11:00 to 17:00 PT
+holds: 04:00 to 10:00 PT has 187 requests a day fewer, within the noise of the mean, 380`, so
+`SYNTHETIC_WINDOW` stays `11-17`. `make synthetic-test`, 15:48 to 17:00 PT, run file
+`20261224T234855Z-bbcd0dc214ab.jsonl`: `stopped at metrics/633: the window 11-17 PT ended`;
+`1946 lines, 1356 equal, 585 equal under ties, 0 order undefined at the server, 5 server
+defect, 0 unstable …, 0 Worker defect` (the five `path-integer-too-large`). Not resumed: it
+goes on with `make synthetic-test RESUME=docs/superpowers/rig/deploy/synthetic-runs/20261224T234855Z-bbcd0dc214ab.jsonl`
+in a later 11:00 to 17:00 PT window. The parts that run at any hour, each alone:
+
+- `PART=http-legacy` 17:06 PT (`20261225T010603Z-…`): `legacy 264/264 equal … verdict pass`.
+- `PART=idle` 17:08 to 17:31 PT (`20261225T010847Z-…`): `verdict pass`.
+- `PART=bursts` 17:01 PT (`20261225T010153Z-…`): `bursts 6/7 hold`; 17:04 PT
+  (`20261225T010420Z-…`): `bursts 5/7 hold`. Every page burst holds both times (pages median
+  0.85 to 1.02 s, max 1.80 s; the second client's slowest lookup 0.93 s). The app burst does
+  not hold either time: its 40 requests all 200 from the row store, pages max 1.48 and 1.14 s,
+  ordinary 99th 1.01 and 1.15 s, but the burst lasts 1.67 and 1.53 s, in which the second
+  client, one lookup at a time 100 ms after each answer, gets 4 lookups, and the runner needs
+  at least 5 from the row store to judge (`SECOND_FROM_ROW_STORE_MIN`,
+  `api-worker/scripts/synthetic-test.ts`). The over-limit burst held at 17:01 (2 × 429 after
+  30.76 s) and not at 17:04 (29 × 200, the slowest 31.92 s, no 429: every request found its
+  turn within the queue's 30 s). Neither is a slow or wrong answer; both are rules of the
+  burst part that a faster row store no longer satisfies. Until one of them changes, item 5
+  of the pass condition fails at every run, so conditions 4, 5 and 16 cannot be met.
+  The smallest fix: the second client keeps asking until it has at least 5 lookups (or the
+  app burst lasts long enough to give them), and the over-limit burst sends enough to pass
+  the queue's 30 s in every run; a change of the synthetic test's document and runner.
+
+**Sentry STATBOTICS-SERVER-14** (`API request failed: team_year (API Worker) — Network
+connection lost`, once, Thu 12-24 13:34:26 PT, release `a50831e6`): a copy of
+`GET /v3/team_years?team=493&year=2001` from the primary API address (Cloudflare location
+IAD). The client had the server's 422 (`year` under 2002); the API Worker's call to the row
+store (`fromStore`, where the 422 is decided) lost its connection after 19.9 s, `queue_ms` 24,
+and it answered 500. No deploy of either Worker was near it (Cloudflare's deployments: 09:14
+and 23:22 UTC), no publish ran, and no other slow line of the API Worker fell in that
+minute. Asked again at the test address at about 15:50 PT it answered 422 in 0.52 s. The cause on
+the row store's side is not in the logs. After the cutover the same event is a 500 to a real
+client, since the API Worker reads once; one in about 26,000 copies that day.
+
+**The 7.7 to 7.8 s pages of Wed 12-23 05:06 PT.** Six copies of `blue-banner/1.0`'s
+1,000-match event pages, all from the cache (`store_ms` absent, the row store not read):
+`queue_ms` 3,840, 3,883 and 3,923, then 7,722, 7,744 and 7,759, each nearly the whole
+answer's time. The client's own `client-limits` line of 13:05 to 13:10 UTC says `at most 1
+in flight … 0 waited`, so no request waited for a turn: the time went to reaching the
+client's queue object and its answer to `enter`. The same client's series were slow the same
+way three times before (Tue 12-22 18:20, 21:55 and 22:20 PT: 1.0 to 4.8 s, rising with each
+page), and not since; on Thu 12-24 02:28 PT its series was slow behind the publish number
+instead, its first four `queue_ms` about 60 ms. Why the queue object answered late is not in
+the logs. Every request enters its client's queue object while the limits act, the copies'
+and the clients' own alike, so it can recur for real clients after the cutover. The
+classification `queued by the limits` names these wrongly, as recorded on Wed 12-23.
+
+### Before the cutover ship: the conditions on Thu 2026-12-24
+
+| Line | State | Evidence |
+|---|---|---|
+| 1 Phase 1 verified | waived | the owner's decision of Thu 12-24 (the rehearsal) |
+| 2 The bake | met | Thu 12-17 to Sun 12-20 |
+| 3 Every difference classified | met | `make copy-differences` 24 h: 25,937 copies, 0 differ; its one `copy-difference` line is STATBOTICS-SERVER-14 |
+| 4 The synthetic test passed | not met | the server parts stopped at the window's end at `metrics/633`, 0 Worker defect so far; bursts 6/7 and 5/7 (the app burst cannot be judged) |
+| 5 The timing verdict | not met | `make cutover-report AT=2026-12-25T00:15:00Z BEFORE_HOURS=72`: every copies block of at least 100 `within` (match bulk 15,315, 99th 0.44 s, max 7.8 s); the synthetic test's bursts as line 4 |
+| 6 The 5xx share | met | 0.0% at the API Worker in every block; STATBOTICS-SERVER-14 found, not fixed (above) |
+| 7 No outside caller | met | `make outside-callers SINCE=2026-12-22T00:00:00Z`: `0 from Cloudflare's addresses` |
+| 8 to 13, 17 | met | as on Wed 12-23; `http-legacy` 264/264 equal again |
+| 14 Burst isolation | met | `make limits-table HOURS=24`: `during 7 burst intervals: 949 answered … 99% 0.44 s` |
+| 15 The publish step's cost | waived | the owner's decision of Thu 12-24 (the rehearsal) |
+| 16 The synthetic test after the fixes | not met | as line 4 |
+
 ## Wed 2026-12-23 midday: the synthetic test's window refused, and the reads on `341cbe3a`
 
 Read Wed 2026-12-23 11:07 to 11:15 PT on release `341cbe3a` (the sixteenth ship, Wed 12-23
