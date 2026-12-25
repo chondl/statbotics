@@ -43,6 +43,9 @@ JOB_LIMIT_S: Dict[str, int] = {
     # cycle's call), and it runs until the process exits. It does the work of Google's
     # reprocess job, so it is judged against that job's task timeout: `run-slow` past half.
     "past-season-run": REPROCESS_LIMIT_S,
+    # The adoption and the return job (writer_switch.py's one-off Cloud Run jobs), each given
+    # at most its step's bound as --task-timeout (WRITER_SWITCH_ADOPT_S, WRITER_SWITCH_RETURN_S).
+    "writer-switch-jobs": 1800,
 }
 
 # A run that used this share of its limit records the note ``run-slow``.

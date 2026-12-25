@@ -1,0 +1,13 @@
+{
+ "body": {
+  "errors": [],
+  "result_shape": [],
+  "success": true
+ },
+ "headers": {
+  "cache-control": "no-store",
+  "content-type": "application/json"
+ },
+ "request": "GET /client/v4/accounts/ACCOUNT_ID/containers/applications",
+ "status": 200
+}

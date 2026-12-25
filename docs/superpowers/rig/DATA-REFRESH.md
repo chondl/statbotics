@@ -89,9 +89,16 @@ leaving every rating unchanged.
 The tick below is what runs in production. The match-day watcher
 (`backend/src/watcher/`, [its design](../specs/2026-12-23-match-day-watcher-design.md)),
 which holds TBA's answers and computes the live seasons every 30 s with the same rating
-code, is meant to replace it at the cutover; until then it runs only in the match-day
+code, replaces it at the writer switch
+([the design](../specs/2026-12-24-watcher-in-production-design.md)): the setting
+`DATA_WRITER` in `ship.env`, `tick` or `watcher`, which every `make ship` brings production
+to, recorded in the switch record `watcher/writer_state.json` in the private bucket (absent,
+it reads as a settled tick). `DATA_WRITER` is `tick`: the watcher runs only in the match-day
 rehearsal ([DEPLOY.md](deploy/DEPLOY.md) §12, "The rehearsal's watcher"), and production's
-tick, jobs and files are as described here.
+tick, jobs and files are as described here. The Makefile gives the server and every job
+`WATCHER_RUNS` from it, `none` under `tick` and `starter` under `watcher`; under `starter`
+every writing route answers `409 watcher-writes` and every writing job entry raises
+`WatcherWrites`, writing nothing.
 
 The automatic trigger calls the **gate**,
 `GET /v3/site/update_curr_year`. It probes the current year, then the
@@ -123,7 +130,7 @@ flowchart TB
 to the service's own `run.app` address, with the user agent
 `statbotics-pipeline/<release 12>`. So the calls reach the server whichever
 Worker answers the API addresses: once the API Worker answers them (the server
-on Cloudflare, phase 3; [DEPLOY.md §3, "The cutover"](deploy/DEPLOY.md#the-cutover))
+on Cloudflare, phase 3; [DEPLOY.md §3, "The routing switch"](deploy/DEPLOY.md#the-routing-switch))
 the pipeline's paths are `404` there, and Cloud Scheduler and the rig's targets
 call the same `run.app` address.
 
@@ -367,7 +374,11 @@ automatic. The targets that call an endpoint of `/v3/data/` or the gate read the
 server's own `run.app` address from the service and call it there, with the user
 agent `statbotics-rig (make <target>)`: the API addresses do not answer those
 paths once the API Worker answers them. `make info` and `make failure-check` read
-the API address.
+the API address. `make reprocess-curr-year`, `make update-curr-year`, `make reprocess-year`
+and `make row-store-fill` first read the switch record (§3): under a settled tick they run
+as the table says; under a settled watcher each adds a request to the request list
+`watcher/requests.json` instead (a resynchronisation, or a past-season run) and touches
+nothing at Google; while a writer switch or a way back is in progress, they refuse.
 
 | Command | Endpoint | Effect |
 |---|---|---|
@@ -380,7 +391,7 @@ the API address.
 | curl (no make target), at the server's own `run.app` address | `/v3/data/close_trailing_year` | Window close by hand: `not_needed` while the window is open or once done, else `closed`. Normally the gate does this. |
 | `make verify-trailing YEAR= EVENT=` | read-only GETs | Prints `trailing_year`, `hist_epochs`, the year's non-Parquet year keys; resolves `events/Y` and `event/EVENT` through the index `manifest.bin` at the data address, as the pages do, and compares with the API. There is no second address: a path the index lacks or a file that does not answer fails. Non-zero exit then, on disagreement, a missing event, or a differing `EXPECT_TEAMS` / `EXPECT_MATCHES`. |
 | `make update-icons` | `/v3/data/update_icons?full=true` | The avatar fetch by hand for the live seasons (`full=true`: no ETags; omit to let the job decide, full once a week). To take down an avatar FIRST removed: run it with `full=true`; for a past season, `make reprocess-year YEAR=`. |
-| `make info` | `/info` | `RELEASE_COMMIT`, `TRAILING_YEAR`, `TRAILING_WINDOW_OPEN`, `TRAILING_STATUS` (`trailing/status.json`), `HIST_EPOCHS`, `HIST_EPOCH_NEXT_MIN` (the smallest global `HIST_EPOCH` a future bump may use), `MANIFEST_CONFLICTS`, `FAILURES` (the failure record's public part, §9). An unreadable manifest makes it answer 500. |
+| `make info` | `/info` | `RELEASE_COMMIT`, `TRAILING_YEAR`, `TRAILING_WINDOW_OPEN`, `TRAILING_STATUS` (`trailing/status.json`), `HIST_EPOCHS`, `HIST_EPOCH_NEXT_MIN` (the smallest global `HIST_EPOCH` a future bump may use), `MANIFEST_CONFLICTS`, `FAILURES` (the failure record's public part, §9). An unreadable manifest makes it answer 500. Under a settled watcher, while the server still answers `/info`, `TRAILING_STATUS`, `HIST_EPOCHS` and `HIST_EPOCH_NEXT_MIN` read Google's manifest, which nothing writes then: they are wrong after the first past-season run that advances an epoch, and the watcher's index header is the record. |
 | `make failure-check` | `/v3/data/failures` | The failure check (§9): `failure-check: ok`, or each failing source with its reason and a non-zero exit. |
 | `make health-check-live` | none: reads the snapshots | Every health check over the live seasons' snapshots in Google's storage, read-only (`backend/scripts/check_health.py`): `health: ok` or one `HEALTH FAIL` line per failing check, and a `HEALTH NOTE` line per check that noted events (not counted). |
 | full history | `reset_all_years` | Rebuild 2002→present. See [historical-backfill.md](../deliverables/historical-backfill.md). |
@@ -581,12 +592,24 @@ object, `failures/{source}.json`, in the private R2 bucket
 `statbotics-private`: once at its end and, for cycles and jobs, once at its
 start. An exception that leaves a run is the failure `run-failed`.
 
-The **failure check**, `GET /v3/data/failures`, judges every source:
+The **failure check**, `GET /v3/data/failures`, judges the group of sources the switch
+record (§3) names. Under `tick` (today): the tick, the two cycles, the four daily jobs, the
+reprocess job, the row store fill, the replay, the season figures fill and `api`. Under
+`watcher`: `watcher`, `watcher-nightly`, `starter`, `past-season-run` and `api`. While a
+writer switch or a way back is in progress (`switching`, `returning`): the source
+`writer-switch` alone, late once the record's `bound_at` has passed without its step
+moving, so the check answers 503 while no writer runs. `failures/_started.json` holds each
+source's **judging start** (`"sources": {"<name>": "<iso>"}`): the ship's step
+`failure-init`, before the roll, writes the file when absent and adds each missing judging
+start of the judged group as the file's own `started` (so a ship neither hides a source
+already going late nor restarts its clock); `writer-switch` writes a group's judging starts
+as the moment just before the record moves to that writer. A judged source with no judging
+start is the failing item `no-start`. Each rule:
 
 - `late`: the tick has not finished for 15 minutes; a daily job for 26
   hours; a cycle has not finished within 20 minutes of a change the tick
-  saw. A source with no object yet counts from `failures/_started.json`,
-  which the ship writes once.
+  saw. Lateness counts from the later of the source's last finish and its
+  judging start.
 - `failed`: a failure recorded within its source's window (15 minutes for
   the tick, 1 hour for the cycles, 26 hours for the jobs), even if a later
   run succeeded; a file that failed to render until it builds; a season the

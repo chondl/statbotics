@@ -44,6 +44,7 @@ import collections
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -70,6 +71,20 @@ USER_AGENT = "statbotics-rig/1 (writer-switch)"
 # the lease (WATCHER_LEASE_S, backend/src/settings.py's TUNABLE_DEFAULTS), and it starts no write
 # with less than half of it left (the details, "The way back, as steps", step 1).
 WATCHER_LEASE_S = 60
+MATCHDAY_ENV = REPO / "backend" / "matchday" / "matchday.env"
+
+
+def rehearsal_jobs(path=MATCHDAY_ENV):
+    """The match-day rehearsal's Cloud Run jobs (matchday.env's MATCHDAY_*_JOB), which write only
+    the rehearsal's buckets: the drain does not wait for them."""
+    jobs = set()
+    for line in Path(path).read_text().splitlines():
+        m = re.fullmatch(r"MATCHDAY_\w+_JOB=(\S+)", line.strip())
+        if m:
+            jobs.add(m.group(1))
+    if not jobs:
+        raise Refused(f"no MATCHDAY_*_JOB in {path}")
+    return jobs
 
 
 def _now():
@@ -143,6 +158,18 @@ def holder(api):
 
 def writer(api):
     return writer_state.read(api)[0]["writer"]
+
+
+def roll_runs(api, data_writer):
+    """WATCHER_RUNS for the ship's own roll, read after writer-switch-prepare: `none` only when
+    the tick is declared and the record is a settled tick; `starter` otherwise. So on the way
+    back the server keeps refusing until writer-switch's step `rolled` (its own roll, after the
+    starter is removed and the watcher's writes returned), and no writing route writes while a
+    watcher may."""
+    record = writer_state.read(api)[0]
+    if data_writer == "tick" and record["writer"] == "tick":
+        return writer_state.WATCHER_RUNS["tick"]
+    return writer_state.WATCHER_RUNS["watcher"]
 
 
 def live_season(year, curr_year, now):
@@ -266,12 +293,14 @@ class Switch:
                 self._put_back(reason, rolled_by_ship=False)
                 raise PutBack(reason) from None
             return
+        # The ship's roll kept the refusal on (`roll_runs`: the record named a watcher), so the
+        # way back's step `rolled` is its own roll, after the starter is gone.
         if w == "returning":
-            self._return(rolled_by_ship=data_writer == "tick")
+            self._return(rolled_by_ship=False)
             return
         if data_writer == "tick" and w == "watcher":
             self._move("begun")
-            self._return(rolled_by_ship=True)
+            self._return(rolled_by_ship=False)
             return
         if data_writer == "watcher" and w == "tick":
             raise StepFailed("the record is a settled tick at writer-switch under watcher: writer-switch-prepare"
@@ -396,13 +425,9 @@ class Switch:
             elif step == "returned":
                 self.ops.run_return(self._left_s())
             elif step == "holder-none":
-                if self.record["step"] == "begun":
-                    # The holder was made required and no starter's deploy completed (else
-                    # `starter-removed` came first): the deploy, the step after `holder`, may
-                    # have begun, in this process or in one that died, and left a starter the
-                    # record cannot name. Read from the record alone, it is removed and its
-                    # instances waited out before the holder goes back to none.
-                    self._remove_starter()
+                # Any starter, named by the record or left by a deploy that began after the step
+                # holder (in this process or one that died), was removed at `starter-removed`,
+                # which applies from the step holder on.
                 self.ops.set_holder("none")
             elif step == "rolled":
                 if not rolled_by_ship:
@@ -474,13 +499,16 @@ class CloudOps:
         self._scheduler("resume")
 
     def running_executions(self):
-        """Job names of the Cloud Run executions still running (no completionTime), the
-        adoption's left out. BELIEVED: an execution's name is its job's, a dash and a suffix."""
+        """Job names of production's Cloud Run executions still running (no completionTime): the
+        adoption's and the match-day rehearsal's (`rehearsal_jobs`) left out. SEEN Fri 2026-12-25 (testdata/gcloud/cloud-run-executions.json):
+        an execution's job is its label `run.googleapis.com/job`, its name the job's, a dash and
+        five characters."""
         listed = json.loads(self._gcloud("run", "jobs", "executions", "list", f"--region={self.a.region}",
                                          "--format=json", timeout=120) or "[]")
-        names = [e["metadata"]["name"].rsplit("-", 1)[0] for e in listed
+        names = [e["metadata"]["labels"]["run.googleapis.com/job"] for e in listed
                  if not (e.get("status") or {}).get("completionTime")]
-        return [n for n in names if n != self.a.adopt_job]
+        rehearsal = rehearsal_jobs()
+        return [n for n in names if n != self.a.adopt_job and n not in rehearsal]
 
     def _job(self, name, module, timeout_s):
         exists = subprocess.run(["gcloud", f"--project={self.a.project}", "run", "jobs", "describe", name,
@@ -606,7 +634,7 @@ def add_arguments(ap):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     group = ap.add_mutually_exclusive_group(required=True)
-    for flag in ("--prepare", "--switch", "--holder", "--writer"):
+    for flag in ("--prepare", "--switch", "--holder", "--writer", "--roll-runs"):
         group.add_argument(flag, action="store_true")
     group.add_argument("--request", choices=requests_list.KINDS + ("fill",))
     ap.add_argument("--year", type=int)
@@ -625,6 +653,10 @@ def main(argv=None):
             print(holder(api))
         elif a.writer:
             print(writer(api))
+        elif a.roll_runs:
+            if a.data_writer is None:
+                ap.error("--roll-runs needs --data-writer")
+            print(roll_runs(api, a.data_writer))
         elif a.request:
             if not a.by or a.curr_year is None:
                 ap.error("--request needs --by and --curr-year")

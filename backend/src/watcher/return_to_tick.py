@@ -4,7 +4,7 @@ as steps", step 2; the contract ``tests/data/watcher_production_contract.json``,
 ``jobs.return``).
 
 ``python -m src.watcher.return_to_tick``, the Cloud Run job ``statbotics-return`` (the
-release's image, the reprocess job's settings), source ``job-reprocess``.
+release's image, the reprocess job's settings), source ``writer-switch-jobs``.
 
 **Its permission.** It reads the switch record first and runs only from ``returning`` at step
 ``starter-removed``: the starter and its containers are gone, so no watcher writes the
@@ -44,7 +44,7 @@ from src.google import site_store, state_objects, storage
 from src.google.publish import Manifest, content_hash, versioned_key
 from src.watcher import adopt, seed_copy, store
 
-SOURCE = "job-reprocess"
+SOURCE = adopt.SOURCE  # its own source, which the drain does not hold (adopt.py)
 REFUSED_EXIT = 3
 ALLOWED: Tuple[Dict[str, str], ...] = ({"writer": "returning", "step": "starter-removed"},)
 

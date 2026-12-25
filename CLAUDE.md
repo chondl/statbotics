@@ -50,12 +50,23 @@ address. `make ship` deploys the API Worker with everything else, points the pri
 address's route at the switch (`api-routes`) and checks both API addresses against it
 (`legacy-forward-check`, `api-worker-check`); the row store's token is made by `make row-store-token`;
 how to fill, replay, time and compare the row store is in DEPLOY.md §3, "The row store",
-and the switch and its checks in DEPLOY.md §3, "The cutover".
+and the switch and its checks in DEPLOY.md §3, "The routing switch".
 The match-day watcher (`backend/src/watcher/`, its starter `watcher-starter/`;
 [the design](docs/superpowers/specs/2026-12-23-match-day-watcher-design.md)) is the process
-meant to replace the five-minute tick: it holds TBA's answers and computes the season every
-30 s. It runs only in the match-day rehearsal (DEPLOY.md §12, "The rehearsal's watcher") until
-the cutover; production runs the tick as before and judges no watcher source.
+that replaces the five-minute tick: it holds TBA's answers and computes the season every
+30 s. Two switches, two names: **the routing switch** (`API_ADDRESSES_SERVED_BY`, which Worker
+answers the API addresses) and **the writer switch** (`DATA_WRITER` in `ship.env`, `tick` or
+`watcher`: which process writes production's data;
+[the watcher-in-production design](docs/superpowers/specs/2026-12-24-watcher-in-production-design.md),
+DEPLOY.md §1, "The writer switch"). Every `make ship` brings production to `DATA_WRITER`; the
+switch record `watcher/writer_state.json` in the private bucket holds the actual state (absent,
+a settled tick), and the ship's steps `writer-switch-prepare` and `writer-switch`, around the
+roll, are the only writers of it. The Makefile derives the server's `WATCHER_RUNS` from
+`DATA_WRITER` (`none` under `tick`, `starter` under `watcher`); under `starter` every writing
+route and job entry refuses (`409 watcher-writes`). `DATA_WRITER` is `tick`: the watcher runs
+only in the match-day rehearsal (DEPLOY.md §12, "The rehearsal's watcher"), production runs the
+tick as before, and the failure check judges the tick's sources, the group the switch record
+names.
 **You are on `cph-staging` — the fork branch that runs production** (the mirror),
 and **all work happens on this branch by default. This is the primary checkout at
 the repository root.** The only exception is preparing a minimal PR back to the

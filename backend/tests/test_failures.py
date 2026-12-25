@@ -94,6 +94,7 @@ def test_the_sources_table_is_loaded_from_sources_json():
         "starter",
         "writer-switch",
         "past-season-run",
+        "writer-switch-jobs",
     ]
     # The API's leading indicator's source: no run, no schedule, never late or counted.
     api = failures.SOURCES["api"]
@@ -1220,6 +1221,20 @@ def test_way_back_with_old_finishes_not_late(private, clock, by_record):
     assert reasons(failures.verdict(T0 + timedelta(minutes=15, seconds=1)).failing) == [("tick", "late", None, None)]
     v = failures.verdict(T0 + timedelta(hours=26, seconds=1))
     assert {i.source for i in v.failing if i.reason == "late"} >= {"job-blob-collection", "job-icon-update"}
+
+
+def test_first_ship_keeps_a_source_already_going_late_on_its_clock(private, clock, by_record):
+    """The first ship of the judging starts (failure-init writes each missing start as the
+    file's own ``started``, 30 days old): every source last finished 25 h before the ship, so a
+    daily job is late 1 h after the ship, as before the ship, not 26 h after it."""
+    ship = T0
+    clock.at = ship - timedelta(hours=25)
+    finish_all(clock)
+    clock.at = ship
+    started_at = iso(ship - timedelta(days=30))
+    writer_fakes.seed_started(started_at, {n: started_at for n in GROUPS["tick"]})
+    late = {i.source for i in failures.verdict(ship + timedelta(hours=1, seconds=1)).failing if i.reason == "late"}
+    assert {"job-icon-update", "job-blob-collection", "tick"} <= late
 
 
 def test_a_run_left_open_counts_from_the_later_of_its_start_and_the_judging_start(private, clock, by_record):

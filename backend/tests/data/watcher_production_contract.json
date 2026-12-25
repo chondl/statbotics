@@ -65,7 +65,7 @@
   "jobs": {
     "adopt": {
       "command": "python -m src.watcher.adopt",
-      "source": "job-reprocess",
+      "source": "writer-switch-jobs",
       "allowed_when": [{"writer": "switching", "step": "drained", "index_last_written_by": "tick"},
                        {"writer": "tick", "step": "settled", "index_last_written_by": "tick"}],
       "refused_exit": 3,

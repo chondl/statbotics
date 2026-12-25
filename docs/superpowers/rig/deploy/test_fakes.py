@@ -51,6 +51,12 @@ import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TESTDATA_R2 = os.path.join(HERE, "testdata", "r2")
+TESTDATA_CLOUDFLARE = os.path.join(HERE, "testdata", "cloudflare")
+
+
+def seen_answer(folder, name):
+    with open(os.path.join(folder, name)) as f:
+        return json.load(f)
 
 
 def _json(status, body):
@@ -78,8 +84,13 @@ class CloudflareModel:
     The Workers part follows what the rehearsal's watcher steps saw (test_matchday_rig.py's
     FakeCloudflare, SEEN Wed 2026-12-23: the settings PATCH as a multipart `settings` part whose
     `inherit` bindings keep every other binding; the container application list `[{id, name}]`;
-    the zones list). BELIEVED: a settings GET of a script that does not exist answers 404 with
-    code 10007, as its DELETE does."""
+    the zones list). SEEN Fri 2026-12-25 (testdata/cloudflare/workers-settings-absent-*.json, a
+    read-only GET with the deploy token, for production's starter name while no starter exists
+    and for a name no script has): a settings GET of a script that does not exist answers 404,
+    `success: false` and the one error code 10007, "This Worker does not exist on your account.";
+    the fake answers it from that record. SEEN the same day
+    (testdata/cloudflare/containers-applications.json): the applications list answers 200 with
+    `result: []` when the account has none."""
 
     def __init__(self, buckets=None, per_page_cap=None):
         self.buckets = {b: {} for b in (buckets or [])}  # bucket -> key -> (bytes, content type)
@@ -95,7 +106,8 @@ class CloudflareModel:
         if rest[:2] == ["workers", "scripts"] and len(rest) >= 3:
             name = rest[2]
             if name not in self.scripts:
-                return _err(404, 10007, "This Worker does not exist on your account.")
+                seen = seen_answer(TESTDATA_CLOUDFLARE, "workers-settings-absent-starter.json")
+                return _json(seen["status"], dict(seen["body"], result=None))
             if method == "DELETE" and len(rest) == 3:
                 del self.scripts[name]
                 return _ok(None)
@@ -125,9 +137,11 @@ class CloudflareModel:
         longer has, and If-Match while the object does not exist each answer 412 with an XML
         `PreconditionFailed` and write nothing; a PUT whose condition holds answers 200, an empty
         body and the new ETag quoted in its header, the same quoted MD5 the v4 GET answers.
-        BELIEVED: a request signed with another key id answers 403 (`InvalidAccessKeyId`)."""
+        SEEN Fri 2026-12-25 (testdata/r2/s3-get-other-key-id.json, a read-only GET): a request
+        signed with a key id that is not the account's answers 401 with an XML `Unauthorized`."""
         if not headers.get("authorization", "").startswith("AWS4-HMAC-SHA256 Credential=planted-token-id/"):
-            return 403, {"content-type": "application/xml"}, b"<Error><Code>InvalidAccessKeyId</Code></Error>"
+            seen = seen_answer(TESTDATA_R2, "s3-get-other-key-id.json")
+            return seen["status"], seen["headers"], seen["body"].encode()
         if method != "PUT" or bucket not in self.buckets:
             return 404, {"content-type": "application/xml"}, b"<Error><Code>NoSuchBucket</Code></Error>"
         objects = self.buckets[bucket]

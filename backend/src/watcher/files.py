@@ -714,6 +714,13 @@ class Files:
         self._lock = threading.Lock()
         self.manifest = Manifest()
         self.manifest_etag: Optional[str] = None
+        # The index as last written or read, the one pages read: a cycle's sync of the live
+        # copies follows it (`sync_live`). It is ahead of the manifest object while an index
+        # write's live copies failed (the batch is handed over again, the object not kept).
+        self.indexed = Manifest()
+        # Held by the files writer from its index write to the manifest object kept, and by a
+        # cycle's sync for its whole run: the two never sync the live copies at once.
+        self._publishing = threading.Lock()
         # logical path -> the content digest last handed over (planned) and published
         self.planned: Dict[str, str] = {}
         # fixed-name path -> the content digest at its address (the published state)
@@ -793,22 +800,36 @@ class Files:
         (`site_store.sync_live_copies_at_gate`). The addresses to purge: each live copy made
         or deleted, at the data address (none without one, the plain process). A copy that
         fails is logged and is ``live-copy-behind`` once the copies have differed 15 minutes,
-        as at the tick; the next cycle repairs it."""
+        as at the tick; the next cycle repairs it.
+
+        It syncs to the index as published (`indexed`), read after the copy record. While the
+        files writer is between its index write and keeping the manifest object
+        (`_publishing` held), this cycle syncs nothing: that index write syncs the live copies
+        itself, and the next cycle syncs to it. The events lists the live set reads are read
+        once."""
         if self.lost or not self.may_write():
             return []
-        with self._lock:
-            manifest = self.manifest
-        if not manifest.blobs:
-            return []  # nothing published yet: the first index write syncs them
+        if not self._publishing.acquire(blocking=False):
+            return []
+        try:
+            return self._sync_live(now_ms)
+        finally:
+            self._publishing.release()
+
+    def _sync_live(self, now_ms: int) -> List[str]:
         backend = site_store._backend()
         record = site_store._read_record(backend)
+        with self._lock:
+            manifest = self.indexed
+        if not manifest.blobs:
+            return []  # nothing published yet: the first index write syncs them
         held = dict(record[0].copies) if record[0] is not None else {}
         bucket = R2Read()
         desired = site_store.desired_live_copies(
             manifest.blobs, site_store._live_events(manifest, now_ms, bucket), constants.CURR_YEAR, now_ms
         )
         try:
-            result = site_store.sync_live_copies(manifest, now_ms=now_ms, bucket=bucket, record=record)
+            result = site_store.sync_live_copies(manifest, now_ms=now_ms, bucket=bucket, record=record, desired=desired)
         except site_store.MirrorWriteError as e:
             # Recorded as the tick records it (live-copy-behind after 15 minutes, at once when
             # the copy record cannot be written); the next cycle syncs again (kept,
@@ -850,6 +871,8 @@ class Files:
                 self.manifest, self.manifest_etag = Manifest(), None
             else:
                 self.manifest, self.manifest_etag = Manifest.from_json(got.body), got.etag
+            # The manifest object is the record of the index this writer published last.
+            self.indexed = self.manifest
             self.index_etag = index_etag
             self.unwritten = {}
             self.planned = {p: self.manifest.hash_for(p) or "" for p in self.manifest.blobs}
@@ -994,13 +1017,16 @@ class Files:
             before_live = site_store.desired_live_copies(
                 prev.blobs, site_store._live_events(prev, now_ms, bucket), constants.CURR_YEAR, now_ms
             ) if prev.blobs else {}
-            if not self.may_write() or not self._index(new, bucket):
-                return self._settle(batch, set(), set(batch.items), {"purged": False, "class_a": uploaded})
-            after_live = site_store.desired_live_copies(
-                new.blobs, site_store._live_events(new, now_ms, bucket), constants.CURR_YEAR, now_ms
-            )
-            if not self._keep_manifest(new):
-                return self._settle(batch, set(), set(batch.items), {"purged": False, "class_a": uploaded})
+            # From the index write to the manifest object kept, no cycle syncs the live copies
+            # (`sync_live`): the index write syncs them itself.
+            with self._publishing:
+                if not self.may_write() or not self._index(new, bucket):
+                    return self._settle(batch, set(), set(batch.items), {"purged": False, "class_a": uploaded})
+                after_live = site_store.desired_live_copies(
+                    new.blobs, site_store._live_events(new, now_ms, bucket), constants.CURR_YEAR, now_ms
+                )
+                if not self._keep_manifest(new):
+                    return self._settle(batch, set(), set(batch.items), {"purged": False, "class_a": uploaded})
             with self._lock:
                 self.drop_years -= dropping
             live_written = sorted(
@@ -1054,9 +1080,11 @@ class Files:
             if isinstance(e, site_store.LiveCopiesAfterIndexFailed):
                 with self._lock:
                     self.index_etag = e.index_etag
+                    self.indexed = manifest
             return False
         with self._lock:
             self.index_etag = etag
+            self.indexed = manifest
         return True
 
     def _keep_manifest(self, manifest: Manifest) -> bool:

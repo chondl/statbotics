@@ -5,7 +5,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working in the 
 > **This is the `cph-staging` branch — what runs in production (the mirror).**
 > Its architecture differs from the `cph-master`/upstream line: **no database** —
 > DuckDB-over-Parquet serving in a single Cloud Run container, plus offseason
-> support and a five-minute refresh tick (no page triggers a refresh). For how and *when* EPA recomputes
+> support and a five-minute refresh tick (no page triggers a refresh). The tick writes
+> production's data while the writer switch `DATA_WRITER` in `ship.env` is `tick` (today);
+> under `watcher` the match-day watcher writes it and every writing route and job entry
+> refuses ("The match-day watcher", below). For how and *when* EPA recomputes
 > and data refreshes in production, read
 > [`docs/superpowers/rig/DATA-REFRESH.md`](../docs/superpowers/rig/DATA-REFRESH.md).
 
@@ -831,7 +834,8 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
 
 - **Every pipeline entry point runs inside `failures.run(source)`** (sources in
   `src/failures/sources.json`: the tick, the two cycles, the four daily jobs,
-  the reprocess job). In the run, code records what went wrong with
+  the reprocess job, the fills, the replay, `api`; besides them the watcher's
+  sources and `writer-switch`, judged from the switch record alone). In the run, code records what went wrong with
   `failures.current().fail(kind, subject)` or `.note(kind, subject)`; an
   exception that leaves the run is `run-failed`, sent to Sentry and
   re-raised. A run entered inside another on the same thread joins it.
@@ -848,8 +852,21 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   (`src/failures/route.py`): 200, or 503 with each failing source and its
   reason (`late`, `failed`, `not-finished`, `record-unreadable`); with
   `since`, what was already failing or late before it is `standing` and does
-  not make it 503. `failures/_started.json` (written once by the ship) is
-  when the record began; `failures/pause.json` holds lateness while a pause
+  not make it 503. In production it judges the group of sources the switch
+  record `watcher/writer_state.json` names (`writer_state.GROUPS`, held to
+  `tests/data/writer_state_contract.json`'s `judged`; absent, the record reads
+  as a settled tick): under `tick` the tick, the cycles, the daily jobs, the
+  reprocess, fill and replay jobs and `api`; under `watcher` the sources
+  `watcher`, `watcher-nightly`, `starter`, `past-season-run` and `api`; under
+  `switching` and `returning` `writer-switch` alone, late past the record's
+  `bound_at`. `failures/_started.json` holds `"sources": {"<name>": "<iso>"}`,
+  each source's judging start, and every lateness counts from the later of the
+  source's own time and its judging start; a judged source with none is the
+  failing item `no-start`. The ship's step `failure-init` (`failure_check.py
+  --init`, before the roll) writes the file when absent and adds the judged
+  group's missing judging starts as the file's own `started`; `writer_switch.py`
+  writes a group's judging starts as now (`--judged-since`) just before the
+  record moves to that writer. `failures/pause.json` holds lateness while a pause
   window lasts. A source newly failing is one Sentry error, remembered in
   `failures/_alerted.json`. `/info` shows `RELEASE_COMMIT` and `FAILURES`
   (each source's record without `change_seen`).
@@ -1053,7 +1070,7 @@ database in a Durable Object holding each row's filter columns and its finished 
 ([the design](../docs/superpowers/specs/2026-12-16-server-on-cloudflare-design.md); the
 shapes in [the interfaces](../docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md),
 sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every request.
-From phase 3's cutover the API Worker answers the public API at both API addresses from
+From the routing switch (phase 3) the API Worker answers the public API at both API addresses from
 it, while the server keeps the pipeline and this step.
 
 - **What the step does.** `send.publish_rows(year, objs, teams)` builds only the rows
@@ -1288,12 +1305,28 @@ it, while the server keeps the pipeline and this step.
 
 ## The match-day watcher (`src/watcher/`)
 
-The process that replaces the tick in the rehearsal now and in production at the cutover
-([the design](../docs/superpowers/specs/2026-12-23-match-day-watcher-design.md)):
+The process that replaces the tick in the rehearsal now and in production at the writer
+switch ([the design](../docs/superpowers/specs/2026-12-23-match-day-watcher-design.md);
+production's move in
+[the watcher-in-production design](../docs/superpowers/specs/2026-12-24-watcher-in-production-design.md)):
 `python -m src.watcher` (the cycle loop) and `python -m src.watcher --nightly`. No module of
-the tick imports it (`tests/test_watcher_isolation.py`). Until the cutover it runs only in the
-rehearsal: production sets no `WATCHER_RUNS` (`none`), so the server judges and shows no
-watcher source, and every roll and job sets `ROW_STORE_RECORDS=google`.
+the tick imports it (`tests/test_watcher_isolation.py`).
+
+- **The writer switch** is `DATA_WRITER` in `ship.env`, `tick` (today) or `watcher`; every
+  `make ship` brings production to it. The switch record `watcher/writer_state.json` in the
+  private bucket (`src/writer_state.py`, read only; written only by the ship's steps
+  `writer-switch-prepare` and `writer-switch`) is the actual state: `tick`, `watcher`,
+  `switching` or `returning`, the step, the holder and the starter; absent, it reads as a
+  settled tick. The Makefile derives `WATCHER_RUNS` from `DATA_WRITER` (`none` under `tick`,
+  `starter` under `watcher`) for every job, and the roll reads it from the switch record
+  (`starter` while the record names a watcher, so on the way back the refusal stays on until
+  the starter is gone); under `starter`
+  `settings.refuse_when_watcher_writes`, called first by every writing entry point, makes a
+  route answer `409 watcher-writes` and a job raise `WatcherWrites`, writing nothing. Under
+  `tick` the watcher runs only in the rehearsal: the production failure check judges the
+  tick's group of sources, every roll and job sets `ROW_STORE_RECORDS=google`, and each ship
+  builds and pushes the production watcher image (`watcher-image`) and checks that no
+  production starter exists (`starter-deploy`).
 
 - **It computes the whole season every cycle with the tick's own steps**
   (`season.compute_season`): the tick's reader runs over the watcher's held answers, served
@@ -1326,10 +1359,13 @@ watcher source, and every roll and job sets `ROW_STORE_RECORDS=google`.
   (`test_watcher_equivalence.py`, both values); the rehearsal runs `left_out`, where a score
   writes its forced set (its event's, its teams' and their events' files, the season lists
   and parts, the season figures file, home, Upcoming, records) and nothing else
-  (`test_watcher_volume.py::test_score_writes_forced_set`): 45 files and 64 writes for one
-  qualification score of the recorded season, against 2,200 and 2,264 with the old fields
+  (`test_watcher_volume.py::test_score_writes_forced_set`): 45 files and 61 writes for one
+  qualification score of the recorded season (measured, `make season-file-volume`; the
+  design's ceiling is 64), against 2,200 and 2,264 with the old fields
   embedded. The nightly pass compares both families as it compares every other file. Past
-  seasons' inputs come from the reprocess job's copy (`seed_copy.copy_past_inputs`). The
+  seasons' inputs come from the past seasons' copy (`seed_copy`), made in production by the
+  adoption at the writer switch and installed by the watcher from each past-season run's
+  result; in the rehearsal by `python -m src.watcher.seed_copy`. The
   slice tests compare all of it, and every table, with the tick's own `_update_curr_year_held`.
 - **The past seasons' team years are held compactly** (`past.PastTeamYear`): only the
   columns the team files, the EPA seed and `post_process` read, read straight from the

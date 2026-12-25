@@ -11,6 +11,7 @@ drain's, the first cycle's and every step's bound pass by moving it, never by wa
 """
 import json
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -119,8 +120,9 @@ class World:
         self.calls.append(f"deploy-api-worker:{self.holder}")
         self._check_sends()
 
-    def ship_roll(self, data_writer):
-        self.server_runs = writer_state.WATCHER_RUNS[data_writer]
+    def ship_roll(self, data_writer, api=None):
+        """make ship's roll: WATCHER_RUNS as `writer_switch.py --roll-runs` prints it."""
+        self.server_runs = ws.roll_runs(api, data_writer) if api is not None else writer_state.WATCHER_RUNS[data_writer]
         self.calls.append(f"roll:{self.server_runs}")
         self.clock.advance(self.roll_takes_s)
 
@@ -232,7 +234,7 @@ class SwitchCase(unittest.TestCase):
             self.switch(release).prepare(data_writer)
         except (ws.Refused, ws.StepFailed) as e:
             return e
-        self.world.ship_roll(data_writer)
+        self.world.ship_roll(data_writer, self.api)
         try:
             self.switch(release).switch(data_writer)
         except (ws.PutBack, ws.StepFailed) as e:
@@ -384,9 +386,11 @@ class PutBack(SwitchCase):
             ("drain's bound passes", lambda w: w.executions.append("statbotics-row-store-fill"), "paused", False, False),
             ("adoption fails", lambda w: w.fail.add("adopt"), "drained", False, False),
             ("holder fails", lambda w: w.fail.add("holder:required"), "adopted", False, False),
-            # A deploy that failed part way may have left a starter: it is removed, though the
-            # record (set only by a completed step) says none was deployed.
-            ("starter deploy fails", lambda w: w.fail.add("starter-deploy"), "holder", True, False),
+            # A deploy that failed part way may have left a starter, whose watcher may have
+            # written: it is removed, though the record (set only by a completed step) says none
+            # was deployed, and the return job and the full cycle run (the step holder recorded
+            # the index as the watcher's).
+            ("starter deploy fails", lambda w: w.fail.add("starter-deploy"), "holder", True, True),
             ("first cycle's bound passes", lambda w: setattr(w, "watcher_never_ready", True), "starter", True, True),
             ("judging starts fail", lambda w: w.fail.add("judged-since:watcher"), "first-cycle", True, True),
         ]
@@ -396,10 +400,11 @@ class PutBack(SwitchCase):
         bounds = (("pause", "paused", "WRITER_SWITCH_STEP_S"), ("adopt", "adopted", "WRITER_SWITCH_ADOPT_S"),
                   ("holder:required", "holder", "WRITER_SWITCH_STEP_S"),
                   ("starter-deploy", "starter", "WRITER_SWITCH_STEP_S"))
-        # From the step holder on, a starter is removed whatever the record names: the deploy,
-        # the step after holder, may have begun in a process that died.
+        # From the step holder on, a starter is removed whatever the record names (the deploy,
+        # the step after holder, may have begun in a process that died) and the watcher's writes
+        # are returned.
         failures += [(f"{op} past its bound", (lambda op, s: lambda w: w.slow.__setitem__(op, s))(
-            op, writer_state.BOUNDS[bound] + 1), step, step in ("holder", "starter"), op == "starter-deploy")
+            op, writer_state.BOUNDS[bound] + 1), step, step in ("holder", "starter"), step in ("holder", "starter"))
             for op, step, bound in bounds]
         for name, configure, step, removed, written in failures:
             with self.subTest(name):
@@ -455,19 +460,27 @@ class PutBack(SwitchCase):
                                  "resume", "full-cycle", "judged-since:tick"])
 
     def test_record_left_at_holder_removes_a_starter_it_does_not_name(self):
-        # A ship whose process died during the starter's deploy: the record is still at the
-        # step holder and names no starter, yet a starter was partly deployed. The next ship's
-        # put-back removes it before the record moves, then takes the way back's steps that
-        # apply (no return job: no watcher of it wrote).
-        self.plant("switching", "holder", holder="required", starter="absent", index_last_written_by="tick")
+        # A ship whose process died during the starter's deploy (after `wrangler deploy` and its
+        # secrets, before the step starter was recorded): the record is still at the step holder
+        # and names no starter, yet a starter may have run a watcher that wrote production. The
+        # step holder already records the index as the watcher's (a watcher may write from the
+        # moment the deploy begins), so the next ship's put-back removes the starter before the
+        # record moves, runs the return job (which copies nothing when nothing was written) and
+        # the full cycle.
+        record = writer_state.advance(dict(writer_state.ABSENT, writer="switching", step="adopted",
+                                           bound_at="2026-12-26T18:10:00Z"), "holder", self.world.clock.now(),
+                                      RELEASE, writer_state.BOUNDS)
+        self.assertEqual((record["holder"], record["starter"], record["index_last_written_by"]),
+                         ("required", "absent", "watcher"))
+        self.plant("switching", "holder", holder="required", starter="absent", index_last_written_by="watcher")
         self.world.starter, self.world.holder, self.world.paused, self.world.server_runs = \
             "deployed", "required", True, "starter"
         self.world.deploy_api_worker(self.api)
         self.switch().prepare("tick")
         self.assert_tick_writes()
         calls = [c for c in self.world.calls if c not in ("starter-present",)]
-        self.assertEqual(calls, ["deploy-api-worker:required", "starter-remove", "holder:none", "roll-tick",
-                                 "resume", "judged-since:tick"])
+        self.assertEqual(calls, ["deploy-api-worker:required", "starter-remove", "return", "holder:none", "roll-tick",
+                                 "resume", "full-cycle", "judged-since:tick"])
         steps = [line.split()[2:4] for line in self.record_lines()]
         self.assertEqual(steps[0], ["returning", "begun"])
 
@@ -545,9 +558,12 @@ class WayBack(SwitchCase):
         self.lines.clear()
         self.assertIsNone(self.ship("tick"))
         calls = [c for c in self.world.calls if c not in ("starter-present",)]
-        # The ship's own roll has already turned the refusal off: the step `rolled` only records it.
-        self.assertEqual(calls, ["deploy-api-worker:required", "roll:none", "starter-remove", "return", "holder:none",
-                                 "resume", "full-cycle", "judged-since:tick"])
+        # The ship's own roll keeps the refusal on while the record names a watcher
+        # (`roll_runs`); the refusal goes off at the step `rolled`, its own roll, only after the
+        # starter is removed and its writes returned, so no writing route of the server writes
+        # while a watcher may.
+        self.assertEqual(calls, ["deploy-api-worker:required", "roll:starter", "starter-remove", "return", "holder:none",
+                                 "roll-tick", "resume", "full-cycle", "judged-since:tick"])
         steps = [line.split()[2:4] for line in self.record_lines()]
         self.assertEqual(steps, [["returning", "begun"], ["returning", "starter-removed"], ["returning", "returned"],
                                  ["returning", "holder-none"], ["returning", "rolled"], ["returning", "resumed"],
@@ -565,6 +581,57 @@ class WayBack(SwitchCase):
         self.assertNotIn("holder:none", self.world.calls)
 
 
+SEEN_EXECUTIONS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "gcloud",
+                               "cloud-run-executions.json")
+
+
+def execution(job, suffix, running):
+    """A Cloud Run execution as `gcloud run jobs executions list --format=json` answers it (SEEN Fri
+    2026-12-25, testdata/gcloud/cloud-run-executions.json): its name the job's, a dash and five
+    characters, its job in the label `run.googleapis.com/job`, `status.completionTime` once done."""
+    return {"metadata": {"name": f"{job}-{suffix}", "labels": {"run.googleapis.com/job": job}},
+            "status": {} if running else {"completionTime": "2026-12-25T00:00:00Z"}}
+
+
+class RollRuns(unittest.TestCase):
+    def test_the_ship_s_roll_refuses_while_the_record_names_a_watcher(self):
+        model = fakes.CloudflareModel(buckets=[BUCKET])
+        api = r2_api.R2Api(BUCKET, "planted-token", "ACCOUNT", opener=fakes.opener(model))
+        self.assertEqual(ws.roll_runs(api, "tick"), "none")  # absent: a settled tick
+        cases = [("tick", ("tick", "settled"), "none"), ("watcher", ("tick", "settled"), "starter"),
+                 ("watcher", ("switching", "prepared"), "starter"), ("tick", ("watcher", "settled"), "starter"),
+                 ("watcher", ("watcher", "settled"), "starter")]
+        for data_writer, (writer, step), runs in cases:
+            with self.subTest((data_writer, writer, step)):
+                model.seed(BUCKET, writer_state.KEY, fakes.writer_record(writer, step))
+                self.assertEqual(ws.roll_runs(api, data_writer), runs)
+
+
+class Mirrors(unittest.TestCase):
+    def test_the_lease_is_the_backend_s_default(self):
+        """WATCHER_LEASE_S copies backend/src/settings.py's TUNABLE_DEFAULTS (read as text: the rig
+        imports nothing of the backend's)."""
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "backend", "src",
+                            "settings.py")
+        with open(path) as f:
+            m = re.search(r'^\s*"WATCHER_LEASE_S": "(\d+)",', f.read(), re.M)
+        self.assertEqual(ws.WATCHER_LEASE_S, int(m.group(1)))
+
+    def test_the_rehearsal_s_jobs_are_matchday_env_s(self):
+        self.assertEqual(ws.rehearsal_jobs(), {"statbotics-matchday-run", "statbotics-matchday-setup",
+                                               "statbotics-matchday-fill", "statbotics-matchday-watcher"})
+
+
+class SeenExecutions(unittest.TestCase):
+    def test_the_execution_shape_is_the_seen_one(self):
+        with open(SEEN_EXECUTIONS) as f:
+            seen = json.load(f)["answer"]
+        for e in seen:
+            job = e["metadata"]["labels"]["run.googleapis.com/job"]
+            self.assertRegex(e["metadata"]["name"], rf"^{re.escape(job)}-[a-z0-9]{{5}}$")
+            self.assertEqual(set(execution(job, "abcde", True)["metadata"]), set(e["metadata"]))
+
+
 class CloudOpsCommands(unittest.TestCase):
     """Production's operations: the gcloud commands CloudOps builds, against a fake gcloud."""
 
@@ -577,9 +644,11 @@ class CloudOpsCommands(unittest.TestCase):
         with open(answers, "w") as f:
             json.dump([["gcloud", ["--format=value(status.url)"], "https://statbotics-api-x.a.run.app\n", 0],
                        ["gcloud", ["executions", "list"], json.dumps([
-                           {"metadata": {"name": "statbotics-reprocess-2025-abcde"}, "status": {}},
-                           {"metadata": {"name": "statbotics-adopt-fghij"}, "status": {}},
-                           {"metadata": {"name": "statbotics-gc-klmno"}, "status": {"completionTime": "x"}}]), 0],
+                           execution("statbotics-reprocess-2025", "abcde", running=True),
+                           execution("statbotics-adopt", "fghij", running=True),
+                           execution("statbotics-matchday-run", "pqrst", running=True),
+                           execution("statbotics-matchday-fill", "uvwxy", running=True),
+                           execution("statbotics-gc", "klmno", running=False)]), 0],
                        ["gcloud", ["jobs", "describe"], "", 1]], f)
         patch = mock.patch.dict(os.environ, {"PATH": self.tmp + os.pathsep + os.environ["PATH"], "FAKE_LOG": self.log,
                                              "FAKE_ANSWERS": answers, "FAKE_ENV": ""})
@@ -615,7 +684,8 @@ class CloudOpsCommands(unittest.TestCase):
         verbs = [(c[2], c[3], c[4]) for c in self.calls() if c[1] == "scheduler"]
         self.assertEqual(verbs, [("jobs", "pause", "statbotics-update"), ("jobs", "pause", "statbotics-gc"),
                                  ("jobs", "resume", "statbotics-update"), ("jobs", "resume", "statbotics-gc")])
-        # Running executions by job, the adoption's left out, finished ones not counted.
+        # Running executions by job, the adoption's and the rehearsal's (statbotics-matchday-…)
+        # left out, finished ones not counted.
         self.assertEqual(self.ops.running_executions(), ["statbotics-reprocess-2025"])
         open(self.log, "w").close()
         self.ops.run_adoption(1800.0)

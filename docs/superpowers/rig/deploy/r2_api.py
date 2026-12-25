@@ -253,17 +253,34 @@ class R2Api:
         return req
 
     def _s3_put(self, key, data, content_type, conditions, conflict):
-        """(status, headers, body) of one signed PUT with `conditions`. With `conflict`, a 409
-        or 412 is `Conflict`; any other refusal raises R2Error with S3's error code (no value of
-        the key is in it). Not tried again: a conditional write's answer decides."""
-        req = self._s3_request("PUT", key, data, {"Content-Type": content_type, **conditions})
-        try:
-            with self.opener(req, timeout=self.timeout_s) as resp:
-                return resp.status, dict(resp.headers.items()), resp.read()
-        except urllib.error.HTTPError as e:
-            if conflict and e.code in (409, 412):
-                raise Conflict(f"put {key}: the object is not as read ({e.code})") from None
-            raise R2Error(f"put {key}: R2's S3 interface answered {e.code} {_s3_code(e.read())}") from None
+        """(status, headers, body) of a signed PUT with `conditions`. With `conflict`, a 409 or
+        412 is `Conflict` and is never tried again (the caller's next read decides); a passing
+        fault (no answer, a time-out, 429 or a 5xx) is tried again after `self.waits`, each try
+        signed anew, TRIES requests in all, then raises R2Error naming it; any other refusal
+        raises R2Error with S3's error code (no value of the key is in it). A try that wrote and
+        whose answer was lost meets its own write at the next try: its condition no longer holds,
+        so it is `Conflict`, and the caller reads again (the judging starts) or fails its step
+        with nothing lost (the switch record: the next ship reads the record as written)."""
+        for attempt in range(TRIES):
+            req = self._s3_request("PUT", key, data, {"Content-Type": content_type, **conditions})
+            last = attempt + 1 == TRIES
+            try:
+                with self.opener(req, timeout=self.timeout_s) as resp:
+                    return resp.status, dict(resp.headers.items()), resp.read()
+            except urllib.error.HTTPError as e:
+                if conflict and e.code in (409, 412):
+                    raise Conflict(f"put {key}: the object is not as read ({e.code})") from None
+                if e.code not in RETRY_STATUSES or last:
+                    raise R2Error(f"put {key}: R2's S3 interface answered {e.code} {_s3_code(e.read())}") from None
+                self.say(f"r2_api: PUT {key} answered {e.code} at R2's S3 interface; try {attempt + 2} of {TRIES}")
+            except (urllib.error.URLError, OSError) as e:
+                if last:
+                    raise R2Error(f"put {key}: no answer from R2's S3 interface after {TRIES} tries"
+                                  f" ({getattr(e, 'reason', e)})") from None
+                self.say(f"r2_api: PUT {key} got no answer from R2's S3 interface ({getattr(e, 'reason', e)});"
+                         f" try {attempt + 2} of {TRIES}")
+            self.sleep(self.waits[min(attempt, len(self.waits) - 1)])
+        raise R2Error(f"put {key}: no answer from R2's S3 interface after {TRIES} tries")
 
     def delete(self, key):
         """Delete the object; one already absent is left absent (as S3's delete does).

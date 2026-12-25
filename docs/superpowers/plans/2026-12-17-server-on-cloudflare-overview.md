@@ -22,7 +22,8 @@ and Google can be removed.
   are not. No wrong answer of the API Worker is known on **the live release** (the sixth
   ship, Sun 2026-12-20 03:42 PT). What is left is listed under "What stands between now
   and the cutover".
-- **Phases 4 to 6 are held** until the owner says to go on.
+- **Phases 4 to 6 are [the watcher-in-production design](../specs/2026-12-24-watcher-in-production-design.md)'s
+  ships** W1 to W3, G1 and G2; the writer switch (W2) is not the cutover.
 
 ## Terms
 
@@ -54,8 +55,8 @@ The requirements the owner set, and what the evidence says of each so far.
 | A client that sends a burst does not slow other clients | Met in the measured bursts; the bursting client itself still passes 5 s in the heaviest case. Figures under "Bursts" below |
 | Answers identical to upstream Statbotics, so no client changes code | About 51,000 real requests compared in the first 62 hours of the three days: none wrong. Seven differed on the first morning, explained below. After the cutover a client can meet the four intended differences of the next section |
 | API reads stay fast while rows are written | In a replay (a past match day's publishes run again into a second, separate row store), during publishes, 99th percentile: single lookups 0.74 s, 1,000-row pages 0.94 s. The design's line for building a second row store was 1 s |
-| Cost at most $50 a month, ideally less | Not yet measurable: Google is still running. The design's estimate is $19 to $48 a month averaged over a year; one cost found during the build adds up to $3, so the top of the range is about $51 |
-| A way back at every step | Phases 1 and 2 changed nothing a client sees. The cutover is undone by setting the routing switch back and shipping; that has not been exercised. Phase 4 keeps a way back for seven days. Phase 6 has none |
+| Cost at most $50 a month, ideally less | Not yet measurable: Google is still running. With the watcher at 2 processors and 6 GiB the estimate is $27 to $40 a month averaged over a year, $32 at the middle ([the architecture page's §4](https://github.com/chondl/statbotics/blob/docs/soc-progress-6/docs/superpowers/plans/2026-12-24-match-day-architecture.md#4-likely-cost), with [the watcher-in-production design](../specs/2026-12-24-watcher-in-production-design.md#cost)'s additions); $46 at the high end if two processors are billed as the 8 GiB size |
+| A way back at every step | Phases 1 and 2 changed nothing a client sees. The cutover is undone by setting the routing switch back and shipping; that has not been exercised. The writer switch is undone by the way back (`DATA_WRITER=tick` and a ship) until G2. G2 has none |
 
 ## What a client and a visitor will notice
 
@@ -305,6 +306,6 @@ from the approved design".
 | [The live differences](2026-12-17-server-on-cloudflare-live-differences.md) | Each kind of difference between the server and the API Worker |
 | [The synthetic test](2026-12-17-server-on-cloudflare-synthetic-test.md) | What the synthetic test asks and what passing means |
 | [The interfaces](2026-12-17-server-on-cloudflare-interfaces.md) | The fixed agreements between the parts |
-| [Operating it](../rig/deploy/DEPLOY.md) | Section 3: the row store and the cutover |
+| [Operating it](../rig/deploy/DEPLOY.md) | Section 3: the row store and the routing switch |
 | [The backlog](../backlog.md) | The two week 1 ideas |
 | The seven reviews: [plan](2026-12-17-server-on-cloudflare-plan-review.md), [phase 1](2026-12-17-server-on-cloudflare-phase-1-review.md), [changed rows](2026-12-17-server-on-cloudflare-changed-rows-review.md), [phase 2](2026-12-17-server-on-cloudflare-phase-2-review.md), [phase 3 plan](2026-12-17-server-on-cloudflare-phase-3-plan-review.md), [phase 3](2026-12-17-server-on-cloudflare-phase-3-review.md), [after the preparatory ship](2026-12-17-server-on-cloudflare-after-prep-review.md) | Each review's findings and what was done about each |

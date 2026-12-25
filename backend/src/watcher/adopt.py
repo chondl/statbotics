@@ -5,7 +5,7 @@ production's full state"; the contract ``tests/data/watcher_production_contract.
 ``jobs.adopt``).
 
 ``python -m src.watcher.adopt``, the Cloud Run job ``statbotics-adopt`` (the release's image,
-the reprocess job's settings: Google's identity and the R2 key), source ``job-reprocess``.
+the reprocess job's settings: Google's identity and the R2 key), source ``writer-switch-jobs``.
 
 **Its permission.** It reads the switch record first (``writer_state.read``) and runs only
 from ``switching`` at step ``drained`` with the index last written by the tick (W2's run,
@@ -62,7 +62,9 @@ from src.watcher.files import manifest_key
 MANIFEST_KEY = manifest_key()
 ROW_STORE_PREFIX = "state/row_store/main/"
 AVATARS_PREFIX = "watcher/avatars/"
-SOURCE = "job-reprocess"
+# The adoption's and the return job's own source: no `open_s`, so a failed run's record never
+# holds the next ship's drain open (the drain judges only sources with one).
+SOURCE = "writer-switch-jobs"
 REFUSED_EXIT = 3
 
 # The records the adoption runs from (the contract's ``allowed_when``).

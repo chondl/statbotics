@@ -84,8 +84,9 @@ flowchart TB
   entry point of the server (found by walking calls to the store writers, not by a hand
   list) answers 409 `watcher-writes` and writes nothing.
 - **The state of the switch is recorded, never inferred.** The switch record holds the
-  writer (`tick`, `watcher`, `switching` or `returning`), the last step completed and the
-  writer that last wrote the index. The holder's value, the adoption's permission, the
+  writer (`tick`, `watcher`, `switching` or `returning`), the last step completed, the
+  writer that last wrote the index, the holder and whether a starter is deployed, each set
+  and undone by its own step. The holder's value, the adoption's permission, the
   sources the failure check judges and what the next ship does all follow from it, not from
   the starter's presence or the live revision.
 - **How the writer switch runs**, inside `make ship`, in this order, each step recorded in
@@ -93,7 +94,8 @@ flowchart TB
   stores themselves (2026's window close in the index, the release past season-file ship
   3); the server is rolled with the refusal on; the five Cloud Scheduler jobs are paused (no
   pause window, so nothing is hidden); the ship waits until no tick or job run is open, a
-  run counting as open only until its start plus its source's deadline; the adoption copies
+  run counting as open only until its start plus its source's open window (the service's
+  request limit, 3,600 s); the adoption copies
   the index, the row store's records and the past seasons; the production API Worker's
   holder becomes `required`; the production starter is deployed with a resynchronisation
   queued on the request list; the ship waits for the first watcher's first cycle.
@@ -102,9 +104,10 @@ flowchart TB
   the step the record names: the starter removed, the return job if a watcher may have
   written, the holder `none`, the server rolled with the refusal off, the five jobs resumed,
   a full current-season cycle if a watcher may have written. A record that holds the holder
-  `required` and names no starter has the starter removed before the holder goes back to
-  `none`: the starter's deploy may have begun, in a process that died, and the record names
-  only completed steps. The ship then ends `ship:
+  `required` and names no starter has the starter removed, the return job and the full
+  cycle run, before the holder goes back to `none`: the step `holder` records the index as
+  last written by a watcher, since the starter's deploy may have begun after it, in a
+  process that died, and the record names only completed steps. The ship then ends `ship:
   failed (writer-switch)`, with the tick writing production. The next `make ship` reads the
   record and starts again from the beginning, with no repair by hand. If the ship's own
   process dies mid-step, the record stays `switching`, the failure check answers 503 once
@@ -353,7 +356,7 @@ in [the details](2026-12-24-watcher-in-production-design-details.md#adversarial-
 - **H1, a drain that can never pass and a failed switch with no writer** (confirmed:
   `last_finished` is set only on a normal end, `failures/__init__.py` `_apply_end`; the
   verdict judges `starter` only with a calendar and `watcher` only on a watch day with a
-  finish). A run is open only until its start plus its source's deadline; any failure of
+  finish). A run is open only until its start plus its source's open window; any failure of
   the switch puts the tick back in the same step; the switch record's `switching` value is
   judged, so the check is 503 while no writer runs; the drain's test asserts the put-back's
   end state.
@@ -463,4 +466,3 @@ Built by units 1 to 5 and joined on Thu 2026-12-24, with these still to change:
 
 - The past-season run's run lines are judged against the reprocess job's hour (`run-slow`
   past half): the starter sets a run's container no time limit of its own.
-- The return job runs under the source `job-reprocess`, as the adoption does.

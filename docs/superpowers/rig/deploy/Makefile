@@ -221,9 +221,17 @@ ROLL_SECRETS = ROW_STORE_TOKEN=$(ROW_STORE_TOKEN_SECRET):latest
 # pipeline's own calls reach the server whichever Worker answers the API addresses.
 SERVER_URL_READ = $(GC) run services describe $(API_SERVICE) --region $(REGION) --format="value(status.url)"
 SERVER_URL_REQUIRE = { test -n "$$server_url" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; exit 1; }; }
+# The roll's WATCHER_RUNS is read from the switch record after writer-switch-prepare
+# (`writer_switch.py --roll-runs`): DATA_WRITER's value, except that on the way back (tick
+# declared, the record still a watcher) the refusal stays on until writer-switch's own roll, after
+# the starter is removed.
+ROLL_ENV_READ = $(subst WATCHER_RUNS=$(WATCHER_RUNS),WATCHER_RUNS=$$runs,$(ROLL_ENV))
 ROLL_CMD = server_url=$$($(SERVER_URL_READ)) && $(SERVER_URL_REQUIRE) \
+  && runs=$$($(WRITER_SWITCH_PY) $(PRIVATE_ARGS) --data-writer $(DATA_WRITER) --roll-runs) \
+  && { test -n "$$runs" || { echo "ERROR: no WATCHER_RUNS read from the switch record" >&2; exit 1; }; } \
+  && echo "roll: WATCHER_RUNS=$$runs (the switch record)" \
   && $(GC) run services update $(API_SERVICE) --region $(REGION) --image $(IMAGE_API) \
-  --update-env-vars "$(ROLL_ENV)" --update-secrets "$(ROLL_SECRETS)"
+  --update-env-vars "$(ROLL_ENV_READ)" --update-secrets "$(ROLL_SECRETS)"
 ARCHIVE_ARGS = --archive $(SITE_ARCHIVE) --write-also "$(SITE_ARCHIVE_ALSO)"
 ARCHIVE_CHECK_CMD = $(SITE_STATIC) check $(ARCHIVE_ARGS)
 # The two-step upload (DEPLOY.md §10): step one's version serves the live build's pages
@@ -353,6 +361,10 @@ WATCHER_DEPLOY_PY = python3 -u $(RIG_DIR)/watcher_deploy.py
 HANDOVER_CHECK_PY = python3 -u $(RIG_DIR)/handover_check.py
 WATCHER_IMAGE_REF = $(SHIP_LOG_DIR)/watcher-images/$(RELEASE12).ref
 WATCHER_IMAGE_BUILD = python3 $(RIG_DIR)/watcher_image.py --commit $(RELEASE) --repository $(WATCHER_STARTER)
+# The tools watcher-image needs (watcher_image.py: crane appends and pushes the layers, uv installs
+# the packages for the image's platform, npx runs wrangler for the registry's push credentials),
+# checked at the ship's start so a machine without one stops before anything is built.
+SHIP_TOOLS = crane uv npx
 ROLL_ENV_TICK = $(subst WATCHER_RUNS=$(WATCHER_RUNS),WATCHER_RUNS=none,$(ROLL_ENV))
 WATCHER_DEPLOY_ARGS = --starter $(WATCHER_STARTER) --private-bucket $(R2_PRIVATE_BUCKET) --site-bucket $(R2_BUCKET) \
   --data-address $(DATA_DOMAIN) --watcher-size $(WATCHER_SIZE) --nightly-size $(NIGHTLY_SIZE) \
@@ -368,6 +380,10 @@ WRITER_SWITCH_ARGS = $(PRIVATE_ARGS) --release $(RELEASE) --data-writer $(DATA_W
   --google-bucket $(BUCKET_NAME) --backend-dir $(BACKEND_DIR) --roll-env '$(ROLL_ENV_TICK)' \
   --roll-secrets "$(ROLL_SECRETS)" --job-env "$(JOB_ENV)|RELEASE_COMMIT=$(RELEASE)" --job-secrets "$(JOB_SECRETS)" \
   --job-memory $(API_MEMORY) --api-worker $(API_WORKER) $(WATCHER_DEPLOY_ARGS)
+# A ship whose failure-init or roll fails after writer-switch-prepare (writer-switch then never
+# runs) puts the tick back at once, in the same ship: writer-switch-prepare under tick puts back
+# a record left `switching` and does nothing to a settled one.
+WRITER_SWITCH_ARGS_TICK = $(subst --data-writer $(DATA_WRITER),--data-writer tick,$(WRITER_SWITCH_ARGS))
 STARTER_DEPLOY_CMD = $(WATCHER_DEPLOY_PY) deploy --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API) --release $(RELEASE) \
   --project $(PROJECT_ID) --backend-dir $(BACKEND_DIR) $(WATCHER_DEPLOY_ARGS)
 HANDOVER_CHECK_CMD = $(HANDOVER_CHECK_PY) --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API) --release $(RELEASE) \
@@ -442,6 +458,8 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	case "$(LIMITS_ACT)" in 0|1) ;; *) echo "ERROR: LIMITS_ACT must be 0 or 1 in ship.env, not '$(LIMITS_ACT)'"; exit 1;; esac; \
 	case "$(API_ADDRESSES_SERVED_BY)" in statbotics-proxy|statbotics-api-worker) ;; *) echo "ERROR: API_ADDRESSES_SERVED_BY must be statbotics-proxy or statbotics-api-worker in ship.env, not '$(API_ADDRESSES_SERVED_BY)'"; exit 1;; esac; \
 	case "$(DATA_WRITER)" in tick|watcher) ;; *) echo "ERROR: DATA_WRITER must be tick or watcher in ship.env, not '$(DATA_WRITER)'"; exit 1;; esac; \
+	missing=; for t in $(SHIP_TOOLS); do command -v "$$t" >/dev/null 2>&1 || missing="$$missing $$t"; done; \
+	test -z "$$missing" || { echo "ERROR: make ship needs$$missing on the path (watcher-image builds and pushes the watcher's image with them; DEPLOY.md §1)"; exit 1; }; \
 	$(MATCHDAY_CHECK_CMD) || exit 1; \
 	python3 -c 'import re, sys; v = sys.argv[1]; sys.exit(0 if re.fullmatch(r"[0-9]+(\.[0-9]+)?", v) and float(v) > 0 else 1)' "$(ROW_STORE_SEND_BUDGET_S)" || { echo "ERROR: the send budget for the routing switch $(API_ADDRESSES_SERVED_BY) must be a number of seconds above 0 in ship.env, not '$(ROW_STORE_SEND_BUDGET_S)'"; exit 1; }; \
 	set -- $$(python3 -c 'import time; t = int(time.time()); g = time.gmtime(t); print(t, time.strftime("%Y-%m-%dT%H:%M:%SZ", g), time.strftime("%Y%m%dT%H%M%SZ", g))'); \
@@ -468,6 +486,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  first writer-switch-prepare $(WRITER_SWITCH_PY) --prepare $(WRITER_SWITCH_ARGS); \
 	  first failure-init $(FAILURE_CHECK) --init $(PRIVATE_ARGS); \
 	  first roll bash -c '$(ROLL_CMD)'; \
+	  case "$$failed" in " failure-init"|" roll") step put-back $(WRITER_SWITCH_PY) --prepare $(WRITER_SWITCH_ARGS_TICK);; esac; \
 	  first writer-switch $(WRITER_SWITCH_PY) --switch $(WRITER_SWITCH_ARGS); \
 	  first starter-deploy $(STARTER_DEPLOY_CMD); \
 	  first handover-check $(HANDOVER_CHECK_CMD); \

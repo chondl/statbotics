@@ -42,7 +42,9 @@ writing entry point, before any lock or store call: the gate `GET /v3/site/updat
 (the routes at `src/data/router.py` l.90, l.101, l.111, l.116, l.127, l.137, l.146, l.153,
 l.180, l.185, l.466, l.544; derived).
 A route answers 409 `{"detail": "the watcher writes production's data", "code":
-"watcher-writes"}`; a job exits 2 with the same words. `src.row_store.replay` (store `replay`
+"watcher-writes"}`; a job raises `WatcherWrites` (the reprocess job and the fills run as
+`python -c` drivers and functions also called inside the server), and its last line is the
+same words. `src.row_store.replay` (store `replay`
 only) and `src.watcher.seed_copy` (private bucket, at the adoption) are not refused. The
 test (`test_watcher_writes_refusal.py`) finds entry points by walking calls from every route
 and every job main to the store write functions (`site_store` puts and deletes, `storage`
@@ -63,18 +65,38 @@ one version per step:
 ```
 {"schema": 1, "writer": "tick" | "switching" | "watcher" | "returning",
  "step": "<the last step completed>", "index_last_written_by": "tick" | "watcher",
+ "holder": "none" | "required", "starter": "absent" | "deployed",
  "release": "<commit>", "at": "<iso>", "bound_at": "<iso> | null"}
 ```
 
+The contract is `backend/tests/data/writer_state_contract.json`.
+
 - `writer` is `tick` or `watcher` when production is settled, `switching` during a writer
-  switch and `returning` during a way back or a put-back.
-- `index_last_written_by` becomes `watcher` when the starter is deployed (from then a
-  watcher may have written) and `tick` only when the tick's full cycle after a return has
-  written the index.
-- `bound_at` is when the current step's bound passes; the failure check judges the source
-  `writer-switch` late after it (below).
-- Absent, the record is read as `tick` with the index last written by the tick: the state
-  of production before W1's first `writer-switch`, which writes it so.
+  switch and `returning` during a way back or a put-back. The steps of `switching`:
+  `prepared`, `refusing`, `paused`, `drained`, `adopted`, `holder`, `starter`,
+  `first-cycle`; of `returning`: `begun` (written before the first step of a way back or a
+  put-back, so the failure check judges `writer-switch` from its start), `starter-removed`,
+  `returned`, `holder-none`, `rolled`, `resumed`, `full-cycle`.
+- `holder` and `starter` are recorded, not inferred from the step: the step `holder` sets
+  `holder` `required` and `holder-none` sets it `none`; the step `starter` sets `starter`
+  `deployed` and `starter-removed` sets it `absent`. A put-back takes only the steps that
+  apply to the record as it stands, so one begun before the step `holder` never deploys
+  `required` beside a tick that sends without a holder number.
+- `index_last_written_by` becomes `watcher` at the step `holder`, the last step before the
+  starter's deploy begins (a deploy begun in a process that died may have started a
+  watcher), and `tick` only when the tick's full cycle after a return has written the index.
+  The way back's step `starter-removed` applies when `starter` is `deployed` or the index
+  was last written by a watcher, so a put-back from the step `holder` on removes a starter
+  the record does not name; `returned` and `full-cycle` apply when the index was last
+  written by a watcher; `holder-none` when `holder` is `required`.
+- `bound_at` is the record's `at` plus the bound of the next step that applies; every step
+  has a bound setting of `writer_switch.py` (`WRITER_SWITCH_DRAIN_S`,
+  `WRITER_SWITCH_FIRST_CYCLE_S`, `WRITER_SWITCH_ROLL_S` and the others in the contract's
+  `bounds`), believed until a real run times it. The failure check judges the source
+  `writer-switch` late after `bound_at` (below).
+- Absent, the record is read as a settled `tick` with the index last written by the tick,
+  the holder `none` and no starter: the state of production before the first ship that
+  writes it.
 
 What reads it: `deploy-api-worker` (the holder), the adoption (its permission), the failure
 check (the judged group), `writer-switch` itself at the start of every ship (what to do).
@@ -112,14 +134,19 @@ From `tick` to `watcher` (W2):
    is on. `writer-switch` records step `refusing`.
 2. Pause the five Cloud Scheduler jobs, by name, with no pause window.
 3. **Drain**: wait until no run of the tick, the two cycles or a daily job is open and no
-   Cloud Run job execution is running other than the adoption's (the reprocess, the fills of
-   records, Events order, the row store and season figures, the replay; by the execution
-   list). A record's run is open while its `last_started` is after its `last_finished` and
-   the time is before `last_started` plus its source's `deadline_s`: a run that failed or was
-   killed leaves `last_finished` older for good (`_apply_end` sets it only on a normal end;
-   derived), so the record alone would never close it, and the request limit is the latest
-   such a run can still write. Read every `WRITER_SWITCH_READ_S` (15 s), bounded by
-   `WRITER_SWITCH_DRAIN_S` (1,800 s, the longest `deadline_s`, plus the read).
+   production Cloud Run job execution is running other than the adoption's (the reprocess,
+   the fills of records, Events order, the row store and season figures, the replay; by the
+   execution list; the match-day rehearsal's jobs, `matchday.env`'s `MATCHDAY_*_JOB`, are not
+   counted). A record's run is open while its `last_started` is after its `last_finished` and
+   the time is before `last_started` plus its source's `open_s` in `sources.json`
+   (`backend/tests/data/run_open_vectors.json`): a run that failed or was killed leaves
+   `last_finished` older for good (`_apply_end` sets it only on a normal end; derived), so
+   the record alone would never close it. `open_s` is 3,600 s, the service's request limit
+   (`deploy.sh`, `--timeout=3600`), inside which every run of the tick, a cycle or a daily
+   job lives, and the latest such a run can still write; `deadline_s` (1,800 s) is only Cloud
+   Scheduler's wait for the answer, and the cycles have none. Read every
+   `WRITER_SWITCH_READ_S` (15 s), bounded by `WRITER_SWITCH_DRAIN_S` (3,615 s, the longest
+   `open_s` plus one read).
 4. **The adoption** (Cloud Run job, the release's image, `python -m src.watcher.adopt`; it
    holds Google's identity and the R2 key, as the reprocess job does). It reads the switch
    record first and exits 3 having written nothing unless the record is `switching` at step
@@ -142,12 +169,13 @@ From `tick` to `watcher` (W2):
    every key, and W2's run writes only what changed since.
 5. Set the production API Worker's `ROW_STORE_HOLDER` to `required` through Cloudflare's
    script settings, every other binding inherited, and read it back (as `deploy.sh
-   matchday-holder` does for the rehearsal).
+   matchday-holder` does for the rehearsal). The record's step `holder` sets `holder`
+   `required` and `index_last_written_by` `watcher`.
 6. Write a `resync` request to the request list, then `starter-deploy`: the production
    starter `statbotics-watcher` (wrangler.toml written with the production names, the image
    digest pushed by `watcher-image`, the sizes from `ship.env`), its secrets set (below). The
-   record's `index_last_written_by` becomes `watcher`. The grant takes the request at its
-   first alarm and starts a watcher at once on a day without play.
+   step `starter` sets `starter` `deployed`. The grant takes the request at its first alarm
+   and starts a watcher at once on a day without play.
 7. Wait until the calendar names a ready watcher of this release and the source `watcher`'s
    record has finished one cycle, bounded by `WRITER_SWITCH_FIRST_CYCLE_S` (900 s: 108.5 s
    measured from start to ready on a slow host, plus TBA's asks for every path, plus margin).
@@ -156,9 +184,11 @@ From `tick` to `watcher` (W2):
    `watcher`.
 
 **The put-back.** A failure at any step from 1 on, or a bound that passes, puts the tick
-back inside the same step, from the step the record names, by the way back's steps (below)
-that apply: the starter removed and its instances gone (if step 6 was reached); the return
-job (if the index was last written by a watcher); the holder `none` (if step 5 was reached);
+back inside the same step, from the step the record names: the record becomes `returning`
+at `begun`, then the way back's steps (below) that apply to the record as it stands: the
+starter removed and its instances gone (if `starter` is `deployed` or the index was last
+written by a watcher, that is from step 5 on); the return job (if the index was last
+written by a watcher); the holder `none` (if `holder` is `required`);
 the server rolled again with `WATCHER_RUNS=none` (the roll's own command with the tick's
 settings, inside the ship); the five jobs resumed; a full current-season cycle (if the
 return job ran); the judging starts of the tick's group, then the record `tick`. The ship
@@ -179,9 +209,8 @@ the next watcher started runs the new release.
 From `watcher` to `tick`: the way back, below.
 
 **The holder.** `deploy-api-worker` runs before `roll` in `make ship`. It reads the switch
-record and deploys `required` while a watcher may send rows: the record `watcher`;
-`switching` at step `holder` or later; `returning` before its step `holder-none`. Otherwise
-`none`. So at W2 it deploys `none` and step 5 makes it `required` after the drain; on the
+record and deploys the record's `holder` (`writer_switch.py --holder`): `required` from the
+step `holder` until the step `holder-none`, `none` otherwise. So at W2 it deploys `none` and step 5 makes it `required` after the drain; on the
 way back it deploys `required` and the way back's step 3 alone sets `none`, after the
 starter's removal. Every ship under a settled `tick` deploys `none`, as today.
 
@@ -289,8 +318,8 @@ So the nightly check (`nightly.check` reads `Past.read(store)` at its start, l.1
 always reads the copy the running watcher rendered from: a run's result changes the copy
 only when the watcher installs it, after the check, and the check of the next night reads
 the installed copy beside a watcher that rendered from it. `--rows-only` skips steps 1 to 4
-and hands `{"year": Y, "rows": "whole"}`: the watcher sends every row of the season (the
-fill).
+and hands a result body of the same five fields as any run's, its season's epoch unchanged:
+the watcher sends every row of the season (the fill).
 
 **A run that ends without a result** (its container ended, killed or out of memory, with no
 `/past-done`) is recorded by the grant as the failure `past-run-ended` in the source
@@ -338,10 +367,11 @@ purges are added to the cycle's purge.
 ### Failures, the judging of sources, and no false alert
 
 - **Which sources are judged.** In the rehearsal's processes, by `sources.json`'s `where` as
-  built. In production, by the switch record: under `tick` the tick, the two cycles and the
-  four daily jobs; under `watcher` the sources `watcher`, `watcher-nightly`, `starter` and
-  `past-season-run`; under `switching` and `returning` the source `writer-switch` alone. The
-  reprocess and fill jobs' sources are judged under `tick` as today. A new source
+  built. In production, by the switch record (`writer_state.GROUPS`, held to the contract's
+  `judged`): under `tick` the tick, the two cycles, the four daily jobs, the reprocess job,
+  the row store fill, the replay, the season figures fill and `api`; under `watcher` the
+  sources `watcher`, `watcher-nightly`, `starter`, `past-season-run` and `api`; under
+  `switching` and `returning` the source `writer-switch` alone. A new source
   `writer-switch`: late when the record's `bound_at` has passed; a record that moves past
   its step clears it. A new source `past-season-run` (`late` never; its failures visible
   until the season runs again).
@@ -354,8 +384,10 @@ purges are added to the cycle's purge.
   `calendar-age`, the calendar's time) and its entry. `writer-switch` writes the entries of
   the group it starts judging just before the record moves to `tick` or `watcher`, so the
   moved group is judged from that moment. A judged source with no entry is a failing item
-  `no-start` (the record's moves write entries first, and the ship's `failure-init` adds any
-  missing for the settled group, so none is expected). The source `watcher` is late on a
+  `no-start` (the record's moves write entries first, and the ship's `failure-init`, before
+  the roll, writes `_started.json` when absent and adds any entry missing for the group the
+  record judges, each written as the file's own `started`, so that the first ship neither
+  hides a source already going late nor restarts its clock; none is expected). The source `watcher` is late on a
   watch day when no cycle has ever finished, counted from its entry (as built, `watch-day`
   needs a finish).
 - **What stays visible**: `watcher` late after 145 s on watch days, `starter` after 150 s
@@ -425,6 +457,10 @@ l.185-193; derived) is then moot, the setting being gone.
 | The row store's token | Google's secret store (as the roll's), set by each ship | the Worker secret; `make row-store-token` writes it to both Workers |
 | Sentry | the server's project (`SENTRY_DSN_SERVER`) | the same |
 | Names | `ship.env`: `WATCHER_STARTER=statbotics-watcher`, `R2_PRIVATE_BUCKET=statbotics-private`, data address `data-statbotics.popcornpenguins.com`, `WATCHER_SIZE` and `NIGHTLY_SIZE` `2x6144x8000` | the same |
+| The starter's own `CURRENT_SEASON` and `TBA_URL` (`watcher-starter/src/settings.ts` requires both) | the deploy gives `CURR_YEAR` read from `backend/src/constants.py` and TBA's own address; neither is passed to a container | the same |
+
+The image is built by `watcher_image.py` inside `make ship` (the step `watcher-image`) and
+pushed to `WATCHER_STARTER`'s container repository as well as the rehearsal's.
 
 No new credential. The production deploy (`watcher_deploy.py`) accepts only the production
 names from `ship.env`; the rehearsal's (`matchday_watcher.py`, `deploy.sh`) keeps refusing
@@ -438,8 +474,10 @@ l.326, l.347; derived), and is caught at W1, not after the tick has stopped.
 ## The way back, as steps
 
 `DATA_WRITER=tick`, then `make ship`, whose `writer-switch` runs, from `watcher` to `tick`
-(the same steps serve the put-back, from the step the record names). Each step is recorded
-(`returning`, with the step) before the next starts. `deploy-api-worker`, earlier in the
+(the same steps serve the put-back, from the step the record names). The record first
+becomes `returning` at `begun`; each step is recorded (`returning`, with the step) before the
+next starts, and a step that does not apply to the record as it stands (see "The switch
+record") is passed over. `deploy-api-worker`, earlier in the
 same ship, has deployed `required` (the record is `watcher`).
 
 1. Remove the production starter and its container application. The running watcher's
@@ -539,10 +577,12 @@ as the listed 8 GiB size, the year is $73 more. The first month's bill shows it.
 | System | Fake in the tests | Seen | Believed, and what follows if wrong |
 |---|---|---|---|
 | R2 | `site_store.FakeMirror` with ETag preconditions | conditional puts on an ETag (production's live copy record, `sync_live_copies`, every tick) | — |
-| R2 through the rig (`r2_api.py`): the v4 object interface for reads and plain writes, R2's S3 interface for conditional writes | `test_fakes.CloudflareModel` | the v4 interface ignores `If-Match` and `If-None-Match` (a stale `If-Match` and `If-None-Match: *` over an existing object answered 200 and wrote; Thu 2026-12-24, `testdata/r2/conditional-*.json`); the S3 interface, signed with the key derived from the deploy token, refuses with 412 and writes nothing for `If-None-Match: *` over an existing object, a stale `If-Match` and `If-Match` on an absent object, and writes over the ETag the v4 GET answered (Thu 2026-12-24, `testdata/r2/s3-conditional-*.json`, `make r2-conditional-calibration`) | a request signed with another key id answers 403; a wrong one fails visibly as `R2Error` |
+| R2 through the rig (`r2_api.py`): the v4 object interface for reads and plain writes, R2's S3 interface for conditional writes | `test_fakes.CloudflareModel` | the v4 interface ignores `If-Match` and `If-None-Match` (a stale `If-Match` and `If-None-Match: *` over an existing object answered 200 and wrote; Thu 2026-12-24, `testdata/r2/conditional-*.json`); the S3 interface, signed with the key derived from the deploy token, refuses with 412 and writes nothing for `If-None-Match: *` over an existing object, a stale `If-Match` and `If-Match` on an absent object, and writes over the ETag the v4 GET answered (Thu 2026-12-24, `testdata/r2/s3-conditional-*.json`, `make r2-conditional-calibration`) | — (a request signed with a key id that is not the account's answers 401 `Unauthorized`: seen Fri 2026-12-25, `testdata/r2/s3-get-other-key-id.json`; it fails visibly as `R2Error`) |
 | The Workers R2 binding's `onlyIf` (the grant's write-back of the request list) | Cloudflare's local runtime | — | a `put` whose `etagMatches` does not hold returns `null` and stores nothing (Cloudflare's Workers R2 reference, read Thu 2026-12-24). If wrong, a rig request added between the grant's read and its write-back is lost. It becomes seen when a rehearsal starter's write-back meets a list the rig changed since its read: the request survives, the grant's next alarm takes it |
 | Cloudflare containers | the starter's suite's machine fakes | starts of 1×6, 2×8, 1×2/4/8, 2×4 GiB; a deploy leaves running instances (Wed 2026-12-16) | 2×6 GiB starts; a container may run as long as a nightly pass or a past-season run of the largest season takes; the account allows two 6 GiB watchers at a handover and a watcher, a nightly pass and a past-season run at once; a past-season run fits 6 GiB. Each becomes seen by the observations before W2; a limit met is found there, on rehearsal-named resources |
 | Durable Objects | Cloudflare's local runtime | alarm re-armed and calendar written each alarm (rehearsal) | — |
+| Cloudflare's Workers interface (`starter-deploy` and `handover-check` ask whether the production starter exists) | `test_fakes.CloudflareModel`, answering from the record | a settings GET of a script that does not exist answers 404 with the one error code 10007; the container applications list answers 200 with `result: []` when there is none (Fri 2026-12-25, read-only, `testdata/cloudflare/`) | deleting a container application stops its instances: seen when the rehearsal's watcher-remove deletes its application while an instance runs, before W2 |
+| Cloud Run executions (the drain) | the deploy suite's fake gcloud | an execution's job is its label `run.googleapis.com/job`, its name the job's, a dash and five characters (Fri 2026-12-25, `testdata/gcloud/cloud-run-executions.json`) | — |
 | Cloudflare purge with the deploy token | the purge fake | the zone lists `#cache_purge:edit` for the token (Wed 2026-12-23) | a refused purge is `purge-failed`, visible |
 | The row store's holder | the API Worker's row store in the local runtime | the rehearsal Worker's `required` (built and tested) | — |
 | TBA | the stand-in, `tests/fake_tba.py` | `post_result_time` on every 2026 match; team list ETags unchanged while a list filled | no limit at about 19 times the tick's requests (TBA states none); asks failing 145 s are `watcher-blind`. The calibration run before week 0 makes it seen |
@@ -639,7 +679,7 @@ replaced by the put-back (H1).
   `_write_end(normal=False)` (l.1217), a long run writes `last_started` at entry (l.1206-1207);
   the verdict judges `calendar-age` only with a calendar (l.1542-1545) and `watch-day` only
   with a finish (l.1546). Now: a run is open only until its start plus its source's
-  `deadline_s`; every failure from step 1 on puts the tick back in the same step; the
+  `open_s`; every failure from step 1 on puts the tick back in the same step; the
   record's `switching` and `returning` values are judged through the source `writer-switch`;
   `test_every_failed_step_puts_the_tick_back` asserts the end state after each failing step
   and that the next ship converges with no hand step.

@@ -1,0 +1,72 @@
+{
+ "request": "gcloud run jobs executions list --region=us-central1 --format=json (the first 6 of 38, reduced to each execution name, its job label and whether it completed)",
+ "seen": "Fri 2026-12-25",
+ "answer": [
+  {
+   "metadata": {
+    "name": "statbotics-season-figures-fill-222zn",
+    "labels": {
+     "run.googleapis.com/job": "statbotics-season-figures-fill"
+    }
+   },
+   "status": {
+    "completionTime": "(present)"
+   }
+  },
+  {
+   "metadata": {
+    "name": "statbotics-reprocess-2026-rbcrv",
+    "labels": {
+     "run.googleapis.com/job": "statbotics-reprocess-2026"
+    }
+   },
+   "status": {
+    "completionTime": "(present)"
+   }
+  },
+  {
+   "metadata": {
+    "name": "statbotics-replay-pmzlb",
+    "labels": {
+     "run.googleapis.com/job": "statbotics-replay"
+    }
+   },
+   "status": {
+    "completionTime": "(present)"
+   }
+  },
+  {
+   "metadata": {
+    "name": "statbotics-matchday-setup-2crjc",
+    "labels": {
+     "run.googleapis.com/job": "statbotics-matchday-setup"
+    }
+   },
+   "status": {
+    "completionTime": "(present)"
+   }
+  },
+  {
+   "metadata": {
+    "name": "statbotics-matchday-setup-lqdsm",
+    "labels": {
+     "run.googleapis.com/job": "statbotics-matchday-setup"
+    }
+   },
+   "status": {
+    "completionTime": "(present)"
+   }
+  },
+  {
+   "metadata": {
+    "name": "statbotics-matchday-fill-8xrmz",
+    "labels": {
+     "run.googleapis.com/job": "statbotics-matchday-fill"
+    }
+   },
+   "status": {
+    "completionTime": "(present)"
+   }
+  }
+ ]
+}
