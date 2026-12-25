@@ -24,6 +24,7 @@ are given the same attributes).
 """
 import argparse
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -50,6 +51,9 @@ FIRST_SEASON = 2002
 PAST_COPY = "watcher/parquet/past/"
 WATCHER_TABLES = "watcher/parquet/"
 PIPELINES = ("google", "watcher", "watcher-cloudflare")
+# Deletes in flight at once in the rehearsal's Google bucket (`empty`), as the blob
+# collection's `storage.GC_DELETE_WORKERS`.
+DELETE_WORKERS = 32
 
 
 class Refused(Exception):
@@ -165,8 +169,12 @@ def empty(buckets: Buckets, keep: List[str], keep_private: Sequence[str] = (), g
     _check_all(buckets)
     kept = set(keep)
     gone = [b for b in buckets.rehearsal.list_blobs() if b.name not in kept]
-    if gone:
-        buckets.rehearsal.delete_blobs(gone)
+    # Google deletes one object per request, and google-cloud-storage's `delete_blobs` sends
+    # them one after another: after a whole day's run (164,204 objects left in `v2/`, Wed
+    # 2026-12-23) that was about 34 a second, longer than the job's time limit. So in
+    # parallel, as the blob collection deletes (`storage.GC_DELETE_WORKERS`).
+    with ThreadPoolExecutor(max_workers=DELETE_WORKERS) as executor:
+        list(executor.map(lambda b: b.delete(), gone))
     if google_only:
         print(f"matchday-setup emptied {buckets.rehearsal.name}={len(gone)} kept={len(kept)};"
               f" {buckets.site.bucket},{buckets.private.bucket} left as they are")
