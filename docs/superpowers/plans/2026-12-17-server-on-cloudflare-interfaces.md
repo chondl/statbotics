@@ -610,7 +610,15 @@ W3 owns all six; W1 calls `error` for every 5xx and `sentryTest` from its route.
   `api_lines.family`.
 - `event: "slow"` for a request of 1 s or more: `family`, `path` (cut to the server's
   `PATH_BYTES`), `status`, `duration_s`, `store_ms`, `cached`, `colo`, the store timing,
-  and (phase 2) `queue_ms` when the limits' queue held the request.
+  and (phase 2) `queue_ms` when the limits' queue held the request, with the queue object's
+  account of it when the object gave one (limits `QueueFacts`): `queue_wait_ms` (the wait for
+  a turn), `queue_object_ms` (inside the object), `queue_reach_ms` (`queue_ms` less
+  `queue_object_ms`: the journey to the object and back, its write's confirmation included),
+  `queue_age_ms`, `queue_first` (the instance's first `enter`), `queue_ready_ms` (its start's
+  storage read) and `queue_sync_ms` (its latest write's confirmation, once measured).
+- `event: "store-retry"` for each read of the row store tried again after a failure
+  Cloudflare marks retryable (`store_read.ts`): `path`, `attempt`, `tries`, `elapsed_ms`,
+  `error`; the retries also count as `store_retries` on the client's `client-limits` line.
 - `make api-latency` merges the server's and the Worker's lines and prints them side by
   side by `part` (`server`, `api-worker`). Its stalls and gaps are read from the server's
   lines only (`part: server`): a gap is an interval with no summary line from the server,

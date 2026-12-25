@@ -22,6 +22,7 @@ import * as Sentry from "@sentry/cloudflare";
 import { env } from "cloudflare:workers";
 import { API_SLOW_S, BOUNDS, BUCKETS, bucketOf, percentile, round3, storeWaitMs } from "../latency";
 import { SERVER_PATHS } from "../server_paths";
+import type { QueueFacts } from "../limits";
 import type { Address, Size, StoreTiming } from "../types";
 
 export type RequestFacts = {
@@ -42,6 +43,9 @@ export type RequestFacts = {
   // What the limits' queue added to the request, in milliseconds; null when the request
   // did not wait on it (logging without acting, or a path the limits do not cover).
   queueMs: number | null;
+  // The queue object's account of `queueMs` (limits.QueueFacts): absent when the request did
+  // not wait on the queue or its object gave none (one of the release before, in a deploy).
+  queue?: QueueFacts | null;
   // Phase 3 (interfaces 16.3, 16.7), fixed at step 0 and set by index.ts from
   // requestClass: the address the client asked, the request's size, and whether it is
   // the synthetic test's. L1 writes the lines per these; R1 fills them.
@@ -426,6 +430,19 @@ export function request(e: RequestFacts): void {
       }
       if (e.client !== null) attrs.client = e.client;
       if (e.queueMs !== null) attrs.queue_ms = e.queueMs;
+      // What the queue's time was spent on: the wait for a turn (the limits), the time inside
+      // the object, the rest reaching it and back (its write's confirmation included), and the
+      // object's state, so a slow `queue_ms` is told apart (make slow-requests).
+      if (e.queue !== undefined && e.queue !== null && e.queueMs !== null) {
+        const q = e.queue;
+        attrs.queue_wait_ms = Math.round(q.waitedMs);
+        attrs.queue_object_ms = Math.round(q.objectMs);
+        attrs.queue_reach_ms = Math.round(Math.max(0, e.queueMs - q.objectMs));
+        attrs.queue_age_ms = Math.round(q.ageMs);
+        attrs.queue_first = q.first;
+        attrs.queue_ready_ms = Math.round(q.readyMs);
+        if (q.syncMs !== null) attrs.queue_sync_ms = Math.round(q.syncMs);
+      }
       const store = e.storeMs === null ? "" : `, the row store ${Math.round(e.storeMs)} ms`;
       log(`Slow API answer: ${attrs.path} took ${secs(seconds)} (API Worker, ${e.status}${store})`, attrs);
     }
@@ -549,6 +566,24 @@ function captureOnce(
 /** A line of the copy comparison (interfaces 8.5): `copy-summary` and `copy-difference`. */
 export function copyLine(message: string, attributes: Record<string, string | number | boolean>): void {
   safely("copy", () => log(message, attributes));
+}
+
+/**
+ * A read of the row store tried again after a failure Cloudflare marks retryable
+ * (store_read.ts): one `store-retry` line per retry, with the request's path, which try
+ * failed, the tries allowed, the time since the first try and the error's message.
+ */
+export function storeRetry(e: { path: string; attempt: number; tries: number; elapsedMs: number; error: string }): void {
+  safely("store-retry", () =>
+    log(`Row store read tried again: ${cut(e.path, PATH_BYTES)}, try ${e.attempt} of ${e.tries} failed after ${Math.round(e.elapsedMs)} ms (${cut(e.error, 200)})`, {
+      event: "store-retry",
+      path: cut(e.path, PATH_BYTES),
+      attempt: e.attempt,
+      tries: e.tries,
+      elapsed_ms: Math.round(e.elapsedMs),
+      error: cut(e.error, 200),
+    }),
+  );
 }
 
 /** The `client-limits` line of one client's interval (interfaces 8.4), written by its queue. */

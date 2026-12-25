@@ -13,6 +13,7 @@ import {
   clientId,
   identify,
   KeptLimits,
+  keptFigures,
   lineOf,
   _resetForTests,
   type Figures,
@@ -35,7 +36,7 @@ const T0 = Date.UTC(2026, 11, 17, 18, 0, 0);
 const IP = "203.0.113.7";
 const UA = "scouting-app/2.1";
 // An answered request's latency, as the Worker gives it when the request leaves its queue.
-const ANSWERED: Latency = { durationMs: 40, storeWaitMs: 10, bulk: false };
+const ANSWERED: Latency = { durationMs: 40, storeWaitMs: 10, bulk: false, storeRetries: 0 };
 
 type World = { clock: FakeClock; lines: ClientLimitsLine[]; cores: Map<string, ClientLimits>; env: LimitsEnv };
 
@@ -224,7 +225,7 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
       wouldWaitMsTotal: 0, wouldRefuseQueue: 0, wouldRefuseBudget: 0, ticketsDropped: 0, acting: true, userAgent: UA,
       country: "US", asOrg: "none", answered: 10, latency: new Array<number>(12).fill(0), latencyMaxMs: 0, slow: 0,
       storeWaitMsMax: 0, storeWaitMsTotal: 0, answeredOrdinary: 10, answeredBulk: 0,
-      latencyBulk: new Array<number>(12).fill(0), latencyBulkMaxMs: 0,
+      latencyBulk: new Array<number>(12).fill(0), latencyBulkMaxMs: 0, storeRetries: 0,
     };
     const states = [
       f,
@@ -357,6 +358,8 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
       ...Object.fromEntries(
         ["b_0_05", "b_0_1", "b_0_25", "b_0_5", "b_1", "b_2", "b_5", "b_10", "b_30", "b_60", "b_300", "b_inf"].map((b) => [`lat_bulk_${b}`, 0]),
       ),
+      // The row store's reads tried again for its answers (store_read.ts): none.
+      store_retries: 0,
     });
     expect(new TextEncoder().encode(String(b?.user_agent)).length).toBe(120);
     for (const line of w.lines) {
@@ -367,6 +370,23 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
     for (const c of w.cores.values()) c.close();
     endInterval(w);
     expect(w.lines).toHaveLength(2);
+  });
+
+  it("the row store's reads tried again for a client's answers are `store_retries` on its line; figures kept before they were counted carry 0", async () => {
+    const w = world("0");
+    await (await admitted(w, own())).done({ ...ANSWERED, storeRetries: 2 });
+    await (await admitted(w, own())).done({ ...ANSWERED, storeRetries: 1 });
+    await (await admitted(w, own())).done(ANSWERED);
+    endInterval(w);
+    expect(only(w).store_retries).toBe(3);
+    const { storeRetries: _left, ...older } = keptFigures({
+      client: "c1", start: T0, requests: 1, maxInFlight: 1, maxPerMinute: 1, wouldWait: 0, wouldWaitMsMax: 0, wouldWaitMsTotal: 0,
+      wouldRefuseQueue: 0, wouldRefuseBudget: 0, ticketsDropped: 0, acting: true, userAgent: UA, country: "US", asOrg: "Example",
+      answered: 1, latency: new Array<number>(12).fill(0), latencyMaxMs: 0, slow: 0, storeWaitMsMax: 0, storeWaitMsTotal: 0,
+      answeredOrdinary: 1, answeredBulk: 0, latencyBulk: new Array<number>(12).fill(0), latencyBulkMaxMs: 0, storeRetries: 0,
+    });
+    expect(keptFigures(older).storeRetries).toBe(0);
+    expect(lineOf(keptFigures(older)).attributes.store_retries).toBe(0);
   });
 
   it("a request of a later interval first closes the earlier one, and requests still in flight count in the next", async () => {
@@ -485,6 +505,33 @@ describe("with `LIMITS_ACT` 1 (built now, switched on in phase 3 by the owner's 
     });
   });
 
+  it("the queue's answer to `enter` says how long the request waited for its turn: 0 at once, the wait when promoted, 30 s when refused", async () => {
+    const clock = new FakeClock(T0);
+    const q = new ClientLimits(clock, () => undefined);
+    const facts: EnterFacts = { client: "c1", perMinute: 1, acting: true, userAgent: UA, country: "US", asOrg: "none" };
+    const four: Entered[] = [];
+    for (let i = 0; i < 4; i++) four.push(await q.enter(facts));
+    expect(four.map((e) => e.waitedMs)).toEqual([0, 0, 0, 0]);
+    const fifth = q.enter(facts);
+    clock.advance(2_500);
+    q.leave(four[0].ticket as string, ANSWERED);
+    expect(await fifth).toMatchObject({ outcome: "go", waitedMs: 2_500 });
+    const sixth = q.enter(facts);
+    clock.advance(30_000);
+    expect(await sixth).toMatchObject({ outcome: "refused-queue", waitedMs: 30_000 });
+  });
+
+  it("an admission carries the queue object's account (`queue`), and none from an object that gives none", async () => {
+    const account = { objectMs: 7, ageMs: 50_000, first: false, readyMs: 3, syncMs: 12 };
+    const ns = (entered: Entered) =>
+      ({ idFromName: (n: string) => n, get: () => ({ enter: async () => entered, leave: async () => undefined }) }) as unknown as LimitsEnv["CLIENT_QUEUE"];
+    const env = { CLIENT_QUEUE: ns({ ticket: "t", outcome: "go", waitedMs: 0, object: account }), LIMITS_ACT: "1", COPY_TOKEN: COPY, ROW_STORE_TOKEN: SECRET } as unknown as LimitsEnv;
+    const a = await admit(own(), env, createExecutionContext(), new FakeClock(T0));
+    expect(a.queue).toEqual({ waitedMs: 0, ...account });
+    const older = { ...env, CLIENT_QUEUE: ns({ ticket: "t", outcome: "go" } as Entered) } as LimitsEnv;
+    expect((await admit(own(), older, createExecutionContext(), new FakeClock(T0))).queue).toBeNull();
+  });
+
   it("what the queue adds to a request is the admission's `queueMs`, the figure for the request's line", async () => {
     const w = world("1");
     const a = await admitted(w, own());
@@ -510,6 +557,7 @@ describe("the setting and the queue's object", () => {
         put: async (k: string, v: unknown) => void stored.set(k, structuredClone(v)),
         delete: async (k: string) => stored.delete(k),
         setAlarm: async (at: number) => void alarms.push(at),
+        sync: async () => undefined,
       },
       waitUntil: () => undefined,
     };
@@ -531,5 +579,30 @@ describe("the setting and the queue's object", () => {
     expect(written).toHaveLength(1);
     expect(written[0].attributes).toMatchObject({ client: "c1", requests: 1, country: "US", as_org: "Example" });
     expect(stored.has("interval")).toBe(false);
+  });
+
+  it("the object's account of an `enter`: its time inside the object, its age, whether it is the instance's first, its start's storage read, and its latest write's confirmation", async () => {
+    const stored = new Map<string, unknown>();
+    const clock = new FakeClock(T0);
+    const pending: Promise<unknown>[] = [];
+    const ctx: QueueState = {
+      storage: {
+        // The start's read takes 120 ms, a write's confirmation 400 ms, on the test's clock.
+        get: <T>(k: string) => new Promise<T | undefined>((resolve) => setTimeout(() => (clock.advance(120), resolve(stored.get(k) as T | undefined)), 0)),
+        put: async (k: string, v: unknown) => void stored.set(k, structuredClone(v)),
+        delete: async (k: string) => stored.delete(k),
+        setAlarm: async () => undefined,
+        sync: () => new Promise<void>((resolve) => setTimeout(() => (clock.advance(400), resolve()), 0)),
+      },
+      waitUntil: (p) => void pending.push(p),
+    };
+    const q = new KeptLimits(ctx, clock, () => undefined);
+    const facts: EnterFacts = { client: "c1", perMinute: 1, acting: true, userAgent: UA, country: "US", asOrg: "Example" };
+    const first = await q.enter(facts);
+    expect(first.object).toEqual({ objectMs: 120, ageMs: 0, first: true, readyMs: 120, syncMs: null });
+    await Promise.all(pending);
+    clock.advance(1_000);
+    const second = await q.enter(facts);
+    expect(second.object).toEqual({ objectMs: 0, ageMs: 1_520, first: false, readyMs: 120, syncMs: 400 });
   });
 });

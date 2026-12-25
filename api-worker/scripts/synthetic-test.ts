@@ -44,7 +44,18 @@ import {
   type Schema,
 } from "../src/synthetic";
 import { bodyText, header, lineUrl } from "../src/synthetic/classify";
-import { APP_BURST, BURSTS, burstRole, CLIENT_IN_FLIGHT, OVER_LIMIT_BURST, PAGE_BURSTS, PUBLISH_LOOKUPS, PUBLISH_PAGES, QUEUE_WAIT_MS } from "../src/synthetic/generate";
+import {
+  APP_BURST,
+  BURSTS,
+  burstRole,
+  CLIENT_IN_FLIGHT,
+  OVER_LIMIT_BURST,
+  OVER_LIMIT_MOST,
+  PAGE_BURSTS,
+  PUBLISH_LOOKUPS,
+  PUBLISH_PAGES,
+  QUEUE_WAIT_MS,
+} from "../src/synthetic/generate";
 import { isPipelinePath } from "../src/synthetic/routes";
 import { makeCatalogue } from "./synthetic/make-catalogue";
 
@@ -251,19 +262,47 @@ async function kept(o: Observed): Promise<Kept> {
 }
 
 // Lines asked at most CLIENT_IN_FLIGHT at a time, the next sent as one is answered: one
-// client within its limit. The answers in the lines' order.
-async function withinLimit<T>(lines: readonly RequestLine[], ask: (l: RequestLine) => Promise<T>): Promise<T[]> {
-  const out: T[] = new Array(lines.length);
+// client within its limit. Every one of `lines`, then lines of `supply` while `wanted()`
+// holds. The answers in the order they came.
+async function withinLimit<T>(
+  lines: readonly RequestLine[],
+  ask: (l: RequestLine) => Promise<T>,
+  supply: readonly RequestLine[] = [],
+  wanted: () => boolean = () => false,
+): Promise<T[]> {
+  const out: T[] = [];
   let next = 0;
-  const one = async (): Promise<void> => {
-    while (next < lines.length) {
-      const i = next++;
-      out[i] = await ask(lines[i]);
-    }
+  let more = 0;
+  const take = (): RequestLine | undefined => {
+    if (next < lines.length) return lines[next++];
+    if (more < supply.length && wanted()) return supply[more++];
+    return undefined;
   };
-  await Promise.all(Array.from({ length: Math.min(CLIENT_IN_FLIGHT, lines.length) }, one));
+  const one = async (): Promise<void> => {
+    for (let l = take(); l !== undefined; l = take()) out.push(await ask(l));
+  };
+  await Promise.all(Array.from({ length: Math.min(CLIENT_IN_FLIGHT, lines.length + supply.length) }, one));
   return out;
 }
+
+// An answer the row store made (its timing headers; `fromRowStore` for a run line).
+function observedFromRowStore(o: Observed): boolean {
+  return header(o, "x-row-store-rows-read") !== undefined;
+}
+
+/**
+ * How many requests of the over-limit client must wait in its queue so that the last of them
+ * cannot be let through within the queue's QUEUE_WAIT_MS: the queue lets one through as each
+ * request in flight is answered, so at `perSecond` answers a second it lets through
+ * perSecond × QUEUE_WAIT_MS / 1000 in that time; OVER_LIMIT_MARGIN times as many wait.
+ */
+export function overLimitWaiting(perSecond: number): number {
+  return Math.ceil(OVER_LIMIT_MARGIN * perSecond * (QUEUE_WAIT_MS / 1000));
+}
+export const OVER_LIMIT_MARGIN = 2;
+// The over-limit client's rate of answers is read over the burst and over its last 5 s, the
+// higher of the two, so a rate that rises as its sorts give way to pages is seen at once.
+const RATE_WINDOW_MS = 5_000;
 
 // A line's position in its part, from its id (`<part>/<position>`).
 function lineIndex(line: { id: string }): number {
@@ -699,9 +738,18 @@ class Runner {
   // own clients: in a page burst the bursting client, at most CLIENT_IN_FLIGHT at a time (its
   // limit, so none of its pages waits in the limits' queue); in the app burst the four app
   // clients together, each at most CLIENT_IN_FLIGHT at a time; in the over-limit burst the
-  // over-limit client, all at once. Beside each, the second client's lookups one at a time,
-  // from the burst's start until its own clients have every answer. A burst whose own lines
-  // are all written (`written`, on a resume) is not asked again; any other is asked whole.
+  // over-limit client, past its limit. Beside each, the second client's lookups one at a time,
+  // from the burst's start until its own clients have every answer.
+  //
+  // Each burst lasts by its own measure, never by a wait: the bursting client and each app
+  // client ask every fixed line, then go on from their supply while the second client has
+  // fewer than SECOND_FROM_ROW_STORE_MIN lookups from the row store, so the second client is
+  // judged on enough lookups however fast the row store answers; the over-limit client sends
+  // its fixed lines at once, then, as each answer comes, more from its supply while fewer of
+  // its requests wait than the queue could let through in its 30 s at the rate its answers
+  // come (`overLimitWaiting`), until one is refused; at most OVER_LIMIT_MOST in all, half its
+  // budget, so every refusal is the queue's. A burst whose fixed own lines are all written
+  // (`written`, on a resume) is not asked again; any other is asked whole.
   async bursts(lines: RequestLine[], written: ReadonlySet<string>): Promise<void> {
     const groups = new Map<number, RequestLine[]>();
     for (const l of lines) {
@@ -710,9 +758,11 @@ class Runner {
     }
     const worker = this.args.worker as string;
     for (const [n, burst] of [...groups].sort((x, y) => x[0] - y[0])) {
-      const own = burst.filter((l) => burstRole(lineIndex(l)).client !== "second");
-      const supply = burst.filter((l) => burstRole(lineIndex(l)).client === "second");
-      if (own.every((l) => written.has(l.id))) continue;
+      const roleOf = (l: RequestLine) => burstRole(lineIndex(l));
+      const fixed = burst.filter((l) => roleOf(l).client !== "second" && roleOf(l).more === undefined);
+      const more = burst.filter((l) => roleOf(l).client !== "second" && roleOf(l).more === true);
+      const supply = burst.filter((l) => roleOf(l).client === "second");
+      if (fixed.every((l) => written.has(l.id))) continue;
       const burstAt = new Date(this.io.now()).toISOString();
       const t0 = this.io.mono();
       const timed = async (l: RequestLine): Promise<{ l: RequestLine; o: Observed; s: number }> => {
@@ -720,25 +770,31 @@ class Runner {
         return { l, o: await this.ask(worker, l), s };
       };
       let done = false;
+      let secondStored = 0;
       const second = (async () => {
         const out: { l: RequestLine; o: Observed; s: number }[] = [];
         for (const l of supply) {
           if (done) break;
-          out.push(await timed(l));
+          const x = await timed(l);
+          out.push(x);
+          if (x.o.status === 200 && observedFromRowStore(x.o)) secondStored += 1;
           await this.io.sleep(SECOND_CLIENT_EVERY_MS);
         }
         return out;
       })();
+      const short = () => secondStored < SECOND_FROM_ROW_STORE_MIN;
       let sent: Promise<{ l: RequestLine; o: Observed; s: number }[]>;
-      if (n === OVER_LIMIT_BURST) sent = Promise.all(own.map(timed));
+      if (n === OVER_LIMIT_BURST) sent = this.overLimit(fixed, more, timed);
       else if (n === APP_BURST) {
-        const byApp = new Map<number, RequestLine[]>();
-        for (const l of own) {
-          const a = burstRole(lineIndex(l)).app as number;
-          byApp.set(a, [...(byApp.get(a) ?? []), l]);
+        const byApp = new Map<number, { fixed: RequestLine[]; more: RequestLine[] }>();
+        for (const l of [...fixed, ...more]) {
+          const r = roleOf(l);
+          const mine = byApp.get(r.app as number) ?? { fixed: [], more: [] };
+          (r.more ? mine.more : mine.fixed).push(l);
+          byApp.set(r.app as number, mine);
         }
-        sent = Promise.all([...byApp.values()].map((ls) => withinLimit(ls, timed))).then((xs) => xs.flat());
-      } else sent = withinLimit(own, timed);
+        sent = Promise.all([...byApp.values()].map((a) => withinLimit(a.fixed, timed, a.more, short))).then((xs) => xs.flat());
+      } else sent = withinLimit(fixed, timed, more, short);
       const answered = await sent;
       done = true;
       const looked = await second;
@@ -746,6 +802,42 @@ class Runner {
       for (const x of [...answered, ...looked]) records.push(await this.askedRecord(x.l, x.o, { burst_at: burstAt, started_ms: x.s }));
       await this.writeAll(records);
     }
+  }
+
+  // The over-limit client: its fixed lines at once; then at each answer, until one is a
+  // refusal, more lines of its supply while fewer of its requests wait (sent, not answered,
+  // past its CLIENT_IN_FLIGHT) than `overLimitWaiting` of its rate of answers. Ends when every
+  // request sent has its answer.
+  async overLimit<T extends { o: Observed }>(fixed: readonly RequestLine[], more: readonly RequestLine[], timed: (l: RequestLine) => Promise<T>): Promise<T[]> {
+    const t0 = this.io.mono();
+    const answered: T[] = [];
+    const answeredAt: number[] = [];
+    const pending: Promise<void>[] = [];
+    let sent = 0;
+    let next = 0;
+    let refused = false;
+    const send = (l: RequestLine): void => {
+      sent += 1;
+      pending.push(
+        timed(l).then((x) => {
+          answered.push(x);
+          answeredAt.push(this.io.mono());
+          if (x.o.status === 429) refused = true;
+          if (!refused) topUp();
+        }),
+      );
+    };
+    const topUp = (): void => {
+      const now = this.io.mono();
+      const overall = answered.length / Math.max(0.001, (now - t0) / 1000);
+      const recent = answeredAt.filter((t) => now - t <= RATE_WINDOW_MS).length / (RATE_WINDOW_MS / 1000);
+      const target = overLimitWaiting(Math.max(overall, now - t0 >= RATE_WINDOW_MS ? recent : 0));
+      while (next < more.length && sent - answered.length - CLIENT_IN_FLIGHT < target) send(more[next++]);
+    };
+    for (const l of fixed) send(l);
+    // Every request sent has its answer, those sent while waiting included.
+    for (let i = 0; i < pending.length; i++) await pending[i];
+    return answered;
   }
 
   async idle(lines: RequestLine[]): Promise<void> {
@@ -777,9 +869,8 @@ export function fromRowStore(r: RunLine): boolean {
   return r.b.headers.some(([k]) => k.toLowerCase() === "x-row-store-rows-read");
 }
 // Of each group of answers judged by time, the share that must come from the row store; and
-// the fewest lookups of the second client from the row store in each burst: the app burst,
-// the shortest (each app client's 10 requests at 4 in flight, a second or two), holds about
-// 5 to 10 lookups at one every 0.1 s plus its answer's time.
+// the fewest lookups of the second client from the row store in each burst, which the
+// bursting client and the app clients keep each burst going for (`bursts`).
 export const FROM_ROW_STORE_SHARE = 0.9;
 export const SECOND_FROM_ROW_STORE_MIN = 5;
 
@@ -808,23 +899,29 @@ export function judgeBursts(records: readonly RunLine[], generated: readonly Req
     const mine = records.filter((r) => role(r).burst === n && (r.burst_at ?? "") === (latest.get(n) ?? ""));
     const own = mine.filter((r) => role(r).client !== "second");
     const looked = mine.filter((r) => role(r).client === "second");
-    const ownExpected = generated.filter((l) => role(l).burst === n && role(l).client !== "second").length;
+    // Every fixed own line must be asked; a line of an own client's supply is asked by the
+    // burst's own measure, and judged like the rest when it is.
+    const fixedIds = new Set(generated.filter((l) => role(l).burst === n && role(l).client !== "second" && role(l).more === undefined).map((l) => l.id));
+    const ownExpected = fixedIds.size;
+    const fixedAsked = own.filter((r) => fixedIds.has(r.id)).length;
     const problems: string[] = [];
     const refusedNote = (status: number) => (status === 429 ? " (refused within its limits)" : "");
-    if (own.length < ownExpected) problems.push(`${ownExpected - own.length} of its ${ownExpected} own requests not asked`);
+    if (fixedAsked < ownExpected) problems.push(`${ownExpected - fixedAsked} of its ${ownExpected} own requests not asked`);
     let ownText: string;
     if (n === OVER_LIMIT_BURST) {
       const other = own.filter((r) => r.b.status !== 200 && r.b.status !== 429);
       const refusals = own.filter((r) => r.b.status === 429);
       for (const r of other) problems.push(`the over-limit client's ${r.id} answered ${r.b.status}, neither 200 nor 429`);
-      if (refusals.length === 0) problems.push("no request of the over-limit client was refused");
+      if (refusals.length === 0) {
+        problems.push(`no request of the over-limit client was refused (${own.length} sent, at most ${OVER_LIMIT_MOST}, half its budget)`);
+      }
       for (const r of refusals.filter((x) => x.b.end_ms < QUEUE_WAIT_MS)) {
         problems.push(`the over-limit client's ${r.id} was refused after ${seconds(r.b.end_ms)}, before its ${seconds(QUEUE_WAIT_MS)} in the limits' queue`);
       }
       const answered = own.filter((r) => r.b.status === 200).map((r) => r.b.end_ms);
       const waits = refusals.map((r) => r.b.end_ms);
       ownText =
-        `over-limit client ${own.length} requests at once, ${answered.length} × 200 ` +
+        `over-limit client ${own.length} requests (${fixedAsked} at once, ${own.length - fixedAsked} more as its answers came), ${answered.length} × 200 ` +
         `(median ${answered.length === 0 ? "-" : seconds(median(answered))}, max ${answered.length === 0 ? "-" : seconds(Math.max(...answered))}, not judged), ` +
         `${refusals.length} × 429${refusals.length === 0 ? "" : ` after ${seconds(Math.min(...waits))} to ${seconds(Math.max(...waits))}`}`;
     } else {
@@ -837,7 +934,11 @@ export function judgeBursts(records: readonly RunLine[], generated: readonly Req
       // the times show.
       const judged = own.filter((r) => r.b.status === stated.get(r.id));
       for (const [kind, bulk] of [["bulk pages", true], ["ordinary requests", false]] as const) {
-        const expectedKind = generated.filter((l) => role(l).burst === n && role(l).client !== "second" && isBulk(l) === bulk).length;
+        // Of the fixed lines, or of those asked when the supply added more.
+        const expectedKind = Math.max(
+          generated.filter((l) => fixedIds.has(l.id) && isBulk(l) === bulk).length,
+          own.filter((r) => r.bulk === bulk).length,
+        );
         if (expectedKind === 0) continue;
         const stored = judged.filter((r) => r.bulk === bulk && fromRowStore(r)).length;
         const needed = Math.ceil(FROM_ROW_STORE_SHARE * expectedKind);
@@ -939,8 +1040,12 @@ export function summarise(
       failures.push("a publish's answer not its expected status within its line, or its later read not a fresh one");
     }
   }
-  // The second client's lines are a supply: those its bursts did not need are not asked.
-  const supply = (l: RequestLine) => l.part === "bursts" && burstRole(lineIndex(l)).client === "second";
+  // The second client's lines and the own clients' supplies: those a burst did not need are not asked.
+  const supply = (l: RequestLine) => {
+    if (l.part !== "bursts") return false;
+    const r = burstRole(lineIndex(l));
+    return r.client === "second" || r.more === true;
+  };
   const unfinished = lines.filter((l) => parts.includes(l.part) && l.part !== "publish" && !supply(l) && !byId.has(l.id));
   if (unfinished.length > 0) failures.push(`${unfinished.length} lines not asked, from ${unfinished[0].id}`);
 

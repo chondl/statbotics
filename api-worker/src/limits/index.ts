@@ -73,21 +73,41 @@ export type EnterFacts = {
   asOrg: string;
 };
 
+/**
+ * The queue object's own account of one `enter`, so a slow `queue_ms` can be told apart:
+ * its time inside the object (`objectMs`: from the call's arrival to its answer, the start's
+ * storage read and any wait for a turn included), the object's age at the call, whether the
+ * call was this instance's first `enter` (a start), how long the start's storage read took,
+ * and how long the object's latest write took to be confirmed (`syncMs`: an answer leaves the
+ * object only once the writes before it are confirmed, Cloudflare's output gate; null until
+ * one was measured). The time outside the object, `queue_ms − objectMs`, is the call's
+ * journey to the object and back with that confirmation.
+ */
+export type ObjectTiming = { objectMs: number; ageMs: number; first: boolean; readyMs: number; syncMs: number | null };
+
 export type Entered = {
   /** The request's place in the queue, to leave by; null when refused. */
   ticket: string | null;
   outcome: "go" | "refused-queue" | "refused-budget";
+  /** How long the request waited for its turn in the queue (0 when it went at once). */
+  waitedMs: number;
+  /** The object's account (`KeptLimits`); absent from a bare `ClientLimits`. */
+  object?: ObjectTiming;
 };
+
+/** What a request's line carries of its `enter`: its wait for a turn and the object's account. */
+export type QueueFacts = { waitedMs: number } & ObjectTiming;
 
 export type ClientLimitsLine = { message: string; attributes: Record<string, string | number | boolean> };
 
 export type Identity = { ip: string; userAgent: string; copy: boolean };
 
 /**
- * An answered request's latency at the Worker, its time waiting on the row store, and
- * whether it was a bulk page (its line's `size`, interfaces 16.7).
+ * An answered request's latency at the Worker, its time waiting on the row store, whether it
+ * was a bulk page (its line's `size`, interfaces 16.7), and how many times the row store's
+ * read for it was tried again (store_read.ts).
  */
-export type Latency = { durationMs: number; storeWaitMs: number; bulk: boolean };
+export type Latency = { durationMs: number; storeWaitMs: number; bulk: boolean; storeRetries: number };
 
 export type Admission = {
   client: string;
@@ -95,6 +115,11 @@ export type Admission = {
   response: Response | null;
   /** What the queue added to the request, in milliseconds: the figure for the request's line. */
   queueMs: number;
+  /**
+   * The queue's account of it, for the request's line; null when the object gave none (an
+   * object of the release before, during a deploy).
+   */
+  queue: QueueFacts | null;
   /** Leaves the queue with the answer's latency; call it once the answer is made, and keep the invocation open for it (`ctx.waitUntil` inside `observed`). */
   done: (latency: Latency) => Promise<void>;
 };
@@ -222,6 +247,7 @@ export async function admit(
     asOrg: cfText(request, "asOrganization"),
   });
   const queueMs = clock.now() - started;
+  const queue = entered.object === undefined ? null : { waitedMs: entered.waitedMs, ...entered.object };
   const ticket = entered.ticket;
   const done = (latency: Latency): Promise<void> => {
     if (ticket === null) return Promise.resolve();
@@ -235,7 +261,7 @@ export async function admit(
   } else if (entered.outcome === "refused-queue") {
     response = tooMany(null);
   }
-  return { client, response, queueMs, done };
+  return { client, response, queueMs, queue, done };
 }
 
 // --- one client's queue and its figures -------------------------------------------------------
@@ -273,6 +299,9 @@ export type Figures = {
   answeredBulk: number;
   latencyBulk: number[];
   latencyBulkMaxMs: number;
+  // The times the row store's reads for the interval's answered requests were tried again
+  // (store_read.ts): each also a `store-retry` line.
+  storeRetries: number;
 };
 
 /** Who the figures are of, as the client's last enter gave it. */
@@ -289,14 +318,17 @@ const LAT_BULK_BUCKETS = BUCKETS.map((b) => `lat_bulk_${b}`);
 
 type SizeKeys = "answeredOrdinary" | "answeredBulk" | "latencyBulk" | "latencyBulkMaxMs";
 type LatencyKeys = "answered" | "latency" | "latencyMaxMs" | "slow" | "storeWaitMsMax" | "storeWaitMsTotal";
+type RetryKeys = "storeRetries";
 
 function noSizes(): Pick<Figures, SizeKeys> {
   return { answeredOrdinary: 0, answeredBulk: 0, latencyBulk: new Array<number>(LAT_BULK_BUCKETS.length).fill(0), latencyBulkMaxMs: 0 };
 }
 
-function noLatency(): Pick<Figures, LatencyKeys | SizeKeys> {
-  return { answered: 0, latency: new Array<number>(LAT_BUCKETS.length).fill(0), latencyMaxMs: 0, slow: 0, storeWaitMsMax: 0, storeWaitMsTotal: 0, ...noSizes() };
+function noLatency(): Pick<Figures, LatencyKeys | SizeKeys | RetryKeys> {
+  return { answered: 0, latency: new Array<number>(LAT_BUCKETS.length).fill(0), latencyMaxMs: 0, slow: 0, storeWaitMsMax: 0, storeWaitMsTotal: 0, ...noSizes(), storeRetries: 0 };
 }
+
+type OlderFigures = Omit<Figures, RetryKeys> | Omit<Figures, SizeKeys | RetryKeys> | Omit<Figures, LatencyKeys | SizeKeys | RetryKeys>;
 
 /**
  * Figures kept by a release before latency was counted carry none: their interval goes on
@@ -304,10 +336,13 @@ function noLatency(): Pick<Figures, LatencyKeys | SizeKeys> {
  * release measured. Figures kept before the split by size count those requests in
  * `answered` and in neither size, so the line's `answered` exceeds `answered_ordinary` +
  * `answered_bulk` by them, and the readers leave such a line out of a verdict by size.
+ * Figures kept before the row store's retries were counted carry none: that release tried
+ * no read again.
  */
-export function keptFigures(saved: Figures | Omit<Figures, SizeKeys> | Omit<Figures, LatencyKeys | SizeKeys>): Figures {
-  if ("answeredBulk" in saved) return saved;
-  if ("latency" in saved) return { ...saved, ...noSizes() };
+export function keptFigures(saved: Figures | OlderFigures): Figures {
+  if ("storeRetries" in saved) return saved;
+  if ("answeredBulk" in saved) return { ...saved, storeRetries: 0 };
+  if ("latency" in saved) return { ...saved, ...noSizes(), storeRetries: 0 };
   return { ...saved, ...noLatency() };
 }
 
@@ -384,6 +419,7 @@ export function lineOf(f: Figures): ClientLimitsLine {
     answered_bulk: f.answeredBulk,
     lat_bulk_max_s: Math.round(f.latencyBulkMaxMs) / 1000,
     ...Object.fromEntries(LAT_BULK_BUCKETS.map((b, i) => [b, f.latencyBulk[i]])),
+    store_retries: f.storeRetries,
   };
   const message =
     `Client limits: ${f.client}, ${f.requests} request${f.requests === 1 ? "" : "s"} in 5 min,` +
@@ -506,6 +542,9 @@ export class ClientLimits {
     if (seconds >= API_SLOW_S) f.slow += 1;
     f.storeWaitMsMax = Math.max(f.storeWaitMsMax, latency.storeWaitMs);
     f.storeWaitMsTotal += latency.storeWaitMs;
+    // A leave sent by an isolate of the release before (during a deploy) carries no retries:
+    // that release tried no read again.
+    if (latency.storeRetries !== undefined) f.storeRetries += latency.storeRetries;
     if (latency.bulk) {
       f.answeredBulk += 1;
       f.latencyBulk[bucketOf(BOUNDS, seconds)] += 1;
@@ -557,7 +596,7 @@ export class ClientLimits {
       f.wouldRefuseBudget += 1;
       if (e.acting) {
         this.changed(f);
-        return Promise.resolve({ ticket: null, outcome: "refused-budget" });
+        return Promise.resolve({ ticket: null, outcome: "refused-budget", waitedMs: 0 });
       }
     }
     const id = crypto.randomUUID();
@@ -567,12 +606,13 @@ export class ClientLimits {
     if (this.admitted < CAP_IN_FLIGHT && this.order.length === 0) {
       this.admitted += 1;
       this.changed(f);
-      return Promise.resolve({ ticket: id, outcome: "go" });
+      return Promise.resolve({ ticket: id, outcome: "go", waitedMs: 0 });
     }
     t.state = "waiting";
     this.order.push(id);
     this.changed(f);
-    if (!e.acting) return Promise.resolve({ ticket: id, outcome: "go" });
+    // Without acting it is answered at once, waiting for nothing.
+    if (!e.acting) return Promise.resolve({ ticket: id, outcome: "go", waitedMs: 0 });
     t.cancel = this.clock.after(QUEUE_WAIT_MS, () => this.pastWait(id));
     return new Promise((resolve) => {
       t.resolve = resolve;
@@ -590,7 +630,7 @@ export class ClientLimits {
     if (t.resolve !== null) {
       // Acting: refused, and no longer in flight.
       this.tickets.delete(id);
-      t.resolve({ ticket: null, outcome: "refused-queue" });
+      t.resolve({ ticket: null, outcome: "refused-queue", waitedMs: this.clock.now() - t.arrived });
     } else {
       // Not acting: it is being answered; it leaves when its answer is made.
       t.state = "past-wait";
@@ -631,8 +671,9 @@ export class ClientLimits {
       t.cancel = null;
       t.state = "admitted";
       this.admitted += 1;
-      this.changed(this.waitEnded(this.clock.now() - t.arrived));
-      if (t.resolve !== null) t.resolve({ ticket: id, outcome: "go" });
+      const waited = this.clock.now() - t.arrived;
+      this.changed(this.waitEnded(waited));
+      if (t.resolve !== null) t.resolve({ ticket: id, outcome: "go", waitedMs: waited });
     }
   }
 }
@@ -644,6 +685,8 @@ export interface QueueState {
     put<T>(key: string, value: T): Promise<void>;
     delete(key: string): Promise<boolean>;
     setAlarm(at: number): Promise<void>;
+    /** Resolves once every write made so far is confirmed. */
+    sync(): Promise<void>;
   };
   waitUntil(promise: Promise<unknown>): void;
 }
@@ -658,18 +701,46 @@ export class KeptLimits {
   private core: ClientLimits;
   private alarmAt: number | null = null;
   readonly ready: Promise<void>;
+  // The object's account of each `enter` (ObjectTiming).
+  private readonly startedAt: number;
+  private readyMs = 0;
+  private entered = false;
+  private syncMs: number | null = null;
+  private syncing = false;
 
   constructor(
     private state: QueueState,
     private clock: Clock,
     private writer: (line: ClientLimitsLine) => void,
   ) {
+    const startedAt = clock.now();
+    this.startedAt = startedAt;
     this.core = this.made(null);
     this.ready = (async () => {
       const saved = await state.storage.get<Figures>("interval");
       this.core = this.made(saved === undefined ? null : keptFigures(saved));
       this.alarmAt = this.core.intervalEnd();
+      this.readyMs = clock.now() - startedAt;
     })();
+  }
+
+  // How long a write takes to be confirmed, measured on one write at a time.
+  private timeSync(): void {
+    if (this.syncing) return;
+    this.syncing = true;
+    const t = this.clock.now();
+    this.state.waitUntil(
+      this.state.storage.sync().then(
+        () => {
+          this.syncMs = this.clock.now() - t;
+          this.syncing = false;
+        },
+        (err: unknown) => {
+          this.syncing = false;
+          throw err;
+        },
+      ),
+    );
   }
 
   private made(saved: Figures | null): ClientLimits {
@@ -688,11 +759,23 @@ export class KeptLimits {
       this.alarmAt = end;
       this.state.waitUntil(storage.setAlarm(end));
     }
+    this.timeSync();
   }
 
   async enter(e: EnterFacts): Promise<Entered> {
+    const arrived = this.clock.now();
+    const first = !this.entered;
+    this.entered = true;
     await this.ready;
-    return this.core.enter(e);
+    const entered = await this.core.enter(e);
+    const object: ObjectTiming = {
+      objectMs: this.clock.now() - arrived,
+      ageMs: arrived - this.startedAt,
+      first,
+      readyMs: this.readyMs,
+      syncMs: this.syncMs,
+    };
+    return { ...entered, object };
   }
 
   async leave(ticket: string, latency: Latency): Promise<void> {

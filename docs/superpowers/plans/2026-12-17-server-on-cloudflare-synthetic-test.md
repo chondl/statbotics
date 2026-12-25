@@ -140,7 +140,7 @@ export type Classification = { kind: "equal" | "ties" | "order_undefined" | "ser
 | `entities` | list requests about the catalogue's edge entities (below): a team with no events, an event with no matches, offseason events, a season with no ranks, teams with letters in their keys, a championship division and Einstein, a replayed match | 46 |
 | `http` | below | 268 |
 | `http-legacy` | the legacy slice: the HTTP part's lines but the pipeline's paths, through the legacy API address as test-forwarded requests, against the test address asked directly | 264 |
-| `bursts` | five page bursts, each 33 bulk pages of the bursting client (`/v3/matches?year=2026&limit=1000&offset=…`) sent at most 4 in flight; the app burst, each of the four app clients' 1 bulk page of team years and 9 of a team's matches (`/v3/matches?team=…&year=2026&metric=time&limit=15`), each client at most 4 in flight; the over-limit burst, 9 whole-table sorts of the matches and 20 bulk pages of the over-limit client sent at once; beside each burst the second client's supply of a team's matches in a season (`/v3/matches?team=…&year=…`), 300 (400 beside the over-limit burst), asked one every 100 ms after each answer until the burst's own clients have every answer, the rest not asked. No request of the part is asked twice or by another part, and the offsets and teams move with the minute the run started, so no two runs ask the same; test address only | 2,434 |
+| `bursts` | five page bursts, each 33 bulk pages of the bursting client (`/v3/matches?year=2026&limit=1000&offset=…`) sent at most 4 in flight, then from a supply of 60 more (`…&metric=key&ascending=true&limit=1000&offset=…`) while the second client has fewer than 5 lookups from the row store; the app burst, each of the four app clients' 1 bulk page of team years and 9 of a team's matches (`/v3/matches?team=…&year=2026&metric=time&limit=15`), then from a supply of 100 more teams' matches by the same rule, each client at most 4 in flight; the over-limit burst, 9 whole-table sorts of the matches and 20 bulk pages of the over-limit client sent at once, then whole-table sorts from a supply of 271 (`/v3/matches?metric=…&ascending=…&limit=99&offset=…`) as its answers come, until one is refused, at most 300 in all; beside each burst the second client's supply of a team's matches in a season (`/v3/matches?team=…&year=…`), 300 (800 beside the over-limit burst), asked one every 100 ms after each answer until the burst's own clients have every answer, the rest not asked. No request of the part is asked twice or by another part, and the offsets and teams move with the minute the run started, so no two runs ask the same; test address only | 3,805 |
 | `idle` | a lookup and a bulk page as the run's first requests, and again after each of two pauses of 10 minutes in which the run sends nothing; test address only | 6 |
 | `publish` | armed for the whole run: the runner reads `GET /_row-store/main/meta` every 2 s (the row store's token read from Google's secret store into its own process, as the rig's commands do), and while a publish is open sends 20 lookups and 5 bulk pages, each line stating the status its answer must have; 6 s after its commit it asks again of both sides a request it asked before the publish; the lookups and pages at the test address only | 26 a publish |
 
@@ -199,7 +199,7 @@ made again only when the season turns or an entity it names is gone. It holds:
 | | Lines |
 |---|---|
 | Asked of both sides (`lookups` to `http`) | 5,129 over the sample catalogue |
-| Asked of the test address only (`bursts`, `idle`, the HTTP part's pipeline paths, and `publish` for each publish seen) | 2,434 generated for the bursts, of which about 300 to 600 are asked, about 10 more, and 26 a publish |
+| Asked of the test address only (`bursts`, `idle`, the HTTP part's pipeline paths, and `publish` for each publish seen) | 3,805 generated for the bursts, of which about 500 to 1,000 are asked, about 10 more, and 26 a publish |
 | Asked of the legacy API address and the test address (`http-legacy`) | about 260 |
 | Sort values read from the test address to judge ties | one read per differing metric page, at most 100 keys each |
 
@@ -410,14 +410,30 @@ that each answer judged reached the row store:
   of the 62 hours read came from more than 4 ids). So 4 app clients, each with 1 bulk page
   and 9 of a team's matches, each at most 4 in flight: 16 requests at the row store at once;
 - **the over-limit burst**: the over-limit client sends 9 whole-table sorts (each seconds
-  long at the row store) and 20 bulk pages at once, so the requests behind the sorts wait
-  past 30 s and are refused, as `make burst-measure SORTS=9 BULK=20` showed twice on Mon
-  2026-12-21 (17 and 20 refused after 30.3 to 31.6 s). Its answered requests' times hold
-  their waits and are reported, not judged;
+  long at the row store, which reads such sorts one at a time) and 20 bulk pages at once.
+  Whether the requests behind them wait past 30 s depends on how fast the row store answers
+  (17 and 20 were refused on Mon 2026-12-21; on Thu 2026-12-24 every one of the 29 found its
+  turn once, the slowest after 31.9 s), so the burst is sized from the limits' own figures as
+  it runs: at each answer, until one is a refusal, the client sends more whole-table sorts
+  from its supply while fewer of its requests wait than OVER_LIMIT_MARGIN (2) times the
+  number the queue lets through in its 30 s at the rate its answers come (the higher of its
+  rate over the burst and over its last 5 s): the queue lets one through as each of the 4
+  in flight is answered, so the last of those waiting must pass 30 s. It sends at most 300
+  in all, half its budget of 600 a minute, so the budget never refuses it and every refusal
+  is the queue's; a rate past what 300 can outlast (about 5 answers a second) leaves no
+  refusal, which the burst's verdict names with the count sent. Its answered requests' times
+  hold their waits and are reported, not judged;
 - **the second client**, beside every burst, asks one lookup at a time, 100 ms after each
   answer, from the burst's start until its own clients have every answer, so it is measured
   for the whole burst, the over-limit burst's 30 s of queuing included; it is never past its
-  limit and never queued. Its lookups are a team's matches in a season, each a request no
+  limit and never queued. Each burst lasts long enough for it by its own measure, never by a
+  wait: the bursting client and each app client ask every one of their fixed requests, then
+  go on from a supply (60 more pages of the season's matches by key ascending; 100 more
+  teams' matches per app client) while the second client has fewer than 5 lookups from the
+  row store. On Thu 2026-12-24 the app burst's 40 requests ended in 1.5 to 1.7 s, which left
+  it 4. A supply covers a page or a lookup of its own client of 50 ms (25 ms for an app
+  client's lookup) or more, since that client asks 4 at a time while the second client asks
+  one and waits 100 ms. Its lookups are a team's matches in a season, each a request no
   other line asks, so each is read from the row store and waits behind whatever the burst
   has queued there: the figure for harm to other clients.
 - **The cache**: an answer is cached for a day under the publish number in force, so a
@@ -457,16 +473,19 @@ A run passes when all of these hold:
 5. All seven bursts hold (`judgeBursts` in the runner). Every answer of its stated status is
    judged by its time, from the cache or not; a refusal of a client within its limits is a
    failure, however fast.
-   - Each page burst: every one of the bursting client's 33 pages asked and answering 200;
-     at least 30 of them answers from the row store; each page within 5 s. The rule is
-     each page, not the 99th percentile: deliberately stricter than the owner's line, so
-     the heaviest burst sitting at the 5 s line is seen page by page.
-   - The app burst: every one of the app clients' 40 requests asked and answering 200; all
-     4 bulk pages and at least 33 of the 36 team's matches answers from the row store; each
-     bulk page within 5 s and the team's matches within 2 s at the 99th percentile.
-   - The over-limit burst: every request of the over-limit client asked, each answering 200
-     or a refusal, at least one a refusal, and each refusal after at least 30 s, its time in
-     the limits' queue (a refusal sooner fails); its answers' times not judged.
+   - Each page burst: every one of the bursting client's 33 pages asked, and every page it
+     asked answering 200; at least 90% of them (30 of 33 when no supply page was needed)
+     answers from the row store; each page within 5 s. The rule is each page, not the 99th
+     percentile: deliberately stricter than the owner's line, so the heaviest burst sitting
+     at the 5 s line is seen page by page.
+   - The app burst: every one of the app clients' 40 fixed requests asked, and every request
+     asked answering 200; at least 90% of the bulk pages (all 4) and of the team's matches
+     (33 of the 36 fixed) answers from the row store; each bulk page within 5 s and the
+     team's matches within 2 s at the 99th percentile.
+   - The over-limit burst: every fixed request of the over-limit client asked, each request
+     asked answering 200 or a refusal, at least one a refusal, and each refusal after at
+     least 30 s, its time in the limits' queue (a refusal sooner fails); its answers' times
+     not judged.
    - In every burst, the second client: every lookup answering 200; at least 5 and at least
      90% of them answers from the row store; every lookup within 2 s (its slowest judged,
      the 99th percentile printed beside it); and its last lookup ending no more than 100 ms
@@ -560,10 +579,15 @@ In the suite, and fast (the plan's S1):
   line's status, over the publish lines of the run of Sun 2026-12-20 too; a walk with no
   `metric` asking both whole lists; the summary line, the run file and the exit status;
   the bursting client and each app client at most 4 in flight (the app clients 16
-  together), the over-limit client all at once, the second client one at a time; a resume
-  asking its run's bursts and not one written whole; each rule of item 5 of the pass
-  condition (`judgeBursts`) with passing and failing answers, a run of the part passing,
-  and a refused `idle` answer over its line.
+  together), the over-limit client past its limit and never past 300, the second client one
+  at a time; a resume asking its run's bursts and not one written whole; each rule of item 5
+  of the pass condition (`judgeBursts`) with passing and failing answers, a run of the part
+  passing, and a refused `idle` answer over its line. The bursts part is also run against a
+  model of the limits on a clock the test moves (the API Worker's own `ClientLimits`, acting,
+  with its budget, and the row store reading whole-table sorts one at a time), at a fast row
+  store (pages 150 ms, lookups 60 ms, sorts 400 ms) and a slow one (900 ms, 300 ms, 3 s):
+  every burst holds at both, the app burst's second client has its 5 lookups, and the
+  over-limit client is refused by the queue alone after 30 s, never by its budget.
 
 ## What it cannot show
 

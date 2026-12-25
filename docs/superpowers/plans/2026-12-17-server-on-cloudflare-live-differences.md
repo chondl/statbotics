@@ -150,6 +150,16 @@ Worker's 404 with the route's not-found body, one content type, and a path numbe
 signed 128-bit integer. A 500 on any other request does not match. The runner's stop rule
 does not count a 5xx this signature explains.
 
+The server's 500 is a defect against the server's own rule that no value a caller can send
+is a server error (`backend/tests/test_api_errors.py`), and it opened four Sentry issues at
+each synthetic run (STATBOTICS-SERVER-T, -V, -W, -Z). The server's reads now answer a bound
+number past a signed 64-bit integer, which no column holds, as naming no row
+(`src/db_duckdb/main.py`, `_names_no_row`): 404 with the route's not-found body, the API
+Worker's answer, and on such a line the two sides are equal. Upstream's code (`cph-master`)
+answers every failed one-row read 500 with `{}`, a not-found entity included, so on these
+requests neither side matches upstream byte for byte; the mirror's 404 for a request naming
+nothing is its rule since Wed 2026-12-16.
+
 **Tests.** `api-worker/test/s1/classify.test.ts`: "path-integer-too-large: the server's
 500 for a path number past a signed 128-bit integer, the Worker's not-found 404";
 `runner.test.ts`: "a 5xx a listed server defect explains does not count toward the stop

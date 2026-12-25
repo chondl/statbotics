@@ -299,6 +299,20 @@ describe("the API latency lines", () => {
     expect(slow.map((l) => l.attributes.queue_ms)).toEqual([1200, undefined]);
   });
 
+  it("the queue object's own account splits queue_ms on the slow line: the wait for a turn, the time inside the object, the time reaching it, and the object's state", async () => {
+    const queue = { waitedMs: 0, objectMs: 12, ageMs: 40, first: true, readyMs: 9, syncMs: 410 };
+    request({ family: "matches", durationMs: 3924, queueMs: 3840, queue });
+    request({ family: "matches", durationMs: 3924, queueMs: 3840, queue: { ...queue, first: false, syncMs: null } });
+    request({ family: "matches", durationMs: 3924, queueMs: 3840 });
+    await flush();
+    const [a, b, c] = ofEvent("slow").map((l) => l.attributes);
+    expect(a).toMatchObject({ queue_ms: 3840, queue_wait_ms: 0, queue_object_ms: 12, queue_reach_ms: 3828, queue_age_ms: 40, queue_first: true, queue_ready_ms: 9, queue_sync_ms: 410 });
+    expect(b).toMatchObject({ queue_first: false });
+    expect(b.queue_sync_ms).toBeUndefined();
+    // A queue object of the release before (during a deploy) gives no account: queue_ms alone.
+    expect(Object.keys(c).filter((k) => k.startsWith("queue_"))).toEqual(["queue_ms"]);
+  });
+
   it("copy and client-limits lines go to Sentry with their attributes, the copy token filtered from every line", async () => {
     const token = env.COPY_TOKEN!;
     expect(token.length).toBeGreaterThan(0);

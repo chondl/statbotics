@@ -150,8 +150,9 @@ When asked whether the system is running smoothly, read these, all from
   requests at each `limits_state` (refused, queued, close, clear), the waits, the
   429s and the tickets dropped, then each client queued or refused, the rig's and the
   synthetic test's clients left out; and the real clients' slow requests by cause
-  (`make slow-requests`: queued by the limits, the publish number, a whole-table sort,
-  a deep offset, a first answer after a quiet spell, other);
+  (`make slow-requests`: queued by the limits, reaching the client's queue object, queue
+  time not told apart on older lines, the publish number, a whole-table sort, a deep offset,
+  a first answer after a quiet spell, other);
 - the leading-indicator notes `run-slow`, `memory-high`, `store-retrying` and
   `collection-backlog` (in `/info`'s failure record and in the run lines) and
   `api-slow` (in `/info`'s failure record, source `api`);

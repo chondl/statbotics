@@ -1109,7 +1109,12 @@ the row store's run, `run_reads_before`, and the rows read ahead of them,
 summary lines are a lower bound. The rig's and the synthetic test's clients are left out
 of every part but the bursting clients. `make slow-requests [HOURS=24]` groups every slow
 line (1 s or more) of a real client, the synthetic test's, the test address's and the rig's
-left out, by cause: queued by the limits (`queue_ms` 500 or more), waited for the publish
+left out, by cause: queued by the limits (`queue_wait_ms`, the wait for a turn, 500 or
+more), reaching the client's queue object (`queue_ms` less `queue_wait_ms` 500 or more: the
+call's journey to the object and back, the object's start and its write's confirmation, which
+the slow line's `queue_object_ms`, `queue_reach_ms`, `queue_age_ms`, `queue_first`,
+`queue_ready_ms` and `queue_sync_ms` tell apart), queue time not told apart (`queue_ms` 500
+or more on a line written before `queue_wait_ms`), waited for the publish
 number (`in_force_ms` 500 or more), a sort of a whole table (`walk` `rid`, `ord` or
 `sorted:*`), a deep offset (`passes` over 1), a first answer after a quiet spell (`first`),
 other; with each cause's count, those over their line (2 s, 5 s for a bulk page) and the

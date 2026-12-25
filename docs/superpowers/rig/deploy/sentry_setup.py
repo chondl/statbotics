@@ -1425,7 +1425,14 @@ def summaries_lost(api: Sentry, mirror: Mirror, report: Report, hours: int, limi
 # with its request, so none is lost. A wait is a cause from half a second. Every cause that
 # applies is counted; `other` when none does.
 CAUSE_WAIT_MS = 500
+# The limits' queue's time (`queue_ms`) has two parts the slow line tells apart since the queue
+# object gives its account (`queue_wait_ms`): the wait for a turn, which is the limits acting,
+# and the rest, reaching the client's queue object and its answer coming back (the object's
+# start, its write's confirmation: `queue_object_ms`, `queue_reach_ms`, `queue_sync_ms`). A
+# line written before carries `queue_ms` alone, which cannot tell them apart.
 SLOW_CAUSES = (("queued", "queued by the limits"),
+               ("queue_object", "reaching the client's queue object"),
+               ("queue_unsplit", "queue time, wait and reach not told apart"),
                ("publish_number", "waited for the publish number (behind a write)"),
                ("whole_table", "a sort of a whole table"),
                ("deep_offset", "a deep offset (extra passes)"),
@@ -1434,7 +1441,8 @@ SLOW_CAUSES = (("queued", "queued by the limits"),
 # A walk of a whole table (StoreTiming.walk): by row id, in the server's order, or sorted.
 WHOLE_TABLE_WALKS = ("rid", "ord")
 SLOW_FIELDS = ["timestamp", "path", "size", "address", "client", "walk", _bool("synthetic"),
-               _bool("first"), _num("duration_s"), _num("queue_ms"), _num("in_force_ms"), _num("passes")]
+               _bool("first"), _num("duration_s"), _num("queue_ms"), _num("queue_wait_ms"), _num("in_force_ms"),
+               _num("passes")]
 
 
 def _at_least(r: dict, name: str, bound: float) -> bool:
@@ -1446,8 +1454,15 @@ def _at_least(r: dict, name: str, bound: float) -> bool:
 
 def slow_causes(r: dict) -> list[str]:
     found = []
-    if _at_least(r, "queue_ms", CAUSE_WAIT_MS):
-        found.append("queued")
+    queue_ms, wait_ms = r[_num("queue_ms")], r[_num("queue_wait_ms")]
+    if queue_ms is not None and wait_ms is None:
+        if float(queue_ms) >= CAUSE_WAIT_MS:
+            found.append("queue_unsplit")
+    elif queue_ms is not None:
+        if float(wait_ms) >= CAUSE_WAIT_MS:
+            found.append("queued")
+        if float(queue_ms) - float(wait_ms) >= CAUSE_WAIT_MS:
+            found.append("queue_object")
     if _at_least(r, "in_force_ms", CAUSE_WAIT_MS):
         found.append("publish_number")
     walk = r["walk"] or ""

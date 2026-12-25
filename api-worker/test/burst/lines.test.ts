@@ -95,7 +95,7 @@ describe("the client-limits line's latency", () => {
       [6000, 5800, true],
     ] as const) {
       const e = await q.enter(ENTER);
-      q.leave(e.ticket as string, { durationMs, storeWaitMs, bulk });
+      q.leave(e.ticket as string, { durationMs, storeWaitMs, bulk, storeRetries: 0 });
     }
     clock.advance(INTERVAL_MS);
     q.close();
@@ -134,6 +134,7 @@ describe("the client-limits line's latency", () => {
         put: async <T>(k: string, v: T) => void store.set(k, v),
         delete: async (k: string) => store.delete(k),
         setAlarm: async () => undefined,
+        sync: async () => undefined,
       },
       waitUntil: () => undefined,
     };
@@ -146,7 +147,7 @@ describe("the client-limits line's latency", () => {
     const written: ClientLimitsLine[] = [];
     const kept = new KeptLimits(state, clock, (l) => written.push(l));
     const e = await kept.enter(ENTER);
-    await kept.leave(e.ticket as string, { durationMs: 30, storeWaitMs: 0, bulk: false });
+    await kept.leave(e.ticket as string, { durationMs: 30, storeWaitMs: 0, bulk: false, storeRetries: 0 });
     clock.advance(INTERVAL_MS);
     await kept.alarm();
     expect(written[0].attributes).toMatchObject({ requests: 3, answered: 1, lat_b_0_05: 1, answered_ordinary: 1, answered_bulk: 0 });
@@ -161,6 +162,7 @@ describe("the client-limits line's latency", () => {
         put: async <T>(k: string, v: T) => void store.set(k, v),
         delete: async (k: string) => store.delete(k),
         setAlarm: async () => undefined,
+        sync: async () => undefined,
       },
       waitUntil: () => undefined,
     };
@@ -174,7 +176,7 @@ describe("the client-limits line's latency", () => {
     const written: ClientLimitsLine[] = [];
     const kept = new KeptLimits(state, clock, (l) => written.push(l));
     const e = await kept.enter(ENTER);
-    await kept.leave(e.ticket as string, { durationMs: 3000, storeWaitMs: 0, bulk: true });
+    await kept.leave(e.ticket as string, { durationMs: 3000, storeWaitMs: 0, bulk: true, storeRetries: 0 });
     clock.advance(INTERVAL_MS);
     await kept.alarm();
     expect(written[0].attributes).toMatchObject({ answered: 3, answered_ordinary: 0, answered_bulk: 1, lat_bulk_b_5: 1 });
