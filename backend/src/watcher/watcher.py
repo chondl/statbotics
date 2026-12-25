@@ -177,6 +177,9 @@ class Watcher:
         # The rebuild's seconds (on every cycle line) and this cycle's steps' seconds.
         self.rebuild_s = 0.0
         self._steps: Dict[str, float] = {k: 0.0 for k in STEPS}
+        # The writers' totals at the last cycle line (`_written_totals`): the next line gives
+        # what was written since.
+        self._line_totals = self._written_totals()
         self._had_right = False
         self._grant_blind = False
         # Renews the right from its own thread (started by the loop, `__main__`).
@@ -383,9 +386,6 @@ class Watcher:
         started = self._monotonic()
         self.cycle_n += 1
         now_ms = clock.now_ms()
-        rows_before, written_before = self.rows.upserted, self.rows.rows_written
-        files_before, class_a_before = self.files.files_written, self.files.class_a
-        send_before = self.rows.send_s
         behind_s = self._collect(now_ms)
         holds = self._keep_right()
         if holds and not self.stopping:
@@ -417,19 +417,24 @@ class Watcher:
         self._judge(now_ms)
         if holds:
             self._flush_jsonl()
+        # The writers write beside the cycles, between them too: what they wrote since the
+        # line before, so every write is on exactly one line.
+        written = self._written_totals()
+        since = {k: written[k] - self._line_totals[k] for k in written}
+        self._line_totals = written
         figures = {
             "cycle_s": round(self._monotonic() - started, 3),
             "changes": len(changed),
             "scores_seen": len(scores),
-            "rows_upserted": self.rows.upserted - rows_before,
-            "rows_written": self.rows.rows_written - written_before,
-            "files_written": self.files.files_written - files_before,
-            "class_a": self.files.class_a - class_a_before,
+            "rows_upserted": since["rows_upserted"],
+            "rows_written": since["rows_written"],
+            "files_written": since["files_written"],
+            "class_a": since["class_a"],
             "behind_s": behind_s,
             "slowest_put_s": self.files.take_slowest_put(),
             "upload_queue": len(self.files_writer.pending_keys()),
             **{k: round(v, 3) for k, v in self._steps.items()},
-            "rows_send_s": round(self.rows.send_s - send_before, 3),
+            "rows_send_s": round(since["rows_send_s"], 3),
             "rebuild_s": self.rebuild_s,
             **self._memory(),
         }
@@ -437,6 +442,12 @@ class Watcher:
         self._the_run().checkpoint()
         self.last_cycle = figures
         return figures
+
+    def _written_totals(self) -> Dict[str, float]:
+        """The writers' totals of this process, which the cycle line gives as differences."""
+        return {"rows_upserted": self.rows.upserted, "rows_written": self.rows.rows_written,
+                "files_written": self.files.files_written, "class_a": self.files.class_a,
+                "rows_send_s": self.rows.send_s}
 
     def _memory(self) -> Dict[str, float]:
         """The cycle line's memory figures: the watcher's, and the upload process's while it

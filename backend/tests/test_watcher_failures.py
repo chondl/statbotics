@@ -228,9 +228,29 @@ def test_cycle_lines_carry_step_seconds_memory_and_send_seconds(monkeypatch, run
     for name in ("ask_s", "compute_s", "plan_s", "build_s", "render_s", "handover_s"):
         assert line[name] >= 1.0, name  # each step read the moving clock at least twice
     assert line["rebuild_s"] >= 1.0
-    assert line["rows_send_s"] == 2.5
+    assert line["rows_send_s"] == 3.5  # 1.0 s sent after the start, 2.5 s during the cycle
     assert 0 < line["watcher_rss_mb"] <= line["watcher_peak_mb"]
     assert "upload_rss_mb" not in line and "upload_peak_mb" not in line
+
+
+def test_a_cycle_line_counts_what_the_writers_wrote_since_the_line_before(monkeypatch, run_lines):
+    """The writers write beside the cycles and between them; each write is on exactly one
+    line: the next one, whenever it was done (the first container run's lines showed none of
+    the 8,921 files its run line counted, all written between two cycles)."""
+    clock = wf.Clock(monkeypatch, T0.timestamp())
+    w, _ = wf.world(monkeypatch, wf.two_events(), s=Settings(grant=GRANT_NONE))
+    with wf.running(w):
+        w.rebuild()
+        w.cycle()
+        w.rows.upserted, w.rows.send_s, w.files.files_written = 500, 1.5, 61  # between the cycles
+        clock.move(30)
+        w.cycle()
+        clock.move(30)
+        w.cycle()
+        w.drain()
+    lines = [l["attributes"] for l in run_lines if l["attributes"].get("event") == "cycle"]
+    assert [(l["rows_upserted"], l["rows_send_s"], l["files_written"]) for l in lines] == [
+        (0, 0.0, 0), (500, 1.5, 61), (0, 0.0, 0)]
 
 
 def test_process_memory_reads_proc_status(tmp_path):
