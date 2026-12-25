@@ -1,10 +1,13 @@
 """The past seasons' team years the watcher holds in memory (the details, "Writing",
 "Prepared files"; "Starting, deploys and restarts").
 
-They are read once at the start (the rebuild) and at each nightly pass from the private
-bucket's copy, ``watcher/parquet/past/team_years.parquet`` (written by every past-season
-reprocess, unit 3's `seed_copy`), so a copy written again is in force from the next
-rebuild or nightly pass, each of which computes every live season whole from it. They
+They are read at the start (the rebuild), at each nightly pass, and again when the watcher
+installs a past-season result, from the private bucket's copy,
+``watcher/parquet/past/team_years.parquet`` (made by the adoption, `seed_copy`; a
+past-season result's season merged into it by the watcher alone, `merge_season`), so the
+nightly check and the running watcher always read the same copy. The index header
+(``watcher/index_header.json``, the one home of ``hist_epoch`` and ``hist_epochs``) is read
+with it. They
 serve three needs: the EPA seed of each live season (its four earlier seasons, a live
 earlier season taken from the watcher's own computation), the earlier years every team
 page embeds, and the teams' career figures (``post_process``).
@@ -90,6 +93,24 @@ def parse_events(raw: bytes) -> List[Event]:
         with open(path, "wb") as f:
             f.write(raw)
         return duck._query(model_cls, orm, f"read_parquet('{path}')", [], [])  # type: ignore[return-value]
+
+
+def merge_season(combined: bytes, year: int, season: bytes) -> bytes:
+    """A combined table of every past season (``watcher/parquet/past/…``, `seed_copy.combined`)
+    with ``year``'s rows replaced by ``season``'s table (a past-season result installed):
+    seasons in order, columns unified by name as the copy makes them."""
+    import io
+
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    from src.watcher import seed_copy
+
+    old = pq.read_table(io.BytesIO(combined))
+    new = pq.read_table(io.BytesIO(season))
+    years = sorted(set(old.column("year").to_pylist()) | {year})
+    parts = [new if y == year else old.filter(pc.equal(old["year"], y)) for y in years]
+    return seed_copy.combined(parts)
 
 
 class Past:
