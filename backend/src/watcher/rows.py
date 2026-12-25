@@ -27,6 +27,7 @@ gone and the watcher stops).
 """
 
 import threading
+import time
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
@@ -115,6 +116,11 @@ class Rows:
         # Rows upserted and rows written as the row store metered them, all publishes.
         self.upserted = 0
         self.rows_written = 0
+        # Seconds the rows writer spent in publishes (each season's, its batches, pauses and
+        # commit), all publishes: the cycle line's ``rows_send_s``, so the send's rows a second
+        # is ``rows_upserted`` over it.
+        self.send_s = 0.0
+        self._monotonic: Callable[[], float] = time.monotonic
         self.lost = False
         # Whether a write may start (the watcher's right, `Watcher.may_write`); asked before
         # each season's publish.
@@ -235,7 +241,10 @@ class Rows:
                 rest |= {(year, t, k) for t, items in by_year[year].items() for k in items}
                 continue
             if self.may_write():
+                started = self._monotonic()
                 ok, bad, left = self._publish(year, by_year[year], give_way)
+                with self._lock:
+                    self.send_s += self._monotonic() - started
             else:
                 # No right to write: nothing is sent, and the rows go back to what the row
                 # store holds, so the next holder's cycles send them.

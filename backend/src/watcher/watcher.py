@@ -57,8 +57,14 @@ from src.watcher.answers import Answers
 from src.watcher.asking import Ask
 from src.watcher.config import Settings
 from src.watcher.grant import Keeper
-from src.watcher.lines import CycleLines
+from src.watcher.lines import CycleLines, process_memory_mb
 from src.watcher.writers import OWN, SEASON, Batch, Outcome, Writer
+
+# The cycle's steps timed on its line (`lines.FIELDS`).
+STEPS = ("ask_s", "compute_s", "plan_s", "build_s", "render_s", "handover_s")
+# Which of them each step of `handover.order` counts toward.
+STEP_OF = {handover.PLAN: "plan_s", handover.BUILD: "build_s", handover.RENDER: "render_s",
+           handover.HAND_ROWS: "handover_s", handover.HAND_FILES: "handover_s"}
 
 
 def frozen_key(year: int) -> str:
@@ -168,6 +174,9 @@ class Watcher:
         self.stopped = False
         self.resync_next = False
         self.cycle_n = 0
+        # The rebuild's seconds (on every cycle line) and this cycle's steps' seconds.
+        self.rebuild_s = 0.0
+        self._steps: Dict[str, float] = {k: 0.0 for k in STEPS}
         self._had_right = False
         self._grant_blind = False
         # Renews the right from its own thread (started by the loop, `__main__`).
@@ -249,6 +258,7 @@ class Watcher:
 
     def rebuild(self) -> None:
         """Everything read and computed afresh; nothing written."""
+        started = self._monotonic()
         now_ms = clock.now_ms()
         self.past = self._past_loader()
         self._by_team = None
@@ -267,6 +277,7 @@ class Watcher:
         # What the watcher holds from here for its life (the past seasons, the answers, the
         # records) is walked by no collector pass in a cycle.
         self._hold_frozen()
+        self.rebuild_s = round(self._monotonic() - started, 1)
         self.ready = True
 
     def _load_records(self) -> None:
@@ -374,11 +385,15 @@ class Watcher:
         now_ms = clock.now_ms()
         rows_before, written_before = self.rows.upserted, self.rows.rows_written
         files_before, class_a_before = self.files.files_written, self.files.class_a
+        send_before = self.rows.send_s
         behind_s = self._collect(now_ms)
         holds = self._keep_right()
         if holds and not self.stopping:
             self._sync_live(now_ms)
+        self._steps = {k: 0.0 for k in STEPS}
+        step_from = self._monotonic()
         changed, scores = self._ask(now_ms)
+        self._steps["ask_s"] = self._monotonic() - step_from
         touched = {y for y in (year_of(p) for p in changed) if y is not None}
         if any(not p.startswith(("event/", "events/")) for p in changed):
             touched |= set(self.years())
@@ -391,10 +406,12 @@ class Watcher:
             # team file: each live season is computed again and the current one rendered
             # whole, as the tick's chained full cycle after a reprocess does.
             touched |= set(self.years())
+        step_from = self._monotonic()
         for year in sorted(touched & set(self.years())):
             self._compute_year(year)
         if touched & set(self.years()):
             self._publish_teams()
+        self._steps["compute_s"] = self._monotonic() - step_from
         if holds and not self.stopping:
             self._hand_over(changed, scores, now_ms)
         self._judge(now_ms)
@@ -411,11 +428,26 @@ class Watcher:
             "behind_s": behind_s,
             "slowest_put_s": self.files.take_slowest_put(),
             "upload_queue": len(self.files_writer.pending_keys()),
+            **{k: round(v, 3) for k, v in self._steps.items()},
+            "rows_send_s": round(self.rows.send_s - send_before, 3),
+            "rebuild_s": self.rebuild_s,
+            **self._memory(),
         }
         self.lines.send(self.cycle_n, figures, clock.wall_now())
         self._the_run().checkpoint()
         self.last_cycle = figures
         return figures
+
+    def _memory(self) -> Dict[str, float]:
+        """The cycle line's memory figures: the watcher's, and the upload process's while it
+        runs in a process of its own (`lines.UPLOAD_FIELDS`)."""
+        mine = process_memory_mb("self")
+        out = {"watcher_rss_mb": mine["rss"], "watcher_peak_mb": mine["peak"]}
+        pid = self.files.upload_pid()
+        if pid is not None:
+            theirs = process_memory_mb(str(pid))
+            out.update(upload_rss_mb=theirs["rss"], upload_peak_mb=theirs["peak"])
+        return out
 
     def _keep_right(self) -> bool:
         """Ask for the right when none is held (its renewal is the keeper's, on its own
@@ -534,6 +566,7 @@ class Watcher:
         # The order is `handover.order`'s: every row handed over before the render starts.
         for step in handover.order(self.years()):
             year = step.year
+            step_from = self._monotonic()
             if step.kind == handover.PLAN:
                 objs = self.objs[year]
                 plans[year] = self.rows.plan(year, objs, self.teams if year == constants.CURR_YEAR else None)
@@ -581,6 +614,7 @@ class Watcher:
                 own_files = own[year][1]
                 files = {k: v for k, v in rendered[year].items() if (k in own_files) == (which == OWN)}
                 self.files_writer.submit(Batch(which, n, files, {k: t for k, t in file_appeared.items() if k in files}))
+            self._steps[STEP_OF[step.kind]] += self._monotonic() - step_from
         self.rendered_teams = list(self.teams)
         self._hand_over_past(n)
 
