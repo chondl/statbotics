@@ -220,6 +220,10 @@ def _query(
         if metric not in {c[0] for c in cols}:
             raise InvalidMetric(f"metric {metric} is not a column of {orm_type.__tablename__}")
         clauses.append(f'"{metric}" IS NOT NULL')
+    # Every clause a caller gives is an equality (or an IN or OR of equalities), so a
+    # bound number no column can hold matches no row (`_names_no_row`).
+    if _names_no_row(params):
+        return []
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
     if metric is not None:
@@ -237,6 +241,21 @@ def _query(
     return [
         from_row(model_cls, cols, dict(zip(names, row))) for row in cursor.fetchall()
     ]
+
+
+# The widest integer column of any table is a signed 64-bit integer, so a key outside it
+# names no row. Such a key is answered "no row" without asking DuckDB, which reads a
+# bound number as at most a 128-bit integer and raises past it (a route's path number,
+# which FastAPI takes at any size: Sentry STATBOTICS-SERVER-T, -V, -W, -Z).
+_INT64_MIN = -(2**63)
+_INT64_MAX = 2**63 - 1
+
+
+def _names_no_row(params: List[Any]) -> bool:
+    return any(
+        isinstance(p, int) and not isinstance(p, bool) and not _INT64_MIN <= p <= _INT64_MAX
+        for p in params
+    )
 
 
 def _one(

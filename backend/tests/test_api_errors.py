@@ -102,8 +102,21 @@ def _swept_routes():
 
 
 # Numbers no table holds and SQL cannot take (past a 64-bit integer at either end,
-# below zero), and a text with the characters a query string can carry into SQL.
-_BAD_INTS = ["-1", "0", str(2**31), str(2**63), str(2**64), str(-(2**63) - 1)]
+# past DuckDB's 128-bit integers, below zero), and a text with the characters a query
+# string can carry into SQL. A path number past a signed 128-bit integer once answered
+# 500 (Sentry STATBOTICS-SERVER-T, -V, -W, -Z; the synthetic test's `path-integer-too-large`).
+_BAD_INTS = [
+    "-1",
+    "0",
+    str(2**31),
+    str(2**63),
+    str(2**64),
+    str(-(2**63) - 1),
+    str(2**127),
+    str(2**128),
+    str(-(2**127) - 1),
+    str(10**60),
+]
 _BAD_STRS = ["'; select 1 --", "%_\\\"", "x" * 5000]
 
 
@@ -140,6 +153,27 @@ def test_no_parameter_value_a_caller_can_send_is_a_server_error(
     (``src/api/query.py``)."""
     resp = client.get(url)
     assert resp.status_code < 500, resp.text[:300]
+    assert sentry_sent == []
+
+
+@pytest.mark.parametrize(
+    "path, detail",
+    [
+        (f"/v3/team/{2**127}", f"Team {2**127} not found"),
+        (f"/v3/year/{2**128}", f"Year {2**128} not found"),
+        (f"/v3/team_year/{2**127}/2026", f"Team year {2**127} 2026 not found"),
+        (f"/v3/team_year/254/{2**128}", f"Team year 254 {2**128} not found"),
+        (f"/v3/team_event/{2**128}/2026txhou", f"Team event {2**128} 2026txhou not found"),
+        (f"/v3/team/{-(2**127) - 1}", f"Team {-(2**127) - 1} not found"),
+    ],
+)
+def test_a_path_number_no_column_can_hold_names_nothing_and_answers_404(
+    client, sentry_sent, path, detail
+):
+    """A path number past a 64-bit integer names no row, as any other number no row has:
+    404 with the route's not-found body, the API Worker's answer for it too."""
+    resp = client.get(path)
+    assert (resp.status_code, resp.json()) == (404, {"detail": detail})
     assert sentry_sent == []
 
 
