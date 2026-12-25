@@ -579,11 +579,49 @@ def step_checks(cmd):
     if cmd.args.pipeline == "google" and not os.path.exists(held):
         raise Stop(f"make matchday-local DAY={cmd.args.day} has not held for the release live in production"
                    f" ({release[:12]}): no {held}; run it from a checkout of that commit first")
+    if cmd.args.short:
+        short_checks(cmd)
     plain_vars, _ = iso.worker_bindings(iso.Context.from_command(cmd).cloudflare(), cmd.s["MATCHDAY_WORKER"])
     worker_release = plain_vars["RELEASE_COMMIT"] if "RELEASE_COMMIT" in plain_vars else "none"
     if worker_release != release:
         raise Stop(f"the rehearsal Worker is at release {worker_release}, production at {release}")
     cmd.say(f"checks: ok (release {release[:12]}, image {cmd.cfg['image'].rsplit('@', 1)[1][:19]})")
+
+
+def short_held_path(cmd):
+    """The short plan's held volume figures for the watcher's code at the image's commit: the
+    file `python -m matchday.contained_watcher --short` writes (`held_name`), named by the git
+    tree of `backend/src` at that commit."""
+    code, tree, err = cmd.call(["git", "-C", MAIN_DIR, "rev-parse", f"{cmd.args.watcher_commit}:backend/src"], None)
+    if code != 0:
+        raise Stop(f"no backend/src at the commit {cmd.args.watcher_commit}: {err.strip()[-200:]}")
+    name = f"held-short-{cmd.args.short.replace(':', '')}-{tree.strip()}.json"
+    return os.path.join(LOCAL_ROOT, cmd.args.day, name)
+
+
+def short_checks(cmd):
+    """A short plan (the short measurement in a container) runs only the containers' watcher, at
+    a commit the operator names, once the same short plan's contained run held its volume
+    figures for that commit's watcher; the expected figures are kept for the run's stop rule."""
+    if cmd.args.pipeline != "watcher-cloudflare":
+        raise Stop("a short plan (SHORT=) measures the watcher in its containers: PIPELINE=watcher-cloudflare")
+    if not cmd.args.watcher_commit:
+        raise Stop("a short plan needs WATCHER_COMMIT=<full commit>, the commit the watcher's image is built at")
+    held = short_held_path(cmd)
+    if not os.path.exists(held):
+        raise Stop(f"the short plan {cmd.args.short} has not held its volume figures for the watcher at"
+                   f" {cmd.args.watcher_commit[:12]}: no {held}; run python -m matchday.contained_watcher --day"
+                   f" {cmd.args.day} --short {cmd.args.short} --production … first")
+    with open(held, encoding="utf-8") as f:
+        cmd.cfg["expected_volume"] = json.load(f)["expected"]
+    cmd.say(f"checks: the short plan {cmd.args.short} held for the watcher at {cmd.args.watcher_commit[:12]}"
+            f" ({os.path.basename(held)})")
+
+
+def image_commit(cmd):
+    """The commit the containers' watcher image is built at and the starter names: the one the
+    operator gave (`--watcher-commit`), else the release live in production."""
+    return cmd.args.watcher_commit if cmd.args.watcher_commit else cmd.cfg["release"]
 
 
 def step_isolation(cmd):
@@ -612,8 +650,9 @@ def step_plan(cmd):
     (design, "The starting data and the empty state"). The step `start` sets the real start."""
     held = (cmd.now() + HELD_FOR).replace(second=0, microsecond=0)
     watcher = ["--watcher"] if cmd.args.pipeline in WATCHER_PIPELINES else []
+    short = ["--short", cmd.args.short] if cmd.args.short else []
     out = cmd.backend("-m", "matchday.plan", "--recording", cmd.cfg["recording"], "--day", cmd.args.day,
-                      "--start", z(held), *watcher, what="the plan from the recording")
+                      "--start", z(held), *watcher, *short, what="the plan from the recording")
     computed = json.loads(out)
     cmd.cfg.update(
         plan_text=json.dumps(computed["plan"], separators=(",", ":")),
@@ -651,7 +690,7 @@ def step_deploy(cmd):
     cmd.deployed = True
     deploy_parts(cmd)
     if cmd.args.pipeline == "watcher-cloudflare":
-        prepare_cloudflare(cmd, cmd.cfg["release"])
+        prepare_cloudflare(cmd, image_commit(cmd))
 
 
 def prepare_cloudflare(cmd, commit):
@@ -722,7 +761,7 @@ def step_start(cmd):
         cmd.gcloud("run", "jobs", "execute", cmd.s["MATCHDAY_WATCHER_JOB"], f"--region={cmd.args.region}",
                    "--async", what=f"the job {cmd.s['MATCHDAY_WATCHER_JOB']}")
     elif cmd.args.pipeline == "watcher-cloudflare":
-        deploy_starter(cmd, cmd.cfg["release"])
+        deploy_starter(cmd, image_commit(cmd))
     cmd.say(f"start: run {cmd.cfg['run']}, the rehearsal clock moves from {z(start)},"
             f" plan {plan_hash(cmd.cfg['plan_text'])}")
 
@@ -952,7 +991,10 @@ def main(argv=None):
     ap.add_argument("--production-bucket", default="statbotics-staging-site")
     ap.add_argument("--watcher-only", action="store_true",
                     help="deploy the rehearsal's watcher in its containers alone and wait for it to be ready; no run")
-    ap.add_argument("--watcher-commit", help="with --watcher-only: the full commit the watcher's image is built from")
+    ap.add_argument("--watcher-commit", help="the full commit the containers' watcher image is built from (with"
+                                             " --watcher-only, or a watcher-cloudflare run; else the release)")
+    ap.add_argument("--short", help="a short plan (matchday.plan.short_segments: busy, or a UTC time) for the short"
+                                    " measurement in a container")
     args = ap.parse_args(argv)
     cmd = Command(args, iso.settings(), iso.subprocess_call, lambda: datetime.now(timezone.utc))
     if args.watcher_only:

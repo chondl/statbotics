@@ -81,15 +81,17 @@ def draw_postings(rec: Recording, day: date, seed: int, real_pace: Tuple[datetim
     return Postings(stop_from, stop_to, tuple(events))
 
 
-# The short plans (`short_segments`), for the short measurement in a container: a lead-in at
-# the fastest rate, then one real-pace stretch whose first quarter is the conductor's stopped
-# stretch and whose seven eighths is its restart (`watcher_stretches`), so the watcher runs
-# about 30 minutes of the stretch it is placed on, starts three times (the deploy, after the
-# stopped stretch, the restart) and the whole run takes about an hour by the clock.
-SHORT_LEAD = timedelta(minutes=60)  # 10 minutes by the clock at rate 6
+# The short plans (`short_segments`), for the short measurement in a container: the day's
+# window at the fastest rate but for one real-pace stretch of 48 minutes, whose first quarter is
+# the conductor's stopped stretch and whose seven eighths is its restart (`watcher_stretches`),
+# so the watcher runs about 30 minutes of the stretch it is placed on at real pace and starts
+# three times (the deploy, after the stopped stretch, the restart).
 SHORT_REAL_PACE = timedelta(minutes=48)  # stopped 12 minutes, restart at 42
 SHORT_BUSY = timedelta(minutes=30)  # the densest stretch the watcher runs through
-LEAD_RATE = 6
+FAST_SHORT_RATE = 6
+# How long after the real pace the measurement ends: the restarted watcher's rebuild (about 2
+# minutes) and a few of its cycles fall inside the real pace; this takes its last batches.
+SHORT_AFTER = timedelta(minutes=3)
 
 
 def _densest_span(times, start: datetime, end: datetime, span: timedelta) -> datetime:
@@ -122,11 +124,16 @@ def short_segments(times, start: datetime, end: datetime, short: str) -> List[Se
     else:
         raise ValueError(f"short plan {short!r} is neither busy nor a UTC time ending in Z")
     real = running_from - stopped
-    lead = real - SHORT_LEAD
-    if lead < start or real + SHORT_REAL_PACE > end:
-        raise ValueError(f"the short plan {lead.isoformat()} to {(real + SHORT_REAL_PACE).isoformat()} leaves the"
+    real_end = real + SHORT_REAL_PACE
+    if real <= start or real_end >= end:
+        raise ValueError(f"the short plan's real pace {real.isoformat()} to {real_end.isoformat()} leaves the"
                          f" day's window {start.isoformat()} to {end.isoformat()}")
-    return [Segment(lead, real, LEAD_RATE), Segment(real, real + SHORT_REAL_PACE, REAL_PACE_RATE)]
+    # The plan spans the whole window: the conductor places every appearance of the day on the
+    # wall clock (`clock.wall_time` refuses a time outside the plan). The stretches around the
+    # real pace go at the fastest rate, and the measurement ends a few minutes after the real
+    # pace (DEPLOY.md §12, "The short measurement").
+    return [Segment(start, real, FAST_SHORT_RATE), Segment(real, real_end, REAL_PACE_RATE),
+            Segment(real_end, end, FAST_SHORT_RATE)]
 
 
 def make_plan(rec: Recording, day: date, start_wall: datetime,
@@ -139,7 +146,7 @@ def make_plan(rec: Recording, day: date, start_wall: datetime,
     times = [t for _, t in timeline.day_matches(rec, day)]
     if short is not None:
         segments = short_segments(times, start, end, short)
-        real, real_end = segments[-1].start, segments[-1].end
+        real, real_end = segments[1].start, segments[1].end
     else:
         real = _densest(times, start, end)
         real_end = real + REAL_PACE_HOURS * HOUR

@@ -37,6 +37,7 @@ import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import matchday_command as mc
 import matchday_isolation as iso
@@ -604,7 +605,8 @@ class IsolationTest(unittest.TestCase):
 class CommandTest(unittest.TestCase):
     def command(self, said, call=None):
         args = SimpleNamespace(day="2026-03-21", pipeline="google", project=PROJECT, region="us-central1",
-                               production_service="statbotics-api", production_bucket="statbotics-staging-site")
+                               production_service="statbotics-api", production_bucket="statbotics-staging-site",
+                               short=None, watcher_commit=None)
         return mc.Command(args, settings(), call or (lambda argv, env: (0, "", "")), lambda: NOW, say=said.append)
 
     def test_command_steps_in_order_and_stops(self):
@@ -777,7 +779,8 @@ class GoogleProjectTest(unittest.TestCase):
         self.assertEqual(local, {"matchday.plan", "matchday.report"})
         seen = []
         args = SimpleNamespace(day="2026-03-21", pipeline="google", project=PROJECT, region="us-central1",
-                               production_service="statbotics-api", production_bucket="statbotics-staging-site")
+                               production_service="statbotics-api", production_bucket="statbotics-staging-site",
+                               short=None, watcher_commit=None)
         out = json.dumps({"plan": {"start_wall": "x", "segments": []}, "disturbances": {}, "window": ["a", "b"],
                           "real_pace_hours": ["c", "d"]})
         cmd = mc.Command(args, settings(), lambda argv, env: seen.append(argv) or (0, out, ""), lambda: NOW,
@@ -1444,6 +1447,43 @@ class WatcherCommandTest(unittest.TestCase):
         mc.step_plan(cmd)
         self.assertIn("--watcher", seen[0])
         self.assertEqual((cmd.cfg["stopped"], cmd.cfg["restart"]), (["e", "f"], "g"))
+
+    def test_a_short_plan_reaches_the_plan_and_needs_its_held_volume_and_a_commit(self):
+        out = json.dumps({"plan": {"start_wall": "x", "segments": []}, "disturbances": {}, "window": ["a", "b"],
+                          "real_pace_hours": ["c", "d"], "stopped": ["e", "f"], "restart": "g"})
+        seen = []
+        cmd = CommandTest.command(None, [], call=lambda argv, env: seen.append(argv) or (0, out, ""))
+        cmd.args.pipeline, cmd.args.short = "watcher-cloudflare", "busy"
+        cmd.cfg["recording"] = "gs://statbotics-matchday-inputs/recordings/2026/"
+        mc.step_plan(cmd)
+        self.assertEqual(seen[0][seen[0].index("--short") + 1], "busy")
+
+        said = []
+        with tempfile.TemporaryDirectory() as root:
+            def call(argv, env):
+                if argv[:2] == ["git", "-C"] and argv[3] == "rev-parse":
+                    return 0, "t" * 40 + "\n", ""
+                return 0, "", ""
+            cmd = CommandTest.command(None, said, call=call)
+            cmd.args.short = "2026-03-07T14:03:00Z"
+            with self.assertRaisesRegex(mc.Stop, "PIPELINE=watcher-cloudflare"):
+                mc.short_checks(cmd)
+            cmd.args.pipeline = "watcher-cloudflare"
+            with self.assertRaisesRegex(mc.Stop, "WATCHER_COMMIT"):
+                mc.short_checks(cmd)
+            cmd.args.watcher_commit = "c" * 40
+            with mock.patch.object(mc, "LOCAL_ROOT", root):
+                path = mc.short_held_path(cmd)
+                self.assertEqual(path, os.path.join(root, "2026-03-21", f"held-short-2026-03-07T140300Z-{'t' * 40}.json"))
+                with self.assertRaisesRegex(mc.Stop, "has not held its volume figures"):
+                    mc.short_checks(cmd)
+                os.makedirs(os.path.dirname(path))
+                Path(path).write_text(json.dumps({"expected": {"rows_sent": {"max": 9}}}))
+                mc.short_checks(cmd)
+        self.assertEqual(cmd.cfg["expected_volume"], {"rows_sent": {"max": 9}})
+        self.assertEqual(mc.image_commit(cmd), "c" * 40)
+        cmd.args.watcher_commit, cmd.cfg["release"] = None, "r" * 40
+        self.assertEqual(mc.image_commit(cmd), "r" * 40)
 
     def test_the_start_deploys_the_starter_with_the_run_s_plan_and_stops_any_old_instance(self):
         for status, stops in ((200, False), (409, False), (500, True)):

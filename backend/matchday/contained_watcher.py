@@ -91,6 +91,8 @@ LIVE_AFTER = timedelta(hours=84)
 NEAR_DAYS = 7  # `WATCHER_NEAR_DAYS`
 LOCAL_ROOT = Path.home() / ".cache" / "statbotics-matchday"
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+# The conductor's stop reason at a short plan's planned end (`run`, `short_held`).
+SHORT_END = "the short measurement's end"
 
 
 def zjson(data: Any) -> bytes:
@@ -460,6 +462,12 @@ def run(day: date, recording: str, pipeline: str, fast: bool, production: Option
                                     StubControl(watcher, clock)))
     inputs = FakeBucket()
     conductor = Conductor(cfg, http=http, clock=clock, bucket=inputs, sources=[], threads=False)
+    if short is not None:
+        # The short measurement ends a few minutes after its real pace, as the real run is
+        # ended there (DEPLOY.md §12, "The short measurement"): the conductor stops with this
+        # reason, and the hold reads it as the planned end.
+        conductor.at(wall_time(plan, real_pace[1]).timestamp() + mp.SHORT_AFTER.total_seconds(),
+                     lambda: conductor.stop(SHORT_END))
     # The watcher cycles a minute before the plan's start, so it is ready when the day begins.
     clock.wait(60, threading.Event())
     status = conductor.run([], timeline.appearances(rec, day, dist), left_out_later_season=0)
@@ -474,7 +482,8 @@ def run(day: date, recording: str, pipeline: str, fast: bool, production: Option
         real_record["seen"] = len(got.seen) if isinstance(got.seen, list) else None
         real_record["written"] = len(got.written) if isinstance(got.written, list) else None
     return {
-        "day": day.isoformat(), "pipeline": pipeline, "conductor": status, "copied": copied,
+        "day": day.isoformat(), "pipeline": pipeline, "conductor": status, "stopped_reason": conductor.stopped,
+        "copied": copied,
         "after_setup": sorted(after_setup),
         "stopped": [iso(wall_time(plan, t).timestamp()) for t in stopped],
         "restart": iso(wall_time(plan, restart).timestamp()),
@@ -764,7 +773,7 @@ def short_held(record: Dict[str, Any], day: date, short: str) -> Optional[Path]:
     import subprocess
 
     real = record["real"]
-    if record["conductor"] != 0 or not real["ran_cycles"] or real["over_purge_bound"]:
+    if record["stopped_reason"] != SHORT_END or not real["ran_cycles"] or real["over_purge_bound"]:
         return None
     src = str(BACKEND_DIR / "src")
     dirty = subprocess.run(["git", "-C", src, "status", "--porcelain", "--", "."],
