@@ -1,7 +1,10 @@
 """Tests of r2_api.py: each call's request, and the answer it reads, from testdata/r2/
 (the calibration's recorded answers) where one was recorded, else from CloudflareModel."""
 import io
+import json
 import os
+import shutil
+import tempfile
 import unittest
 import urllib.error
 import urllib.parse
@@ -178,6 +181,57 @@ class BelievedCalls(unittest.TestCase):
         self.assertIn("DELETE ", text)
         self.assertNotIn(TOKEN, text)
         self.assertIsNone(self.r2.get(r2_api.PROBE_KEY))
+
+
+class ConditionalCalibration(unittest.TestCase):
+    """The one-off calibration of the v4 object interface's conditional writes (the
+    watcher-in-production plan, "Outside systems"): run against the model here, whose honouring
+    of If-Match and If-None-Match: * is the belief the calibration tests."""
+
+    def setUp(self):
+        self.model = fakes.CloudflareModel(buckets=["statbotics-private"])
+        self.r2 = r2_api.R2Api("statbotics-private", TOKEN, "planted-account-0123", opener=fakes.opener(self.model))
+        self.out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.out)
+
+    def test_each_conditional_answer_is_kept_and_the_verdict_printed(self):
+        lines = []
+        honoured = r2_api.calibrate_conditional(self.r2, self.out, out=lines.append)
+        self.assertTrue(honoured)
+        kept = sorted(os.listdir(self.out))
+        self.assertEqual(kept, [f"conditional-{n}.json" for n in sorted(r2_api.CONDITIONAL_CASES)])
+        answers = {}
+        for name in kept:
+            with open(os.path.join(self.out, name)) as f:
+                rec = json.load(f)
+            self.assertEqual(sorted(rec), ["body", "headers", "request", "status"])
+            self.assertNotIn("planted-account-0123", json.dumps(rec))
+            self.assertIn("/accounts/ACCOUNT_ID/r2/buckets/statbotics-private/objects/calibration%2Fconditional-probe.json",
+                          rec["request"])
+            answers[name] = rec["status"]
+        self.assertEqual(answers, {"conditional-absent-none-match.json": 200, "conditional-match-current.json": 200,
+                                   "conditional-match-stale.json": 412, "conditional-existing-none-match.json": 412})
+        self.assertEqual(lines[-1], "conditional-writes: honoured (If-Match and If-None-Match: * refused with 412,"
+                                    " nothing written)")
+        # The probe is gone after the run; the token is printed nowhere.
+        self.assertIsNone(self.r2.get(r2_api.CONDITIONAL_KEY))
+        self.assertNotIn(TOKEN, "\n".join(lines) + "".join(open(os.path.join(self.out, n)).read() for n in kept))
+
+    def test_a_write_that_ignores_the_condition_is_not_honoured(self):
+        # As if Cloudflare's v4 interface took a PUT whatever its condition: the verdict says so,
+        # naming the case, and the answers are kept all the same.
+        real = self.model.handle
+
+        def careless(method, path, query, body, headers):
+            headers = {k: v for k, v in headers.items() if k not in ("if-match", "if-none-match")}
+            return real(method, path, query, body, headers)
+
+        self.model.handle = careless
+        lines = []
+        self.assertFalse(r2_api.calibrate_conditional(self.r2, self.out, out=lines.append))
+        self.assertIn("conditional-writes: NOT honoured", lines[-1])
+        self.assertIn("match-stale answered 200", lines[-1])
+        self.assertEqual(len(os.listdir(self.out)), 4)
 
 
 class Environment(unittest.TestCase):

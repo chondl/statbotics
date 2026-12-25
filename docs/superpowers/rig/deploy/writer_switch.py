@@ -1,0 +1,648 @@
+#!/usr/bin/env python3
+"""The writer switch inside `make ship` (the watcher-in-production design, "How the writer switch
+runs"; its details, "The writer switch, step by step", "The way back, as steps"; the plan's unit
+2). Standard library only.
+
+    writer_switch.py --prepare  …   # the ship's step writer-switch-prepare, directly before the roll
+    writer_switch.py --switch   …   # the ship's step writer-switch, directly after the roll
+    writer_switch.py --holder   …   # the production API Worker's ROW_STORE_HOLDER: the record's holder
+    writer_switch.py --writer   …   # the record's writer (the make targets and the smoke suite branch on it)
+    writer_switch.py --request KIND [--year Y] [--rows-only] --by TARGET …
+                                    # under a settled watcher, a request on the request list; under a
+                                    # settled tick prints `tick` and writes nothing
+
+`DATA_WRITER` (ship.env, `--data-writer`) is the declared state; the switch record
+`watcher/writer_state.json` in the private bucket is the actual one (writer_state.py), and
+production is brought from the second to the first:
+
+- `--prepare` first finishes a record a ship left in progress (a `switching` record is put back,
+  a `returning` one taken to the end of the way back), writes the record `tick` if there is none,
+  and, under `watcher` from a settled tick, checks the preconditions from the stores themselves
+  (`preconditions`: Google's index past the trailing season's window close, this release's
+  `--list watcher` without SEASON_WIDE_FIELDS, the tick wrote the index last) and moves the record
+  to `switching` at `prepared`. A precondition that is false changes nothing and fails the step.
+- `--switch`, from `prepared`: `refusing` (the roll turned the server's refusal on), `paused` (the
+  five scheduler jobs), `drained` (no run open by its record, `run_window.run_open`, and no Cloud
+  Run execution running but the adoption's), `adopted` (the adoption job), `holder` (the API
+  Worker's holder `required`), `starter` (a resync request on the request list, then the
+  production starter), `first-cycle` (the calendar names a ready watcher of this release and the
+  source `watcher` has finished a cycle; the cycle's figures printed), the judging starts of the
+  watcher's group, then the record `watcher`. Under `tick` from a settled watcher it runs the way
+  back. A step that fails, or a bound that passes (the record's `bound_at`), puts the tick back in
+  the same step: the way back's steps that apply, from the step the record names, then the step
+  fails (`ship: failed (writer-switch)`), the tick writing production.
+
+Every step is recorded before the next starts, one version of the record each, written over the
+ETag read; each version is one ship-log line (`writer-switch: record …`), as are a refusal, a
+put-back, each read of the drain and the first cycle's figures (the contract's `ship_log_lines`).
+
+What the switch does outside the private bucket goes through `ops` (`CloudOps` in production;
+the tests' world in test_writer_switch.py). The clock is `_now` and `_sleep`, which the tests move.
+"""
+import argparse
+import collections
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import r2_api  # noqa: E402
+import requests_list  # noqa: E402
+import run_window  # noqa: E402
+import writer_state  # noqa: E402
+
+REPO = HERE.parents[3]
+CONTRACT = REPO / "backend" / "tests" / "data" / "watcher_production_contract.json"
+YEAR_PATH = REPO / "backend" / "src" / "google" / "year_path.py"
+CALENDAR_KEY = "watcher/calendar.json"
+TEAMS_RECORD_KEY = "state/row_store/main/teams.json"
+SEASON_WIDE = "SEASON_WIDE_FIELDS"
+USER_AGENT = "statbotics-rig/1 (writer-switch)"
+# The longest a watcher may still write after its starter is gone: its write right ends within
+# the lease (WATCHER_LEASE_S, backend/src/settings.py's TUNABLE_DEFAULTS), and it starts no write
+# with less than half of it left (the details, "The way back, as steps", step 1).
+WATCHER_LEASE_S = 60
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _sleep(seconds):
+    time.sleep(seconds)
+
+
+class Refused(Exception):
+    """A precondition of the switch is false: nothing was changed."""
+
+
+class StepFailed(Exception):
+    """A step of the switch or of the way back did not complete: an operation failed, or the
+    step's bound passed."""
+
+
+class PutBack(Exception):
+    """The switch could not complete and the tick was put back: the step fails all the same."""
+
+
+def _iso(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _at(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def _year_from_path():
+    spec = importlib.util.spec_from_file_location("year_path", YEAR_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.year_from_path
+
+
+def preconditions(record, google_index, listed, curr_year):
+    """Step 0, read from the stores: None, or Refused naming the first that is false.
+
+    - Google's `manifest.json`, the index the adoption copies, is past the trailing season's
+      window close: `trailing_year` null and no entry of that season but its Parquet tables
+      (the design details, step 0; the dropped event `event/2026mnbt2` among the entries gone);
+    - this release's `python3 -m src.settings --list watcher` names no SEASON_WIDE_FIELDS (the
+      release is past season-file ship 3);
+    - the record is a settled tick whose index the tick wrote last."""
+    trailing = curr_year - 1
+    if google_index.get("trailing_year") is not None:
+        raise Refused(f"Google's manifest.json has trailing_year {google_index['trailing_year']}: "
+                      f"the window close of {trailing} has not run")
+    year_of = _year_from_path()
+    left = sorted(k for k in google_index.get("blobs", {}) if year_of(k) == trailing and not k.startswith("parquet/"))
+    if left:
+        raise Refused(f"Google's manifest.json still names {len(left)} entries of {trailing} beside its tables"
+                      f" ({', '.join(left[:3])}): the window close of {trailing} has not run")
+    if SEASON_WIDE in listed:
+        raise Refused(f"this release's `src.settings --list watcher` names {SEASON_WIDE}: season-file ship 3"
+                      " has not shipped")
+    if (record["writer"], record["step"]) != ("tick", "settled"):
+        raise Refused(f"the switch record is {record['writer']} {record['step']}, not a settled tick")
+    if record["index_last_written_by"] != "tick":
+        raise Refused(f"the switch record has the index last written by {record['index_last_written_by']}")
+    return None
+
+
+def holder(api):
+    """The production API Worker's ROW_STORE_HOLDER: the record's (absent: none)."""
+    return writer_state.holder(writer_state.read(api)[0])
+
+
+def writer(api):
+    return writer_state.read(api)[0]["writer"]
+
+
+def live_season(year, curr_year, now):
+    """Whether the watcher computes `year`: the current season, or the trailing one before its
+    window closes at Dec 28 00:00 Pacific (backend/src/data/trailing.py, `is_live_year`)."""
+    if year == curr_year:
+        return True
+    if year != curr_year - 1:
+        return False
+    pacific = now.astimezone(_pacific())
+    return (pacific.month, pacific.day) < (12, 28) and pacific.year == year
+
+
+def _pacific():
+    from zoneinfo import ZoneInfo
+
+    return ZoneInfo("America/Los_Angeles")
+
+
+def request(api, kind, year, rows_only, by, curr_year=None, store="main", check_only=False):
+    """A make target's ask under a watcher (the contract's `makers`): `requested` once the
+    request is on the list; `tick` under a settled tick, writing nothing (the target then runs
+    as before); Refused while a switch or a way back is in progress, or for an ask the watcher
+    has no request for. `fill` is make row-store-fill's: a resync for a live season, a rows-only
+    past-season run for a past one. A past-season run of a live season is refused (a resync is
+    what recomputes it)."""
+    record = writer_state.read(api)[0]
+    if (record["writer"], record["step"]) == ("tick", "settled"):
+        return "tick"
+    if record["writer"] != "watcher":
+        raise Refused(f"the switch record is {record['writer']} {record['step']}: a writer switch is in progress;"
+                      " ship again (the next make ship finishes it), then ask again")
+    if kind == "fill":
+        if store != "main" or check_only or year is None:
+            raise Refused("under the watcher the row store's fill is a request for one season of the store main:"
+                          " give YEAR, and neither STORE nor CHECK_ONLY")
+        kind, rows_only = ("resync", False) if live_season(year, curr_year, _now()) else ("past-season", True)
+        year = None if kind == "resync" else year
+    elif kind == "past-season" and live_season(year, curr_year, _now()):
+        raise Refused(f"{year} is a live season, which the watcher computes every cycle: ask"
+                      " `make reprocess-curr-year` (a resync) instead")
+    made = requests_list.request(kind, year, by, _now(), rows_only=rows_only)
+    requests_list.add(api, made)
+    return "requested"
+
+
+class Switch:
+    def __init__(self, api, ops, release, bounds=None, say=print):
+        self.api = api
+        self.ops = ops
+        self.release = release
+        self.bounds = dict(writer_state.BOUNDS, **(bounds or {}))
+        self.say = say
+        self.record = None
+        self.etag = None
+        self.adopted_code = None
+        self._starter_attempted = False
+
+    # ------------------------------------------------------------------ the record
+    def _load(self):
+        self.record, self.etag = writer_state.read(self.api)
+        return self.record
+
+    def _say_record(self):
+        r = self.record
+        self.say(f"writer-switch: record {r['writer']} {r['step']} bound_at={r['bound_at'] or 'none'} "
+                 f"release={r['release'][:12]}")
+
+    def _move(self, step):
+        moved = writer_state.advance(self.record, step, _now(), self.release, self.bounds)
+        self.etag = writer_state.write(self.api, moved, self.etag)
+        self.record = moved
+        self._say_record()
+
+    def _late(self):
+        return writer_state.late(self.record, _now())
+
+    def _wait(self, what, done):
+        """Read every WRITER_SWITCH_READ_S until `done()` answers true, bounded by the record's
+        bound_at; StepFailed past it."""
+        while True:
+            if done():
+                return
+            if self._late():
+                raise StepFailed(f"{what}: its bound passed ({self.record['bound_at']})")
+            _sleep(self.bounds["WRITER_SWITCH_READ_S"])
+
+    # ------------------------------------------------------------------ the two ship steps
+    def prepare(self, data_writer):
+        """The ship's step writer-switch-prepare (the module's text)."""
+        self._load()
+        if self.etag is None:
+            settled = dict(writer_state.ABSENT, release=self.release, at=_iso(_now()))
+            self.etag = writer_state.write(self.api, settled, None)
+            self.record = settled
+            self._say_record()
+        if self.record["writer"] == "switching":
+            self._put_back(f"a ship left the switch at {self.record['step']}", rolled_by_ship=False)
+        elif self.record["writer"] == "returning":
+            self._return(rolled_by_ship=False)
+        if data_writer == "watcher" and self.record["writer"] == "tick":
+            try:
+                preconditions(self.record, self.ops.google_manifest(), self.ops.list_watcher(),
+                              self.ops.curr_year)
+            except Refused as e:
+                self.say(f"writer-switch: refused: {e}")
+                raise
+            self._move("prepared")
+
+    def switch(self, data_writer):
+        """The ship's step writer-switch (the module's text)."""
+        self._load()
+        w = self.record["writer"]
+        if w == "switching":
+            if data_writer != "watcher" or self.record["step"] != "prepared" or self.record["release"] != self.release:
+                self._put_back(f"the record is switching {self.record['step']} at writer-switch", rolled_by_ship=False)
+                raise PutBack(f"the record was switching {self.record['step']}")
+            try:
+                self._tick_to_watcher()
+            except Exception as e:  # any failure of a step puts the tick back, then fails the step
+                reason = f"{type(e).__name__}: {e}" if not isinstance(e, StepFailed) else str(e)
+                self._put_back(reason, rolled_by_ship=False)
+                raise PutBack(reason) from None
+            return
+        if w == "returning":
+            self._return(rolled_by_ship=data_writer == "tick")
+            return
+        if data_writer == "tick" and w == "watcher":
+            self._move("begun")
+            self._return(rolled_by_ship=True)
+            return
+        if data_writer == "watcher" and w == "tick":
+            raise StepFailed("the record is a settled tick at writer-switch under watcher: writer-switch-prepare"
+                             " did not begin the switch")
+        # The record names the declared state: nothing to do.
+
+    # ------------------------------------------------------------------ tick to watcher
+    def _done(self, step, what):
+        """`step`'s operation completed: it is recorded first, so the record holds what was
+        done (the holder made required, the starter deployed) even when it came late; then a
+        bound that passed fails the step, and the put-back undoes what the record names."""
+        late = self._late()
+        bound = self.record["bound_at"]
+        self._move(step)
+        if late:
+            raise StepFailed(f"{what} completed past its bound ({bound})")
+
+    def _tick_to_watcher(self):
+        self._done("refusing", "the roll")
+        self.ops.pause_jobs()
+        self._done("paused", "the pause of the scheduler jobs")
+        self._wait("the drain", self._drained)
+        self._move("drained")
+        self.ops.run_adoption(self._left_s())
+        self.adopted_code = self._row_code()
+        self._done("adopted", "the adoption")
+        self.ops.set_holder("required")
+        self._done("holder", "the holder")
+        requests_list.add(self.api, requests_list.request("resync", None, "writer-switch", _now()))
+        self._starter_attempted = True
+        self.ops.deploy_starter()
+        self._done("starter", "the starter's deploy")
+        since = _at(self.record["at"])
+        figures = {}
+
+        def cycled():
+            if not self._first_cycle_seen(since):
+                return False
+            got = self.ops.cycle_figures(self.release, since)
+            if got is None:
+                return False
+            figures.update(got)
+            return True
+
+        self._wait("the first cycle", cycled)
+        code = self._row_code()
+        self.say(f"writer-switch: first cycle files_written={figures['files_written']} "
+                 f"rows_written={figures['rows_written']} row_code={code} adopted={self.adopted_code}")
+        self._move("first-cycle")
+        self.ops.judged_since("watcher")
+        self._move("settled")
+
+    def _left_s(self):
+        return max(1.0, (_at(self.record["bound_at"]) - _now()).total_seconds())
+
+    def _drained(self):
+        now = _now()
+        windows = run_window.open_windows()
+        opened = []
+        for source in sorted(windows):
+            raw = self.api.get(f"failures/{source}.json")
+            rec = None if raw is None else json.loads(raw)
+            if run_window.run_open(source, rec, now, windows):
+                opened.append(source)
+        running = self.ops.running_executions()
+        self.say(f"writer-switch: drain open={','.join(opened) or 'none'} executions={len(running)}")
+        return not opened and not running
+
+    def _first_cycle_seen(self, since):
+        raw = self.api.get(CALENDAR_KEY)
+        w = (json.loads(raw) if raw is not None else {}).get("watcher") or {}
+        if not (w.get("ready") and w.get("release") == self.release):
+            return False
+        raw = self.api.get("failures/watcher.json")
+        finished = None if raw is None else json.loads(raw).get("last_finished")
+        return finished is not None and _at(finished) >= since
+
+    def _row_code(self):
+        """The row code version the private bucket's last-sent record of the teams table holds,
+        `<inputs_version>/<digest_version>` (the most common among its rows): the adoption's
+        copy before the first cycle, the watcher's after it once its code differs."""
+        raw = self.api.get(TEAMS_RECORD_KEY)
+        if raw is None:
+            raise StepFailed(f"{TEAMS_RECORD_KEY} is absent from the private bucket")
+        held = json.loads(raw).get("inputs") or {}
+        codes = collections.Counter(f"{v.split(':')[1]}/{v.split(':')[2]}" for v in held.values())
+        if not codes:
+            raise StepFailed(f"{TEAMS_RECORD_KEY} holds no input digests, so no row code version")
+        return codes.most_common(1)[0][0]
+
+    # ------------------------------------------------------------------ the put-back and the way back
+    def _put_back(self, reason, rolled_by_ship):
+        r = self.record
+        self.say(f"writer-switch: put back from {r['writer']} {r['step']}: {reason}")
+        unrecorded_starter = r["writer"] == "switching" and r["step"] == "holder" and self._starter_attempted
+        if r["writer"] != "returning":
+            self._move("begun")
+        if unrecorded_starter:
+            # The starter's deploy was begun and did not complete: the record (set only by a
+            # completed step) names no starter, yet one may exist; it is removed and its
+            # instances waited out. No watcher of it ran, since it never held all its settings.
+            self._remove_starter()
+        self._return(rolled_by_ship)
+
+    def _remove_starter(self):
+        self.ops.remove_starter()
+        gone_at = []
+
+        def gone():
+            if not gone_at:
+                if self.ops.starter_present():
+                    return False
+                gone_at.append(_now())
+            return _now() >= gone_at[0] + timedelta(seconds=WATCHER_LEASE_S)
+
+        self._wait("the starter's instances gone and the write right lapsed", gone)
+
+    def _return(self, rolled_by_ship):
+        """The way back's steps that apply, from the step the record names, then the judging
+        starts of the tick's group and the record `tick`. A step that fails leaves the record at
+        the last step completed and raises."""
+        while True:
+            left = writer_state.remaining(self.record)
+            if not left:
+                break
+            step = left[0]
+            if step == "starter-removed":
+                self._remove_starter()
+            elif step == "returned":
+                self.ops.run_return(self._left_s())
+            elif step == "holder-none":
+                self.ops.set_holder("none")
+            elif step == "rolled":
+                if not rolled_by_ship:
+                    self.ops.roll_tick()
+            elif step == "resumed":
+                self.ops.resume_jobs()
+            elif step == "full-cycle":
+                self.ops.full_cycle(self._left_s())
+            self._move(step)
+        self.ops.judged_since("tick")
+        self._move("settled")
+
+
+# ---------------------------------------------------------------------- production's operations
+class CloudOps:
+    """The switch's operations against production: Google's Cloud Run, Cloud Scheduler and
+    storage through gcloud, Cloudflare through watcher_deploy.py, the failure check's judging
+    starts through failure_check.py, the first cycle's figures from Sentry."""
+
+    def __init__(self, a, api, environ=os.environ):
+        self.a = a
+        self.api = api
+        self.environ = environ
+        self.curr_year = a.curr_year
+
+    def _gcloud(self, *args, timeout=900):
+        argv = ["gcloud", f"--project={self.a.project}", *args]
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        if done.returncode != 0:
+            raise StepFailed(f"gcloud {' '.join(args[:3])} failed (exit {done.returncode}): {done.stderr.strip()[-600:]}")
+        return done.stdout
+
+    def google_manifest(self):
+        return json.loads(self._gcloud("storage", "cat", f"gs://{self.a.google_bucket}/manifest.json", timeout=300))
+
+    def list_watcher(self):
+        done = subprocess.run([sys.executable, "-m", "src.settings", "--list", "watcher"], cwd=self.a.backend_dir,
+                              capture_output=True, text=True, timeout=120)
+        if done.returncode != 0:
+            raise StepFailed(f"src.settings --list watcher failed: {done.stderr.strip()[-400:]}")
+        return done.stdout.split()
+
+    def _server_url(self):
+        url = self._gcloud("run", "services", "describe", self.a.service, f"--region={self.a.region}",
+                           "--format=value(status.url)", timeout=120).strip()
+        if not url:
+            raise StepFailed(f"no run.app address read for {self.a.service}")
+        return url
+
+    def roll_tick(self):
+        """The roll's own command with the tick's settings (WATCHER_RUNS=none)."""
+        url = self._server_url()
+        if self.a.roll_env.count("BACKEND_URL=$server_url") != 1:
+            raise StepFailed("--roll-env must hold BACKEND_URL=$server_url once (the Makefile's ROLL_ENV)")
+        env = self.a.roll_env.replace("BACKEND_URL=$server_url", f"BACKEND_URL={url}")
+        if "WATCHER_RUNS=none" not in env.split(","):
+            raise StepFailed("--roll-env does not set WATCHER_RUNS=none")
+        self._gcloud("run", "services", "update", self.a.service, f"--region={self.a.region}", f"--image={self.a.image}",
+                     f"--update-env-vars={env}", f"--update-secrets={self.a.roll_secrets}", timeout=900)
+
+    def _scheduler(self, verb):
+        for job in self.a.jobs.split():
+            self._gcloud("scheduler", "jobs", verb, job, f"--location={self.a.region}", timeout=120)
+
+    def pause_jobs(self):
+        self._scheduler("pause")
+
+    def resume_jobs(self):
+        self._scheduler("resume")
+
+    def running_executions(self):
+        """Job names of the Cloud Run executions still running (no completionTime), the
+        adoption's left out. BELIEVED: an execution's name is its job's, a dash and a suffix."""
+        listed = json.loads(self._gcloud("run", "jobs", "executions", "list", f"--region={self.a.region}",
+                                         "--format=json", timeout=120) or "[]")
+        names = [e["metadata"]["name"].rsplit("-", 1)[0] for e in listed
+                 if not (e.get("status") or {}).get("completionTime")]
+        return [n for n in names if n != self.a.adopt_job]
+
+    def _job(self, name, module, timeout_s):
+        exists = subprocess.run(["gcloud", f"--project={self.a.project}", "run", "jobs", "describe", name,
+                                 f"--region={self.a.region}"], capture_output=True, text=True, timeout=120)
+        if exists.returncode == 0:
+            self._gcloud("run", "jobs", "delete", name, f"--region={self.a.region}", "--quiet", timeout=300)
+        self._gcloud("run", "jobs", "create", name, f"--image={self.a.image}", f"--region={self.a.region}",
+                     f"--set-env-vars=^|^{self.a.job_env}", f"--set-secrets={self.a.job_secrets}",
+                     "--command=python", f"--args=^@@@^-m@@@{module}", "--cpu=2", f"--memory={self.a.job_memory}",
+                     f"--task-timeout={int(timeout_s)}", "--max-retries=0", timeout=300)
+        self._gcloud("run", "jobs", "execute", name, f"--region={self.a.region}", "--wait", timeout=int(timeout_s) + 300)
+
+    def run_adoption(self, timeout_s):
+        self._job(self.a.adopt_job, "src.watcher.adopt", timeout_s)
+
+    def run_return(self, timeout_s):
+        self._job(self.a.return_job, "src.watcher.return_to_tick", timeout_s)
+
+    def _watcher_deploy(self):
+        import watcher_deploy
+
+        return watcher_deploy
+
+    def _cloudflare(self):
+        return self._watcher_deploy().cloudflare(self.a.api)
+
+    def _refused_is_failed(self, fn, *args):
+        wd = self._watcher_deploy()
+        try:
+            return fn(*args)
+        except wd.Refused as e:
+            raise StepFailed(str(e)) from None
+
+    def set_holder(self, value):
+        wd = self._watcher_deploy()
+        self._refused_is_failed(wd.set_holder, self._cloudflare(), self.a.api_worker, value)
+
+    def deploy_starter(self):
+        wd = self._watcher_deploy()
+        self._refused_is_failed(lambda: wd.deploy_starter(wd.Config.from_args(self.a)))
+
+    def remove_starter(self):
+        wd = self._watcher_deploy()
+        self._refused_is_failed(wd.remove, self._cloudflare(), self.a.starter)
+
+    def starter_present(self):
+        wd = self._watcher_deploy()
+        return self._refused_is_failed(wd.present, self._cloudflare(), self.a.starter)
+
+    def full_cycle(self, timeout_s):
+        """reprocess-curr-year's full cycle at the server's own address, waited for."""
+        req = urllib.request.Request(self._server_url() + "/v3/data/reset_curr_year",
+                                     headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                status = resp.status
+        except urllib.error.HTTPError as e:
+            status = e.code
+        if status != 200:
+            raise StepFailed(f"the full cycle answered {status}")
+
+    def judged_since(self, group):
+        done = subprocess.run([sys.executable, str(HERE / "failure_check.py"), "--judged-since", group,
+                               "--bucket", self.api.bucket, "--api", self.api.api], capture_output=True, text=True,
+                              timeout=120)
+        if done.returncode != 0:
+            raise StepFailed(f"failure_check.py --judged-since {group} failed: {(done.stdout + done.stderr).strip()[-400:]}")
+        for line in done.stdout.splitlines():
+            print(line)
+
+    def cycle_figures(self, release, since):
+        """files_written and rows_written of this release's first cycle line at Sentry (the
+        watcher's cycle lines, backend/src/watcher/lines.py), or None while none is readable.
+        BELIEVED, not yet seen: Sentry's log search takes a line's attributes (`source`,
+        `event`, `release`) as query terms and answers `files_written` and `rows_written` as
+        fields, as it does the run lines' attributes for `make runs`."""
+        import sentry_setup as ss
+
+        if "SENTRY_AUTH_TOKEN" not in self.environ or not self.environ["SENTRY_AUTH_TOKEN"]:
+            raise StepFailed("SENTRY_AUTH_TOKEN is not set (the first cycle's figures are read from Sentry)")
+        settings = ss.read_settings(str(HERE / "ship.env"))
+        sentry = ss.Sentry(settings["SENTRY_HOST"], self.environ["SENTRY_AUTH_TOKEN"], urllib.request.urlopen)
+        mirror, why = ss.mirror_projects(sentry, settings)
+        if mirror is None:
+            raise StepFailed(f"Sentry: {why}")
+        status, body = ss._log_rows(sentry, mirror, None, query=f"source:watcher event:cycle release:{release}",
+                                    fields=ss.LOG_FIELDS + ["files_written", "rows_written"], sort="timestamp",
+                                    per_page=1, period=(since, _now()))
+        if status != 200:
+            raise StepFailed(f"Sentry's log lines answered {status}")
+        rows = body.get("data") or []
+        if not rows:
+            return None
+        return {"files_written": int(rows[0]["files_written"]), "rows_written": int(rows[0]["rows_written"])}
+
+
+def add_arguments(ap):
+    ap.add_argument("--bucket", required=True, help="the private bucket")
+    ap.add_argument("--api", default=r2_api.API, help=argparse.SUPPRESS)  # tests point it at a local fake
+    ap.add_argument("--release", help="the commit of this ship")
+    ap.add_argument("--data-writer", choices=("tick", "watcher"))
+    ap.add_argument("--curr-year", type=int)
+    ap.add_argument("--project")
+    ap.add_argument("--region")
+    ap.add_argument("--service")
+    ap.add_argument("--image")
+    ap.add_argument("--jobs", default="", help="the five scheduler jobs, space-separated")
+    ap.add_argument("--google-bucket")
+    ap.add_argument("--backend-dir")
+    ap.add_argument("--roll-env", default="", help="the roll's settings with WATCHER_RUNS=none")
+    ap.add_argument("--roll-secrets", default="")
+    ap.add_argument("--job-env", default="", help="a job's settings, |-separated, RELEASE_COMMIT among them")
+    ap.add_argument("--job-secrets", default="")
+    ap.add_argument("--job-memory", default="8Gi")
+    ap.add_argument("--adopt-job", default="statbotics-adopt")
+    ap.add_argument("--return-job", default="statbotics-return")
+    ap.add_argument("--api-worker")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    group = ap.add_mutually_exclusive_group(required=True)
+    for flag in ("--prepare", "--switch", "--holder", "--writer"):
+        group.add_argument(flag, action="store_true")
+    group.add_argument("--request", choices=requests_list.KINDS + ("fill",))
+    ap.add_argument("--year", type=int)
+    ap.add_argument("--rows-only", action="store_true")
+    ap.add_argument("--by")
+    ap.add_argument("--store", default="main", help="with --request fill: make row-store-fill's STORE")
+    ap.add_argument("--check-only", action="store_true", help="with --request fill: make row-store-fill's CHECK_ONLY")
+    add_arguments(ap)
+    import watcher_deploy
+
+    watcher_deploy.add_arguments(ap, common=False)
+    a = ap.parse_args(argv)
+    api = r2_api.from_environment(a.bucket, a.api)
+    try:
+        if a.holder:
+            print(holder(api))
+        elif a.writer:
+            print(writer(api))
+        elif a.request:
+            if not a.by or a.curr_year is None:
+                ap.error("--request needs --by and --curr-year")
+            print(request(api, a.request, a.year, a.rows_only, a.by, a.curr_year, a.store, a.check_only))
+        else:
+            for name in ("release", "data_writer", "curr_year"):
+                if getattr(a, name) is None:
+                    ap.error(f"--{name.replace('_', '-')} is required with --prepare and --switch")
+            switch = Switch(api, CloudOps(a, api), a.release, say=lambda line: print(line, flush=True))
+            if a.prepare:
+                switch.prepare(a.data_writer)
+            else:
+                switch.switch(a.data_writer)
+    except (Refused, PutBack) as e:
+        sys.exit(f"writer-switch: failed: {e}")
+    except (StepFailed, writer_state.BadRecord, writer_state.BadMove, writer_state.Lost,
+            requests_list.BadList, requests_list.Unwritable) as e:
+        sys.exit(f"writer-switch: failed: {e}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

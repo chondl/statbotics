@@ -71,13 +71,50 @@ def _err(status, code, message):
 
 
 class CloudflareModel:
-    """R2 buckets and objects under /client/v4/accounts/{account}/r2/buckets."""
+    """R2 buckets and objects under /client/v4/accounts/{account}/r2/buckets; and, for the
+    production watcher's deploy (watcher_deploy.py), a Worker's settings, its deletion, the
+    container applications, the zones and token verify.
+
+    The Workers part follows what the rehearsal's watcher steps saw (test_matchday_rig.py's
+    FakeCloudflare, SEEN Wed 2026-12-23: the settings PATCH as a multipart `settings` part whose
+    `inherit` bindings keep every other binding; the container application list `[{id, name}]`;
+    the zones list). BELIEVED: a settings GET of a script that does not exist answers 404 with
+    code 10007, as its DELETE does."""
 
     def __init__(self, buckets=None, per_page_cap=None):
         self.buckets = {b: {} for b in (buckets or [])}  # bucket -> key -> (bytes, content type)
         self.requests = []  # (method, path, query, body, headers)
         self.per_page_cap = per_page_cap
         self.fail = {}  # (method, path prefix) -> status, to make a call fail
+        self.scripts = {}  # Worker name -> its bindings
+        self.applications = []  # container applications, {"id", "name"}
+        self.zones = [{"id": "zone1", "name": "popcornpenguins.com"}]
+
+    def _workers(self, method, rest, body, headers):
+        """/workers/scripts/{name}[/settings] and /containers/applications[/{id}]."""
+        if rest[:2] == ["workers", "scripts"] and len(rest) >= 3:
+            name = rest[2]
+            if name not in self.scripts:
+                return _err(404, 10007, "This Worker does not exist on your account.")
+            if method == "DELETE" and len(rest) == 3:
+                del self.scripts[name]
+                return _ok(None)
+            if rest[3:] == ["settings"] and method == "GET":
+                return _ok({"bindings": self.scripts[name]})
+            if rest[3:] == ["settings"] and method == "PATCH":
+                boundary = headers["content-type"].split("boundary=")[1]
+                part = body.split(f"--{boundary}".encode())[1].split(b"\r\n\r\n", 1)[1].rsplit(b"\r\n", 1)[0]
+                kept = {b["name"]: b for b in self.scripts[name]}
+                self.scripts[name] = [kept[b["name"]] if b["type"] == "inherit" else b
+                                      for b in json.loads(part)["bindings"]]
+                return _ok({})
+        if rest[:2] == ["containers", "applications"]:
+            if len(rest) == 2 and method == "GET":
+                return _ok(list(self.applications))
+            if len(rest) == 3 and method == "DELETE":
+                self.applications = [a for a in self.applications if a["id"] != rest[2]]
+                return _ok(None)
+        return _err(404, 7003, "Could not route")
 
     def seed(self, bucket, key, obj):
         """Plant a JSON object as a writer would have stored it (the switch record, the request
@@ -95,6 +132,13 @@ class CloudflareModel:
             if m == method and path.startswith(prefix):
                 return _err(status, 10000, "made to fail by the test")
         parts = path.split("/")
+        if parts[1:4] == ["client", "v4", "zones"]:
+            return _ok([z for z in self.zones if z["name"] == query.get("name", z["name"])])
+        if parts[1:5] == ["client", "v4", "user", "tokens"]:  # as testdata/r2/token-verify.json
+            return _ok({"id": "planted-token-id", "status": "active"})
+        if parts[1:3] == ["client", "v4"] and len(parts) > 5 and parts[3] == "accounts" and parts[5] in ("workers",
+                                                                                                    "containers"):
+            return self._workers(method, parts[5:], body, headers)
         # ['', 'client', 'v4', 'accounts', A, 'r2', 'buckets', B?, 'objects'?, KEY?]
         if parts[1:3] != ["client", "v4"] or parts[3] != "accounts" or parts[5:7] != ["r2", "buckets"]:
             return _err(404, 7003, "Could not route")
@@ -289,7 +333,7 @@ class FakeServices:
                 self.end_headers()
                 self.wfile.write(out)
 
-            do_GET = do_PUT = do_POST = do_DELETE = _serve
+            do_GET = do_PUT = do_POST = do_DELETE = do_PATCH = _serve
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"

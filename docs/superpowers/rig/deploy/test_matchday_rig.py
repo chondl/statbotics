@@ -1200,10 +1200,19 @@ class WatcherSettingsTest(unittest.TestCase):
         # roll and jobs are given from name nothing of it; ship.env, deploy.sh and the Makefile
         # do not set it. matchday.mk hands it only to the contained run on this machine
         # (`make matchday-local ... PIPELINE=watcher SEASON_WIDE_FIELDS=`); test files and
-        # DEPLOY.md, which describes the ships and sets nothing, aside.
+        # DEPLOY.md, which describes the ships and sets nothing, aside. The writer switch
+        # (writer_switch.py) and the production deploy (watcher_deploy.py) name it only to refuse:
+        # no switch and no production starter while a release lists it.
         named = sorted(p.name for p in HERE.iterdir() if p.is_file() and not p.name.startswith("test_")
                        and p.name != "DEPLOY.md" and "SEASON_WIDE_FIELDS" in p.read_text(errors="replace"))
-        self.assertEqual(named, ["matchday.mk", "matchday_command.py", "matchday_watcher.py"])
+        self.assertEqual(named, ["matchday.mk", "matchday_command.py", "matchday_watcher.py", "watcher_deploy.py",
+                                 "writer_switch.py"])
+        import watcher_deploy as wd
+        cfg = SimpleNamespace(site_bucket="statbotics-site", private_bucket="statbotics-private", sentry_dsn="d",
+                              release="c" * 40, row_store_url="u", send_budget="30", tba_secret="t", row_store_secret="r")
+        listed = mw.backend_settings().WATCHER_PASSED
+        plain, secrets = wd.container_settings(cfg, "acct", listed)
+        self.assertNotIn("SEASON_WIDE_FIELDS", set(plain) | set(secrets))
         # It gives the variable no value of its own (no make assignment, no export).
         mk = (HERE / "matchday.mk").read_text()
         self.assertIsNone(re.search(r"(?m)^\s*(export\s+)?SEASON_WIDE_FIELDS\s*[:?+]?=", mk))
@@ -1607,6 +1616,47 @@ elif name == "uv":
 elif name == "crane" and args[0] == "digest":
     print("sha256:" + "d" * 64)
 '''
+
+
+class ProductionNamesTest(unittest.TestCase):
+    """The rehearsal's deploy and the production deploy (watcher_deploy.py, the watcher-in-production
+    plan's unit 2) each refuse the other's names, so neither can deploy the other."""
+
+    def test_rehearsal_deploy_refuses_production_names(self):
+        s = settings()
+        env = dict(line.split("=", 1) for line in (HERE / "ship.env").read_text().splitlines()
+                   if "=" in line and not line.startswith("#"))
+        production = (env["WATCHER_STARTER"], env["R2_PRIVATE_BUCKET"], "data-statbotics.popcornpenguins.com")
+        for name in production:
+            with self.assertRaises(mw.Refused):
+                mw.watcher_name(name)
+        # The rehearsal's starter configuration refuses production's image repository.
+        image = f"registry.cloudflare.com/acct/{env['WATCHER_STARTER']}@sha256:" + "b" * 64
+        with self.assertRaises(mw.Refused):
+            mw.starter_config(Path(mc.MAIN_DIR) / "watcher-starter/wrangler.toml", image, "acct", {}, s)
+        # deploy.sh's own check refuses them too.
+        text = (HERE / "deploy.sh").read_text()
+        functions = "\n".join(re.search(rf"^{f}\(\) {{\n.*?^}}$", text, re.M | re.S).group(0)
+                              for f in ("matchday_name", "watcher_name"))
+        for name in production + (s["MATCHDAY_STARTER"],):
+            done = subprocess.run(["bash", "-c", functions + '\nwatcher_name "$1"', "check", name],
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual(done.returncode == 0, name == s["MATCHDAY_STARTER"], name)
+        # And the production deploy refuses every rehearsal name.
+        import watcher_deploy as wd
+        for kind, name in (("starter", s["MATCHDAY_STARTER"]), ("private_bucket", s["MATCHDAY_R2_PRIVATE_BUCKET"]),
+                           ("data_address", s["MATCHDAY_DATA_ADDRESS"])):
+            with self.assertRaises(wd.Refused):
+                wd.production_name(kind, name)
+
+    def test_the_image_build_pushes_to_the_rehearsal_s_repository_or_production_s_only(self):
+        env = dict(line.split("=", 1) for line in (HERE / "ship.env").read_text().splitlines()
+                   if "=" in line and not line.startswith("#"))
+        self.assertEqual(wi.repository("statbotics-watcher-matchday"), "statbotics-watcher-matchday")
+        self.assertEqual(wi.repository(env["WATCHER_STARTER"]), "statbotics-watcher")
+        for name in ("statbotics-api", "statbotics-watcher-other", ""):
+            with self.assertRaises(wi.Refused):
+                wi.repository(name)
 
 
 BASE = "python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf"

@@ -9,9 +9,11 @@ fails.
     python3 smoke.py \
         --base-url https://api-statbotics.popcornpenguins.com \
         --data-url https://data-statbotics.popcornpenguins.com \
+        --writer tick|switching|watcher|returning \   # the switch record's writer
         [--year 2027] \
         [--server-url https://<the server's own run.app address>] \
         [--run-update]      # trigger one cycle at --server-url, assert the index advanced
+                            # (only under --writer tick: otherwise the server refuses it)
 
 Checks:
   1. liveness            /  and /info  -> 200
@@ -296,8 +298,13 @@ def main(argv=None, get=http_get):
     p.add_argument("--data-url", required=True, help="the data address the pages read")
     p.add_argument("--server-url", help="the server's own address, where --run-update asks the update trigger")
     p.add_argument("--year", type=int, help="the season to check (default: CURR_YEAR)")
+    p.add_argument("--writer", required=True, choices=("tick", "switching", "watcher", "returning"),
+                   help="who writes production's data: the switch record's writer (make smoke reads it)")
     p.add_argument("--run-update", action="store_true")
     a = p.parse_args(argv)
+    if a.run_update and a.writer != "tick":
+        sys.exit(f"smoke: no update call: the switch record names {a.writer}, and only while the tick writes does"
+                 " the server take it (otherwise it answers 409 watcher-writes)")
     if a.run_update and not a.server_url:
         sys.exit("smoke: --run-update needs --server-url (the update trigger is answered at the server's own address)")
     curr = curr_year()
