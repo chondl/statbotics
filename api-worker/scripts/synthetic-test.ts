@@ -135,6 +135,10 @@ export const NO_ANSWER_MS = 60_000;
 const AGAIN_TIMES = 3;
 const AGAIN_GAP_MS = 2_000;
 export const META_EVERY_MS = 2_000;
+// While the run only waits in the publish part, the meta is read every 0.25 s: a publish of
+// few rows is open for under a second (`send_s` 0.9 s on Fri 2026-12-25 15:44 PT) and fell
+// between two reads 2 s apart.
+export const PUBLISH_WAIT_EVERY_MS = 250;
 const AFTER_COMMIT_MS = 6_000;
 export const IDLE_PAUSE_MS = 10 * 60_000;
 const SECOND_CLIENT_EVERY_MS = 100;
@@ -500,12 +504,12 @@ class Runner {
   // meta; while a publish is open, 20 lookups and 5 bulk pages, and the previous publish's
   // answer to a request asked before the publish; 6 s after its commit that request asked
   // again of both sides (within the cache's bound), and again once the bound has passed.
-  async watchPublish(): Promise<void> {
+  async watchPublish(every: number = META_EVERY_MS): Promise<void> {
     if (this.args.part !== undefined && this.args.part !== "publish") return;
     // The watch asks the server (its later read), whose pause would watch again.
     if (this.watching) return;
     const now = this.io.mono();
-    if (now - this.lastMeta < META_EVERY_MS) return;
+    if (now - this.lastMeta < every) return;
     this.lastMeta = now;
     this.watching = true;
     try {
@@ -906,8 +910,8 @@ class Runner {
   // The publish part alone: watching until one publish has been seen opening and committing.
   async publishPart(): Promise<void> {
     while (this.publishesSeen() === 0) {
-      await this.watchPublish();
-      await this.io.sleep(META_EVERY_MS);
+      await this.watchPublish(PUBLISH_WAIT_EVERY_MS);
+      await this.io.sleep(PUBLISH_WAIT_EVERY_MS);
     }
   }
 }

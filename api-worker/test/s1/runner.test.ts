@@ -751,9 +751,6 @@ describe("the synthetic test's runner", () => {
   });
 
   describe("the read after a commit, against the cache's bound (the run of Fri 2026-12-25, publish/25@98)", () => {
-    // Publish 97 in force for 40 s before publish 98 opens: the previous publish's answer is
-    // asked when 98 is seen opening. Meta reads: 20 with 97 in force, 3 with 98 open, then 98.
-    const settled = (n: number): Meta => (n <= 20 ? { in_force: 97, writing: null } : n <= 23 ? { in_force: 97, writing: 98 } : { in_force: 98, writing: null });
     const row = (count: number) => JSON.stringify([{ team: 254, year: 2027, epa: { ranks: { country: { team_count: count } } } }]);
     // The test address's answers to the request, call by call: the first before any publish,
     // the second when 98 opens (the previous publish's answer), then as `later` says.
@@ -762,9 +759,22 @@ describe("the synthetic test's runner", () => {
       if (path === "/v3/team_years") return { body: side === "server" ? row(2988) : n <= 2 ? row(2987) : later(n) };
       return notFound(side, path, query, n);
     };
+    // Publish 97 in force from the run's start; publish 98 opens 40.7 s in and stays open for
+    // `length` ms: the previous publish's answer is asked when 98 is seen opening.
+    const publishRun = (later: (n: number) => string, length = 3_000) => {
+      let clock = (): number => 0;
+      const open = INSIDE + 40_700;
+      const meta = (): Meta => {
+        const t = clock();
+        return t < open ? { in_force: 97, writing: null } : t < open + length ? { in_force: 97, writing: 98 } : { in_force: 98, writing: null };
+      };
+      const s = standIns({ meta, handler: handler(later) });
+      clock = s.now;
+      return s;
+    };
 
     it("the previous publish's answer 6 s after the commit is equal by design; the new publish's at the bound passes", async () => {
-      const s = standIns({ meta: settled, handler: handler((n) => (n === 3 ? row(2987) : row(2988))) });
+      const s = publishRun((n) => (n === 3 ? row(2987) : row(2988)));
       expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(0);
       const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined);
       expect(records.find((r) => r.id === "publish/25@98/previous")).toMatchObject({ class: "asked", a: null });
@@ -775,7 +785,7 @@ describe("the synthetic test's runner", () => {
     });
 
     it("the previous publish's answer still given at the bound is a Worker defect", async () => {
-      const s = standIns({ meta: settled, handler: handler(() => row(2987)) });
+      const s = publishRun(() => row(2987));
       expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(1);
       const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined);
       expect(records.find((r) => r.id === "publish/25@98")).toMatchObject({ class: "unstable", evidence: "publish" });
@@ -783,8 +793,16 @@ describe("the synthetic test's runner", () => {
       expect(s.out.at(-1)).toContain("verdict fail");
     });
 
+    it("a publish open for half a second, between two of the 2 s reads, is seen while the run waits in the publish part", async () => {
+      // The publish of the current-season cycle of Fri 2026-12-25 15:44 PT: `send_s` 0.9 s,
+      // open between two of the watch's reads 2 s apart, so the run never saw it.
+      const s = publishRun((n) => (n === 3 ? row(2987) : row(2988)), 500);
+      expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(0);
+      expect(s.out.at(-1)).toContain("publishes 1 seen");
+    });
+
     it("an answer older than the previous publish's within the bound is a Worker defect", async () => {
-      const s = standIns({ meta: settled, handler: handler((n) => (n === 3 ? row(2986) : row(2988))) });
+      const s = publishRun((n) => (n === 3 ? row(2986) : row(2988)));
       expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(1);
       const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined);
       expect(records.find((r) => r.id === "publish/25@98")).toMatchObject({ class: "worker_defect" });
