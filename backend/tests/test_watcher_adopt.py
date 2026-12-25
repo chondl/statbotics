@@ -39,12 +39,15 @@ ANSWERS = {
 }
 
 
-def archive(answers):
+def archive(answers, without=None):
+    """``without``: a path whose pickle the archive leaves out."""
     buf = io.BytesIO()
     manifest = {url: {"etag": etag, "last_validated": "2026-12-20T00:00:00Z"} for url, (_, etag) in answers.items()}
     manifest["__archive__"] = {"meta_persisted": "2026-12-20T00:00:00Z"}
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for url, (data, _) in answers.items():
+            if url == without:
+                continue
             body = pickle.dumps(data)
             info = tarfile.TarInfo(f"{url}/data.p")
             info.size = len(body)
@@ -131,7 +134,9 @@ def test_adopt_copies_every_key(google, capsys):
     for key in (seed_copy.PAST_KEY, seed_copy.INDEX_HEADER_KEY, seed_copy.records_key(PAST),
                 seed_copy.PAST_EVENTS_KEY, seed_copy.TEAM_EVENT_TEAMS_KEY, seed_copy.PREV_SEASON_KEY):
         assert key in got, key
-    assert adopt.answers_key(PAST) in got
+    from src.watcher import sweep
+
+    assert sweep.answers_key(PAST) in got
     # One line per object written, each in the contract's form.
     adopted = [line for line in lines if line.startswith("ADOPT ") and not line.startswith("ADOPT row-code")]
     keys = {line.split()[1] for line in adopted}
@@ -154,18 +159,27 @@ def test_adopt_carries_sweep_etags(google, capsys):
     """Each path of a past season's TBA cache archive with its ETag and the digest of its
     answer, as the sweep holds them, so the nightly pass's recheck asks exactly as the sweep
     did; the archive's reserved key is no path."""
+    from src.watcher import store, sweep
+
     writer_fakes.seed_record("tick", "settled")
     code, _ = run_adopt(capsys)
     assert code == 0
-    body = json.loads(site_store.PRIVATE_FAKE.objects[adopt.answers_key(PAST)])
-    assert body["schema"] == 1 and body["year"] == PAST
-    assert body["paths"] == {
-        url: {"etag": etag, "digest": adopt.answer_digest(data)} for url, (data, etag) in ANSWERS.items()
-    }
+    # Read back by the nightly recheck's own reader (unit 5's `sweep.read_answers`).
+    assert sweep.read_answers(store, PAST) == {url: (etag, sweep.answer_digest(data))
+                                               for url, (data, etag) in ANSWERS.items()}
     canonical = json.dumps(ANSWERS[f"events/{PAST}"][0], sort_keys=True, separators=(",", ":")).encode()
-    assert adopt.answer_digest(ANSWERS[f"events/{PAST}"][0]) == hashlib.sha256(canonical).hexdigest()
+    assert sweep.answer_digest(ANSWERS[f"events/{PAST}"][0]) == hashlib.sha256(canonical).hexdigest()
     # A season with no archive has no stored answers: nothing is made up for it.
-    assert adopt.answers_key(2024) not in site_store.PRIVATE_FAKE.objects
+    assert sweep.read_answers(store, 2024) is None
+
+
+def test_adopt_stops_on_an_archive_path_without_its_answer(google, capsys):
+    """A path the archive's manifest holds with no answer beside it is no stored answer to
+    digest: the job fails rather than store an ETag the recheck would trust."""
+    google.put(f"tba-cache/{PAST}.tar.gz", archive(ANSWERS, without=f"events/{PAST}"))
+    writer_fakes.seed_record("switching", "drained")
+    with pytest.raises(adopt.NothingToAdopt, match=f"events/{PAST}/data.p"):
+        adopt.main()
 
 
 REFUSED = [

@@ -31,9 +31,10 @@ the copy read just before (``seed_copy._put``):
 - the icon update's state ``state/avatars/…`` to ``watcher/avatars/…``, for the nightly
   pass's icons;
 - for each past season, each path the TBA cache's archive holds with its ETag and the digest
-  of its stored answer (``answer_digest``) to ``watcher/past/{year}/answers.json``, so the
-  nightly pass's recheck asks exactly as the sweep did. A season with no archive gets none: the
-  nightly pass queues a past-season run for a season with no stored answers.
+  of its stored answer to ``watcher/past/{year}/answers.json``, in the nightly recheck's own
+  shape and digest (``src/watcher/sweep.py``: ``answers_key``, ``answers_body``,
+  ``answer_digest``), so the recheck asks exactly as the sweep did. A season with no archive
+  gets none: the nightly pass queues a past-season run for a season with no stored answers.
 
 One line per object, ``ADOPT <key> written|unchanged bytes=<n>``, then the row code's version
 of this image, ``ADOPT row-code inputs=<v> digests=<g>``, which ``writer-switch`` prints beside
@@ -44,7 +45,6 @@ Not refused under ``WATCHER_RUNS=starter`` (W2 runs it with that setting): it wr
 private bucket, whose keys here nothing reads before the watcher starts.
 """
 
-import hashlib
 import io
 import json
 import os
@@ -62,7 +62,6 @@ ROW_STORE_PREFIX = "state/row_store/main/"
 AVATARS_PREFIX = "watcher/avatars/"
 SOURCE = "job-reprocess"
 REFUSED_EXIT = 3
-ANSWERS_SCHEMA = 1
 
 # The records the adoption runs from (the contract's ``allowed_when``).
 ALLOWED: Tuple[Dict[str, str], ...] = (
@@ -78,18 +77,6 @@ class NothingToAdopt(Exception):
 
 def table_key(year: int, table: str) -> str:
     return f"watcher/parquet/{year}/{table}.parquet"
-
-
-def answers_key(year: int) -> str:
-    return f"watcher/past/{year}/answers.json"
-
-
-def answer_digest(data: Any) -> str:
-    """The digest of a stored answer as the TBA cache holds it (its JSON, parsed): SHA-256 of
-    the answer as canonical JSON (keys sorted, no spaces, UTF-8). A reader comparing a new
-    answer with the stored one digests the parsed answer the same way."""
-    text = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def permitted(record: Dict[str, Any]) -> bool:
@@ -150,23 +137,24 @@ def copy_avatars(bucket: Any) -> None:
         write(AVATARS_PREFIX + name[len(STATE_PREFIX):], _read(bucket, name))
 
 
-def season_answers(raw: bytes, year: int) -> Dict[str, Any]:
-    """``watcher/past/{year}/answers.json`` from the season's TBA cache archive: every path its
-    manifest holds (the archive's reserved keys are no paths), with its ETag and the digest of
-    its pickled answer; ``null`` for a path the archive holds no answer of."""
+def season_answers(raw: bytes) -> Dict[str, Tuple[Optional[str], str]]:
+    """Path -> (ETag, ``sweep.answer_digest`` of its pickled answer) for every path the
+    season's TBA cache archive's manifest holds (its reserved keys are no paths). A path the
+    manifest holds with no answer in the archive is ``NothingToAdopt``: the cache records an
+    ETag only beside the answer it wrote (``tba.main.get_tba``)."""
     from src.tba import cache as tba_cache
+    from src.watcher import sweep
 
-    entries: Dict[str, Dict[str, Optional[str]]] = {}
+    paths: Dict[str, Tuple[Optional[str], str]] = {}
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
         members = {m.name: m for m in tar.getmembers() if m.isfile()}
         manifest = json.loads(_member(tar, members, tba_cache.MANIFEST_NAME))
         for url in sorted(manifest):
             if url in (tba_cache.ARCHIVE_META_KEY, tba_cache.SWEEP_CURSOR_KEY):
                 continue
-            name = f"{url}/data.p"
-            digest = answer_digest(pickle.loads(_member(tar, members, name))) if name in members else None
-            entries[url] = {"etag": manifest[url].get("etag"), "digest": digest}
-    return {"schema": ANSWERS_SCHEMA, "year": year, "paths": entries}
+            data = pickle.loads(_member(tar, members, f"{url}/data.p"))
+            paths[url] = (manifest[url].get("etag"), sweep.answer_digest(data))
+    return paths
 
 
 def _member(tar: tarfile.TarFile, members: Dict[str, tarfile.TarInfo], name: str) -> bytes:
@@ -179,15 +167,17 @@ def _member(tar: tarfile.TarFile, members: Dict[str, tarfile.TarInfo], name: str
 
 
 def copy_answers(bucket: Any) -> None:
+    """Each past season's stored answers, in the nightly recheck's own shape
+    (``sweep.answers_key``, ``sweep.answers_body``)."""
     from src.tba import cache as tba_cache
+    from src.watcher import sweep
 
     for year in seed_copy.past_seasons():
         name = f"{tba_cache.ARCHIVE_PREFIX}/{year}.tar.gz"
         got = state_objects.read(bucket, name)
         if got is None:
             continue  # no stored answers: the nightly pass queues the season
-        body = json.dumps(season_answers(got[0], year), sort_keys=True).encode("utf-8")
-        write(answers_key(year), body)
+        write(sweep.answers_key(year), sweep.answers_body(year, season_answers(got[0])))
 
 
 def adopt() -> None:
