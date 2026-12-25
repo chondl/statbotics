@@ -145,6 +145,63 @@ def test_the_watcher_answers_the_grants_calls_as_written():
         assert status == call["status"], call
 
 
+class _PastWatcher(_Watcher):
+    def __init__(self):
+        self.results = []
+
+    def past_result(self, result):
+        self.results.append(result)
+
+
+def test_the_watcher_answers_the_grants_past_calls_as_written():
+    """``POST /past`` with each body the grant hands over is taken (200), to be installed at
+    the watcher's next cycle; a body outside the contract's shape is refused (400) and
+    taken nowhere."""
+    p = GRANT["past_runs"]
+    w = _PastWatcher()
+    for call in p["grant_to_container"]:
+        status, _ = server.answer(w, _Calls(), call["method"], call["path"], json.dumps(call["body"]).encode())
+        assert status == call["status"], call
+    assert w.results == [call["body"] for call in p["grant_to_container"]]
+    for bad in ({"year": 2025}, {**p["grant_to_container"][0]["body"], "rows": False},
+                {**p["grant_to_container"][0]["body"], "epoch": "3"}):
+        status, _ = server.answer(w, _Calls(), "POST", "/past", json.dumps(bad).encode())
+        assert status == 400, bad
+    assert len(w.results) == len(p["grant_to_container"])
+
+
+def test_a_past_season_run_reports_its_result_as_written(monkeypatch):
+    """The run reads its season and serial from the instance name the grant gave it, and
+    ends by ``POST /past-done`` with exactly the contract's body; an answer other than 200
+    is raised, so the run ends without a result (the grant's ``past-run-ended``)."""
+    from src.watcher import past_run
+
+    p = GRANT["past_runs"]
+    for name, value in p["container_env"].items():
+        monkeypatch.setenv(name, value)
+    assert past_run.instance_serial(settings.required("WATCHER_INSTANCE"), int(p["command"][-1])) == 1
+    with pytest.raises(past_run.NotThisRun):
+        past_run.instance_serial(GRANT["watcher_instance"], 2025)
+    with pytest.raises(past_run.NotThisRun):
+        past_run.instance_serial(p["instance"], 2019)
+    for x in p["run_to_grant"]:
+        if x["from"] != p["instance"] and not x["from"].startswith("past-"):
+            continue
+        sent = []
+
+        def post(path, body, x=x):
+            sent.append((path, body))
+            return x["status"], x["answer"]
+
+        b = x["body"]
+        if x["status"] == 200:
+            past_run.report(b["year"], b["serial"], b["epoch"], b["close"], b["rows"], post=post)
+        else:
+            with pytest.raises(past_run.ResultRefused):
+                past_run.report(b["year"], b["serial"], b["epoch"], b["close"], b["rows"], post=post)
+        assert sent == [(x["path"], b)]
+
+
 def test_the_container_settings_are_the_ones_the_watcher_reads(monkeypatch):
     for name, value in GRANT["container_env"].items():
         monkeypatch.setenv(name, value)
