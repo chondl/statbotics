@@ -213,6 +213,54 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Fri 2026-12-25: the cutover not made, seven Worker defects in the synthetic test
+
+Release `e933e6c0` in production, `API_ADDRESSES_SERVED_BY=statbotics-proxy`. Nothing
+shipped, `ship.env` unchanged, nothing merged.
+
+**The window overridden.** The owner said on Fri 12-25 about 09:50 PT to run now, outside
+the window. The rig had no way to run outside it, so branch `soc/cutover-switch` (commit
+`7e32ee48`, pushed, no pull request) adds `make synthetic-test WINDOW_OVERRIDE='<who said it
+and when>'`: `quiet-hours` is still read and printed, its refusal does not stop the run, and
+the runner writes `{"window_overridden", "note", "time"}` to the run file before any request
+and asks at any hour, that invocation only (tests in `runner.test.ts` and
+`test_ship_target.py`; `make test-api-worker` 414 passed, `make test-deploy` 633 OK).
+`quiet-hours` at 09:58 PT: the window 11:00 to 17:00 PT holds (79 requests a day fewer than
+13:00 to 19:00, within the noise of 440).
+
+**The run.** `make synthetic-test RESUME=…/20261224T234855Z-bbcd0dc214ab.jsonl
+WINDOW_OVERRIDE=…` from the branch's worktree, from 09:58 PT, the override line written to
+the run file. It went on from `metrics/634` through `metrics`, `walks`, `seasons`,
+`entities`, `http`, `http-legacy`, `bursts` and `idle`, then waited in `publish`: no publish
+came in 45 minutes, and it was stopped at 12:21 PT (no summary line; resume from after
+`idle/5`). Lines in the run file: 3,206 equal, 1,216 ties, 1,203 order undefined, 19 server
+defect (the known `redirect-origin` and earlier ones), **7 Worker defect**.
+
+**The Worker defects.** `walks/2278` to `walks/2284`, every page of `GET
+/v3/team_events?district=norcal&limit=100` (offsets 0 to 600), pointer `/0/year`, `server
+2027 worker 2026`. Read again by hand at 11:20 PT with `limit=1000`: both sides hold the same
+622 rows (2026: 327, 2027: 295), the server gives all of 2027 first and then 2026, the API
+Worker 2026 first and then 2027, each ordered by team within a season. The server's query
+has no `ORDER BY` (`_query` in `backend/src/db_duckdb/main.py`; the half is an `event IN
+(SELECT …)` over every season's events), so its order is DuckDB's plan's; but its whole list
+keeps the order its pages show, so `serverOrderUnheld` does not hold and `judgeWalk` names
+the API Worker's other order its defect. The 2027 season's team events in NorCal are new
+since the run of Mon 12-21, whose walks were equal: with one season of NorCal events the
+two orders agreed. Not yet found: which order the server keeps for two or more seasons
+(whether newest first is stable or the plan's), and so whether the fix is the API Worker's
+order or the classification of this list.
+
+### Before the cutover ship: the conditions on Fri 2026-12-25
+
+| Line | State | Evidence |
+|---|---|---|
+| 1 Phase 1 verified | waived | the owner's decision of Thu 12-24 (the rehearsal) |
+| 2, 3, 6 to 14, 17 | met | as Thu 12-24 night; not read again, the switch being stopped by line 4 |
+| 4 The synthetic test passed | not met | 7 Worker defects, `team_events?district=norcal` walk; the `publish` part saw no publish |
+| 5 The timing verdict | not met | the run's latency lines not judged: no summary, the run stopped in `publish` |
+| 15 The publish step's cost | waived | the owner's decision of Thu 12-24 (the rehearsal) |
+| 16 The synthetic test after the fixes | not met | as line 4 |
+
 ## Thu 2026-12-24 night: the cutover not made, the window refused
 
 Release `e933e6c0` in production (ship log `20261225T022156Z-e933e6c08a60.log`, Thu 12-24
