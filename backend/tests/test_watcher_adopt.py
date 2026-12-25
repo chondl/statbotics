@@ -31,7 +31,11 @@ PAST = 2025
 
 # The TBA cache's archive of the past season, as `tba_cache.pack_archive` writes it: each
 # path's pickled answer at `{path}/data.p` and `manifest.json`, path -> etag (and the
-# archive's own reserved key, which is no path).
+# archive's own reserved key, which is no path). SEEN in production on Thu 2026-12-24
+# (`tba-cache/2025.tar.gz`): 1,118 `{path}/data.p` and `manifest.json`, no other member; the
+# manifest's entries hold `etag` and `last_validated`, its one reserved key `__archive__`;
+# every entry has its answer and every answer its entry; the answers are TBA's parsed JSON
+# (lists and dicts). Every past season but 2021 has its archive.
 ANSWERS = {
     f"events/{PAST}": ([{"key": f"{PAST}casj"}], 'W/"e1"'),
     f"event/{PAST}casj/matches": ([{"key": f"{PAST}casj_qm1", "score": 12}], 'W/"m1"'),

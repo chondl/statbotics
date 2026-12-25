@@ -175,8 +175,12 @@ class CloudflareModel:
             data, ctype = objects[key]
             return 200, {"content-type": ctype, "etag": f'"{_md5(data)}"'}, data
         if method == "PUT":  # as object-put.json: the size is a string, the ETag the unquoted MD5
-            # BELIEVED (not yet seen at Cloudflare's v4 object interface; the calibration in the
-            # watcher-in-production plan, interface 13): If-Match and If-None-Match: * are honoured
+            # SEEN WRONG on Thu 2026-12-24 (`make r2-conditional-calibration`, answers in
+            # testdata/r2/conditional-*.json): Cloudflare's v4 object interface answers 200 and
+            # writes over the object with a stale If-Match and with If-None-Match: * over an
+            # existing object. The writes that rely on it (the switch record, the request list)
+            # change at a joining step; until then this fake models the interface as designed,
+            # not as it is. Designed: If-Match and If-None-Match: * are honoured
             # as R2's S3 interface honours them (seen there), a put whose condition fails is
             # refused 412 and changes nothing.
             held = objects.get(key)
