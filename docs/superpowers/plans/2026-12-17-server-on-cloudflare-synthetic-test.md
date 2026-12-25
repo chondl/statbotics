@@ -142,7 +142,7 @@ export type Classification = { kind: "equal" | "ties" | "order_undefined" | "ser
 | `http-legacy` | the legacy slice: the HTTP part's lines but the pipeline's paths, through the legacy API address as test-forwarded requests, against the test address asked directly | 264 |
 | `bursts` | five page bursts, each 33 bulk pages of the bursting client (`/v3/matches?year=2026&limit=1000&offset=…`) sent at most 4 in flight, then from a supply of 60 more (`…&metric=key&ascending=true&limit=1000&offset=…`) while the second client has fewer than 5 lookups from the row store; the app burst, each of the four app clients' 1 bulk page of team years and 9 of a team's matches (`/v3/matches?team=…&year=2026&metric=time&limit=15`), then from a supply of 100 more teams' matches by the same rule, each client at most 4 in flight; the over-limit burst, 9 whole-table sorts of the matches and 20 bulk pages of the over-limit client sent at once, then whole-table sorts from a supply of 271 (`/v3/matches?metric=…&ascending=…&limit=99&offset=…`) as its answers come, until one is refused, at most 300 in all; beside each burst the second client's supply of a team's matches in a season (`/v3/matches?team=…&year=…`), 300 (800 beside the over-limit burst), asked one every 100 ms after each answer until the burst's own clients have every answer, the rest not asked. No request of the part is asked twice or by another part, and the offsets and teams move with the minute the run started, so no two runs ask the same; test address only | 3,805 |
 | `idle` | a lookup and a bulk page as the run's first requests, and again after each of two pauses of 10 minutes in which the run sends nothing; test address only | 6 |
-| `publish` | armed for the whole run: the runner reads `GET /_row-store/main/meta` every 2 s (the row store's token read from Google's secret store into its own process, as the rig's commands do), and while a publish is open sends 20 lookups and 5 bulk pages, each line stating the status its answer must have; 6 s after its commit it asks again of both sides a request it asked before the publish; the lookups and pages at the test address only | 26 a publish |
+| `publish` | armed for the whole run: the runner reads `GET /_row-store/main/meta` every 2 s (the row store's token read from Google's secret store into its own process, as the rig's commands do), and while a publish is open sends 20 lookups and 5 bulk pages, each line stating the status its answer must have, and asks the test address for the previous publish's answer to a request it asked before the publish (once that publish has been in force for the whole of the cache's bound, `IN_FORCE_MAX_AGE_MS` in `api-worker/src/cache_bound.ts`, 30 s); 6 s after its commit it asks that request again of both sides, and again once the cache's bound has passed since the commit; the lookups, pages and the previous answer at the test address only | 26 a publish |
 
 **The HTTP part**, side A the primary API address:
 
@@ -496,10 +496,20 @@ A run passes when all of these hold:
    `PART=publish` alone on the same release), with every answer during it within its line
    and of the status its line states (404 for a lookup of one of the catalogue's two teams
    with letters in their keys, whose `/v3/team/{t}` answers 404 at both sides, the catalogue
-   holding them for that; 200 for every other line), and the request asked again 6 s after
-   the commit answered as a fresh read does (equal to side A, or equal under ties). That
-   request is classified as a line of any other part asked of both sides: with the row
-   store's sort values, and asked again when it still differs.
+   holding them for that; 200 for every other line), and the request asked again after the
+   commit answered as the cache's bound allows. The bound is the API Worker's own
+   (`IN_FORCE_MAX_AGE_MS`, 30 s: a cached answer outlasts a publish's commit by at most that,
+   [the design](../specs/2026-12-16-server-on-cloudflare-design.md), "The API Worker and the
+   row store"). Asked 6 s after the commit, within the bound, the new publish's answer
+   (equal to side A, or equal under ties) and the previous publish's answer (the test
+   address's answer asked when the publish was seen opening) are both equal by design, the
+   latter `unstable` with the evidence of the publish; any other answer is older than the
+   previous publish, a Worker defect. Asked once the bound has passed, only the new
+   publish's answer holds, judged as a line of any other part asked of both sides: with the
+   row store's sort values, and asked again when it still differs; a stale answer then is a
+   Worker defect. The previous answer is asked only when the previous publish has been in
+   force for the whole bound as the watch saw it (only then is every isolate's number that
+   publish's); without it a difference within the bound is not judged and its line says so.
 7. No line of the pipeline's paths was sent to side A: the runner refuses one before any
    request (`askServer`), and the run stops there.
 8. The run finished every part, across stops and resumes, and no stop was left unexplained

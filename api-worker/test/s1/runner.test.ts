@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import schemaJson from "../../../backend/src/row_store/schema.json";
 import { judgeBursts, MIN_PAUSE_MS, overLimitWaiting, run, slowness, slownessKey, summarise, type RunLine, type RunnerIo } from "../../scripts/synthetic-test";
+import { IN_FORCE_MAX_AGE_MS } from "../../src/cache_bound";
 import { ClientLimits, type Clock } from "../../src/limits";
 import productionCatalogue from "../../scripts/synthetic/catalogue.json";
 import { generate, type Catalogue, type RequestLine, type Schema } from "../../src/synthetic";
@@ -732,20 +733,63 @@ describe("the synthetic test's runner", () => {
   const lettered = sampleCatalogue.teams.lettered.map((t) => `/v3/team/${t}`);
   const notFound: Handler = (side, path) => (lettered.includes(path) ? { status: 404, body: '{"detail":"not found"}' } : undefined);
 
-  it("the publish part: while a publish is open 20 lookups and 5 bulk pages, and 6 s after its commit a request asked again of both sides", async () => {
+  it("the publish part: while a publish is open 20 lookups and 5 bulk pages; a request asked again of both sides 6 s after its commit and again at the cache's bound", async () => {
     const s = standIns({ meta: onePublish, handler: notFound });
     expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(0);
     const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined);
-    expect(records.length).toBe(26);
+    expect(records.length).toBe(27);
     expect(records.every((r) => r.publish === 4)).toBe(true);
     expect(records.slice(0, 25).every((r) => r.a === null)).toBe(true);
-    const last = records[25];
-    expect(last.class).toBe("equal");
-    const again = s.calls.filter((c) => c.path === "/v3/team_years" && c.side === "server");
-    expect(again.length).toBe(1);
-    expect(s.calls.filter((c) => c.side === "server").length).toBe(1);
+    expect(records[25]).toMatchObject({ id: "publish/25@4", class: "equal" });
+    expect(records[26]).toMatchObject({ id: "publish/25@4/bound", class: "equal" });
+    expect(records[25].after_commit_ms).toBeGreaterThanOrEqual(6_000);
+    expect(records[25].after_commit_ms).toBeLessThan(IN_FORCE_MAX_AGE_MS);
+    expect(records[26].after_commit_ms).toBeGreaterThanOrEqual(IN_FORCE_MAX_AGE_MS);
+    expect(s.calls.filter((c) => c.side === "server").length).toBe(2);
     expect(s.out.at(-1)).toContain("publishes 1 seen");
     expect(s.out.at(-1)).toContain("verdict pass");
+  });
+
+  describe("the read after a commit, against the cache's bound (the run of Fri 2026-12-25, publish/25@98)", () => {
+    // Publish 97 in force for 40 s before publish 98 opens: the previous publish's answer is
+    // asked when 98 is seen opening. Meta reads: 20 with 97 in force, 3 with 98 open, then 98.
+    const settled = (n: number): Meta => (n <= 20 ? { in_force: 97, writing: null } : n <= 23 ? { in_force: 97, writing: 98 } : { in_force: 98, writing: null });
+    const row = (count: number) => JSON.stringify([{ team: 254, year: 2027, epa: { ranks: { country: { team_count: count } } } }]);
+    // The test address's answers to the request, call by call: the first before any publish,
+    // the second when 98 opens (the previous publish's answer), then as `later` says.
+    const handler = (later: (n: number) => string): Handler => (side, path, query, n) => {
+      if (path === "/_compare/sort-values") return { body: JSON.stringify({ values: { "254_2027": 30 } }) };
+      if (path === "/v3/team_years") return { body: side === "server" ? row(2988) : n <= 2 ? row(2987) : later(n) };
+      return notFound(side, path, query, n);
+    };
+
+    it("the previous publish's answer 6 s after the commit is equal by design; the new publish's at the bound passes", async () => {
+      const s = standIns({ meta: settled, handler: handler((n) => (n === 3 ? row(2987) : row(2988))) });
+      expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(0);
+      const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined);
+      expect(records.find((r) => r.id === "publish/25@98/previous")).toMatchObject({ class: "asked", a: null });
+      expect(records.find((r) => r.id === "publish/25@98")).toMatchObject({ class: "unstable", evidence: "publish" });
+      expect(records.find((r) => r.id === "publish/25@98/bound")).toMatchObject({ class: "equal" });
+      expect(s.out.join("\n")).toContain("the previous publish's answer");
+      expect(s.out.at(-1)).toContain("verdict pass");
+    });
+
+    it("the previous publish's answer still given at the bound is a Worker defect", async () => {
+      const s = standIns({ meta: settled, handler: handler(() => row(2987)) });
+      expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(1);
+      const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined);
+      expect(records.find((r) => r.id === "publish/25@98")).toMatchObject({ class: "unstable", evidence: "publish" });
+      expect(records.find((r) => r.id === "publish/25@98/bound")).toMatchObject({ class: "worker_defect", again: 3 });
+      expect(s.out.at(-1)).toContain("verdict fail");
+    });
+
+    it("an answer older than the previous publish's within the bound is a Worker defect", async () => {
+      const s = standIns({ meta: settled, handler: handler((n) => (n === 3 ? row(2986) : row(2988))) });
+      expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(1);
+      const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined);
+      expect(records.find((r) => r.id === "publish/25@98")).toMatchObject({ class: "worker_defect" });
+      expect(s.out.join("\n")).toContain("older than the previous publish");
+    });
   });
 
 
@@ -769,16 +813,18 @@ describe("the synthetic test's runner", () => {
     const s = standIns({ meta: onePublish, handler });
     expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(0);
     const last = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined).at(-1);
-    expect(last).toMatchObject({ id: "publish/25@4", class: "ties", publish: 4 });
+    expect(last).toMatchObject({ id: "publish/25@4/bound", class: "ties", publish: 4 });
     expect(s.calls.some((c) => c.path === "/_compare/sort-values")).toBe(true);
     expect(s.out.at(-1)).toContain("verdict pass");
 
-    // A difference that does not go away is asked again three times, as in every other part.
+    // A difference at the bound that does not go away is asked again three times, as in every
+    // other part.
     const t = standIns({ meta: onePublish, handler: (side, path, query, n) => (path === "/v3/team_years" && side === "worker" ? { body: '{"x":1}' } : notFound(side, path, query, n)) });
     expect(await run([...ARGS, "--part", "publish"], t.io)).toBe(1);
     const again = recordsOf(t.files[runFileOf(t.files)]).filter((r) => r.class !== undefined).at(-1);
-    expect(again).toMatchObject({ id: "publish/25@4", class: "worker_defect", again: 3, publish: 4 });
-    expect(t.calls.filter((c) => c.side === "server" && c.path === "/v3/team_years").length).toBe(4);
+    expect(again).toMatchObject({ id: "publish/25@4/bound", class: "worker_defect", again: 3, publish: 4 });
+    // The read 6 s after the commit, then the read at the bound and its three asks again.
+    expect(t.calls.filter((c) => c.side === "server" && c.path === "/v3/team_years").length).toBe(5);
   });
 
   it("the publish part's lookups of the catalogue's lettered teams answer 404, as the catalogue was made; any other status fails the verdict", async () => {
@@ -806,7 +852,7 @@ describe("the synthetic test's runner", () => {
     expect(records.filter((r) => r.b.status === 404).map((r) => r.path).sort()).toEqual([...Array(6).fill("/v3/team/69473"), ...Array(6).fill("/v3/team/70990")]);
     const failures = (rs: RunLine[]) => summarise(rs, lines, ["publish"]).failures;
     // As recorded, the three later reads are Worker defects: the verdict names them alone.
-    expect(failures(records)).toEqual(["3 Worker defects", "a publish's answer not its expected status within its line, or its later read not a fresh one"]);
+    expect(failures(records)).toEqual(["3 Worker defects", "a publish's answer not its expected status within its line, or its read after the commit not the new publish's by the cache's bound"]);
     // With the three later reads relabelled by hand as equal under ties (what the night's
     // sort values, 15.53 for both teams 4481 and 341, show; the run file keeps no bodies, so
     // the runner's judging of them is shown by the scaled-down test above, not here), the

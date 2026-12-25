@@ -191,9 +191,12 @@ flowchart TB
   routes parse their parameters and issue one of 12 query shapes.
 - **An identical request is answered from Cloudflare's cache.** Each publish has a number,
   which advances when the publish's writes end, and an answer is cached under the number
-  in force when it was made. The API Worker at each location reads the number at most
-  every 5 seconds, so a cached answer can outlast a publish by up to 5 seconds and no
-  longer.
+  in force when it was made. The API Worker at each location reads the number again in the
+  background once it is 5 seconds old, uses it while that read is under way, and waits for a
+  new one only once it is 30 seconds old, so a cached answer can outlast a publish by up to
+  30 seconds and no longer. A cached answer never waits behind other clients' reads in the
+  row store, and the 30 seconds count inside the five-minute bound on data behind The Blue
+  Alliance.
 - **The two page exceptions of the static-files rule** (the filtered Records boards and the
   filtered Upcoming list) are answered by the API Worker too, as are `/info`, the failure
   check and the API's documentation page, which is a static page with the content of the
@@ -828,6 +831,14 @@ What changes elsewhere when this design is approved:
 - The API latency lines and run lines designs: the lines keep their content and change
   their writer.
 - The allowed-fallbacks list and its two guards: their scope gains the two new Workers.
+- The cache's bound: as approved on Thu 2026-12-17 this document gave 5 seconds (the
+  number read at most every 5 seconds). At 5 seconds a burst of identical requests after a
+  publish waited behind other clients' reads in the row store for the new number (fault B
+  of [the burst findings](../plans/2026-12-17-server-on-cloudflare-burst-findings.md)),
+  which breaks the 2 s line for ordinary requests; the code holds 30 seconds since Sun
+  2026-12-20 (`IN_FORCE_MAX_AGE_MS`, `api-worker/src/cache_bound.ts`), and the match-day
+  architecture the owner answered on Thu 2026-12-24 counts those 30 seconds inside the
+  five-minute bound.
 
 ## Found along the way
 
