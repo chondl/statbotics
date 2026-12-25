@@ -6,7 +6,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { advance, at, cycle, event, FakePurge, FakeTba, fakeOutside, fresh, grant, Machines } from "./fakes";
+import { advance, at, cycle, event, FakePurge, FakeTba, fakeOutside, fresh, grant, Machines, putRequests, request } from "./fakes";
 
 const NEW_RELEASE = { RELEASE_COMMIT: "b".repeat(40) };
 const T0 = Date.parse("2026-03-21T18:00:00Z");
@@ -115,6 +115,27 @@ describe("a deploy, in four steps", () => {
     expect(st3.watcher!.name).toBe(b);
   });
 
+  it("hands over at once on a day without play too, from a watcher started for a change with nothing left to hand it", async () => {
+    // The ship's handover-check waits for this release's watcher ready, or none (the design
+    // details, "From watcher to watcher"): a watcher of the old release must not be left
+    // running because nothing is pending.
+    at("2026-06-10T18:00:00Z");
+    await putRequests([request({ kind: "resync", by: "writer-switch" })]);
+    await cycle();
+    const a = (await grant().state()).watcher!;
+    expect(a.reason).toBe("change");
+    for (const p of ["/ready", "/resync", "/changed", "/stop"]) machines.of(a.name).answers.set(p, 200);
+    advance(30_000);
+    await cycle(); // ready, and the resynchronisation handed: nothing pending
+    expect((await grant().state()).pending).toEqual({ paths: {}, resync: false });
+
+    advance(30_000);
+    await cycle(NEW_RELEASE);
+    const st = await grant().state();
+    expect(st.old!.name).toBe(a.name);
+    expect(st.watcher!.release).toBe(NEW_RELEASE.RELEASE_COMMIT);
+  });
+
   it("keeps the right with the old instance when the new one ends before it is ready", async () => {
     await cycle();
     const a = (await grant().state()).watcher!.name;
@@ -166,6 +187,7 @@ describe("the rehearsal's deliberate restart", () => {
       DATA_ADDRESS: "data-statbotics.popcornpenguins.com",
       WITHOUT_PLAY: undefined,
       STARTER_REHEARSAL_TOKEN: undefined,
+      WATCHER_SETTING_NAMES: "TBA_AUTH_KEY",
     };
     expect((await restart("rehearsal-token-for-tests", production)).status).toBe(404);
   });
