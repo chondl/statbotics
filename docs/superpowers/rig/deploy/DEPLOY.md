@@ -1000,6 +1000,20 @@ with `norcal` or `socal`, no `metric`) it reads both whole lists page by page an
 page by them. `HEADERS=1` also prints the response headers that differ for the first
 request of each route family.
 
+**The server's list order.** Every list read of the server is ordered, so the server and
+the API Worker give the same rows in the same order for every filter and page, with one
+season or several: with no `metric` by the row store's `ord` (the season, then the row's
+key as text), with one by the metric and its ties by `ord`, and the filtered Upcoming
+answer by its metric, the season's place in `upcoming_seasons`, then the key
+(`backend/src/db_duckdb/schema.py`, `ORDER_KEYS`; `backend/tests/test_list_order.py`, on
+several threads). Before that, a list read through a join (`/v3/team_events` with `norcal`
+or `socal`, `/v3/matches` with a district) and the ties of a sort came in an order that
+changed with DuckDB's threads: on the API fixture the NorCal team events came 2027 first in
+77 of 200 runs on four threads; in production on Fri 2026-12-25 the server gave 2027 first
+on every read and New England's matches with 2014 and 2015 interleaved. The
+comparisons above still allow ties and judge the two join lists by whole lists; with the
+server ordered neither allowance is met.
+
 **The edge check.** `make edge-copy-check` writes `test/edge-copy-check.bin` in the site
 bucket with `cache-control: public, s-maxage=86400, max-age=60`, reads it at the data
 address until the edge answers from its copy, rewrites it and reads the old bytes again,

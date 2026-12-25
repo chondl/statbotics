@@ -12,10 +12,12 @@ import duckdb
 from src import clock, settings
 from src.db.models.main import Model, ModelORM
 from src.db.models.match import Match
-from src.db_duckdb.schema import PARQUET_PREFIX, SPECS, columns, from_row
+from src.db_duckdb.schema import ORDER_KEYS, PARQUET_PREFIX, SPECS, columns, from_row
 from src.types.enums import MatchStatus
 
 SYNC_TTL = float(settings.tunable("DUCKDB_SYNC_TTL"))
+# Each table's name by its ORM class, for its order (schema.ORDER_KEYS).
+_TABLE_OF = {orm: name for name, (_, orm) in SPECS.items()}
 
 _con: Optional[duckdb.DuckDBPyConnection] = None
 _cache_root: Optional[str] = None
@@ -226,9 +228,13 @@ def _query(
         return []
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
+    # Always ordered: with no metric by the row store's order, with one by the metric and
+    # its ties by the row store's order (schema.ORDER_KEYS).
+    order = list(ORDER_KEYS[_TABLE_OF[orm_type]])
     if metric is not None:
         direction = "ASC" if ascending else "DESC"
-        sql += f' ORDER BY "{metric}" {direction}'
+        order.insert(0, f'"{metric}" {direction}')
+    sql += " ORDER BY " + ", ".join(order)
     if limit is not None:
         sql += f" LIMIT {int(limit)}"
     if offset is not None:
@@ -676,11 +682,15 @@ def get_upcoming_matches(
         "diff_epa": "abs(epa_red_score_pred - epa_blue_score_pred)",
         "time": "time",
     }
+    # Ordered by the metric (none for `predicted_time`), then the season's place in
+    # `upcoming_seasons()`, then the match's key: the API Worker's order (its `season, ord`),
+    # never DuckDB's plan, which leaves a join's rows and a sort's ties in an order that
+    # changes from run to run (`tests/test_list_order.py`).
     order = ""
     if metric in ("max_epa", "sum_epa"):
-        order = f" ORDER BY {exprs[metric]} DESC"
+        order = f"{exprs[metric]} DESC, "
     elif metric in ("time", "diff_epa"):
-        order = f" ORDER BY {exprs[metric]} ASC"
+        order = f"{exprs[metric]} ASC, "
 
     model, orm = SPECS["matches"]
     cols = columns(orm)
@@ -688,12 +698,16 @@ def get_upcoming_matches(
     seasons = upcoming_seasons()
     # One select per season (each season's own tables), stacked by column name.
     parts = [
-        f"(SELECT m.*, e.name AS event_name FROM {_source(base, 'matches', year)} "
+        f"(SELECT m.*, e.name AS event_name, {i} AS upcoming_season "
+        f"FROM {_source(base, 'matches', year)} "
         f"AS m, {_source(base, 'events', year)} AS e WHERE {' AND '.join(where)})"
-        for year in seasons
+        for i, year in enumerate(seasons)
     ]
     params = [p for year in seasons for p in season_params(year)]
-    sql = f"SELECT * FROM ({' UNION ALL BY NAME '.join(parts)}) AS u{order} LIMIT {int(limit)}"
+    sql = (
+        f"SELECT * FROM ({' UNION ALL BY NAME '.join(parts)}) AS u "
+        f'ORDER BY {order}upcoming_season, "key" LIMIT {int(limit)}'
+    )
     cursor = _connection().cursor()
     if not _execute_read(cursor, sql, params):
         return []
