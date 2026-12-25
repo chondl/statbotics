@@ -19,8 +19,9 @@ whose registry password comes from a credential helper that asks wrangler for pu
 credentials at each push (nothing is written to disk): the way the container measurements of
 Wed 2026-12-16 and the watcher plan's unit 1 (backend/watcher_measure/image.py) push theirs.
 
-The repository must be the rehearsal's starter's (`statbotics-watcher-matchday`); any other
-name is refused before anything is built. Needs `crane`, `uv`, `npx` (wrangler), git, and
+The repository must be the rehearsal's starter's (`statbotics-watcher-matchday`) or
+production's (ship.env's `WATCHER_STARTER`, `make ship`'s watcher-image step); any other name is
+refused before anything is built. Needs `crane`, `uv`, `npx` (wrangler), git, and
 POPCORNPENGUINS_CLOUDFLARE_API_TOKEN, POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID. Standard library
 only."""
 import argparse
@@ -41,9 +42,24 @@ REPO = HERE.parents[3]
 DOCKERFILE = "backend/Dockerfile.watcher"
 REGISTRY = "registry.cloudflare.com"
 WRANGLER = ["npx", "--yes", "wrangler@4"]
-# The one repository this script pushes to: the rehearsal's starter's (matchday.env's
-# MATCHDAY_STARTER), whose container application starts the image.
-REPOSITORIES = ("statbotics-watcher-matchday",)
+
+
+def _production_starter():
+    """ship.env's WATCHER_STARTER, the production starter (the watcher-in-production plan, unit 2)."""
+    for line in (HERE / "ship.env").read_text().splitlines():
+        if line.startswith("WATCHER_STARTER="):
+            return line.split("=", 1)[1].strip()
+    raise Refused(f"no WATCHER_STARTER in {HERE / 'ship.env'}")
+
+
+class Refused(Exception):
+    """The Dockerfile holds something this build does not do, or a name is not allowed."""
+
+
+# The two repositories this script pushes to: the rehearsal's starter's (matchday.env's
+# MATCHDAY_STARTER) and production's (ship.env's WATCHER_STARTER, every ship's watcher-image
+# step), each the repository its starter's container application starts the image from.
+REPOSITORIES = ("statbotics-watcher-matchday", _production_starter())
 HELPER_NAME = "statbotics-watcher"
 HELPER = """#!/usr/bin/env python3
 # A docker credential helper: answers `get` with registry credentials wrangler makes for one
@@ -60,13 +76,10 @@ print(json.dumps({"Username": got["username"], "Secret": got["password"]}))
 PIP_RUN = re.compile(r"pip install --no-cache-dir --target (/\S+) -r (/\S+)")
 
 
-class Refused(Exception):
-    """The Dockerfile holds something this build does not do, or a name is not allowed."""
-
-
 def repository(name):
     if name not in REPOSITORIES:
-        raise Refused(f"{name!r} is not the rehearsal's watcher image repository ({', '.join(REPOSITORIES)})")
+        raise Refused(f"{name!r} is neither the rehearsal's nor production's watcher image repository"
+                      f" ({', '.join(REPOSITORIES)})")
     return name
 
 

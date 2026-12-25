@@ -11,6 +11,12 @@ each missing variable fails naming it. Standard library only.
     python3 r2_api.py --derived-key id|secret # one half of the R2 S3 key derived from the token,
                                               # written to standard output with no newline, for
                                               # a pipe into Google's secret store only
+    python3 r2_api.py --calibrate-conditional BUCKET --out DIR
+                                              # the one-off calibration of conditional PUTs
+                                              # (If-Match, If-None-Match: *) on
+                                              # calibration/conditional-probe.json, each answer kept
+                                              # in DIR; exit 1 unless honoured (`make
+                                              # r2-conditional-calibration`)
 
 The R2 S3 key derived from the token: its access key id is the token's id (token verify), its
 secret the SHA-256 of the token's value. It reaches every R2 bucket of the account. Seen Tue
@@ -261,6 +267,86 @@ def probe(api, out=print):
             out(f"  {k.lower()}: {headers[k]}")
 
 
+CONDITIONAL_KEY = "calibration/conditional-probe.json"
+# Each conditional PUT of the calibration and the status R2's S3 interface answers it (seen there).
+CONDITIONAL_CASES = {
+    "absent-none-match": 200,     # If-None-Match: * while the object does not exist: written
+    "existing-none-match": 412,   # If-None-Match: * over an object that exists: refused, unchanged
+    "match-current": 200,         # If-Match with the ETag the GET answered: written
+    "match-stale": 412,           # If-Match with an ETag the object no longer has: refused, unchanged
+}
+KEPT_HEADERS = ("content-type", "etag", "cache-control")
+
+
+def _raw_put(api, key, data, headers):
+    """(status, headers, body) of one PUT with `headers`, an HTTP error answered as its status."""
+    req = urllib.request.Request(api._object_url(key), data=data, method="PUT")
+    req.add_header("Authorization", f"Bearer {api.token}")
+    req.add_header("User-Agent", USER_AGENT)
+    req.add_header("Content-Type", "application/json")
+    for k, v in headers.items():
+        req.add_header(k, v)
+    try:
+        with api.opener(req, timeout=api.timeout_s) as resp:
+            return resp.status, dict(resp.headers.items()), resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers.items()) if e.headers else {}, e.read()
+
+
+def _keep(api, out_dir, name, key, status, headers, body):
+    """One answer in testdata/r2's form, the account's id replaced by ACCOUNT_ID."""
+    path = api._object_url(key).split(api.api, 1)[1].replace(f"/accounts/{api.account}/", "/accounts/ACCOUNT_ID/")
+    kept = {k.lower(): v for k, v in headers.items() if k.lower() in KEPT_HEADERS}
+    # Kept parsed when Cloudflare says it is JSON (every answer seen), else as the text it is.
+    parsed = json.loads(body) if body and "json" in kept.get("content-type", "") else body.decode("utf-8", "replace")
+    rec = {"request": f"PUT {urllib.parse.urlsplit(api.api).path}{path}", "status": status, "headers": kept,
+           "body": parsed}
+    with open(os.path.join(out_dir, f"conditional-{name}.json"), "w") as f:
+        json.dump(rec, f, indent=1, sort_keys=True)
+        f.write("\n")
+
+
+def calibrate_conditional(api, out_dir, out=print):
+    """The calibration of the v4 object interface's conditional writes (the watcher-in-production
+    plan, "Outside systems"): on a probe object in `api`'s bucket, a PUT with If-None-Match: *
+    while absent, the same over the object, one with If-Match and the ETag its GET answered, and
+    one with that ETag once stale; after each refusal the object is read back unchanged. Each
+    answer is kept in `out_dir` (testdata/r2/conditional-<case>.json) and the probe deleted.
+    Answers True when every case answered as CONDITIONAL_CASES says and no refused write changed
+    the object; the last line printed is the verdict."""
+    os.makedirs(out_dir, exist_ok=True)
+    key = CONDITIONAL_KEY
+    api.delete(key)
+    wrong = []
+
+    def case(name, data, headers, unchanged=None):
+        status, got_headers, body = _raw_put(api, key, data, headers)
+        _keep(api, out_dir, name, key, status, got_headers, body)
+        out(f"{name}: PUT with {', '.join(f'{k}: {v}' for k, v in headers.items())} -> {status}")
+        if status != CONDITIONAL_CASES[name]:
+            wrong.append(f"{name} answered {status}, not {CONDITIONAL_CASES[name]}")
+        if unchanged is not None and api.get(key) != unchanged:
+            wrong.append(f"{name} changed the object")
+
+    first, second, third = b'{"probe": 1}', b'{"probe": 2}', b'{"probe": 3}'
+    case("absent-none-match", first, {"If-None-Match": "*"})
+    case("existing-none-match", third, {"If-None-Match": "*"}, unchanged=api.get(key))
+    held = api.get_tagged(key)
+    if held is None:
+        wrong.append("the probe was not written")
+        stale = '"0"'
+    else:
+        stale = held[1]
+        case("match-current", second, {"If-Match": stale})
+    case("match-stale", third, {"If-Match": stale}, unchanged=api.get(key))
+    api.delete(key)
+    if wrong:
+        out("conditional-writes: NOT honoured: " + "; ".join(wrong))
+        return False
+    out("conditional-writes: honoured (If-Match and If-None-Match: * refused with 412, nothing written)")
+    return True
+
+
 def ensure_bucket(api, out=print):
     if api.bucket_exists():
         out(f"private-bucket: {api.bucket} exists")
@@ -275,9 +361,16 @@ def main(argv=None):
     group.add_argument("--probe", metavar="BUCKET")
     group.add_argument("--ensure-bucket", metavar="BUCKET")
     group.add_argument("--derived-key", choices=("id", "secret"))
+    group.add_argument("--calibrate-conditional", metavar="BUCKET")
+    ap.add_argument("--out", help="with --calibrate-conditional: where each answer is kept (testdata/r2)")
     ap.add_argument("--api", default=API, help=argparse.SUPPRESS)  # tests point it at a local fake
     a = ap.parse_args(argv)
-    if a.probe:
+    if a.calibrate_conditional:
+        if not a.out:
+            ap.error("--calibrate-conditional needs --out")
+        if not calibrate_conditional(from_environment(a.calibrate_conditional, a.api), a.out):
+            sys.exit(1)
+    elif a.probe:
         probe(from_environment(a.probe, a.api))
     elif a.derived_key:
         sys.stdout.write(from_environment(None, a.api).derived_key(a.derived_key))
