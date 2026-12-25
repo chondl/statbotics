@@ -121,19 +121,23 @@ class Init(Base):
 
     def test_init_adds_only_the_missing_starts_and_keeps_the_rest(self):
         self.r2().put("failures/_started.json", json.dumps(
-            {"schema": 1, "started": OLD_ISO, "sources": {"tick": OLD_ISO}}).encode())
+            {"schema": 1, "started": OLD_ISO, "sources": {"tick": "2026-12-10T00:00:00Z"}}).encode())
         rc, lines = self.run_check("--init", "--bucket", "statbotics-private")
         self.assertEqual(rc, 0)
         self.assertEqual(self.started(), {"schema": 1, "started": OLD_ISO,
-                                          "sources": dict(starts("tick"), tick=OLD_ISO)})
+                                          "sources": dict(starts("tick", OLD_ISO), tick="2026-12-10T00:00:00Z")})
         self.assertIn("added", lines[-1])
         rc, lines = self.run_check("--init", "--bucket", "statbotics-private")
         self.assertIn("already", lines[-1])
 
-    def test_a_started_file_from_before_the_sources_gets_them(self):
+    def test_a_missing_start_is_the_file_s_own_start_so_a_source_already_late_stays_late(self):
+        """A source already going late before the ship (its last finish older than its window)
+        must not have its clock restarted by the ship: its missing start is written as the
+        file's own `started`, the moment the failure check began judging it, never as now."""
         self.r2().put("failures/_started.json", json.dumps({"schema": 1, "started": OLD_ISO}).encode())
         self.run_check("--init", "--bucket", "statbotics-private")
-        self.assertEqual(self.started(), {"schema": 1, "started": OLD_ISO, "sources": starts("tick")})
+        self.assertEqual(self.started(), {"schema": 1, "started": OLD_ISO, "sources": starts("tick", OLD_ISO)})
+        self.assertNotIn(NOW_ISO, self.started()["sources"].values())
 
     def test_init_follows_the_switch_record(self):
         self.r2().put("watcher/writer_state.json", json.dumps(fakes.writer_record("watcher", "settled")).encode())

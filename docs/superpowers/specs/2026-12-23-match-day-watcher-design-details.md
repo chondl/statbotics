@@ -247,7 +247,7 @@ data address confirms it.
   a fresh copy of a file as current for `FRESH_MS` (`frontend/src/api/core/freshness.ts:8`),
   both 60 s as built; a fresh copy is kept in the browser's store across loads, so a page
   loaded again within the minute may draw it with no request.
-- The design sets both to 30 s at the cutover. What it costs: a page within a visit asks
+- The design sets both to 30 s, a change kept in [the backlog](../backlog.md). What it costs: a page within a visit asks
   the edge again after 30 s where it would have drawn its copy, one answer of 70 to 86 ms
   from the edge (measured Wed 2026-12-16); no Worker runs and R2 is not read while the
   edge holds the file. `BLOB_GRACE` (8 h 2 min) is derived from the 60 s and a browser's
@@ -338,7 +338,7 @@ writers' queues. Three guards stop an older holder: the right's expiry; the
 row store, which refuses a
 `POST /publish` carrying a holder number below the highest it has seen (409), for a Worker
 whose setting `ROW_STORE_HOLDER` is `required` (the rehearsal's watcher Worker at once,
-production's at the cutover; `none`, production's value until then, accepts no holder
+production's at the writer switch, as the switch record's holder; `none`, production's value until then, accepts no holder
 field); and the write of `manifest.bin` and of the private manifest object, conditional on
 the ETag the watcher last wrote or read, ahead of every fixed-name file. The row store's last-sent records and its ledger of owed
 rows (both as built) are written conditionally too: a conflict there is the failure
@@ -525,7 +525,9 @@ the tests set small: `WATCHER_CYCLE_S` (30), `WATCHER_NEAR_DAYS` (7), `WATCHER_M
 `WATCHER_BLIND_S` (145). The server's `WATCHER_RUNS` (`none`, `plain`, `starter`) says
 where a watcher is configured to run: the failure check and `/info` judge and show the
 source `watcher` under `plain` and `starter`, and `watcher-nightly` and `starter` under
-`starter` only; production's value is `none` until the cutover.
+`starter` only. Production's value is derived from the writer switch `DATA_WRITER` (`none`
+under `tick`, `starter` under `watcher`), and the production failure check judges the group
+of sources the switch record names.
 
 ## How late a change can be
 
@@ -775,7 +777,7 @@ start are measured.
 In the plain-process run (no starter, no purge) rule 5 reads the bucket through the S3
 interface and adds the edge's 60 s; the run in a container reads through the edge.
 
-## Running beside production until the cutover
+## Running beside production until the writer switch
 
 - The watcher is a new package, `backend/src/watcher/`, with its own entry
   `python -m src.watcher`; `backend/main.py` and the tick's modules do not import it.
@@ -793,7 +795,10 @@ interface and adds the edge's 60 s; the run in a container reads through the edg
 - Each rehearsal run empties the `watcher/…` keys and the row store's records in the
   rehearsal's private bucket before it starts.
 - The past seasons' copy is made once from production's tables; past seasons do not change
-  during a rehearsal. At the cutover every past-season reprocess writes it.
+  during a rehearsal. In production the adoption makes it at the writer switch, and the
+  watcher installs each past-season run's result into it
+  ([the watcher-in-production design](2026-12-24-watcher-in-production-design.md), "Where
+  Google's jobs go").
 
 ## Credentials
 
@@ -804,7 +809,7 @@ interface and adds the edge's 60 s; the run in a container reads through the edg
 | The rehearsal's data address | the deploy token, which edits the zone's DNS and made the rehearsal's Worker address; unit 7 attaches the address to the rehearsal's bucket |
 | Read and write R2 from the container | the R2 key the rehearsal holds (the account's key, owner's decision Tue 2026-12-22) |
 | Send rows | the rehearsal row store's token |
-| Ask the stand-in, and in production TBA | the stand-in's key; TBA's key as the server holds it, copied into the starter's and the watcher's secrets at the cutover |
+| Ask the stand-in, and in production TBA | the stand-in's key; TBA's key as the server holds it, copied into the starter's and the watcher's secrets at the writer switch |
 | Sentry | the rehearsal's project |
 
 Not needed: a Google credential in the container, a purge-only token, a GitHub secret.
@@ -816,9 +821,11 @@ Not needed: a Google credential in the container, a purge-only token, a GitHub s
   client, past which requests wait in that client's own queue up to 30 s and are then
   answered 429; a budget of 600 a minute, past which 429; compatibility shown by the
   answer comparison (`make compare-live`, DEPLOY.md §3). The watcher changes none of it.
-- **Constraint 5**: still on Google after the cutover, by the server design's phases: the
-  daily TBA sweep of past seasons, the team refresh and the icons, and the server that runs
-  them, until that design's phase 6.
+- **Constraint 5**: after the writer switch nothing at Google writes: the tick and the daily
+  jobs move to the watcher, the nightly pass and past-season runs
+  ([the watcher-in-production design](2026-12-24-watcher-in-production-design.md), "Where
+  Google's jobs go"); the server keeps answering the failure check and `/info` until W3, and
+  Google is retired at G2.
 
 ## Choices for the owner
 
@@ -847,12 +854,12 @@ Not needed: a Google credential in the container, a purge-only token, a GitHub s
 The design's paragraph is complete. The files each difference touches:
 
 - The tick replaced: `backend/src/data/router.py`, `backend/src/data/main.py` (unchanged
-  until the cutover); `backend/src/watcher/`, `watcher-starter/`.
+  until the writer switch, then refusing under it); `backend/src/watcher/`, `watcher-starter/`.
 - State in R2: `backend/src/row_store/record.py`, `backend/src/google/state_objects.py`,
   `backend/src/watcher/store.py`.
 - The row store's holder: `api-worker/src/row_store/`.
-- Pages' 30 s: `frontend/src/api/core/reader.ts`, `frontend/src/api/core/freshness.ts`, at
-  the cutover.
+- Pages' 30 s: `frontend/src/api/core/reader.ts`, `frontend/src/api/core/freshness.ts`, when
+  the backlog's change is built.
 - The rehearsal: `backend/matchday/`, `docs/superpowers/rig/deploy/matchday.mk`, `deploy.sh`.
 - Season-wide figures in prepared files of their own, and the writes, render and upload
   figures above that follow from them: [the season-file design](2026-12-23-season-file-design.md)

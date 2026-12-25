@@ -1,6 +1,6 @@
 """The copy of the past seasons' team years into the private bucket, for the watcher, which
 holds no Google credential (the match-day watcher's design details, "Running beside
-production until the cutover" and "Credentials").
+production until the writer switch" and "Credentials").
 
 The watcher reads two things from it:
 

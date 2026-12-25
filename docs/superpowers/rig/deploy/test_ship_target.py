@@ -87,7 +87,9 @@ class MakeCase(unittest.TestCase):
         for name in ("gcloud", "wrangler", "git", "yarn", "site_static", "ship_check", "files_check", "check_prepared",
                      "pages_precondition",
                      "probe", "sentry_setup", "api_worker_check", "upload_proxies", "proxy_permissions",
-                     "api_routes", "proxy_secrets", "legacy_forward_check", "watcher_image"):
+                     "api_routes", "proxy_secrets", "legacy_forward_check", "watcher_image",
+                     # watcher_image is replaced; the ship's start checks its tools are on the path.
+                     "crane"):
             fakes.fake_bin(self.bin, name)
         self.checkout = os.path.join(self.tmp, "checkout")
         os.makedirs(os.path.join(self.checkout, "frontend", "out"))
@@ -640,6 +642,16 @@ class Ship(MakeCase):
             self.assertNotEqual(rc, 0, value)
             self.assertIn(f"DATA_WRITER must be tick or watcher in ship.env, not '{value}'", out + err)
             self.assertFalse(self.calls("gcloud") or self.calls("yarn") or self.calls("proxy_secrets"), value)
+
+    def test_a_tool_the_ship_needs_missing_stops_it_before_anything_is_built_naming_each(self):
+        """watcher-image builds and pushes the watcher's image with crane, uv and npx (wrangler):
+        each one missing from the path is named at the ship's start, before a build."""
+        self.assertEqual(self.printed("SHIP_TOOLS"), "crane uv npx")
+        open(self.log, "w").close()
+        rc, out, err = self.make("ship", "SHIP_TOOLS=crane no-such-tool-a no-such-tool-b")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("ERROR: make ship needs no-such-tool-a no-such-tool-b on the path", out + err)
+        self.assertFalse(self.calls("gcloud") or self.calls("yarn") or self.calls("watcher_image"))
 
     def test_watcher_runs_is_derived_from_data_writer_alone_and_given_to_the_roll_and_every_job(self):
         """WATCHER_RUNS is the Makefile's derivation of DATA_WRITER (the contract's
@@ -1878,6 +1890,25 @@ class WriterSwitchShip(MakeCase):
         self.assertFalse([c for c in self.calls("gcloud") if c["args"][:3] == ["run", "services", "update"]])
         self.assertEqual(self.record()["writer"], "tick")
 
+    def test_a_failed_roll_after_the_switch_began_puts_the_tick_back_in_the_same_ship(self):
+        # DATA_WRITER=watcher: writer-switch-prepare begins the switch (the record `switching
+        # prepared`), then the ship's roll fails. The same ship puts the tick back (step
+        # put-back: the put-back's own roll with WATCHER_RUNS=none) and still fails; the record
+        # ends a settled tick, so the server is never left refusing with no writer.
+        self.answer("gcloud", ["storage", "cat"], json.dumps({"trailing_year": None, "blobs": {}}))
+        self.answer("gcloud", ["--update-env-vars"], "", 1)
+        rc, out, err = self.make("ship", "DATA_WRITER=watcher", f"BACKEND_DIR={self.backend_after_ship_3()}")
+        self.assertNotEqual(rc, 0)
+        steps = self.steps(out)
+        self.assertEqual(steps[steps.index("writer-switch-prepare"):],
+                         ["writer-switch-prepare", "failure-init", "roll", "put-back"], out + err)
+        self.assertIn("writer-switch: put back from switching prepared", out)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (roll)")
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("tick", "settled"))
+        rolls = [c["args"] for c in self.calls("gcloud") if "services" in c["args"] and "update" in c["args"]]
+        self.assertTrue(any("WATCHER_RUNS=none" in a for r in rolls for a in r if a.startswith("--update-env-vars=")),
+                        rolls)
+
     def test_the_make_targets_ask_through_the_request_list_under_a_watcher(self):
         cf = self.services.cloudflare
         cf.seed(PRIVATE, writer_state.KEY, fakes.writer_record("watcher", "settled"))
@@ -2109,6 +2140,49 @@ class ProductionWatcherDeploy(unittest.TestCase):
         # The holder is set on production's API Worker only.
         with self.assertRaises(watcher_deploy.Refused):
             watcher_deploy.set_holder(None, "statbotics-api-worker-matchday", "required")
+
+    def services_and_env(self):
+        services = fakes.FakeServices()
+        self.addCleanup(services.close)
+        services.cloudflare.buckets[PRIVATE] = {}
+        env = {"POPCORNPENGUINS_CLOUDFLARE_API_TOKEN": CF_TOKEN, "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID": "ACCOUNT_ID"}
+        return services, env
+
+    def test_an_absent_starter_is_read_from_cloudflare_s_seen_answer(self):
+        """The settings GET of a script that does not exist, as Cloudflare answered it
+        (testdata/cloudflare/workers-settings-absent-*.json, seen Fri 2026-12-25), is "absent";
+        a 404 with another code is not, and fails the step."""
+        services, env = self.services_and_env()
+        for name in ("workers-settings-absent-starter.json", "workers-settings-absent-random.json"):
+            seen = fakes.seen_answer(fakes.TESTDATA_CLOUDFLARE, name)
+            self.assertEqual((seen["status"], [e["code"] for e in seen["body"]["errors"]]), (404, [10007]))
+        with mock.patch.dict(os.environ, env):
+            cf = watcher_deploy.cloudflare(services.cf_api)
+            self.assertFalse(watcher_deploy.present(cf, "statbotics-watcher"))
+            services.cloudflare.fail[("GET", "/client/v4/accounts/ACCOUNT_ID/workers/scripts")] = 404
+            with self.assertRaises(watcher_deploy.Refused):
+                watcher_deploy.present(cf, "statbotics-watcher")
+
+    def test_a_cloudflare_refusal_fails_the_step_with_its_message(self):
+        """A refusal of Cloudflare's interface in starter-deploy or handover-check ends the step
+        with its one line naming the answer, not a traceback."""
+        services, env = self.services_and_env()
+        services.cloudflare.fail[("GET", "/client/v4/accounts/ACCOUNT_ID/workers/scripts")] = 403
+        a = vars(self.args(api=services.cf_api))
+        argv = ["deploy", "--bucket", PRIVATE]
+        for k, v in a.items():
+            argv += [f"--{k.replace('_', '-')}", str(v)]
+        with mock.patch.dict(os.environ, env):
+            with self.assertRaises(SystemExit) as e:
+                watcher_deploy.main(argv)
+            self.assertRegex(str(e.exception.code),
+                             r"^watcher-deploy: deploy: refused: Cloudflare answered 403 to GET "
+                             r"/workers/scripts/statbotics-watcher/settings")
+            with self.assertRaises(SystemExit) as e:
+                handover_check.main(["--bucket", PRIVATE, "--release", COMMIT, "--starter", "statbotics-watcher",
+                                     "--api", services.cf_api])
+            self.assertRegex(str(e.exception.code),
+                             r"^handover-check: failed: Cloudflare answered 403 to GET /workers/scripts/statbotics-watcher")
 
     def test_production_container_settings_checked_first(self):
         cfg = watcher_deploy.Config.from_args(self.args())

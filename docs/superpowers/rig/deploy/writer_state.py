@@ -63,16 +63,21 @@ STEP_BOUND = {
     "full-cycle": "WRITER_SWITCH_FULL_CYCLE_S", "settled": "WRITER_SWITCH_STEP_S",
 }
 # Fields a step sets when it completes.
+# `index_last_written_by` becomes `watcher` at the step holder, the last step before the starter's
+# deploy begins: from then on a watcher may write production (a ship that dies inside the deploy
+# leaves the record at holder), so every put-back from there runs the return job and the full
+# cycle; a return job with nothing to return copies nothing.
 EFFECTS = {
-    "holder": {"holder": "required"},
-    "starter": {"starter": "deployed", "index_last_written_by": "watcher"},
+    "holder": {"holder": "required", "index_last_written_by": "watcher"},
+    "starter": {"starter": "deployed"},
     "starter-removed": {"starter": "absent"},
     "holder-none": {"holder": "none"},
     "full-cycle": {"index_last_written_by": "tick"},
 }
 # When a step of the way back is taken at all, read from the record as it stands.
 APPLIES = {
-    "starter-removed": lambda r: r["starter"] == "deployed",
+    # A starter the record does not name may exist from the step holder on (index the watcher's).
+    "starter-removed": lambda r: r["starter"] == "deployed" or r["index_last_written_by"] == "watcher",
     "returned": lambda r: r["index_last_written_by"] == "watcher",
     "holder-none": lambda r: r["holder"] == "required",
     "full-cycle": lambda r: r["index_last_written_by"] == "watcher",

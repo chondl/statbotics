@@ -1,0 +1,18 @@
+{
+ "body": {
+  "errors": [
+   {
+    "code": 10007,
+    "message": "This Worker does not exist on your account."
+   }
+  ],
+  "messages": [],
+  "success": false
+ },
+ "headers": {
+  "cache-control": "no-store",
+  "content-type": "application/json; charset=UTF-8"
+ },
+ "request": "GET /client/v4/accounts/ACCOUNT_ID/workers/scripts/statbotics-watcher/settings",
+ "status": 404
+}

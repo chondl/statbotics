@@ -25,8 +25,9 @@ each rule counting from the later of the source's own time and its start, and a 
 with no start is the failing item `no-start`. `--judged-since GROUP` writes every source of the
 group (`tick` or `watcher`) as now, keeping every other entry: writer_switch.py calls it (or
 `judged_since`) just before the record moves to that writer. `--init` (the ship's step
-failure-init) writes `_started.json` when absent and adds, as now, the start of each source of
-the group the switch record judges that has none; under `switching` and `returning` the judged
+failure-init) writes `_started.json` when absent and adds, as the file's own `started`, the
+start of each source of the group the switch record judges that has none (so the first ship
+neither hides a source already going late nor restarts its clock); under `switching` and `returning` the judged
 source is `writer-switch`, which is judged from the record alone and needs no start. Both write
 over the ETag read (`r2_api.put_conditional`, through R2's S3 interface, which refuses a write
 whose condition does not hold), reading again after another writer, three tries.
@@ -190,7 +191,7 @@ def _update_started(r2, now, change):
 
 
 def init(r2, now):
-    """The ship's failure-init: `_started.json` when absent, and the judging start, as now, of
+    """The ship's failure-init: `_started.json` when absent, and the judging start, as the file's own `started`, of
     each source of the group the switch record judges that has none. A switch record that does
     not parse raises (`writer_state.BadRecord`), writing nothing."""
     record, _ = writer_state.read(r2)
@@ -199,16 +200,19 @@ def init(r2, now):
     added = []
 
     def change(body):
+        # The file's own start, the moment the check began judging every source: a source already
+        # going late keeps its clock (a start written as now would restart it and hide it again).
         added[:] = [n for n in wanted if n not in body["sources"]]
         for name in added:
-            body["sources"][name] = iso(now)
+            body["sources"][name] = body["started"]
         return bool(added)
 
     body, written, was_absent = _update_started(r2, now, change)
     if was_absent:
         print(f"failure-check: {STARTED_KEY} written (started {iso(now)}, {len(added)} judging starts of {group})")
     elif written:
-        print(f"failure-check: {STARTED_KEY}: judging starts added for {', '.join(added)} ({group}, {iso(now)})")
+        print(f"failure-check: {STARTED_KEY}: judging starts added for {', '.join(added)} ({group}, "
+              f"{body['started']}, the file's start)")
     else:
         print(f"failure-check: {STARTED_KEY} already present (started {body['started']}, every source of {group} "
               f"has its judging start)")

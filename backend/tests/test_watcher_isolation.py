@@ -1,5 +1,5 @@
 """Production unchanged and the rating code untouched (the design, "Running beside
-production until the cutover"; the plan's Verification): no module of the tick imports
+production until the writer switch"; the plan's Verification): no module of the tick imports
 the watcher, and no watcher module patches, wraps or subclasses the rating code; it calls
 the tick's own steps."""
 

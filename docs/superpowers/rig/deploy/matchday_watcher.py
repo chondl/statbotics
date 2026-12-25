@@ -57,7 +57,7 @@ CALENDAR_KEY = "watcher/calendar.json"
 POLL_S = 10.0
 
 # The two names outside the statbotics-matchday… rule the design gives the rehearsal's watcher
-# ("Running beside production until the cutover").
+# ("Running beside production until the writer switch").
 WATCHER_NAMES = ("statbotics-watcher-matchday", "data-matchday-statbotics.popcornpenguins.com")
 
 # The rehearsal Worker's ROW_STORE_HOLDER for each pipeline of `make matchday`: the plain

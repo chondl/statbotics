@@ -48,7 +48,8 @@ reports it.
    in `sources.json` are `judged.new_sources`. The verdict takes the switch record
    (`writer_state.read(site_store.private())`) as an input beside the records, the start file
    and the calendar; a record that does not parse is `record-unreadable`.
-4. **The adoption** (`python -m src.watcher.adopt`, source `job-reprocess`;
+4. **The adoption** (`python -m src.watcher.adopt`, source `writer-switch-jobs`, which has no
+   `open_s`, so a failed adoption never holds the next drain; the return job runs under it too;
    `backend/tests/data/watcher_production_contract.json`, `jobs.adopt`): exits 3 writing
    nothing unless `writer_state.read` gives `switching` at step `drained` with
    `index_last_written_by: tick`, or a settled `tick` (the timing run); writes the keys tabled
@@ -313,7 +314,7 @@ journals and `make cutover-report`).
 | System | Fake | Seen | Believed, and the calibration |
 |---|---|---|---|
 | Cloudflare's v4 object interface (the rig's `r2_api.py`, reads and plain writes) | `test_fakes.CloudflareModel` | a GET answers the object's quoted ETag as a header; a PUT answers its unquoted ETag in `result` (testdata/r2); a PUT ignores `If-Match` and `If-None-Match`, answering 200 and writing (Thu 2026-12-24, testdata/r2/conditional-*.json) | — |
-| R2's S3 interface (the rig's `r2_api.put_conditional`, signed with the S3 key derived from the Cloudflare token) | `test_fakes.CloudflareModel`'s S3 route | `If-None-Match: *` over an existing object, a stale `If-Match` and `If-Match` on an absent object answer 412 with `PreconditionFailed` and write nothing; a PUT over the ETag the v4 GET answered, and `If-None-Match: *` while absent, answer 200 with the new quoted ETag (Thu 2026-12-24, testdata/r2/s3-conditional-*.json; `make r2-conditional-calibration` on `calibration/conditional-probe.json` in the private bucket) | a request signed with another key id answers 403 |
+| R2's S3 interface (the rig's `r2_api.put_conditional`, signed with the S3 key derived from the Cloudflare token) | `test_fakes.CloudflareModel`'s S3 route | `If-None-Match: *` over an existing object, a stale `If-Match` and `If-Match` on an absent object answer 412 with `PreconditionFailed` and write nothing; a PUT over the ETag the v4 GET answered, and `If-None-Match: *` while absent, answer 200 with the new quoted ETag (Thu 2026-12-24, testdata/r2/s3-conditional-*.json; `make r2-conditional-calibration` on `calibration/conditional-probe.json` in the private bucket) | — (another key id answers 401 `Unauthorized`: seen Fri 2026-12-25, testdata/r2/s3-get-other-key-id.json) |
 | The Workers R2 binding (the grant's write-back of the request list) | Cloudflare's local runtime | — | a `put` with `onlyIf: {etagMatches}` that does not hold returns `null` and stores nothing (Cloudflare's Workers R2 reference). Seen when a rehearsal grant's write-back meets a list the rig changed since its read and the rig's request survives to the next alarm |
 
 ## Differences from the design

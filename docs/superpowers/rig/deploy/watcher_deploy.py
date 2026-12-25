@@ -28,10 +28,13 @@ as text from backend/src/constants.py), its TBA_URL (TBA's own address, settings
 and PURGE_TOKEN. Secrets are read from Google's secret store or derived from the deploy token
 and piped to wrangler's standard input, never printed or passed as an argument.
 
-BELIEVED, not yet seen at Cloudflare: a Worker's settings GET answers 404 with error code 10007
-for a script that does not exist (as its DELETE does, seen by the rehearsal's watcher-remove);
-deleting a container application stops its instances, so the application list naming it no
-more means none runs.
+SEEN Fri 2026-12-25 (testdata/cloudflare/, read-only GETs with the deploy token): a Worker's
+settings GET answers 404, `success: false` and the one error code 10007 for a script that does
+not exist (as its DELETE does, seen by the rehearsal's watcher-remove); the container
+applications list answers 200 with `result: []` when there is none. Any other refusal ends the
+step with its line (`Refused`). BELIEVED, not yet seen: deleting a container application stops
+its instances, so the application list naming it no more means none runs (seen when the
+rehearsal's watcher-remove deletes its application while an instance runs, before W2).
 """
 import argparse
 import json
@@ -63,8 +66,10 @@ SEASON_WIDE = "SEASON_WIDE_FIELDS"
 REHEARSAL_PREFIXES = ("statbotics-matchday", "matchday-")
 
 
-class Refused(Exception):
-    pass
+# One refusal for this module and the Cloudflare client it calls (matchday_watcher.Cloudflare
+# raises it for every answer that is not a success), so each caller's `except Refused` (this
+# module's main, handover_check.py's, writer_switch.py's StepFailed) ends the step with its line.
+Refused = mw.Refused
 
 
 def ship_env(path=SHIP_ENV):
@@ -231,7 +236,14 @@ def need(name):
 
 
 def _absent(e):
-    return '"code": 10007' in str(e)
+    """Whether a refusal is Cloudflare's answer for a script that does not exist: 404 with the one
+    error code 10007 (seen for a settings GET Fri 2026-12-25, testdata/cloudflare/
+    workers-settings-absent-*.json; for a DELETE by the rehearsal's watcher-remove)."""
+    m = re.fullmatch(r"Cloudflare answered 404 to [A-Z]+ \S+: (.*)", str(e), re.S)
+    if m is None:
+        return False
+    errors = json.loads(m.group(1)) or []
+    return [x.get("code") for x in errors] == [10007]
 
 
 def present(cf, name):

@@ -1,0 +1,8 @@
+{
+ "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>Unauthorized</Code><Message>Unauthorized</Message></Error>",
+ "headers": {
+  "content-type": "application/xml"
+ },
+ "request": "GET https://ACCOUNT_ID.r2.cloudflarestorage.com/statbotics-private/calibration/conditional-probe.json (signed with key id 000\u20260)",
+ "status": 401
+}

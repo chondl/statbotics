@@ -191,6 +191,54 @@ class ConditionalWrites(unittest.TestCase):
         self.log = []
         self.r2 = api("statbotics-private", fakes.opener(self.model, self.log))
 
+    def flaky(self, faults):
+        """The model's opener behind `faults`, one per S3 request in turn (an HTTP status or an
+        exception), then the model's own answer."""
+        inner = fakes.opener(self.model, self.log)
+        left = list(faults)
+
+        def open_(req, timeout=None):
+            if "r2.cloudflarestorage" in req.full_url and left:
+                fault = left.pop(0)
+                self.log.append((req.get_method(), req.full_url, {}, req.data, timeout))
+                if isinstance(fault, int):
+                    raise urllib.error.HTTPError(req.full_url, fault, "fake", {}, io.BytesIO(b"<Error><Code>X</Code></Error>"))
+                raise fault
+            return inner(req, timeout)
+        self.r2.opener = open_
+        self.slept = []
+        self.r2.sleep = self.slept.append
+        self.r2.say = lambda line: None
+
+    def s3_puts(self):
+        return [e for e in self.log if e[0] == "PUT" and "r2.cloudflarestorage" in e[1]]
+
+    def test_a_passing_fault_of_the_s3_interface_is_tried_again_bounded(self):
+        """A 5xx or no answer from R2's S3 interface is tried again (TRIES requests in all, the
+        rig's waits between), each try signed anew; a condition that does not hold is never
+        tried again; the last fault raises naming it."""
+        self.flaky([503, urllib.error.URLError(TimeoutError("timed out"))])
+        etag = self.r2.put_conditional("failures/_started.json", b"1", None)
+        self.assertEqual(self.r2.get_tagged("failures/_started.json"), (b"1", etag))
+        self.assertEqual((len(self.s3_puts()), self.slept), (3, list(r2_api.WAITS_S)))
+        self.log.clear()
+        self.flaky([])
+        with self.assertRaises(r2_api.Conflict):
+            self.r2.put_conditional("failures/_started.json", b"2", None)
+        self.assertEqual((len(self.s3_puts()), self.slept), (1, []))
+        self.log.clear()
+        self.flaky([502, 503, 504])
+        with self.assertRaises(r2_api.R2Error) as cm:
+            self.r2.put_conditional("failures/_started.json", b"3", etag)
+        self.assertIn("504", str(cm.exception))
+        self.assertEqual(len(self.s3_puts()), r2_api.TRIES)
+        self.log.clear()
+        self.flaky([urllib.error.URLError(TimeoutError("timed out"))] * 3)
+        with self.assertRaises(r2_api.R2Error) as cm:
+            self.r2.put_conditional("failures/_started.json", b"3", etag)
+        self.assertIn("no answer", str(cm.exception))
+        self.assertEqual(self.r2.get("failures/_started.json"), b"1")
+
     def test_the_v4_interface_writes_whatever_the_condition_says_as_seen(self):
         # testdata/r2/conditional-match-stale.json and -existing-none-match.json: 200, written.
         for name in ("conditional-match-stale.json", "conditional-existing-none-match.json"):
@@ -250,7 +298,7 @@ class ConditionalWrites(unittest.TestCase):
         r2._key_id = "another-id"
         with self.assertRaises(r2_api.R2Error) as cm:
             r2.put_conditional("k", b"1", None)
-        self.assertIn("403 InvalidAccessKeyId", str(cm.exception))
+        self.assertIn("401 Unauthorized", str(cm.exception))  # as testdata/r2/s3-get-other-key-id.json
 
     def test_the_model_answers_as_the_recordings_do(self):
         r2 = r2_api.R2Api("statbotics-private", TOKEN, ACCOUNT, opener=fakes.opener(self.model))

@@ -36,8 +36,11 @@ build proceeds on the option recommended for each.
 - **A cycle** is one round of the watcher: ask, compute, write. A cycle starts every 30 s,
   or when the one before it ends if that took longer. **A publish** is a cycle's writing
   when it found a change.
-- **The tick** is the five-minute pipeline that runs production as built. **The cutover**
-  is moving production from the tick to the watcher: the owner's decision.
+- **The tick** is the five-minute pipeline that runs production as built. **The writer
+  switch** is moving production's writing from the tick to the watcher (`DATA_WRITER` in
+  `ship.env`; [the watcher-in-production design](2026-12-24-watcher-in-production-design.md)).
+  It is not **the routing switch**, which moves the API addresses to the API Worker
+  (DEPLOY.md §3, "The routing switch").
 - **The row store** is the database the API Worker answers the public API from, as built.
   **Prepared files** are the data files pages read, at the mirror's **data address**.
 - **A score's own changes** are the about 30 files and 75 rows its data changes directly:
@@ -47,7 +50,8 @@ build proceeds on the option recommended for each.
   changes about 2,440 more rows. In prepared files they are kept in files of their own, the
   season figures file and the team figures parts of
   [the season-file design](2026-12-23-season-file-design.md), so one score writes 45 files
-  (64 writes with the index, team part files and live copies; measured).
+  (61 writes with the index, team part files and live copies; measured, `make
+  season-file-volume`).
 - **The starter** is a small Cloudflare Worker that asks TBA when the watcher is not
   running, starts and stops the watcher, purges Cloudflare's copies of changed files, and
   grants **the write right**, which one watcher holds at a time.
@@ -97,7 +101,8 @@ flowchart TB
   its teams first, and other teams' ranks and percentiles some seconds later.
   [Details](2026-12-23-match-day-watcher-design-details.md#writing).
 - **Pages** keep the index and each file they read as current for 30 s and 30 s, where
-  pages as built keep them 60 s each; this ships with the cutover.
+  pages as built keep them 60 s each; this is in [the backlog](../backlog.md), not part of
+  the writer switch, which meets the 5-minute constraint without it.
 - **Where it runs.** The watcher runs in a Cloudflare container of 2 vCPU and 4 to 6 GiB.
   Two things are built for that size, both shown necessary by the measurements: the past
   seasons' team years, which every render of team pages reads as objects (about 2.7 GB and
@@ -122,26 +127,43 @@ flowchart TB
 
 ## How late a change can be
 
-Worst case, from the moment TBA's server has a score to the moment it can be seen, on the
-slower of the two speeds of host measured (they differ about twofold) and with R2's
-slowest measured writes (0.54 s at the median). Each link's figure and mark is in the
-[details](2026-12-23-match-day-watcher-design-details.md#how-late-a-change-can-be). The
-compute and rows figures are measured in containers; the render of the files a score
-writes (45 files, measured locally and doubled for a slow host) and their upload (rounds of
-128 at the measured put medians) are believed from measured parts and must be measured by
-the rehearsal.
+From the moment TBA's own API would give a change to the moment a client or a visitor can
+see it, on the slower of the two kinds of Cloudflare host seen (they differ about twofold),
+with local seconds scaled to a container by 1.25 (the compute step's container measurement)
+to 3 (the rating steps' ratio, a deliberate upper bound). The figures, and the working of
+each link, are
+[the architecture page's §5](https://github.com/chondl/statbotics/blob/docs/soc-progress-6/docs/superpowers/plans/2026-12-24-match-day-architecture.md#5-likely-performance),
+from the whole-day local run of the recorded Saturday and the week-1 local run. Fixed
+waiting: TBA's own cache 61 s (seen), up to one cycle 30 s, the API Worker's cache 30 s, the
+purge reaching the edge 7 s (estimated), and inside an open visit the page's two copies at
+30 s each: 121 s to the API, 98 s to a page loaded, 158 s to a page reached inside an open
+visit. Pages as built keep each copy 60 s, which adds 60 s to the last column until the
+backlog's 30 s copies ship.
 
-| | API | Page loaded | Page reached within an open visit |
-|---|---|---|---|
-| TBA's own cache (seen) | 61 s | 61 s | 61 s |
-| The watcher: the cycle under way, asking, computing, writing | 73 s | 57 s | 57 s |
-| Caches: the API Worker's 30 s (code); the page's 30 s and 30 s (the design) | 30 s | 0 s | 60 s |
-| **Weeks 2 to 8: total, margin** | **164 s, 136 s** | **118 s, 182 s** | **178 s, 122 s** |
-| **Week 1 as TBA served it (17,624 rows, 388 files)** | **294 s, 6 s; the score itself 140 s** | **154 s, 146 s** | **214 s, 86 s** |
-| *As measured, without the two items, weeks 2 to 8* | *226 s* | *279 s* | *339 s, 39 s over* |
+**Weeks 2 to 8, slow host** (bold is over 300 s):
 
-- **On a fast host with fast writes**: weeks 2 to 8 give 145, 107 and 167 s; week 1 198,
-  112 and 172 s.
+| Path | ×1.25, median cycle | ×3, median cycle | ×1.25, 90th percentile cycle | ×3, 90th percentile cycle |
+|---|---|---|---|---|
+| API: the score's own rows | 146 s | 210 s | 199 s | **338 s** |
+| API: every changed row | 154 s | 218 s | 222 s | **366 s** |
+| Page loaded | 127 s | 198 s | 186 s | **340 s** |
+| Page reached inside an open visit | 187 s | 258 s | 246 s | **400 s** |
+
+**Week 1, slow host** (bold is over 300 s):
+
+| Path | ×1.25, median cycle | ×3, median cycle | ×1.25, slowest of three cycles | ×3, slowest of three cycles |
+|---|---|---|---|---|
+| API: the score's own rows | 143 s | 213 s | 185 s | **312 s** |
+| API: every changed row, rows at 226 a second (measured) | 229 s | **311 s** | 270 s | **410 s** |
+| API: every changed row, rows at 800 a second (estimated) | 173 s | 255 s | 214 s | **354 s** |
+| Page loaded | 133 s | 219 s | 178 s | **328 s** |
+| Page reached inside an open visit | 193 s | 279 s | 238 s | **388 s** |
+
+- **Read across**: at ×1.25 every path holds with at least 30 s to spare up to the 90th
+  percentile cycle and the slowest of three week-1 cycles. At ×3 week 1's every-row path
+  misses at the median cycle (311 s), and every path misses at the 90th percentile or
+  slowest cycles. The slowest tenth of cycles is not covered; timing whole cycles in a
+  container settles it.
 - **Week 1's rows are the thin link**: 17,624 rows take 41 to 78 s to build and send,
   longer than a cycle, so a cycle's rows can wait for the previous cycle's; the plan tunes
   their batching before the real rehearsal. Postings, corrections and restarts are in
@@ -159,22 +181,32 @@ the rehearsal.
 ## Cost through the year
 
 On 2026's calendar: 12,296 publishes drive the write rows, 4,066 watch-day hours the
-container row. [Derivations](2026-12-23-match-day-watcher-design-details.md#cost-through-the-year).
+container row. The figures are
+[the architecture page's §4](https://github.com/chondl/statbotics/blob/docs/soc-progress-6/docs/superpowers/plans/2026-12-24-match-day-architecture.md#4-likely-cost)
+at 2 processors and 6 GiB, with what
+[the watcher-in-production design](2026-12-24-watcher-in-production-design-details.md#cost-through-the-year)
+adds (past-season runs, the nightly recheck of past seasons, dated frozen answers, superseded
+files kept until the removal).
 
-| Part | A year |
-|---|---|
-| Workers Paid plan (already paid) | $60 |
-| The watcher's container on watch days, 2 vCPU, 4 to 6 GiB | $178 to $251 |
-| The watcher's starts on other days | $2 to $8 |
-| The nightly pass, every night | $8 to $10 |
-| The starter, its asking and purges | $0, inside the plan |
-| Prepared file writes | $0 to $1 |
-| Row writes | $111 to $188 |
-| Reads after purges, Durable Object time, files awaiting removal | $0 to $141 |
-| **The year** | **$359 to $659: $30 to $55 a month, $42 at the middle** |
+| Part | Low | Middle | High |
+|---|---|---|---|
+| Workers Paid plan (already paid) | $60 | $60 | $60 |
+| The watcher's container on watch days, 2 processors 6 GiB | $251 | $255 | $276 |
+| The watcher's starts on other days | $2 | $5 | $8 |
+| The nightly pass, every night | $8 | $9 | $10 |
+| The starter, its asking and purges | $0 | $0 | $0 |
+| Prepared file writes | $0 | $0 | $1 |
+| Row writes (1.0 row billed per row changed, measured) | $0 | $0 | $4 |
+| Reads after purges | $0 | $3 | $19 |
+| The row store's running time | $0 | $48 | $96 |
+| Superseded files kept until the removal | $0 | $3 | $6 |
+| Past-season runs, the nightly past recheck, dated frozen answers | $0 | $2 | $4 |
+| **The year** | **$321** | **$385** | **$484** |
+| **A month** | **$27** | **$32** | **$40** |
 
-The middle is under $50. Memory is billed while running: as built, at 8 GiB, the year would
-be $42 to $61 a month, which is why holding the past seasons compactly is in this build.
+Under $50 a month at every point. If Cloudflare bills two processors only as its listed
+8 GiB size, the year is $73 more: $557 at the high end, $46 a month. Memory is billed while
+running, which is why holding the past seasons compactly is in this build.
 Prepared file writes are about 1.4 million a year with season-wide figures in their own
 files, 0.95 million in March, the busiest month, at R2's free million a month
 ([the season-file design](2026-12-23-season-file-design.md#figures)). Season-wide figures
@@ -208,16 +240,16 @@ removes most of that.
 |---|---|
 | 1. API latency | Met as built: the API Worker answers from the row store with its cache, queues a client past 4 requests in flight, answers 429 past 600 a minute, and its answers are compared with the server's for compatibility. New is only the writing every cycle, judged by the rehearsal |
 | 2. Static pages | Met: pages still read only prepared files; the purge and the 30 s copies run no Worker on a page's request |
-| 3. 5 minutes | Met in weeks 2 to 8 once the two build items are in (margins 136, 182 and 122 s on a slow host, believed from measured parts); without them, as measured, a page within an open visit is 339 s, not met. Week 1 (schedules are posted 24 hours or less ahead, so no later schedule is held): met, with only 6 s of margin for the ratings in the API on a slow host until the rows' batching is tuned. Not met for events far ahead and settled corrections (Choice 4), and across a host restart (Choice 3); thin on days without play (Choice 2) |
-| 4. Cost | $30 to $55 a month, $42 at the middle: under $50 at the middle; with the later improvement $25 to $50 |
-| 5. Cloudflare | The watcher, the starter, the nightly pass, the row store and the pages run on Cloudflare and use nothing at Google. Still at Google after the cutover: the daily recheck of past seasons, team details and icons, until the [server design](2026-12-16-server-on-cloudflare-design.md) moves them |
+| 3. 5 minutes | Met on a slow host up to the 90th percentile cycle in weeks 2 to 8 and the slowest of three week-1 cycles at the lower scaling (at least 30 s to spare); at the upper scaling week 1's every-row path misses at the median cycle (311 s) and every path misses at the slower cycles ([How late a change can be](#how-late-a-change-can-be)). Schedules are posted 24 hours or less ahead, so no later schedule is held. Not met for events far ahead and settled corrections (Choice 4), and across a host restart (Choice 3); thin on days without play (Choice 2) |
+| 4. Cost | $27 to $40 a month, $32 at the middle, at 2 processors and 6 GiB; $46 at the high end if two processors are billed as the 8 GiB size |
+| 5. Cloudflare | The watcher, the starter, the nightly pass, past-season runs, the row store and the pages run on Cloudflare and use nothing at Google. After the writer switch nothing at Google writes: the daily jobs move to the watcher and the nightly pass ([the watcher-in-production design](2026-12-24-watcher-in-production-design.md), "Where Google's jobs go") |
 | 6. Prompt team lists | Met: asked every day, every 30 s within 7 days of an event |
 
-## Running beside production until the cutover
+## Running beside production until the writer switch
 
 The watcher runs only on the rehearsal's own resources, guarded as the rehearsal is;
-production's routing, settings and pages do not change until the cutover.
-[Details](2026-12-23-match-day-watcher-design-details.md#running-beside-production-until-the-cutover).
+production's settings and pages do not change for it until the writer switch.
+[Details](2026-12-23-match-day-watcher-design-details.md#running-beside-production-until-the-writer-switch).
 
 ## Choices for the owner
 
@@ -289,8 +321,8 @@ whole season's 4.2 to 9.0 s), would shorten the cycle 2 to 5 s.
 ## Differences from the code as built
 
 The tick is replaced by the watcher and the starter (in the rehearsal now, in production
-at the cutover); the watcher keeps its state in R2, not Google's storage; TBA is asked every
-day of a live season, team lists included; pages keep their copies 30 s from the cutover;
+at the writer switch); the watcher keeps its state in R2, not Google's storage; TBA is asked every
+day of a live season, team lists included;
 the rehearsal gains the watcher, an edge-read data address, postings and rules from each
 change's appearance; the [server design](2026-12-16-server-on-cloudflare-design.md)'s
 watcher and purge-only token are replaced, and its row costs were a quarter of the

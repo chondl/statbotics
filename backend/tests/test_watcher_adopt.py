@@ -144,7 +144,7 @@ def test_adopt_copies_every_key(google, capsys):
     # One line per object written, each in the contract's form.
     adopted = [line for line in lines if line.startswith("ADOPT ") and not line.startswith("ADOPT row-code")]
     keys = {line.split()[1] for line in adopted}
-    assert keys == set(got) - {writer_state.KEY, "failures/job-reprocess.json"}
+    assert keys == set(got) - {writer_state.KEY, "failures/writer-switch-jobs.json"}
     for line in adopted:
         assert line.split()[2] == "written" and line.split()[3] == f"bytes={len(got[line.split()[1]])}"
     from src.row_store import rows
@@ -156,7 +156,7 @@ def test_adopt_copies_every_key(google, capsys):
     code, lines = run_adopt(capsys)
     assert code == 0
     assert all(line.split()[2] == "unchanged" for line in lines if line.startswith("ADOPT ") and "row-code" not in line)
-    assert [k for k in site_store.PRIVATE_FAKE.puts[puts:] if k != "failures/job-reprocess.json"] == []
+    assert [k for k in site_store.PRIVATE_FAKE.puts[puts:] if k != "failures/writer-switch-jobs.json"] == []
 
 
 def test_adopt_carries_sweep_etags(google, capsys):
@@ -300,3 +300,18 @@ def test_adopt_stops_without_google_s_index(monkeypatch, capsys):
     with pytest.raises(adopt.NothingToAdopt):
         adopt.main()
     assert adopt.MANIFEST_KEY not in site_store.PRIVATE_FAKE.objects
+
+
+def test_the_adoption_and_the_return_job_run_under_a_source_the_drain_does_not_hold():
+    """A failed adoption leaves its source's run open (``last_started`` after
+    ``last_finished``); the next ship's drain must not wait that out for an hour with the
+    server refusing and no writer. So the adoption and the return job run under their own
+    source, ``writer-switch-jobs``, which has no ``open_s`` (the drain judges only sources with
+    one), and never under ``job-reprocess``, which the drain holds open for 3,600 s."""
+    from src import failures
+    from src.watcher import return_to_tick
+
+    assert adopt.SOURCE == return_to_tick.SOURCE == "writer-switch-jobs"
+    table = {s["name"]: s for s in json.loads((Path(failures.__file__).parent / "sources.json").read_text())["sources"]}
+    assert "open_s" not in table["writer-switch-jobs"]
+    assert table["writer-switch-jobs"]["late"] == {"rule": "never"}
