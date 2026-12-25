@@ -104,9 +104,10 @@ joined, and its bytes stay the fill's.
   as today; both are judged as `team/{n}` is there. A team with a current-season row and none
   in the part has the part read once more from the network, then the status line.
 
-- **A page joins only matching files** (Choice 3, decided). The reader takes every event
-  file's digest from its bytes, wherever it read them (live copy, index, probe), and the
-  store keeps it with the copy. When the event file in hand and the season figures file do
+- **A page joins only matching files** (Choice 3, decided). The reader takes the digest of
+  every event file without the old fields from its bytes, wherever it read them (live copy,
+  index, probe), and the store keeps it with the copy; a file with the old fields is never
+  joined and costs no digest. When the event file in hand and the season figures file do
   not match (two live copies a publish apart at the edge, a copy held one publish longer, a
   copy stored by an earlier build with no digest), the page reads the index once more at an
   address no cache holds (`manifest.bin?fresh=…`) and, in one stage after it, the current

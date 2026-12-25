@@ -503,7 +503,8 @@ read from two families of files beside the files they complete, and no component
 - **A page joins only matching files** (the design's Choice 3, decided Thu 2026-12-24). A
   live season's season figures file names each event file's digest (`event_digests`: the
   first 12 hex digits of the SHA-256 of its compressed bytes, the end of its versioned key).
-  The reader takes every event file's digest from its bytes (`digest` on the read's result,
+  The reader takes the digest of every event file without the old fields (no `year`; a file
+  with them is never joined) from its bytes (`digest` on the read's result,
   the reader's `digest` dependency: Web Crypto in `storage.tsx`), wherever it read it, and
   the store keeps it in the record with the copy. `readEventFile` joins only when the season
   figures file names the event file's digest (`matching`); otherwise (two live copies a

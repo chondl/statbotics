@@ -48,10 +48,14 @@ export type ReaderDeps = {
 // arrived; `digest`, an event file's (DIGESTED).
 type Answer<T> = { data: T | null; httpStatus: number | null; digest?: string };
 
-// The files whose digest the reader takes from their bytes: event files, which a page joins
-// only with the season figures file naming that digest (the season-file design's Choice 3:
-// a page joins only matching files), wherever it read them (live copy, index, store).
+// The files whose digest the reader takes from their bytes: event files without the old
+// fields (no `year`: the writer leaves the key out as a whole, with every team event's
+// `epa.norm`), which a page joins only with the season figures file naming that digest (the
+// season-file design's Choice 3: a page joins only matching files), wherever it read them
+// (live copy, index, store). A file with the old fields is drawn from its own fields and
+// never joined, so it costs no digest.
 const DIGESTED = /^event\//;
+const joined = (data: unknown) => (data as { year?: unknown } | null)?.year === undefined;
 
 // The digest a versioned key's URL names (`v2/event/2027aaa.3f9a0c1b2d4e.bin`); null for
 // another address (an epoch file, a live copy).
@@ -145,7 +149,7 @@ export function makeReader(deps: ReaderDeps): Reader {
     } catch (e) {
       return { data: null };
     }
-    return path !== null && DIGESTED.test(path)
+    return path !== null && DIGESTED.test(path) && joined(data)
       ? { data, digest: await deps.digest(bytes) }
       : { data };
   }

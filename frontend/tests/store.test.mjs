@@ -1479,7 +1479,7 @@ test("team 10500 reads season part 10000", async () => {
 });
 
 // The real reader over a fake data address, with the handover storage.tsx gives it.
-function realReaderWorld(early, idb = new Map(), offline = false) {
+function realReaderWorld(early, idb = new Map(), offline = false, event = aaa(1)) {
   const B = "https://data.test";
   const zip = (o) => {
     const b = deflateSync(Buffer.from(JSON.stringify(o)));
@@ -1487,8 +1487,8 @@ function realReaderWorld(early, idb = new Map(), offline = false) {
   };
   const objects = new Map([
     ["manifest.bin", zip({ schema: 2, blobs: { [AAA]: "v2/event/2027aaa.ab" } })],
-    ["live/event/2027aaa.bin", zip(aaa(1))],
-    ["v2/event/2027aaa.ab.bin", zip(aaa(1))],
+    ["live/event/2027aaa.bin", zip(event)],
+    ["v2/event/2027aaa.ab.bin", zip(event)],
   ]);
   const sent = [];
   const send = async (url) => {
@@ -1538,8 +1538,8 @@ test("each early read is taken once by the reader's fetch", async () => {
   early[`${w.B}/manifest.bin`] = w.send(`${w.B}/manifest.bin`);
   assert.equal(w.sent.length, 2);
   const r = await w.store.readFreshOrSettled(AAA, eventFresh);
-  assert.deepEqual(r, { status: "ok", data: aaa(1), digest: r.digest });
-  assert.match(r.digest, /^[0-9a-f]{12}$/);
+  // A file with the old fields (`year`) is drawn from them and needs no digest.
+  assert.deepEqual(r, { status: "ok", data: aaa(1) });
   // Both early reads were taken; the reader sent nothing of its own.
   assert.deepEqual(Object.keys(early), []);
   assert.equal(w.sent.length, 2);
@@ -1967,15 +1967,18 @@ test("a page read sharing an intent read's season figures read of another event 
 // --- Choice 3: a page joins only matching files ------------------------------------------
 
 test("an event file's digest is kept with its stored copy and drawn with it", async () => {
+  // An event file without the old fields (no `year`), as a live season's after ship 3.
+  const { year, ...leftOut } = aaa(1);
+  void year;
   const idb = new Map();
-  const w = realReaderWorld({}, idb);
+  const w = realReaderWorld({}, idb, false, leftOut);
   const first = await w.store.readFreshOrSettled(AAA, eventFresh);
   assert.match(first.digest, /^[0-9a-f]{12}$/);
   await tick();
   assert.equal(idb.get(`v7_${AAA}`).digest, first.digest);
   // A later load inside the minute draws the stored copy, with its digest, and asks nothing.
   const sent = w.sent.length;
-  const again = await realReaderWorld({}, idb).store.readFreshOrSettled(AAA, eventFresh);
+  const again = await realReaderWorld({}, idb, false, leftOut).store.readFreshOrSettled(AAA, eventFresh);
   assert.deepEqual(again, first);
   assert.equal(w.sent.length, sent);
 });

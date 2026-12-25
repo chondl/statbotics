@@ -226,7 +226,8 @@ the open case, and only for an event file without the old fields.
 Decided Thu 2026-12-24: a page joins only matching files. What a page does:
 
 - **The digest of what it holds.** The reader (`core/reader.ts`, `digest` dependency, Web
-  Crypto's SHA-256 in `storage.tsx`) takes the digest of every event file's bytes, wherever
+  Crypto's SHA-256 in `storage.tsx`) takes the digest of the bytes of every event file
+  without the old fields (no `year`; one with them is never joined and costs none), wherever
   read (live copy, index, probe, the head script's early read), as `digest` on the read's
   result; the store keeps it in the record (`digest` beside `address`) and gives it with a
   stored copy. A copy stored by an earlier build has none and matches nothing.
