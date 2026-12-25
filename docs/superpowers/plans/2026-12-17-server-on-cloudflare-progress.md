@@ -213,6 +213,72 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Thu 2026-12-24 night: the cutover not made, the window refused
+
+Release `e933e6c0` in production (ship log `20261225T022156Z-e933e6c08a60.log`, Thu 12-24
+18:21 PT, `api-routes: … names statbotics-proxy (unchanged)`, `ship: live in 395 s`, last line
+`ship: ok`). `make synthetic-test PART=bursts` passed 7 of 7 at 18:43 PT. Nothing shipped,
+`ship.env` unchanged, no pull request opened.
+
+**The window.** `make quiet-hours SYNTHETIC_WINDOW=20-24` Thu 12-24 19:14 PT, exit 1: `the
+window 20:00 to 00:00 PT does not hold: it has 714 requests a day more than 06:00 to 10:00
+PT, over the noise of the mean, 444`. The window has 1,330 public requests an hour (20:00
+1,274, 21:00 1,230, 22:00 1,688, 23:00 1,127); the quietest four hours, 06:00 to 10:00 PT,
+about 1,151 an hour. No four-hour window that starts tonight is quieter: each holds 22:00
+(1,688) or an hour of 00:00 to 04:00 (1,470 to 1,866). The refusal stands; `SYNTHETIC_WINDOW` stays
+`11-17`. Independently of the reading, a resume keeps the window its run file's first line
+records (`11-17` for `20261224T234855Z-bbcd0dc214ab.jsonl`; the Makefile's
+`SYNTHETIC_RUN_WINDOW` and the runner's `--resume`), so a window given on the command line
+is not used by a resume and the resume cannot run outside 11:00 to 17:00 PT. It was not
+started. The run's lines through `metrics/633` were asked on release `bbcd0dc2`; the
+cutover ship would carry `e933e6c0`, whose API Worker reads the row store with a bounded
+retry, so condition 4's "on the release the cutover ship carries" is met for the resumed
+part only.
+
+**The reads**, Thu 12-24 19:15 to 19:18 PT:
+
+- `make cutover-report AT=2026-12-25T03:20:00Z BEFORE_HOURS=72`: every copies block of at
+  least 100 `within` (team_year ordinary 33,228, 99th 0.22 s; event ordinary 0.44 s;
+  team_event ordinary 0.30 s and bulk 0.46 s; match ordinary 0.80 s and bulk 14,998 at 0.44
+  s, max 7.8 s); 4xx not above the server's; 5xx 0.0% everywhere. Synthetic test hours
+  15:00 to 19:00 PT left out (7,557 requests).
+- `make slow-requests HOURS=24`: 34 slow lines of real clients; `queued by the limits` 0,
+  `reaching the client's queue object` 0, `not told apart` 5 (lines before `e933e6c0`, worst
+  2.8 s Thu 12-24 02:28 PT), publish number 9, other 21 (4 over, the worst
+  STATBOTICS-SERVER-14's 19.9 s). Over the last hour (since the new fields): 2 slow, none
+  in a queue cause.
+- `make limits-table HOURS=24`: Thu 12-24 22 waited (in all 5.5 s, the longest 2.5 s,
+  blue-banner), 0 refused (429), 0 tickets dropped; other clients during 10 burst
+  intervals: 1,424 answered, 99% 0.46 s, max 1.6 s.
+- The new queue fields and `store_retries` on the API Worker's lines since 18:28 PT (a
+  read of the Sentry log lines, no rig target reads them yet): 58 `client-limits` lines,
+  1,482 requests, `store_retries` 0 on every line. The 100 latest slow lines are all the
+  synthetic test's bursts: `queue_reach_ms` 77 to 202 ms and `queue_sync_ms` 14 to 63 ms
+  on every one; the over-limit client's long `queue_ms` (up to 30.1 s) is
+  `queue_wait_ms` (its turn, the limits acting), never the reach. So since the fields
+  exist, reaching the client's queue object costs at most about 0.2 s even under the
+  over-limit burst; the 3.8 to 7.8 s queue times of Wed 12-23 05:06 PT have not recurred
+  and their cause is still not found.
+
+### Before the cutover ship: the conditions on Thu 2026-12-24 night
+
+| Line | State | Evidence |
+|---|---|---|
+| 1 Phase 1 verified | waived | the owner's decision of Thu 12-24 (the rehearsal) |
+| 2 The bake | met | Thu 12-17 to Sun 12-20 |
+| 3 Every difference classified | met | as Thu 12-24 afternoon |
+| 4 The synthetic test passed | not met | stopped at `metrics/633` (0 Worker defect); the resume keeps its window `11-17`; `quiet-hours` refused 20-24 |
+| 5 The timing verdict | not met | copies `within` in every block of 100; bursts 7/7 at 18:43 PT; item 4 of the pass condition (the run's latency lines) waits for the whole run |
+| 6 The 5xx share | met | 0.0% at the API Worker in every block |
+| 7 No outside caller | met | as Thu 12-24 afternoon |
+| 8 to 13, 17 | met | `legacy-forward-check: ok` at the ship of `e933e6c0` |
+| 14 Burst isolation | met | `during 10 burst intervals: 1,424 answered … 99% 0.46 s` |
+| 15 The publish step's cost | waived | the owner's decision of Thu 12-24 (the rehearsal) |
+| 16 The synthetic test after the fixes | not met | as line 4 |
+
+The smallest way to meet 4, 5 and 16: `make synthetic-test RESUME=docs/superpowers/rig/deploy/synthetic-runs/20261224T234855Z-bbcd0dc214ab.jsonl`
+inside 11:00 to 17:00 PT (the next is Fri 12-25), after `quiet-hours` still holds there.
+
 ## Thu 2026-12-24 afternoon: the cutover not made, the synthetic test's bursts not judged
 
 The owner decided on Thu 2026-12-24 to make the cutover without the match-day rehearsal; that
