@@ -78,7 +78,9 @@ VALID = {"ROW_STORE_SEND_BUDGET_S": "15", "ROW_STORE_RECORDS": "google"}
 # Tunables the roll sets from ship.env (the API latency lines design, and the run
 # lines' progress ceiling): not required, each with a default.
 ROLL_TUNABLES = ("API_SLOW_S", "API_SUMMARY_S", "API_STALL_S", "API_LINES_PER_DAY", "API_STALLS_PER_DAY",
-                 "RUN_PROGRESS_LINES_PER_DAY", "ROW_STORE_BATCH_ROWS", "ROW_STORE_PAUSE_S")
+                 "RUN_PROGRESS_LINES_PER_DAY", "ROW_STORE_BATCH_ROWS", "ROW_STORE_PAUSE_S", "WATCHER_RUNS")
+# Given to every job beside JOB: where a watcher runs, the Makefile's derivation of DATA_WRITER.
+JOB_TUNABLES = ("WATCHER_RUNS",)
 
 
 def _production(monkeypatch):
@@ -112,7 +114,8 @@ def test_the_lists_hold_the_interface_names():
 def test_the_api_latency_tunables_have_the_design_s_defaults(monkeypatch):
     for name in ROLL_TUNABLES:
         monkeypatch.delenv(name, raising=False)
-    assert [settings.tunable(n) for n in ROLL_TUNABLES] == ["1.0", "300", "5", "5000", "100", "1500", "500", "0.05"]
+    assert [settings.tunable(n) for n in ROLL_TUNABLES] == ["1.0", "300", "5", "5000", "100", "1500", "500", "0.05",
+                                                            "none"]
     monkeypatch.setenv("API_SLOW_S", "0.5")
     assert settings.tunable("API_SLOW_S") == "0.5"
 
@@ -259,7 +262,7 @@ def test_list_service_job_and_roll_print_exactly_the_interface_names():
     # sets as plain values nor what it attaches as secrets, so the first ship that
     # adds a secret is not stopped by settings-check.
     assert service.stdout.splitlines() == [n for n in SERVICE if n not in ROLL + ROLL_SECRETS]
-    assert _settings_cli("--list", "job", env=env).stdout.splitlines() == list(JOB)
+    assert _settings_cli("--list", "job", env=env).stdout.splitlines() == list(JOB + JOB_TUNABLES)
     assert _settings_cli("--list", "roll", env=env).stdout.splitlines() == list(ROLL + ROLL_TUNABLES)
     assert _settings_cli("--list", "roll-secrets", env=env).stdout.splitlines() == list(ROLL_SECRETS)
     # The lists are names, not a check: they print whatever PROD holds.

@@ -110,6 +110,7 @@ def test_the_sources_table_is_loaded_from_sources_json():
         deadline_s=1800,
         late={"rule": "no-finish", "minutes": 15},
         visible={"minutes": 15},
+        open_s=3600,
     )
     assert failures.SOURCES["cycle-current"].job is None
     assert failures.SOURCES["job-reprocess"].late == {"rule": "never"}

@@ -298,7 +298,7 @@ class Ship(MakeCase):
         with open(os.path.join(HERE, "ship.env")) as f:
             env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
         for name in settings_list("roll")[3:]:
-            if name not in ("BACKEND_URL", "ROW_STORE_SEND_BUDGET_S", "ROW_STORE_RECORDS"):
+            if name not in ("BACKEND_URL", "ROW_STORE_SEND_BUDGET_S", "ROW_STORE_RECORDS", "WATCHER_RUNS"):
                 self.assertIn(f"{name}={env[name]}", value.split(","))
         # The tick keeps the row store's records in Google's storage, as it always has.
         self.assertIn("ROW_STORE_RECORDS=google", value.split(","))
@@ -594,6 +594,45 @@ class Ship(MakeCase):
             self.assertIn("API_ADDRESSES_SERVED_BY", out + err)
             self.assertIn(f"'{value}'", out + err)
             self.assertFalse(self.calls("gcloud") or self.calls("yarn") or self.calls("proxy_secrets"), value)
+
+    def test_a_data_writer_other_than_tick_or_watcher_stops_the_ship_before_anything_is_built_naming_it(self):
+        """The writer switch's declared state (the watcher-in-production plan, interface 1):
+        any value but the two is refused before a build, a roll or an upload."""
+        for value in ("Tick", "", "starter", "none"):
+            open(self.log, "w").close()
+            rc, out, err = self.make("ship", f"DATA_WRITER={value}")
+            self.assertNotEqual(rc, 0, value)
+            self.assertIn(f"DATA_WRITER must be tick or watcher in ship.env, not '{value}'", out + err)
+            self.assertFalse(self.calls("gcloud") or self.calls("yarn") or self.calls("proxy_secrets"), value)
+
+    def test_watcher_runs_is_derived_from_data_writer_alone_and_given_to_the_roll_and_every_job(self):
+        """WATCHER_RUNS is the Makefile's derivation of DATA_WRITER (the contract's
+        `data_writer`), in the roll's settings and every Cloud Run job's: `none` under ship.env's
+        `tick`, today's value, so W1 changes nothing the server does."""
+        with open(os.path.join(BACKEND, "tests", "data", "writer_state_contract.json")) as f:
+            derived = json.load(f)["data_writer"]
+        with open(os.path.join(HERE, "ship.env")) as f:
+            env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+        self.assertEqual(env["DATA_WRITER"], "tick")
+        for writer in ("tick", "watcher"):
+            runs = derived[writer]["WATCHER_RUNS"]
+            self.assertEqual(self.printed("WATCHER_RUNS", f"DATA_WRITER={writer}"), runs)
+            self.assertIn(f"WATCHER_RUNS={runs}", self.printed("JOB_ENV", f"DATA_WRITER={writer}").split("|"))
+            self.assertIn(f"WATCHER_RUNS={runs}", self.printed("ROLL_ENV", f"DATA_WRITER={writer}").split(","))
+        self.assertEqual(self.printed("WATCHER_RUNS", "DATA_WRITER=elsewhere"), "")
+
+    def test_ship_env_names_production_s_watcher_resources_as_the_contract_does(self):
+        """The production starter's name and its containers' sizes (interface 12): one home,
+        ship.env, never a rehearsal name."""
+        with open(os.path.join(BACKEND, "tests", "data", "watcher_production_contract.json")) as f:
+            names = json.load(f)["ship_env"]
+        with open(os.path.join(HERE, "ship.env")) as f:
+            env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+        for name, value in names.items():
+            self.assertEqual(env[name], value, name)
+            self.assertNotIn("matchday", value, name)
+        for name in ("WATCHER_SIZE", "NIGHTLY_SIZE"):
+            self.assertRegex(env[name], r"^[1-9][0-9]*x[1-9][0-9]*x[1-9][0-9]*$", name)
 
     def test_api_routes_and_upload_proxies_are_given_the_routing_switch_and_the_release_s_deploy_sh(self):
         for served in ("statbotics-proxy", "statbotics-api-worker"):
