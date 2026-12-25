@@ -81,11 +81,20 @@ export function closeDue(state: PastState, current: number, cal: number): number
   return closedNow && state.closed < trailing ? trailing : null;
 }
 
-// Whether a waiting result may be handed to the watcher now.
+// Whether a waiting result may be handed to the watcher now. A window close's result goes as
+// soon as no pass runs, whatever the day: until it is installed the watcher holds the retiring
+// season as last computed while the past copy lacks it, so no nightly pass may run meanwhile
+// (`closePending`), and the tick's window close too is one whole render on its day.
 export function handable(w: Waiting, watch: boolean, nightly: { date: string | null; name: string | null }): boolean {
   if (nightly.name !== null) return false;
-  if (!watch) return true;
+  if (!watch || w.result.close) return true;
   return w.during_pass || nightly.date !== w.night;
+}
+
+// Whether a window close is queued, running or its result not yet handed: no nightly pass
+// starts meanwhile (the watcher's `/freeze` answers 409 until the handed result is installed).
+export function closePending(state: PastState): boolean {
+  return state.queue.some((q) => q.close) || state.results.some((w) => w.result.close);
 }
 
 export type Reply = { status: number; body: unknown };

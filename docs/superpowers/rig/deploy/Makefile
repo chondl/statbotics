@@ -462,6 +462,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  first upload-proxies $(UPLOAD_PROXIES_CMD); \
 	  first legacy-forward-check $(LEGACY_FORWARD_CHECK_CMD); \
 	  first writer-switch-prepare $(WRITER_SWITCH_PY) --prepare $(WRITER_SWITCH_ARGS); \
+	  first failure-init $(FAILURE_CHECK) --init $(PRIVATE_ARGS); \
 	  first roll bash -c '$(ROLL_CMD)'; \
 	  first writer-switch $(WRITER_SWITCH_PY) --switch $(WRITER_SWITCH_ARGS); \
 	  first starter-deploy $(STARTER_DEPLOY_CMD); \
@@ -474,7 +475,6 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  live=$$(( $$(date -u +%s) - start )); \
 	  echo "ship: live in $$live s"; \
 	  [ $$live -le 300 ] || echo "ship: finding: over 5 minutes to live"; \
-	  step failure-init $(FAILURE_CHECK) --init $(PRIVATE_ARGS); \
 	  step api-worker-check $(API_WORKER_CHECK_CMD); \
 	  step ship-check $(SHIP_CHECK_CMD) --commit $(RELEASE); \
 	  step check-prepared $(CHECK_PREPARED_CMD); \

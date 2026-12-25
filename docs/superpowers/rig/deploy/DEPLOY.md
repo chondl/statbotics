@@ -178,12 +178,17 @@ first step that fails:
    Its read-back waits at most 390 s: a client's `client-limits` line is written at the end
    of the five-minute interval its requests fell in (300 s at most), readable in Sentry
    about a minute later, and 30 s for a late read.
-10. `writer-switch-prepare`, `roll`, `writer-switch`, `starter-deploy`, `handover-check`: the
-   writer switch's steps around the roll, which bring production to the writer `DATA_WRITER`
-   names (§1, "The writer switch"). Under `DATA_WRITER=tick` with a settled tick record each
-   only checks: `writer-switch-prepare` writes the switch record `tick` if there is none,
-   `writer-switch` does nothing, `starter-deploy` and `handover-check` check that no production
-   starter exists. The `roll` itself:
+10. `writer-switch-prepare`, `failure-init`, `roll`, `writer-switch`, `starter-deploy`,
+   `handover-check`: the writer switch's steps around the roll, which bring production to the
+   writer `DATA_WRITER` names (§1, "The writer switch"). Under `DATA_WRITER=tick` with a
+   settled tick record each only checks: `writer-switch-prepare` writes the switch record
+   `tick` if there is none, `writer-switch` does nothing, `starter-deploy` and
+   `handover-check` check that no production starter exists. `failure-init`
+   (`failure_check.py --init`) writes `failures/_started.json` in the private bucket if it is
+   absent and adds the judging start of every source of the group the switch record judges
+   that has none. It runs before the roll, so the new server, which judges a source with no
+   judging start as the failing item `no-start`, never meets one (a false alert otherwise).
+   The `roll` itself:
    `gcloud run services update statbotics-api --image …
    --update-env-vars` with exactly `RELEASE_COMMIT`, `SENTRY_DSN`,
    `R2_PRIVATE_BUCKET`, the row store's `ROW_STORE_URL`, `BACKEND_URL` (the server's own
@@ -224,8 +229,7 @@ stops the ship before the roll. A failed upload, or `files-check` failing,
 leaves the new server with the previous build's pages until a ship succeeds;
 every script those pages name is still served.
 The ship then prints `ship: live in N s`, and `ship: finding: over 5 minutes to
-live` when it took longer (a finding, never a failure), and writes
-`failures/_started.json` in the private bucket if it is absent.
+live` when it took longer (a finding, never a failure).
 
 Its second part runs the four checks straight after live, each even when an
 earlier one failed:
@@ -559,7 +563,7 @@ From `tick` to `watcher` (W2: `DATA_WRITER=watcher` merged and shipped):
 
 **The put-back.** A step that fails, or a bound that passes, puts the tick back inside the
 same step: `writer-switch: put back from <writer> <step>: <reason>`, then the steps of the
-return to the tick that apply (below), each recorded, and the ship ends `ship: failed (writer-switch)` with the
+way back that apply (below), each recorded, and the ship ends `ship: failed (writer-switch)` with the
 tick writing production. A step whose operation completed past its bound is recorded first, so
 the put-back undoes what it did (a holder made `required`, a starter deployed). A starter
 deploy that failed part way is removed all the same, though the record names none. The next
@@ -569,7 +573,7 @@ passes (source `writer-switch`), and the next ship's `writer-switch-prepare` put
 back first, then pursues the declared state. A put-back step that itself fails leaves the
 record `returning` at the last step completed; the next ship finishes it first.
 
-**The return to the tick** (`DATA_WRITER=tick` merged and shipped, while Google exists). The ship's
+**The way back** (`DATA_WRITER=tick` merged and shipped, while Google exists). The ship's
 `deploy-api-worker` deploys `required` (the record is `watcher`), its roll turns the refusal
 off, and `writer-switch` records `begun`, then: removes the starter and its container
 application and waits until none is listed and the watcher's write right has lapsed

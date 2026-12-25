@@ -31,6 +31,8 @@ from src import settings
 
 BACKEND = Path(__file__).resolve().parent.parent
 MAKEFILE = BACKEND.parent / "docs" / "superpowers" / "rig" / "deploy" / "Makefile"
+# The writer switch starts the adoption and the return job as Cloud Run jobs of its own.
+WRITER_SWITCH = MAKEFILE.parent / "writer_switch.py"
 CONTRACT = json.loads((Path(__file__).parent / "data" / "watcher_writes_contract.json").read_text())
 REFUSAL = "src.settings:refuse_when_watcher_writes"
 
@@ -265,12 +267,15 @@ def route_entries() -> Dict[str, Tuple[str, str]]:
 
 
 def job_entries() -> Set[str]:
-    """Every function a Cloud Run job of the deploy Makefile starts at: ``-m src.X`` runs
-    ``src.X:main``; a ``-c`` driver (a ``*_DRIVER`` variable) imports modules under names and
-    calls their functions."""
+    """Every function a Cloud Run job of the deploy Makefile or of the writer switch starts at:
+    ``-m src.X`` runs ``src.X:main``; a ``-c`` driver (a ``*_DRIVER`` variable) imports modules
+    under names and calls their functions; ``writer_switch.py`` creates its jobs with
+    ``self._job(<name>, "src.X", …)``."""
     text = MAKEFILE.read_text()
     out: Set[str] = set()
     for module in re.findall(r"-m@@@(src(?:\.[a-z_0-9]+)+)", text):
+        out.add(f"{module}:main")
+    for module in re.findall(r"self\._job\([^,]+, \"(src(?:\.[a-z_0-9]+)+)\"", WRITER_SWITCH.read_text()):
         out.add(f"{module}:main")
     for driver in re.findall(r"^[A-Z_]+_DRIVER = (.*)$", text, re.M):
         aliases = {alias: mod for mod, alias in re.findall(r"(src(?:\.[a-z_0-9]+)+) as ([a-z_]+)", driver)}
@@ -335,11 +340,22 @@ def test_every_store_writer_is_reached_through_the_refusal():
     assert found_jobs == sorted(j["function"] for j in CONTRACT["entries"]["jobs"])
 
 
-def test_the_two_writers_left_unrefused_still_write():
+def test_the_writers_left_unrefused_still_write():
     """The contract's ``not_refused`` are writers indeed (else they would need no entry)."""
     g = graph()
     for name in _not_refused():
         assert g.reaches(name, _writers()) is not None, name
+
+
+def test_the_writer_switch_s_jobs_are_walked_and_left_unrefused():
+    """The adoption and the return job run while the watcher writes (the roll has given every
+    job ``WATCHER_RUNS=starter``), so the walk starts from them and the contract leaves them
+    unrefused; neither calls the refusal."""
+    jobs = job_entries()
+    for name in ("src.watcher.adopt:main", "src.watcher.return_to_tick:main"):
+        assert name in jobs, name
+        assert name in _not_refused(), name
+        assert not graph().first_statement_refuses(name), name
 
 
 # --- the routes and jobs themselves ---------------------------------------------------------

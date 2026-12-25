@@ -256,12 +256,9 @@ def test_first_cycle_after_adoption_writes_only_clock_files(monkeypatch, tmp_pat
     no prepared file but those that follow the clock. So the first production cycle writes
     only real differences (the design, "The first start over production's full state")."""
     from matchday.reference import differences, prepared
-    from src.watcher import files as files_mod
     from tests.watcher_harness import Slice
 
     sl = Slice(monkeypatch, tmp_path, row_store)
-    # The watcher's one manifest object (interface 9; unit 4a's `files.manifest_key()`).
-    monkeypatch.setattr(files_mod, "manifest_key", lambda year=None: adopt.MANIFEST_KEY)
     tick_full_cycle(monkeypatch)
     before = prepared(site_store.FAKE, storage.read_manifest())
     writer_fakes.seed_record("switching", "drained")

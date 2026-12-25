@@ -252,6 +252,13 @@ def test_changed_season_queued(failures_seen):
     assert {k: queued[k] for k in ("kind", "year", "close", "rows_only", "by", "at")} == {
         "kind": "past-season", "year": 2019, "close": False, "rows_only": False,
         "by": "watcher-nightly", "at": "2026-12-31T10:00:00Z"}
+    # The request is the one the contract's makers say the nightly pass adds.
+    import pathlib
+
+    contract = json.loads((pathlib.Path(__file__).parent / "data" / "watcher_requests_contract.json").read_text())
+    maker = contract["makers"]["the nightly pass (a past season whose recheck found a change)"]
+    assert {k: queued[k] for k in ("kind", "close", "rows_only", "by")} == {
+        k: maker[k] for k in ("kind", "close", "rows_only", "by")}
     assert ("watcher-nightly", "note", "tba-unavailable", "2019") in failures_seen
     assert ("watcher-nightly", "fail", "tba-gone", "events/2019") in failures_seen
     assert sweep.cursor(store) == 2020
@@ -494,8 +501,7 @@ def test_index_copy_dated(private, monkeypatch):
     from src.watcher import files as files_mod
     from src.watcher import store
 
-    # Interface 9's key, which unit 4a's `manifest_key()` names.
-    monkeypatch.setattr(files_mod, "manifest_key", lambda: "watcher/manifest.json")
+    assert files_mod.manifest_key() == "watcher/manifest.json"
     with pytest.raises(FileNotFoundError):
         nightly.keep_index(store, NIGHT)
     store.write("watcher/manifest.json", b'{"blobs": {}}', None)
@@ -532,3 +538,19 @@ def test_pass_runs_every_part_in_order(monkeypatch, failures_seen):
         ("report", "/changed"), ("report", "/resync"), ("icons", NIGHT), "recheck",
     ]
     assert result.changed == {"events/2026": "s"}
+
+
+def test_the_nightly_entry_point_runs_the_whole_pass(monkeypatch):
+    """``python -m src.watcher --nightly`` (the grant's nightly container) runs the whole pass
+    over the live seasons at the calendar time, not a part of it."""
+    from src import clock
+    from src.watcher import __main__ as main_mod
+    from src.watcher import store
+
+    monkeypatch.setattr(clock, "_wall_s", lambda: NOW.timestamp())
+    monkeypatch.setattr(constants, "CURR_YEAR", 2027)
+    calls = []
+    monkeypatch.setattr(nightly, "run_pass", lambda *a, **kw: calls.append((a, kw)))
+    assert main_mod.main(["--nightly"]) == 0
+    # On Thu 2026-12-31 the trailing window of 2026 has closed: 2027 alone is live.
+    assert calls == [((store, [2027], 2027, NOW), {})]

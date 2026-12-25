@@ -68,7 +68,7 @@ describe("the request list", () => {
     expect((await grant().state()).past.queue.map((q) => q.id)).toEqual([PAST.id, later.id]);
   });
 
-  it("refuses a list that breaks the rules whole: nothing taken, the list left as it is, a note of the source starter", async () => {
+  it("refuses a list that breaks the rules whole: nothing taken, the list left as it is, a failure of the source starter", async () => {
     const bad = { schema: 1, requests: [PAST, { ...RESYNC, year: 2026 }] };
     await env.PRIVATE.put("watcher/requests.json", JSON.stringify(bad));
     await cycle();
@@ -78,6 +78,9 @@ describe("the request list", () => {
     expect(await storedRequests()).toEqual(bad);
     expect(Object.values(st.record).map((n) => [n.kind, n.subject])).toEqual([["requests-refused", "watcher/requests.json"]]);
     expect(Object.values(st.record)[0].detail).toContain("a resync has no year");
+    // A failure of the record, so the failure check fails while no request can be taken.
+    const stored = await (await env.PRIVATE.get("failures/starter.json"))!.json<{ failures: { kind: string }[]; notes: unknown[] }>();
+    expect(stored.failures.map((f) => f.kind)).toEqual(["requests-refused"]);
 
     // Put right, it is taken and the note clears.
     await putRequests([PAST]);

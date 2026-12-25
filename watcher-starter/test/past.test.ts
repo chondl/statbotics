@@ -247,3 +247,40 @@ describe("the trailing season's window close", () => {
     expect((await grant().state()).past.queue).toEqual([]);
   });
 });
+
+describe("a window close not yet handed", () => {
+  beforeEach(async () => {
+    tba.set("events/2026", []);
+    tba.set("events/2025", []);
+    await seen(tba, 2026);
+    await seen(tba, 2025);
+  });
+
+  it("starts no nightly pass until the close's result is handed: the pass would read the retiring season apart", async () => {
+    at("2025-12-28T07:59:30Z");
+    await cycle();
+    advance(30_000);
+    await cycle();
+    expect((await grant().state()).past.running!.name).toBe("past-2025-1");
+
+    // 03:00 PST and after: the run still works, so no pass starts.
+    at("2025-12-28T11:00:30Z");
+    await cycle();
+    expect((await grant().state()).nightly.name).toBeNull();
+
+    // The result, handed as soon as a watcher is ready; the pass starts only after.
+    expect(await done("past-2025-1", { ...result(2025, 1, 2), close: true })).toEqual({ status: 200, body: {} });
+    await machines.exit("past-2025-1");
+    advance(30_000);
+    await cycle();
+    const w = (await grant().state()).watcher!.name;
+    expect((await grant().state()).nightly.name).toBeNull();
+    for (const p of ["/ready", "/freeze", "/past"]) machines.of(w).answers.set(p, 200);
+    advance(30_000);
+    await cycle();
+    expect(pastCalls(w)).toHaveLength(1);
+    advance(30_000);
+    await cycle();
+    expect((await grant().state()).nightly.name).toBe("nightly-2025-12-28");
+  });
+});

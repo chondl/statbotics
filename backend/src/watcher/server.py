@@ -87,6 +87,11 @@ def answer(watcher: Any, calls: Calls, method: str, path: str, body: bytes, wait
     if path == "/freeze":
         if not watcher.ready:
             return 503, {"ready": False}
+        if watcher.installing():
+            # A past-season result taken and not yet installed: the pass would compare the
+            # copy before it with a watcher that holds the season as last computed (a false
+            # watcher-differs between a window close and its install). The grant asks again.
+            return 409, {"detail": "a past-season result waits to be installed"}
         written = calls.put(watcher.freeze).result(timeout=wait_s)
         if written is None:
             # Not the holder of the write right, or it was found lost: the grant asks the

@@ -51,7 +51,7 @@
     "about": "make ship's order with the new steps (unit 2), each new one named in ship: failed (<step>) when it fails. Under DATA_WRITER=tick with a settled tick record each new step only checks (the design details, 'The ships', W1).",
     "order": ["settings-check", "proxy-permissions", "proxy-secrets", "archive-check", "pages-precondition", "build-api",
               "watcher-image", "export-site", "upload-tool", "api-worker-deps", "deploy-api-worker", "upload-proxies",
-              "legacy-forward-check", "writer-switch-prepare", "roll", "writer-switch", "starter-deploy", "handover-check",
+              "legacy-forward-check", "writer-switch-prepare", "failure-init", "roll", "writer-switch", "starter-deploy", "handover-check",
               "api-routes", "upload-files", "files-check", "upload-pages"],
     "under_tick": {
       "watcher-image": "builds and pushes the release's image to WATCHER_STARTER's repository, then `--check watcher` over the production container's settings",

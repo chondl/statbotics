@@ -56,8 +56,10 @@ from typing import Any, Dict, Optional, Tuple
 from src import failures, writer_state
 from src.google import site_store, state_objects, storage
 from src.watcher import seed_copy
+from src.watcher.files import manifest_key
 
-MANIFEST_KEY = "watcher/manifest.json"
+# The watcher's manifest object (interface 9), one key whatever the season.
+MANIFEST_KEY = manifest_key()
 ROW_STORE_PREFIX = "state/row_store/main/"
 AVATARS_PREFIX = "watcher/avatars/"
 SOURCE = "job-reprocess"

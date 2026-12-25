@@ -24,26 +24,6 @@ from tests.watcher_harness import SEASON, Slice
 CURR = SEASON + 1
 DECEMBER = datetime(2026, 12, 20, 18, 0, tzinfo=timezone.utc)
 CLOSED = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)  # 04:00 PT, after window close
-STATE = json.loads(open(__file__.rsplit("/", 1)[0] + "/data/writer_state_contract.json").read())
-
-
-def _source(monkeypatch):
-    """The run's own source, as the judging contract declares it, and its run limit for the
-    run lines (the joining step adds both: ``sources.json``, ``run_lines.JOB_LIMIT_S``)."""
-    from src.failures import figures, run_lines
-
-    if past_run.SOURCE not in run_lines.JOB_LIMIT_S:
-        monkeypatch.setitem(run_lines.JOB_LIMIT_S, past_run.SOURCE, 86400)
-    if past_run.SOURCE not in figures.SOURCE_FIGURES:
-        monkeypatch.setitem(figures.SOURCE_FIGURES, past_run.SOURCE, figures.SOURCE_FIGURES["job-reprocess"])
-    if past_run.SOURCE in failures.SOURCES:
-        return
-    entry = STATE["judged"]["new_sources"][past_run.SOURCE]
-    monkeypatch.setitem(
-        failures.SOURCES, past_run.SOURCE,
-        failures.Source(name=past_run.SOURCE, job=None, schedule=None, route=None, deadline_s=None,
-                        late=entry["late"], visible={"counted": False}),
-    )
 
 
 def _december(monkeypatch, tmp_path, row_store):
@@ -52,7 +32,6 @@ def _december(monkeypatch, tmp_path, row_store):
     from src.data import trailing
 
     monkeypatch.setattr(trailing, "trailing_window_open", lambda now=None: trailing._window_open_at(trailing._now(now)))
-    _source(monkeypatch)
     sl = Slice(monkeypatch, tmp_path, row_store, season=CURR)
     start, _ = sl.day_window()
     recorded = start + timedelta(hours=3)

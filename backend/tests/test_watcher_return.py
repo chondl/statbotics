@@ -187,13 +187,10 @@ def way_back(monkeypatch, tmp_path, row_store, capsys):
     """The slice published by the tick, adopted, then written by a watcher through new
     scores; the starter removed and the return job run. Returns the slice, the watcher and
     a count of the rows the row store takes from here."""
-    from src.watcher import files as files_mod
     from tests.test_watcher_adopt import tick_full_cycle as tick_twice
     from tests.watcher_harness import Slice
 
     sl = Slice(monkeypatch, tmp_path, row_store)
-    # The watcher's one manifest object (interface 9; unit 4a's `files.manifest_key()`).
-    monkeypatch.setattr(files_mod, "manifest_key", lambda year=None: adopt.MANIFEST_KEY)
     tick_twice(monkeypatch)
     writer_fakes.seed_record("switching", "drained")
     adopt.main()

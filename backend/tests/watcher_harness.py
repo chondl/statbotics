@@ -333,7 +333,7 @@ class Slice:
             for k, r in table.items()
             if t == "teams" or r["cols"].get("year") in seasons
         }
-        got = store.read(files_mod.manifest_key(self.season))
+        got = store.read(files_mod.manifest_key())
         manifest = Manifest() if got is None else Manifest.from_json(got.body)
         return rows, prepared(site_store.FAKE, manifest)
 

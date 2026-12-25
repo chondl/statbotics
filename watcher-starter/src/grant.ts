@@ -43,6 +43,7 @@ import type { Ended, InstanceState, Kind, Reply } from "./instance";
 import { ended, lease, renew, type LeaseState } from "./lease";
 import {
   closeDue,
+  closePending,
   freshPast,
   handable,
   isPast,
@@ -437,6 +438,8 @@ export class Grant extends DurableObject<Env> {
     }
     const date = nightlyDue(cal, state.nightly.date);
     if (date === null || state.nightly.name !== null || state.old !== null) return;
+    // A window close not yet installed: the pass waits for it (past.ts `closePending`).
+    if (closePending(state.past)) return;
     const w = state.watcher;
     if (w !== null) {
       if (!w.ready) return;

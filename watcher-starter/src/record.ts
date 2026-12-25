@@ -4,12 +4,18 @@
 // rule (`backend/src/failures/sources.json`) and sends a failure to Sentry. Pure: the grant
 // keeps the notes and writes the record when it changes.
 //
-// A purge Cloudflare refused is the failure `purge-failed` (subject `purge`); every other
-// note (an ask of TBA refused or failed, an instance that ended uncleanly, a call the
-// watcher refused) is a note of the record.
+// Failures, each a thing that stays broken or is lost until someone acts, so the failure
+// check fails while it is visible: a purge Cloudflare refused (`purge-failed`, subject
+// `purge`); a request list that breaks the contract, refused whole, so no request is taken
+// until it is mended (`requests-refused`, subject the list's key); a request dropped because
+// it asked a past-season run of a live season (`request-refused`, subject the season); a
+// past-season result the watcher refused, kept and offered again each cycle
+// (`past-refused`, subject `watcher`). Every other note (an ask of TBA refused or failed, an
+// instance that ended uncleanly, another call the watcher refused, each tried again by
+// itself) is a note of the record.
 
 export const RECORD_KEY = "failures/starter.json";
-export const FAILURE_KINDS = ["purge-failed"];
+export const FAILURE_KINDS = ["purge-failed", "requests-refused", "request-refused", "past-refused"];
 // The source `past-season-run`'s record, which the grant writes too (past.ts): a past-season run
 // whose container ended without a result.
 export const PAST_RECORD_KEY = "failures/past-season-run.json";

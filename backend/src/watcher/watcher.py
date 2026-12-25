@@ -318,6 +318,11 @@ class Watcher:
         with self._lock:
             self.past_waiting.append(dict(result))
 
+    def installing(self) -> bool:
+        """Whether a past-season result was taken and is not yet installed."""
+        with self._lock:
+            return bool(self.past_waiting)
+
     def changed_paths(self, paths: Dict[str, str]) -> None:
         with self._lock:
             self.followed.update(paths)

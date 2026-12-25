@@ -37,6 +37,12 @@ JOB_LIMIT_S: Dict[str, int] = {
     "watcher": 86400,
     "watcher-nightly": 1800,
     "starter": 60,
+    # A past-season run's container (the grant's `past-{Y}-{serial}`, at NIGHTLY_INSTANCE_TYPE)
+    # has no run time limit: the starter sets only its instance type and keeps it running
+    # (watcher-starter/src/instance.ts KEEP_MS is an inactivity time-out, renewed by every
+    # cycle's call), and it runs until the process exits. It does the work of Google's
+    # reprocess job, so it is judged against that job's task timeout: `run-slow` past half.
+    "past-season-run": REPROCESS_LIMIT_S,
 }
 
 # A run that used this share of its limit records the note ``run-slow``.

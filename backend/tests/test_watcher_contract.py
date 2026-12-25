@@ -128,6 +128,9 @@ class _Watcher:
     def freeze(self):
         return "watcher/2026/frozen.json.zst"
 
+    def installing(self):
+        return False
+
 
 class _Calls(server.Calls):
     def put(self, work):
@@ -151,6 +154,23 @@ class _PastWatcher(_Watcher):
 
     def past_result(self, result):
         self.results.append(result)
+
+    def installing(self):
+        return bool(self.results)
+
+
+def test_no_freeze_while_a_past_season_result_waits_to_be_installed():
+    """Between taking a result and installing it the watcher holds a season the past copy
+    does not (a window close's season, still as last computed): it answers ``/freeze`` 409,
+    so the grant starts no nightly pass that would read the two apart as ``watcher-differs``,
+    and asks again at its next cycle."""
+    p = GRANT["past_runs"]
+    w = _PastWatcher()
+    assert server.answer(w, _Calls(), "POST", "/freeze", b"")[0] == 200
+    call = p["grant_to_container"][0]
+    server.answer(w, _Calls(), call["method"], call["path"], json.dumps(call["body"]).encode())
+    status, body = server.answer(w, _Calls(), "POST", "/freeze", b"")
+    assert (status, body) == (p["freeze_while_installing"]["status"], {"detail": "a past-season result waits to be installed"})
 
 
 def test_the_watcher_answers_the_grants_past_calls_as_written():
@@ -278,6 +298,24 @@ def test_the_starter_record_is_read_as_written(private, monkeypatch):
     monkeypatch.setattr(failures, "now", lambda: at)
     starter = [(i.reason, i.kind, i.subject) for i in failures.verdict(at).failing if i.source == "starter"]
     assert starter == [("failed", "purge-failed", "purge")]
+
+
+def test_every_failure_kind_the_grant_writes_is_a_kind_of_the_failure_check():
+    """The grant writes the records of ``starter`` and ``past-season-run`` itself
+    (``watcher-starter/src/record.ts``): each failure kind it writes is one the failure
+    check knows and titles, so a failing item reaches Sentry with its title."""
+    import re
+
+    text = (Path(__file__).resolve().parents[2] / "watcher-starter" / "src" / "record.ts").read_text()
+    kinds = set()
+    for name in ("FAILURE_KINDS", "PAST_FAILURE_KINDS"):
+        listed = re.search(rf"export const {name} = \[([^\]]*)\]", text)
+        assert listed is not None, name
+        kinds |= set(re.findall(r'"([a-z-]+)"', listed.group(1)))
+    assert {"purge-failed", "past-run-ended", "requests-refused", "request-refused", "past-refused"} <= kinds
+    for kind in kinds:
+        assert kind in failures.KINDS_FAILURE, kind
+        assert failures.title("starter", kind, None), kind
 
 
 class _Answer:

@@ -64,6 +64,10 @@ while it stands; a note is always a Sentry log line (F13.2).
 | `watcher-blind` | every ask the watcher made about an event went unanswered for 145 s, or a changed path the starter named still differed 145 s after the start; the subject is the event | failure |
 | `watcher-lease-lost` | a conditional write of the watcher's (the row store's records, the ledger, the private manifest) met another writer's version; never re-read and re-applied, the watcher stops writing | failure |
 | `purge-failed` | Cloudflare did not accept the starter's purge of the fixed addresses a cycle wrote; source `starter` | failure |
+| `requests-refused` | the request list `watcher/requests.json` breaks its rules and the starter refused it whole, so no request is taken until it is mended ([the watcher in production design](2026-12-24-watcher-in-production-design.md)); source `starter`, subject the list's key | failure |
+| `request-refused` | a request on the list asked a past-season run of a live season and the starter dropped it; source `starter`, subject the season | failure |
+| `past-refused` | the watcher refused a past-season run's result; the starter keeps it and offers it again each cycle; source `starter`, subject `watcher` | failure |
+| `past-run-ended` | a past-season run's container ended without reporting its result; the starter runs the request once more, then drops it; source `past-season-run`, subject the season | failure |
 | `api-slow` | in a five-minute interval the public API's 90th percentile was over 5 s, with at least 10 requests ([the API latency lines design](2026-12-15-api-latency-lines-design.md), "The leading indicator `api-slow`"); recorded against the source `api`, outside any run; its log line is sent once while the note stands | note, dropped after 7 days |
 
 Every failure's Sentry title comes from `failures.TITLES` and every leading indicator's note's log

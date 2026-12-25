@@ -20,7 +20,7 @@ current-season file and table afresh, as the contained equivalence test's tick d
   the watcher wrote.
 - **The prepared files compared**: every file a page reads (`prepared`) of that publish against
   the watcher's in the rehearsal's site bucket, resolved through the watcher's own index
-  (`watcher/{season}/manifest.json` in the private bucket). The exclusions are the contained
+  (`watcher/manifest.json` in the private bucket). The exclusions are the contained
   equivalence test's, defined here once and used by it: the tables (`parquet/…`, which no page
   reads) and the home files' two stamps. The lines go to `runs/{run}/prepared_files.txt`:
   `prepared-files {season} files=N differ=M equal=yes|no`, then one `prepared-files-differs
@@ -290,9 +290,9 @@ def watcher_published(site: Any, season: int) -> Dict[str, str]:
     from src.watcher import files as files_mod
     from src.watcher import store
 
-    got = store.read(files_mod.manifest_key(season))
+    got = store.read(files_mod.manifest_key())
     if got is None:
-        raise LookupError(f"the private bucket holds no {files_mod.manifest_key(season)}: the watcher published nothing")
+        raise LookupError(f"the private bucket holds no {files_mod.manifest_key()}: the watcher published nothing")
     return prepared(site, Manifest.from_json(got.body))
 
 

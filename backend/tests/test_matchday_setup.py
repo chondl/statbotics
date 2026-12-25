@@ -198,7 +198,7 @@ def test_a_watcher_run_keeps_every_key_of_the_past_seasons_copy():
             seed_copy.seed_key(2024), seed_copy.records_key(2024), seed_copy.ALL_TIME_STARTED_KEY,
             seed_copy.PREV_SEASON_KEY, seed_copy.INDEX_HEADER_KEY]
     assert past.KEY in copy
-    own = ["watcher/2026/saved_point.pkl.zst", "watcher/2026/manifest.json", "watcher/parquet/2026/matches.parquet",
+    own = ["watcher/2026/saved_point.pkl.zst", "watcher/manifest.json", "watcher/parquet/2026/matches.parquet",
            "state/row_store/main/owed.json"]
     buckets = left_by_an_earlier_run()
     for key in copy + own:

@@ -77,8 +77,17 @@ KINDS_FAILURE = (
     "watcher-blind",
     "watcher-lease-lost",
     # The starter (watcher-starter/): Cloudflare did not accept a purge of the fixed
-    # addresses a cycle wrote (subject purge).
+    # addresses a cycle wrote (subject purge); the request list broke its contract and was
+    # refused whole (subject the list's key); a request asked a past-season run of a live
+    # season and was dropped (subject the season); the watcher refused a past-season
+    # result, kept and offered again each cycle (subject watcher).
     "purge-failed",
+    "requests-refused",
+    "request-refused",
+    "past-refused",
+    # A past-season run's container ended without its result (source past-season-run,
+    # subject the season); the grant runs the request once more, then drops it.
+    "past-run-ended",
 )
 KINDS_NOTE = (
     "snapshot-absent",
@@ -161,6 +170,26 @@ TITLES = {
         "Purge failed",
         "Cloudflare did not take the purge of {}",
         "Cloudflare did not take a purge",
+    ),
+    "requests-refused": (
+        "Request list refused",
+        "{} breaks its rules, so no request is taken",
+        "the request list breaks its rules, so no request is taken",
+    ),
+    "request-refused": (
+        "Request dropped",
+        "a past-season run of {} was asked while it is live",
+        "a past-season run of a live season was asked",
+    ),
+    "past-refused": (
+        "Past-season result refused",
+        "{} refused it; it is offered again each cycle",
+        "the watcher refused it; it is offered again each cycle",
+    ),
+    "past-run-ended": (
+        "Past-season run ended without a result",
+        "the run of {} ended before it reported",
+        "a run ended before it reported",
     ),
 }
 # The first thing to do, where it is known: the report's second line.
