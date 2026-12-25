@@ -1360,7 +1360,7 @@ class LogTests(Base):
         self.limits_line("a" * 16, "scouting-app/2.1", 40, 2, 40)
         self.limits_line("r" * 16, "statbotics-burst-measure", 33, 33, 33)
         a = "a" * 16
-        self.slow_line("2026-12-15T19:41:00+00:00", a, 4.2, queue_ms=3000)
+        self.slow_line("2026-12-15T19:41:00+00:00", a, 4.2, queue_ms=3000, queue_wait_ms=2900)
         self.slow_line("2026-12-15T19:42:00+00:00", a, 1.5, path="/v3/team/1678", in_force_ms=900, first=True)
         self.slow_line("2026-12-15T19:43:00+00:00", a, 6.0, path="/v3/matches?metric=epa&offset=240000", size="bulk",
                        walk="sorted:epa", passes=2)
@@ -1382,20 +1382,39 @@ class LogTests(Base):
             "A request counts under every cause that applies; over: past its line, 2 s (5 s for a bulk page).",
             f"  {'cause':<48} {'requests':>8} {'over':>6}  worst",
             row("queued by the limits", 1, 1, "Tue 12-15 11:41 PT  4.2 s  /v3/team/254"),
+            row("reaching the client's queue object", 0, 0),
+            row("queue time, wait and reach not told apart", 0, 0),
             row("waited for the publish number (behind a write)", 1, 0, "Tue 12-15 11:42 PT  1.5 s  /v3/team/1678"),
             row("a sort of a whole table", 1, 1, "Tue 12-15 11:43 PT  6.0 s  /v3/matches?metric=epa&offset=240000"),
             row("a deep offset (extra passes)", 1, 1, "Tue 12-15 11:43 PT  6.0 s  /v3/matches?metric=epa&offset=240000"),
             row("a first answer after a quiet spell", 1, 0, "Tue 12-15 11:42 PT  1.5 s  /v3/team/1678"),
             row("other", 2, 0, "Tue 12-15 11:44 PT  1.2 s  /v3/matches?year=2026"),
             "by Pacific day:",
-            "  Mon 12-14: 1 slow, 0 over their line; queued 0, publish_number 0, whole_table 0, deep_offset 0,"
-            " first 0, other 1",
-            "  Tue 12-15: 4 slow, 2 over their line; queued 1, publish_number 1, whole_table 1, deep_offset 1,"
-            " first 1, other 1",
+            "  Mon 12-14: 1 slow, 0 over their line; queued 0, queue_object 0, queue_unsplit 0, publish_number 0,"
+            " whole_table 0, deep_offset 0, first 0, other 1",
+            "  Tue 12-15: 4 slow, 2 over their line; queued 1, queue_object 0, queue_unsplit 0, publish_number 1,"
+            " whole_table 1, deep_offset 1, first 1, other 1",
         ])
         slow_query = next(q for q in self.fake.stats_queries if q["query"] == ["event:slow part:api-worker"])
         self.assertIn("tags[synthetic,boolean]", slow_query["field"])
         self.assertEqual(self.fake.writes(), [])
+
+    def test_slow_requests_tells_the_time_reaching_the_queue_object_from_the_wait_for_a_turn(self):
+        # Wed 12-23 05:06 PT: queue_ms 7.7 s with no wait for a turn is the time reaching the
+        # client's queue object, not the limits; a line written before queue_wait_ms cannot tell.
+        a = "a" * 16
+        self.limits_line(a, "blue-banner/1.0", 30, 1, 30)
+        self.slow_line("2026-12-23T13:06:29+00:00", a, 7.7, path="/v3/matches?event=2026mttd&limit=1000", size="bulk",
+                       queue_ms=7722, queue_wait_ms=0, queue_object_ms=12, queue_reach_ms=7710)
+        self.slow_line("2026-12-23T13:07:00+00:00", a, 3.1, queue_ms=3000, queue_wait_ms=2900)
+        self.slow_line("2026-12-23T13:08:00+00:00", a, 3.9, queue_ms=3840)
+        code, out = self.run_logs("slow-requests", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        rows = {line[2:50].rstrip(): line[50:].split() for line in out.splitlines() if line.startswith("  ")}
+        self.assertEqual(rows["queued by the limits"][:2], ["1", "1"])
+        self.assertEqual(rows["reaching the client's queue object"][:2], ["1", "1"])
+        self.assertEqual(rows["queue time, wait and reach not told apart"][:2], ["1", "1"])
+        self.assertEqual(rows["other"][:2], ["0", "0"])
 
     def test_slow_requests_says_how_many_come_from_clients_it_cannot_name(self):
         # A slow line of the last five minutes: its client's client-limits line is not written yet.

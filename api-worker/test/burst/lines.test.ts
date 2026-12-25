@@ -134,6 +134,7 @@ describe("the client-limits line's latency", () => {
         put: async <T>(k: string, v: T) => void store.set(k, v),
         delete: async (k: string) => store.delete(k),
         setAlarm: async () => undefined,
+        sync: async () => undefined,
       },
       waitUntil: () => undefined,
     };
@@ -161,6 +162,7 @@ describe("the client-limits line's latency", () => {
         put: async <T>(k: string, v: T) => void store.set(k, v),
         delete: async (k: string) => store.delete(k),
         setAlarm: async () => undefined,
+        sync: async () => undefined,
       },
       waitUntil: () => undefined,
     };

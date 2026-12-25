@@ -11,7 +11,7 @@
 // as the server's route errors are.
 import * as copy from "./copy";
 import { admit, clientOf, realClock } from "./limits";
-import type { Latency, Named } from "./limits";
+import type { Latency, Named, QueueFacts } from "./limits";
 import * as lines from "./lines";
 import { storeWaitMs } from "./latency";
 import type { Observer } from "./lines";
@@ -27,8 +27,9 @@ import type { Env } from "./types";
 export { RowStore } from "./row_store";
 export { ClientQueue } from "./limits";
 
-// An answer with what the limits' queue added to it (null when it did not wait on it).
-type Made = Answered & { queueMs: number | null };
+// An answer with what the limits' queue added to it (null when it did not wait on it), and the
+// queue's account of that time when its object gave one.
+type Made = Answered & { queueMs: number | null; queue?: QueueFacts };
 
 const COPY_SINK: copy.CopySink = {
   line: (message, attributes) => lines.copyLine(message, attributes),
@@ -177,6 +178,7 @@ async function answeredUnderLimits(
 ): Promise<Made> {
   if (switchOn(env.LIMITS_ACT, "LIMITS_ACT")) {
     const admission = await admit(request, env, ctx, realClock, named);
+    const account = admission.queue === null ? {} : { queue: admission.queue };
     // The leave runs after the answer is made: its failure (a ticket that then holds a
     // slot until it is dropped) is reported as the limits' (`observeFailed`), never lost.
     const leave = () => ctx.waitUntil(observed("limits", path, () => answeredIn.then((latency) => admission.done(latency))));
@@ -190,12 +192,13 @@ async function answeredUnderLimits(
         timing: null,
         inForceMs: null,
         queueMs: admission.queueMs,
+        ...account,
         storeRetries: 0,
       };
     }
     leave();
     const made = await answeredAndCompared(request, env, ctx, url, path, where);
-    return { ...made, queueMs: admission.queueMs };
+    return { ...made, queueMs: admission.queueMs, ...account };
   }
   ctx.waitUntil(
     observed("limits", path, async () => {
@@ -249,6 +252,7 @@ export default {
       colo: coloOf(request),
       timing: got.timing,
       queueMs: got.queueMs,
+      ...(got.queue === undefined ? {} : { queue: got.queue }),
       ...counted,
     });
     lines.flush(ctx);

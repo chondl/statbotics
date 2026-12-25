@@ -505,6 +505,33 @@ describe("with `LIMITS_ACT` 1 (built now, switched on in phase 3 by the owner's 
     });
   });
 
+  it("the queue's answer to `enter` says how long the request waited for its turn: 0 at once, the wait when promoted, 30 s when refused", async () => {
+    const clock = new FakeClock(T0);
+    const q = new ClientLimits(clock, () => undefined);
+    const facts: EnterFacts = { client: "c1", perMinute: 1, acting: true, userAgent: UA, country: "US", asOrg: "none" };
+    const four: Entered[] = [];
+    for (let i = 0; i < 4; i++) four.push(await q.enter(facts));
+    expect(four.map((e) => e.waitedMs)).toEqual([0, 0, 0, 0]);
+    const fifth = q.enter(facts);
+    clock.advance(2_500);
+    q.leave(four[0].ticket as string, ANSWERED);
+    expect(await fifth).toMatchObject({ outcome: "go", waitedMs: 2_500 });
+    const sixth = q.enter(facts);
+    clock.advance(30_000);
+    expect(await sixth).toMatchObject({ outcome: "refused-queue", waitedMs: 30_000 });
+  });
+
+  it("an admission carries the queue object's account (`queue`), and none from an object that gives none", async () => {
+    const account = { objectMs: 7, ageMs: 50_000, first: false, readyMs: 3, syncMs: 12 };
+    const ns = (entered: Entered) =>
+      ({ idFromName: (n: string) => n, get: () => ({ enter: async () => entered, leave: async () => undefined }) }) as unknown as LimitsEnv["CLIENT_QUEUE"];
+    const env = { CLIENT_QUEUE: ns({ ticket: "t", outcome: "go", waitedMs: 0, object: account }), LIMITS_ACT: "1", COPY_TOKEN: COPY, ROW_STORE_TOKEN: SECRET } as unknown as LimitsEnv;
+    const a = await admit(own(), env, createExecutionContext(), new FakeClock(T0));
+    expect(a.queue).toEqual({ waitedMs: 0, ...account });
+    const older = { ...env, CLIENT_QUEUE: ns({ ticket: "t", outcome: "go" } as Entered) } as LimitsEnv;
+    expect((await admit(own(), older, createExecutionContext(), new FakeClock(T0))).queue).toBeNull();
+  });
+
   it("what the queue adds to a request is the admission's `queueMs`, the figure for the request's line", async () => {
     const w = world("1");
     const a = await admitted(w, own());
@@ -530,6 +557,7 @@ describe("the setting and the queue's object", () => {
         put: async (k: string, v: unknown) => void stored.set(k, structuredClone(v)),
         delete: async (k: string) => stored.delete(k),
         setAlarm: async (at: number) => void alarms.push(at),
+        sync: async () => undefined,
       },
       waitUntil: () => undefined,
     };
@@ -551,5 +579,30 @@ describe("the setting and the queue's object", () => {
     expect(written).toHaveLength(1);
     expect(written[0].attributes).toMatchObject({ client: "c1", requests: 1, country: "US", as_org: "Example" });
     expect(stored.has("interval")).toBe(false);
+  });
+
+  it("the object's account of an `enter`: its time inside the object, its age, whether it is the instance's first, its start's storage read, and its latest write's confirmation", async () => {
+    const stored = new Map<string, unknown>();
+    const clock = new FakeClock(T0);
+    const pending: Promise<unknown>[] = [];
+    const ctx: QueueState = {
+      storage: {
+        // The start's read takes 120 ms, a write's confirmation 400 ms, on the test's clock.
+        get: <T>(k: string) => new Promise<T | undefined>((resolve) => setTimeout(() => (clock.advance(120), resolve(stored.get(k) as T | undefined)), 0)),
+        put: async (k: string, v: unknown) => void stored.set(k, structuredClone(v)),
+        delete: async (k: string) => stored.delete(k),
+        setAlarm: async () => undefined,
+        sync: () => new Promise<void>((resolve) => setTimeout(() => (clock.advance(400), resolve()), 0)),
+      },
+      waitUntil: (p) => void pending.push(p),
+    };
+    const q = new KeptLimits(ctx, clock, () => undefined);
+    const facts: EnterFacts = { client: "c1", perMinute: 1, acting: true, userAgent: UA, country: "US", asOrg: "Example" };
+    const first = await q.enter(facts);
+    expect(first.object).toEqual({ objectMs: 120, ageMs: 0, first: true, readyMs: 120, syncMs: null });
+    await Promise.all(pending);
+    clock.advance(1_000);
+    const second = await q.enter(facts);
+    expect(second.object).toEqual({ objectMs: 0, ageMs: 1_520, first: false, readyMs: 120, syncMs: 400 });
   });
 });
