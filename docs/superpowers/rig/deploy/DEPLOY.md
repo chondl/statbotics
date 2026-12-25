@@ -2454,6 +2454,13 @@ conductor places every appearance of the day on the wall clock.
   the real pace, also when the command stops earlier. The reference and the comparison are not
   made (they compare at the plan's end), so rule 4 has no verdict; the watcher's lines are
   copied and the report runs.
+- **What the first runs met** (Fri 2026-12-25). An instance went on running and billing 10.5
+  and 15 minutes after `watcher-remove` deleted its application, so "nothing keeps running" is
+  confirmed from Cloudflare's container analytics a quarter of an hour after a run, not from the
+  removal's answer. A plan that covers 03:00 Pacific of the rehearsal calendar starts the
+  nightly pass, whose icons ask `/event/{key}/team_media`, which the recording lacks: the
+  conductor stops ("asked a path it has not recorded"); week 1's first Saturday covers it, the
+  recorded busy Saturday does not.
 - **The report's cycle lines.** For a `watcher-cloudflare` run the report adds the watcher's
   cycle lines from Sentry (`matchday.cycle_lines`), per start (a start is told by its cycle
   numbers and its rebuild's seconds): each step's seconds (asking, computing, finding changed
