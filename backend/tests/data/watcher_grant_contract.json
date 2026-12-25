@@ -115,5 +115,33 @@
       ],
       "notes": []
     }
+  },
+  "past_runs": {
+    "about": "Past-season runs (the watcher-in-production plan, interface 6; the design details, 'Past-season runs'). Settled in unit 0, built by units 4a (the run's client and the watcher's /past) and 4b (the grant's /past-done, its queue and the hand-over); each unit's contract test drives its side through these exchanges when it builds them (test_watcher_contract.py, contract.test.ts). Until then backend/tests/test_watcher_production_contract.py holds the section's own shape. The grant starts one run at a time, as instance `past-{year}-{serial}` with NIGHTLY_INSTANCE_TYPE and a watcher's container settings; `serial` counts the grant's past-season starts, from 1. A run ends by POST /past-done; the grant hands the result to the watcher by POST /past on the container's port 8080 once the nightly pass's check has ended (or at once on a day without play when no check runs), starting a watcher if none runs. A run's container that ends without /past-done is the failure past-run-ended (source past-season-run, subject the season) in failures/past-season-run.json; its request runs once more, then is dropped.",
+    "instance": "past-2025-1",
+    "live_seasons": [2026, 2027],
+    "container_env": {"WATCHER_GRANT": "starter", "WATCHER_INSTANCE": "past-2025-1",
+                      "WATCHER_DATA_URL": "https://data-statbotics.popcornpenguins.com"},
+    "command": ["python", "-m", "src.watcher.past_run", "--year", "2025"],
+    "run_to_grant": [
+      {"from": "past-2025-1", "path": "/past-done",
+       "body": {"year": 2025, "serial": 1, "epoch": 3, "close": false, "rows": true},
+       "status": 200, "answer": {}},
+      {"from": "watcher-aaaaaaaaaaaa-1", "path": "/past-done",
+       "body": {"year": 2025, "serial": 1, "epoch": 3, "close": false, "rows": true},
+       "status": 403, "answer": {"detail": "instance watcher-aaaaaaaaaaaa-1 is not a past-season run"}},
+      {"from": "past-2026-2", "path": "/past-done",
+       "body": {"year": 2026, "serial": 2, "epoch": 1, "close": false, "rows": true},
+       "status": 400, "answer": {"detail": "2026 is a live season"}},
+      {"from": "past-2019-3", "path": "/past-done",
+       "body": {"year": 2019, "serial": 3, "epoch": 2, "close": false, "rows": "whole"},
+       "status": 200, "answer": {}}
+    ],
+    "grant_to_container": [
+      {"method": "POST", "path": "/past", "body": {"year": 2025, "serial": 1, "epoch": 3, "close": false, "rows": true}, "status": 200},
+      {"method": "POST", "path": "/past", "body": {"year": 2019, "serial": 3, "epoch": 2, "close": false, "rows": "whole"}, "status": 200}
+    ],
+    "result_prefix": "watcher/past_runs/{year}-{serial}/",
+    "ended_without_result": {"source": "past-season-run", "kind": "past-run-ended", "subject": "2025", "tries": 2}
   }
 }

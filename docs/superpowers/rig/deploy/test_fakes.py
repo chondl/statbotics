@@ -38,6 +38,7 @@ BELIEVED, from documentation, not yet seen here:
 - Sentry's envelope endpoint answers 200 with `{"id": …}` and 429 when it refuses;
   its cron check-in answers 202 (Sentry's documentation, read Mon 12-14).
 """
+import hashlib
 import http.server
 import io
 import json
@@ -54,6 +55,10 @@ TESTDATA_R2 = os.path.join(HERE, "testdata", "r2")
 
 def _json(status, body):
     return status, {"content-type": "application/json; charset=UTF-8"}, json.dumps(body).encode()
+
+
+def _md5(data):
+    return hashlib.md5(data).hexdigest()
 
 
 def _ok(result, **extra):
@@ -73,6 +78,16 @@ class CloudflareModel:
         self.requests = []  # (method, path, query, body, headers)
         self.per_page_cap = per_page_cap
         self.fail = {}  # (method, path prefix) -> status, to make a call fail
+
+    def seed(self, bucket, key, obj):
+        """Plant a JSON object as a writer would have stored it (the switch record, the request
+        list, a source's failure record)."""
+        self.buckets.setdefault(bucket, {})[key] = (json.dumps(obj, sort_keys=True).encode(), "application/json")
+
+    def stored(self, bucket, key):
+        """The JSON object stored at the key, or None."""
+        held = self.buckets[bucket].get(key)
+        return None if held is None else json.loads(held[0])
 
     def handle(self, method, path, query, body, headers):
         self.requests.append((method, path, query, body, headers))
@@ -110,15 +125,24 @@ class CloudflareModel:
                 info["cursor"] = str(start + per_page)
             return _ok([{"key": k, "size": len(objects[k][0])} for k in page], result_info=info)
         key = urllib.parse.unquote("/".join(rest[2:]))
-        if method == "GET":
+        if method == "GET":  # as object-get.json: the ETag header is the quoted MD5 of the bytes
             if key not in objects:
                 return _err(404, 10007, "The specified key does not exist.")
             data, ctype = objects[key]
-            return 200, {"content-type": ctype, "etag": '"x"'}, data
-        if method == "PUT":  # as object-put.json: the size is a string
+            return 200, {"content-type": ctype, "etag": f'"{_md5(data)}"'}, data
+        if method == "PUT":  # as object-put.json: the size is a string, the ETag the unquoted MD5
+            # BELIEVED (not yet seen at Cloudflare's v4 object interface; the calibration in the
+            # watcher-in-production plan, interface 13): If-Match and If-None-Match: * are honoured
+            # as R2's S3 interface honours them (seen there), a put whose condition fails is
+            # refused 412 and changes nothing.
+            held = objects.get(key)
+            if_match, if_none = headers.get("if-match"), headers.get("if-none-match")
+            if (if_match is not None and (held is None or if_match.strip('"') != _md5(held[0]))) or (
+                if_none == "*" and held is not None
+            ):
+                return _err(412, 10031, "At least one of the pre-conditions you specified did not hold.")
             objects[key] = (body, headers.get("content-type", "application/octet-stream"))
-            return _ok({"key": key, "size": str(len(body)), "etag": "e50c056e1c55bd82ca1d53ab41901171",
-                        "storage_class": "Standard"})
+            return _ok({"key": key, "size": str(len(body)), "etag": _md5(body), "storage_class": "Standard"})
         if method == "DELETE":  # as object-delete.json; an absent key as object-delete-absent.json
             if key not in objects:
                 return _json(200, {"errors": [{"code": 10007, "message": "The specified key does not exist."}],
@@ -317,6 +341,23 @@ def read_log(path):
         return []
     with open(path) as f:
         return [json.loads(line) for line in f if line.strip()]
+
+
+WRITER_RECORD_RELEASE = "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90"
+
+
+def writer_record(writer="tick", step="settled", **fields):
+    """A switch record of the contract (backend/tests/data/writer_state_contract.json) for the
+    writer switch's tests (unit 2): a settled record holds its writer's facts, a record in
+    progress a bound; any field overridden. Plant it with `CloudflareModel.seed`."""
+    settled = {"tick": {"index_last_written_by": "tick", "holder": "none", "starter": "absent"},
+               "watcher": {"index_last_written_by": "watcher", "holder": "required", "starter": "deployed"}}
+    out = {"schema": 1, "writer": writer, "step": step, "index_last_written_by": "tick", "holder": "none",
+           "starter": "absent", "release": WRITER_RECORD_RELEASE, "at": "2026-12-26T18:00:00Z",
+           "bound_at": None if writer in settled else "2026-12-26T18:30:00Z"}
+    out.update(settled.get(writer, {}))
+    out.update(fields)
+    return out
 
 
 def recorded(name):

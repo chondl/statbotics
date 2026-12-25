@@ -51,6 +51,11 @@ class R2Error(Exception):
     """Cloudflare answered something other than success."""
 
 
+class Conflict(Exception):
+    """A conditional put's condition did not hold: another writer changed the object since it
+    was read (or made it first). Nothing was written."""
+
+
 def need(name):
     """The value of a required environment variable; exits naming it when unset or empty."""
     if name not in os.environ or not os.environ[name]:
@@ -124,8 +129,13 @@ class R2Api:
         Only a 404 with error code 10007 (testdata/r2/object-absent.json) means the object does
         not exist; any other 404, such as an absent bucket (code 10006), raises R2Error with
         Cloudflare's errors, and every other refusal raises its HTTPError."""
+        got = self._get_object(key)
+        return None if got is None else got[2]
+
+    def _get_object(self, key):
+        """(status, headers, body) of the object's GET, or None for the absent key's 404."""
         try:
-            return self.call("GET", self._object_url(key))[2]
+            return self.call("GET", self._object_url(key))
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 raise
@@ -140,6 +150,44 @@ class R2Api:
 
     def put(self, key, data, content_type="application/json"):
         self._result(self.call("PUT", self._object_url(key), data, content_type)[2], f"put {key}")
+
+    def get_tagged(self, key):
+        """(bytes, ETag) of the object, the ETag quoted as its GET's header gives it
+        (object-get.json), or None when it does not exist (as `get`)."""
+        got = self._get_object(key)
+        if got is None:
+            return None
+        _, headers, body = got
+        etag = {k.lower(): v for k, v in headers.items()}.get("etag")
+        if not etag:
+            raise R2Error(f"get {key}: Cloudflare's answer carries no ETag")
+        return body, etag
+
+    def put_conditional(self, key, data, etag, content_type="application/json"):
+        """Write the object only if it is still as read: over `etag` (If-Match), or, with
+        `etag` None, only while it does not exist (If-None-Match: *). Answers the new ETag,
+        quoted. A condition that fails is `Conflict` and changes nothing; it is not tried
+        again (the next read decides). BELIEVED, not yet seen: Cloudflare's v4 object interface
+        honours both headers as R2's S3 interface does (seen there by the server's live copy
+        record); calibrated before the switch record is first written (the watcher-in-production
+        plan, "Outside systems")."""
+        req = urllib.request.Request(self._object_url(key), data=data, method="PUT")
+        req.add_header("Authorization", f"Bearer {self.token}")
+        req.add_header("User-Agent", USER_AGENT)
+        req.add_header("Content-Type", content_type)
+        if etag is None:
+            req.add_header("If-None-Match", "*")
+        else:
+            req.add_header("If-Match", etag)
+        try:
+            with self.opener(req, timeout=self.timeout_s) as resp:
+                body = resp.read()
+        except urllib.error.HTTPError as e:
+            if e.code in (409, 412):
+                raise Conflict(f"put {key}: the object is not as read ({e.code})") from None
+            raise
+        answer = self._result(body, f"put {key}")
+        return '"' + answer["result"]["etag"].strip('"') + '"'
 
     def delete(self, key):
         """Delete the object; one already absent is left absent (as S3's delete does).

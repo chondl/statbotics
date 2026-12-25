@@ -185,6 +185,15 @@ async def refuse_invalid_metric(request: Request, exc: InvalidMetric) -> JSONRes
     return JSONResponse({"detail": str(exc)}, status_code=400)
 
 
+@app.exception_handler(settings.WatcherWrites)
+async def refuse_watcher_writes(request: Request, exc: settings.WatcherWrites) -> JSONResponse:
+    """A writing entry point refused because the watcher writes production's data
+    (``settings.refuse_when_watcher_writes``; ``tests/data/watcher_writes_contract.json``):
+    409 with the contract's body, and nothing at Sentry. Under ``DATA_WRITER=tick`` nothing
+    raises it."""
+    return JSONResponse({"detail": "the watcher writes production's data", "code": "watcher-writes"}, status_code=409)
+
+
 def route_pattern(request: Request) -> str:
     """The pattern of the route that took the request (``/v3/team_year/{team}/{year}``),
     or its path when no route matched."""

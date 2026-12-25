@@ -1,0 +1,23 @@
+{
+  "about": "A run's open window (the watcher-in-production plan, interface 14; the design details, 'The writer switch, step by step', step 3). A source's record holds a run open while its last_started is after its last_finished (or there is no finish) and the time is before last_started plus the source's open_s in sources.json: the longest the request or job that carries the run can last, after which the run can write nothing more. A run that failed or was killed leaves last_finished older for good (failures._apply_end sets it only on a normal end), so the window, not the record, closes it. Asking about a source without open_s is refused (the watcher's sources run in Cloudflare's containers, which the drain does not judge). Implemented by backend/src/failures/__init__.py (run_open) and docs/superpowers/rig/deploy/run_window.py (the drain, unit 2); held by backend/tests/test_run_open.py and docs/superpowers/rig/deploy/test_run_window.py; the API Worker's port at W3 too if it judges open runs.",
+  "open_s": {
+    "tick": 3600, "cycle-current": 3600, "cycle-trailing": 3600, "job-blob-collection": 3600,
+    "job-tba-sweep": 3600, "job-team-refresh": 3600, "job-icon-update": 3600,
+    "job-reprocess": 3600, "job-row-store-fill": 3600, "job-replay": 21600, "job-season-figures-fill": 3600
+  },
+  "open_s_basis": {
+    "3600 for the server's sources": "the service's request limit (deploy.sh, `gcloud run deploy --timeout=3600`); every run of the tick, the two cycles and the four daily jobs is inside one request to the server (Cloud Scheduler's call, or one of the server's own calls). Cloud Scheduler's attempt deadline (deadline_s, 1800) ends the scheduler's wait, not the request",
+    "jobs": "each Cloud Run job's --task-timeout in the Makefile: reprocess-year, fill-season-figures and row-store-fill 3600, replay-match-day 21600"
+  },
+  "cases": [
+    {"case": "no run ever started", "source": "tick", "record": null, "now": "2026-12-26T18:00:00Z", "expect": false},
+    {"case": "a record with no start", "source": "tick", "record": {"last_started": null, "last_finished": null}, "now": "2026-12-26T18:00:00Z", "expect": false},
+    {"case": "finished after its start", "source": "tick", "record": {"last_started": "2026-12-26T17:55:00Z", "last_finished": "2026-12-26T17:55:40Z"}, "now": "2026-12-26T18:00:00Z", "expect": false},
+    {"case": "started and not finished, inside its window", "source": "tick", "record": {"last_started": "2026-12-26T17:55:00Z", "last_finished": "2026-12-26T17:50:40Z"}, "now": "2026-12-26T18:00:00Z", "expect": true},
+    {"case": "started with no finish ever, inside its window", "source": "job-tba-sweep", "record": {"last_started": "2026-12-26T05:30:00Z", "last_finished": null}, "now": "2026-12-26T06:29:59Z", "expect": true},
+    {"case": "a killed run closes at its start plus open_s", "source": "tick", "record": {"last_started": "2026-12-26T17:00:00Z", "last_finished": "2026-12-26T16:55:40Z"}, "now": "2026-12-26T18:00:00Z", "expect": false},
+    {"case": "one second before the window ends", "source": "tick", "record": {"last_started": "2026-12-26T17:00:00Z", "last_finished": "2026-12-26T16:55:40Z"}, "now": "2026-12-26T17:59:59Z", "expect": true},
+    {"case": "the replay's longer window", "source": "job-replay", "record": {"last_started": "2026-12-26T12:00:00Z", "last_finished": null}, "now": "2026-12-26T17:59:59Z", "expect": true},
+    {"case": "a source without open_s cannot be judged by its record: refused, never taken as closed", "source": "watcher", "record": {"last_started": "2026-12-26T17:55:00Z", "last_finished": null}, "now": "2026-12-26T18:00:00Z", "expect": "refused"}
+  ]
+}

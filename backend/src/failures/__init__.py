@@ -357,6 +357,11 @@ class Source:
     # For a source of the match-day watcher: the values of the setting WATCHER_RUNS under
     # which it runs; None for every other source (judged everywhere).
     where: Optional[Tuple[str, ...]] = None
+    # The longest the request or Cloud Run job that carries one of its runs can last (the
+    # service's request limit, a job's task time-out): after last_started plus this, a run left
+    # open by a failure or a kill can write nothing more (run_open). None for the sources the
+    # server's requests and jobs do not carry.
+    open_s: Optional[int] = None
 
 
 def _load_sources() -> Dict[str, Source]:
@@ -371,12 +376,32 @@ def _load_sources() -> Dict[str, Source]:
             late=s["late"],
             visible=s["visible"],
             where=None if "where" not in s else tuple(s["where"]),
+            open_s=s.get("open_s"),
         )
         for s in table["sources"]
     }
 
 
 SOURCES: Dict[str, Source] = _load_sources()
+
+
+def run_open(source: str, record: Optional[Dict[str, Any]], at: datetime) -> bool:
+    """Whether ``source``'s record holds a run open at ``at`` (the watcher-in-production plan,
+    interface 14; ``tests/data/run_open_vectors.json``): its ``last_started`` is after its
+    ``last_finished`` (or it has none) and ``at`` is before ``last_started`` plus the source's
+    ``open_s``. A run that failed or was killed never writes ``last_finished``
+    (``_apply_end``), so the window closes it. A source without ``open_s`` raises
+    ``KeyError`` naming it: its runs are not carried by the server, and its record cannot
+    say."""
+    open_s = SOURCES[source].open_s
+    if open_s is None:
+        raise KeyError(f"{source}: no open_s in sources.json, so its record cannot say whether a run is open")
+    if record is None or record["last_started"] is None:
+        return False
+    started, finished = record["last_started"], record["last_finished"]
+    if finished is not None and parse_iso(finished) >= parse_iso(started):
+        return False
+    return at < parse_iso(started) + timedelta(seconds=open_s)
 
 
 def judged_sources() -> Dict[str, Source]:
