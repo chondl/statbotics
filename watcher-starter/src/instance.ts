@@ -1,6 +1,7 @@
 // One watcher instance's Durable Object (details, "Where it runs"): it owns one container,
 // since a container is reachable only through its own Durable Object, so a handover needs
-// two. The grant names each instance (`watcher-{release}-{n}`, `nightly-{date}`), starts it,
+// two. The grant names each instance (`watcher-{release}-{n}`, `nightly-{date}`,
+// `past-{year}-{serial}`), starts it,
 // asks it for its state at each alarm (which keeps it awake), and calls the container's
 // port through it. When the container stops, the instance tells the grant.
 import { DurableObject } from "cloudflare:workers";
@@ -16,7 +17,7 @@ export const KEEP_MS = 10 * 60 * 1000;
 // The longest the grant waits for a container's answer to one call.
 export const CALL_MS = 10_000;
 
-export type Kind = "watcher" | "nightly";
+export type Kind = "watcher" | "nightly" | "past";
 export type Launch = { name: string; kind: Kind; release: string; spec: StartSpec };
 export type Ended = { at_ms: number; clean: boolean; detail: string };
 export type InstanceState = { name: string; kind: Kind; release: string; started_ms: number; ended: Ended | null };

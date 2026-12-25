@@ -1,5 +1,5 @@
 {
-  "about": "The refusal (the watcher-in-production plan, interface 2; the design details, 'One writer'). Under DATA_WRITER=watcher the Makefile gives the server and every Cloud Run job WATCHER_RUNS=starter, and every writing entry point of the server calls settings.refuse_when_watcher_writes(entry) first, before any lock or store call: it raises settings.WatcherWrites(entry) when settings.watcher_runs() is 'starter' and does nothing otherwise. A route answers `route`; a job process ends as `job` says. `entries` are the entry points the design lists; unit 1's walk (test_watcher_writes_refusal.py) starts from every route and job main of the server and fails on one that reaches any of `store_writers` without calling the refusal, so an entry point missing here is found by the walk, not by this list. `not_refused` write only stores production does not read before the adoption, and are left out of the walk. Held by backend/tests/test_watcher_writes_contract.py.",
+  "about": "The refusal (the watcher-in-production plan, interface 2; the design details, 'One writer'). Under DATA_WRITER=watcher the Makefile gives the server and every Cloud Run job WATCHER_RUNS=starter, and every writing entry point of the server calls settings.refuse_when_watcher_writes(entry) first, before any lock or store call: it raises settings.WatcherWrites(entry) when settings.watcher_runs() is 'starter' and does nothing otherwise. A route answers `route`; a job process ends as `job` says. `entries` are the entry points the design lists; unit 1's walk (test_watcher_writes_refusal.py) starts from every route and job main of the server and fails on one that reaches any of `store_writers` without calling the refusal, so an entry point missing here is found by the walk, not by this list. `not_refused` are left out of the walk: two write only stores production does not read before the adoption, and the writer switch's two jobs (the adoption and the return job, which the walk finds in writer_switch.py) run while WATCHER_RUNS is starter by design, each refusing itself unless the switch record allows it. Held by backend/tests/test_watcher_writes_contract.py.",
   "route": {
     "status": 409,
     "body": {"detail": "the watcher writes production's data", "code": "watcher-writes"}
@@ -57,6 +57,8 @@
   ],
   "not_refused": [
     {"function": "src.row_store.replay:main", "why": "writes the row store `replay` only"},
-    {"function": "src.watcher.seed_copy:copy_past_seasons", "why": "writes the private bucket's watcher/ keys, which the adoption writes again"}
+    {"function": "src.watcher.seed_copy:copy_past_seasons", "why": "writes the private bucket's watcher/ keys, which the adoption writes again"},
+    {"function": "src.watcher.adopt:main", "why": "the writer switch's adoption: runs at the step drained, after the roll gave every job WATCHER_RUNS=starter, and writes only the private bucket's watcher/ keys; it refuses itself unless the switch record allows it (exit 3)"},
+    {"function": "src.watcher.return_to_tick:main", "why": "the way back's return job: runs at the step starter-removed, while WATCHER_RUNS is still starter, and copies the watcher's records into Google's storage for the tick; it refuses itself unless the switch record allows it (exit 3)"}
   ]
 }

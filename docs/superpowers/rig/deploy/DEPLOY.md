@@ -63,7 +63,8 @@ written by `make sentry-setup`), the two `POPCORNPENGUINS_CLOUDFLARE_*`
 variables and the legacy account's `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
 (§9), with `COPY_REQUESTS` or `LIMITS_ACT` of ship.env other than `0` or `1`, and with
 the routing switch `API_ADDRESSES_SERVED_BY` other than `statbotics-proxy` or
-`statbotics-api-worker` (§3, "The cutover"), naming it; `check-deploy-src` refuses a checkout that is not on
+`statbotics-api-worker` (§3, "The cutover"), and with the writer switch `DATA_WRITER` other than
+`tick` or `watcher` (§1, "The writer switch"), naming it; `check-deploy-src` refuses a checkout that is not on
 `cph-staging` or holds uncommitted changes under `backend/`, `frontend/`,
 `api-worker/` or `docs/superpowers/rig/deploy/proxy/`. Its first part stops at the
 first step that fails:
@@ -92,6 +93,16 @@ first step that fails:
    release's pages read first that is missing stops the ship before anything is built or
    changed (§1, "The season-file ships").
 3. `build-api`: builds the backend image (`statbotics-api:latest`) with Cloud Build.
+   Then `watcher-image`: `watcher_image.py` builds the release's watcher image
+   (`backend/Dockerfile.watcher` at the release, no Docker daemon) and pushes it to the
+   production starter's repository (`WATCHER_STARTER` of [ship.env](ship.env)), keeping its
+   reference in `ship-logs/watcher-images/<release 12>.ref` for `starter-deploy`; then
+   `watcher_deploy.py check-settings` runs this release's `python3 -m src.settings --check
+   watcher` over the production container's settings (every name `--list watcher` gives, with
+   production's values; each secret present by a placeholder) and refuses a list that names
+   `CURRENT_SEASON`, `TBA_URL`, `CLOCK_PLAN` or another of the starter's own settings, which
+   would make the container a rehearsal process. Under `DATA_WRITER=tick` too: every ship proves
+   the image builds and its settings pass (§1, "The writer switch").
 4. `export-site`: builds the static export from the deploy checkout
    (`yarn export` with `BUCKET_URL=https://data-statbotics.popcornpenguins.com`,
    the release as `RELEASE_COMMIT`, the pages' reporting address as
@@ -109,7 +120,10 @@ first step that fails:
    is read) and the test address (`TEST_ADDRESS` of ship.env). The command sets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from
    the two `POPCORNPENGUINS_CLOUDFLARE_*` variables, because in this repository the
    unprefixed names are the legacy account's (§9). A Worker deploy has no gap:
-   Cloudflare switches its code between requests.
+   Cloudflare switches its code between requests. The row store's `ROW_STORE_HOLDER` is the
+   switch record's holder (`writer_switch.py --holder`, printed as `deploy-api-worker:
+   ROW_STORE_HOLDER=<holder> (the switch record)`): `none` under a settled tick, `required`
+   while a watcher may send rows (§1, "The writer switch").
 8. `upload-proxies`: `deploy.sh upload-proxies` from the deploy checkout uploads the
    proxy Worker `statbotics-proxy` of both accounts with `COPY_REQUESTS` of ship.env
    written into their scripts, and the routing switch into the legacy one (with
@@ -164,7 +178,18 @@ first step that fails:
    Its read-back waits at most 390 s: a client's `client-limits` line is written at the end
    of the five-minute interval its requests fell in (300 s at most), readable in Sentry
    about a minute later, and 30 s for a late read.
-10. `roll`: `gcloud run services update statbotics-api --image …
+10. `writer-switch-prepare`, `failure-init`, `roll`, `writer-switch`, `starter-deploy`,
+   `handover-check`: the writer switch's steps around the roll, which bring production to the
+   writer `DATA_WRITER` names (§1, "The writer switch"). Under `DATA_WRITER=tick` with a
+   settled tick record each only checks: `writer-switch-prepare` writes the switch record
+   `tick` if there is none, `writer-switch` does nothing, `starter-deploy` and
+   `handover-check` check that no production starter exists. `failure-init`
+   (`failure_check.py --init`) writes `failures/_started.json` in the private bucket if it is
+   absent and adds the judging start of every source of the group the switch record judges
+   that has none. It runs before the roll, so the new server, which judges a source with no
+   judging start as the failing item `no-start`, never meets one (a false alert otherwise).
+   The `roll` itself:
+   `gcloud run services update statbotics-api --image …
    --update-env-vars` with exactly `RELEASE_COMMIT`, `SENTRY_DSN`,
    `R2_PRIVATE_BUCKET`, the row store's `ROW_STORE_URL`, `BACKEND_URL` (the server's own
    `run.app` address, read from the service; the step fails when none is read), the
@@ -174,7 +199,10 @@ first step that fails:
    `python3 -m src.settings --list roll`, §7), and `--update-secrets
    ROW_STORE_TOKEN=row-store-token:latest` (`--list roll-secrets`); every other
    setting the service holds is kept. With `BACKEND_URL` at its own address, the server's
-   own calls reach it whichever Worker answers the API addresses.
+   own calls reach it whichever Worker answers the API addresses. The roll also sets
+   `WATCHER_RUNS`, derived from `DATA_WRITER` in the Makefile alone: `none` under `tick`,
+   `starter` under `watcher`, which turns on the server's refusal of every writing entry point
+   (409 `watcher-writes`).
 11. `api-routes`: `deploy.sh api-routes` reads the primary zone's Worker routes, finds
    `api-statbotics.popcornpenguins.com/*` (none is a failure naming it) and, when it names
    another Worker than the routing switch, writes the switch to it, one write. It prints
@@ -201,8 +229,7 @@ stops the ship before the roll. A failed upload, or `files-check` failing,
 leaves the new server with the previous build's pages until a ship succeeds;
 every script those pages name is still served.
 The ship then prints `ship: live in N s`, and `ship: finding: over 5 minutes to
-live` when it took longer (a finding, never a failure), and writes
-`failures/_started.json` in the private bucket if it is absent.
+live` when it took longer (a finding, never a failure).
 
 Its second part runs the four checks straight after live, each even when an
 earlier one failed:
@@ -479,6 +506,116 @@ fill job (the reference publish) and its watcher as `SEASON_WIDE_FIELDS`, so the
 writes as production will after ship 3 (§12, "The rehearsal's watcher"). Production never
 holds it: the settings guard refuses `left_out` in any process that is not a rehearsal
 process, and no roll or job of production is given it.
+
+### The writer switch
+
+[The watcher-in-production design](../../specs/2026-12-24-watcher-in-production-design.md)
+moves the writing of production's data from the tick to the match-day watcher. Two records
+say where production stands:
+
+- **`DATA_WRITER`** in [ship.env](ship.env), `tick` or `watcher`: the declared state. Every
+  ship brings production to it; a ship refuses any other value before anything is built. The
+  Makefile alone derives `WATCHER_RUNS` from it (`none` or `starter`) for the roll and every
+  Cloud Run job; under `starter` the server refuses every writing entry point (409
+  `watcher-writes`).
+- **The switch record** `watcher/writer_state.json` in the private bucket: the actual state
+  (`writer` `tick`, `switching`, `watcher` or `returning`; the last step completed; who wrote
+  the index last; the holder the API Worker was given; whether the production starter is
+  deployed; `bound_at`, when the next step's bound passes). Only `writer_switch.py` writes it,
+  one version per step, each over the ETag it read. Absent, it reads as a settled tick. The
+  API Worker's holder, the adoption's permission, the failure check's judged sources and what
+  the next ship does are all read from it, never from the starter's presence or the live
+  revision.
+
+**The steps inside `make ship`.** `writer-switch-prepare` runs directly before the roll,
+`writer-switch` directly after it, and `starter-deploy` and `handover-check` follow. A ship
+whose record already names the declared state, with nothing in progress, changes nothing in
+them (under a watcher, `starter-deploy` deploys the new release, which is the hand-over).
+
+From `tick` to `watcher` (W2: `DATA_WRITER=watcher` merged and shipped):
+
+1. `writer-switch-prepare` checks, from the stores themselves, that Google's `manifest.json`
+   has `trailing_year` null and no entry of the trailing season beside its Parquet tables (the
+   window close has run), that this release's `python3 -m src.settings --list watcher` names
+   no `SEASON_WIDE_FIELDS` (season-file ship 3 has shipped), and that the record is a settled
+   tick whose index the tick wrote last. One false: `writer-switch: refused: <reason>`, the
+   ship ends `ship: failed (writer-switch-prepare)` and nothing has changed. All true: the
+   record becomes `switching` at `prepared`.
+2. `roll` rolls the server with `WATCHER_RUNS=starter`. `writer-switch` then records
+   `refusing`, pauses the five scheduler jobs by name (`paused`; no pause window), and waits
+   until no run is open by its record and no Cloud Run execution runs but the adoption's
+   (`drained`; a run left open by a failed or killed run closes at its start plus its
+   source's `open_s`, so the drain always ends; one line `writer-switch: drain
+   open=<sources|none> executions=<n>` a read, every 15 s, bounded by 3,615 s).
+3. The adoption job `statbotics-adopt` (`python -m src.watcher.adopt`, the release's image,
+   the reprocess job's settings) copies production's state into the private bucket
+   (`adopted`); the production API Worker's `ROW_STORE_HOLDER` becomes `required` through
+   Cloudflare's script settings, read back (`holder`); a `resync` request is added to the
+   request list and the production starter `statbotics-watcher` is deployed with the release's
+   image and its secrets (`starter`).
+4. The step waits until the grant's calendar names a ready watcher of this release and the
+   source `watcher` has finished a cycle (bounded by 900 s), prints `writer-switch: first
+   cycle files_written=<n> rows_written=<n> row_code=<v>/<g> adopted=<v>/<g>` (the cycle's
+   figures and the watcher's own row code from its cycle line at Sentry; the adopted records'
+   row code, the tick's, from the teams table's last-sent record in the private bucket after
+   the adoption; when the two differ the first cycle sends every row once), records
+   `first-cycle`, writes the judging starts of the watcher's group (`failure_check.py
+   --judged-since watcher`), and settles the record at `watcher`.
+
+**The put-back.** A step that fails, or a bound that passes, puts the tick back inside the
+same step: `writer-switch: put back from <writer> <step>: <reason>`, then the steps of the
+way back that apply (below), each recorded, and the ship ends `ship: failed (writer-switch)` with the
+tick writing production. A step whose operation completed past its bound is recorded first, so
+the put-back undoes what it did (a holder made `required`, a starter deployed). A record
+whose holder is `required` and that names no starter (a put-back from `holder`) has the
+starter removed before the holder goes back to `none`: the starter's deploy, the step after
+`holder`, may have begun and failed part way, in this ship or in one whose process died,
+and the record names only completed steps. The next
+ship starts again from the beginning with no step by hand. A ship whose process died
+mid-switch leaves the record `switching`; the failure check answers 503 once `bound_at`
+passes (source `writer-switch`), and the next ship's `writer-switch-prepare` puts the tick
+back first, then pursues the declared state. A put-back step that itself fails leaves the
+record `returning` at the last step completed; the next ship finishes it first.
+
+**The way back** (`DATA_WRITER=tick` merged and shipped, while Google exists). The ship's
+`deploy-api-worker` deploys `required` (the record is `watcher`), its roll turns the refusal
+off, and `writer-switch` records `begun`, then: removes the starter and its container
+application and waits until none is listed and the watcher's write right has lapsed
+(`starter-removed`, bounded by 300 s); runs the return job `statbotics-return` (`python -m
+src.watcher.return_to_tick`; `returned`); sets the holder `none` (`holder-none`); records
+`rolled` (the ship's own roll did it; a put-back rolls with `WATCHER_RUNS=none` itself);
+resumes the five jobs (`resumed`); runs `reprocess-curr-year`'s full cycle at the server's own
+address and waits for it (`full-cycle`); writes the tick's judging starts and settles at
+`tick`. Until the starter is gone every row send of the running watcher is accepted.
+
+**Every later ship under the watcher** hands the write right over: `starter-deploy` deploys
+the new release; `handover-check` waits until the calendar names this release's watcher ready
+with no handover open, or names no watcher (`handover-check: <release 12> ready|no
+watcher|waiting behind <release 12>`). Its bound, 600 s, counts from when the calendar first
+names this release's watcher; behind a handover a ship minutes before left open it first waits
+for that one, bounded by a second 600 s.
+
+**The make targets under the watcher.** `make reprocess-year YEAR=Y` (a past season), `make
+reprocess-curr-year`, `make update-curr-year` and `make row-store-fill YEAR=Y` read the switch
+record first: under a settled tick they run as before; under a settled watcher each adds a
+request to the request list `watcher/requests.json` (a past-season run, a resync, or for a past
+season's fill a rows-only past-season run) and touches nothing at Google; while a switch is in
+progress they refuse. `make smoke` is told the record's writer and, under any writer but the
+tick, is given no server address and makes no update call, which the server would refuse.
+
+**Conditional writes, and their calibration.** The switch record, the request list and the
+judging starts (`failures/_started.json`) are written only over the ETag read (`If-Match`) or
+while absent (`If-None-Match: *`). The rig makes these writes through R2's S3 interface
+(`R2_S3`, `https://<account>.r2.cloudflarestorage.com`), signed with the S3 key `r2_api.py`
+derives from the Cloudflare token in memory (key id: the token's id from token verify; secret:
+the SHA-256 of the token's value; the pair production's server already holds), never printed.
+Cloudflare's v4 object interface, which the rig uses for every other read and write, ignores
+both conditions (seen Thu 2026-12-24, `testdata/r2/conditional-*.json`); the S3 interface
+refuses a write whose condition does not hold with 412 and writes nothing (seen Thu
+2026-12-24, `testdata/r2/s3-conditional-*.json`). `make r2-conditional-calibration` checks it
+again when the writer changes or a discrepancy is seen: it puts, overwrites and deletes only
+`calibration/conditional-probe.json` in the private bucket, keeps each answer, prints
+`conditional-writes: honoured …` or `… NOT honoured: <case>`, and exits 1 unless honoured.
 
 ## 2. MANDATORY pre-deploy checklist
 

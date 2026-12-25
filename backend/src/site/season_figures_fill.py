@@ -51,7 +51,7 @@ import zlib
 from typing import Any, List, Optional, Tuple
 
 import src.constants as constants
-from src import clock, failures
+from src import clock, failures, settings
 from src.constants import HIST_EPOCH
 from src.data import trailing
 from src.data.epa.agg import norm_epa_table_of
@@ -283,6 +283,9 @@ def fill(years: List[int], check_only: bool, whole: bool = False) -> None:
 
 
 def main(argv: List[str]) -> int:
+    """The job's entry. Refuses first while the watcher writes production's data
+    (``settings.refuse_when_watcher_writes``), before its arguments are read."""
+    settings.refuse_when_watcher_writes("season_figures_fill")
     parser = argparse.ArgumentParser(prog="python -m src.site.season_figures_fill")
     parser.add_argument("--year", type=int, default=None)
     parser.add_argument("--check-only", action="store_true")

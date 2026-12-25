@@ -1,7 +1,7 @@
 """The watcher's store: its objects in the private R2 bucket, read and written by ETag
 (the match-day watcher's design details, "Interfaces between the units", the store).
 
-Keys: ``watcher/{year}/manifest.json``,
+Keys: ``watcher/manifest.json`` (one whatever the season, ``files.manifest_key``),
 ``watcher/{year}/published.json``, ``watcher/{year}/frozen.json.zst``,
 ``state/row_store/main/{year}/{table}.json`` and ``state/row_store/main/owed.json`` (the row
 store's records, written by ``src/row_store/record.py`` when the process's

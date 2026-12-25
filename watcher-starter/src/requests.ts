@@ -3,8 +3,8 @@
 // docs/superpowers/rig/deploy/requests_list.py is held to as well). `watcher/requests.json` in the
 // private bucket is how a make target or writer-switch asks the production grant for a past-season
 // run or a resynchronisation. The grant takes every entry at an alarm into its own storage and
-// writes the list back without them, over the ETag it read (unit 4b). A list or an entry that
-// breaks the contract is refused whole, never read in part.
+// writes the list back without them, over the ETag it read (grant.ts, `takeRequests`). A list or
+// an entry that breaks the contract is refused whole, never read in part.
 
 export const REQUESTS_KEY = "watcher/requests.json";
 export const REQUESTS_SCHEMA = 1;
@@ -49,6 +49,28 @@ function entryProblem(e: unknown): string | null {
   if (typeof r.by !== "string" || r.by === "") return "by is empty";
   if (typeof r.at !== "string" || !ISO.test(r.at)) return `at ${JSON.stringify(r.at)} is not a UTC time`;
   return null;
+}
+
+export type ReadList = { list: RequestList; etag: string };
+
+// The list in the private bucket with the ETag read, or null when there is none; BadRequests
+// for a list that breaks the contract.
+export async function readRequests(bucket: R2Bucket): Promise<ReadList | null> {
+  const o = await bucket.get(REQUESTS_KEY);
+  if (o === null) return null;
+  return { list: parseRequests(await o.text()), etag: o.etag };
+}
+
+// Writes the list read back without the entries `taken`, over the ETag read. False when the
+// list changed since (the rig added an entry): it is left as it is, and the next alarm reads it
+// again.
+export async function writeBack(bucket: R2Bucket, read: ReadList, taken: Set<string>): Promise<boolean> {
+  const left: RequestList = { schema: REQUESTS_SCHEMA, requests: read.list.requests.filter((r) => !taken.has(r.id)) };
+  const put = await bucket.put(REQUESTS_KEY, JSON.stringify(left), {
+    onlyIf: { etagMatches: read.etag },
+    httpMetadata: { contentType: "application/json" },
+  });
+  return put !== null;
 }
 
 // The list stored at REQUESTS_KEY, checked; BadRequests naming the first fault otherwise.

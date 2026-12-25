@@ -1,0 +1,9 @@
+{
+ "body": "",
+ "headers": {
+  "content-type": "text/plain;charset=UTF-8",
+  "etag": "\"e50c056e1c55bd82ca1d53ab41901171\""
+ },
+ "request": "PUT https://ACCOUNT_ID.r2.cloudflarestorage.com/statbotics-private/calibration/conditional-probe.json",
+ "status": 200
+}

@@ -51,7 +51,7 @@
     "about": "make ship's order with the new steps (unit 2), each new one named in ship: failed (<step>) when it fails. Under DATA_WRITER=tick with a settled tick record each new step only checks (the design details, 'The ships', W1).",
     "order": ["settings-check", "proxy-permissions", "proxy-secrets", "archive-check", "pages-precondition", "build-api",
               "watcher-image", "export-site", "upload-tool", "api-worker-deps", "deploy-api-worker", "upload-proxies",
-              "legacy-forward-check", "writer-switch-prepare", "roll", "writer-switch", "starter-deploy", "handover-check",
+              "legacy-forward-check", "writer-switch-prepare", "failure-init", "roll", "writer-switch", "starter-deploy", "handover-check",
               "api-routes", "upload-files", "files-check", "upload-pages"],
     "under_tick": {
       "watcher-image": "builds and pushes the release's image to WATCHER_STARTER's repository, then `--check watcher` over the production container's settings",
@@ -85,7 +85,8 @@
       "instance": "past-{year}-{serial}",
       "size": "NIGHTLY_INSTANCE_TYPE",
       "settings": "a watcher's (WATCHER_SETTING_NAMES), WATCHER_GRANT=starter, WATCHER_INSTANCE, WATCHER_DATA_URL",
-      "lines": ["PAST <year> <serial> unchanged|advanced epoch=<e>", "PAST <year> <serial> done rows=true|whole"]
+      "lines": ["PAST <year> <serial> unchanged|gap_filled|advanced epoch=<e>", "PAST <year> <serial> done rows=true|whole"],
+      "outcomes": {"unchanged": "every file under the season's epoch e holds the bytes rendered: nothing written, epoch e", "gap_filled": "nothing under e (a season never published under its epoch, as 2026 at its window close): every file written under e, which no index resolves for the season yet, epoch e", "advanced": "a file under e missing or different: every file written under e + 1, epoch e + 1", "rule": "year_epoch.publish_past_year's, so a window close by a past-season run equals the tick's"}
     }
   },
   "keys": {

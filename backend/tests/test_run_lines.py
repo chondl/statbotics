@@ -124,8 +124,10 @@ def test_a_run_sends_a_start_and_a_finish_line_at_level_info(run_lines, clock):
 
 
 # Every source but ``api``, whose note is recorded outside any run (the API
-# latency lines design), has runs and so run lines.
-RUN_SOURCES = [s for s in failures.SOURCES if s != "api"]
+# latency lines design), and ``writer-switch``, judged from the switch record alone
+# (the rig's writer_switch.py writes it; no backend process runs under it), has runs
+# and so run lines.
+RUN_SOURCES = [s for s in failures.SOURCES if s not in ("api", "writer-switch")]
 
 
 def test_every_source_with_runs_has_its_figures():
@@ -142,7 +144,7 @@ def test_every_source_carries_its_figures_and_its_limit(run_lines, clock, source
     limits = {"tick": 1800, "cycle-current": 1200, "cycle-trailing": 1200,
               "job-reprocess": 3600, "job-row-store-fill": 3600, "job-replay": 21600,
               "job-season-figures-fill": 3600,
-              "watcher": 86400, "watcher-nightly": 1800, "starter": 60}
+              "watcher": 86400, "watcher-nightly": 1800, "starter": 60, "past-season-run": 3600}
     assert finish["limit_s"] == limits.get(source, 1800)
 
 

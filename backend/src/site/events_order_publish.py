@@ -39,7 +39,7 @@ store read or write that fails is recorded with the file's path and raised.
 from typing import Any, Dict, List
 
 import src.constants as constants
-from src import failures
+from src import failures, settings
 from src.data import trailing
 from src.data.locations import FIRST_PLACES_YEAR, event_place, load_locations
 from src.data.utils import objs_type
@@ -168,7 +168,9 @@ def read_season(year: int) -> objs_type:
 
 def fill_season(year: int) -> None:
     """One season's order files from the stored tables, without
-    recomputing the season. Runs as job-reprocess."""
+    recomputing the season. Runs as job-reprocess. Refuses first while the watcher
+    writes production's data (``settings.refuse_when_watcher_writes``)."""
+    settings.refuse_when_watcher_writes("events_order_fill_season")
     sentry.init()
     with failures.run("job-reprocess", long=True, season=year):
         publish_events_order(read_season(year), trailing.is_live_year(year))
@@ -177,7 +179,9 @@ def fill_season(year: int) -> None:
 
 def fill_seasons() -> None:
     """Every season but the current one (whose files are its own, written by
-    its cycles). Runs as job-reprocess."""
+    its cycles). Runs as job-reprocess. Refuses first while the watcher writes production's
+    data (``settings.refuse_when_watcher_writes``)."""
+    settings.refuse_when_watcher_writes("events_order_fill_seasons")
     sentry.init()
     with failures.run("job-reprocess", long=True):
         for year in seasons():

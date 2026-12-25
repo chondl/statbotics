@@ -8,7 +8,7 @@ from fastapi import APIRouter, BackgroundTasks
 from fastapi.responses import JSONResponse
 
 import src.constants as constants
-from src import clock, failures
+from src import clock, failures, settings
 from src.data import avatars
 from src.data import main as data_main
 from src.data import sweep
@@ -34,6 +34,12 @@ site_router = APIRouter()
 # skips because PIPELINE_LOCK is held tries the lock before it enters its run,
 # so a busy skip writes nothing to the record; it sends one run line
 # (failures.skipped), so a skipped daily job is seen the day it happens.
+#
+# Every route here that writes calls settings.refuse_when_watcher_writes first, before any lock,
+# run or store call (the watcher-in-production plan, interface 2): under DATA_WRITER=watcher it
+# answers 409 `watcher-writes` (main.refuse_watcher_writes) and writes nothing.
+# tests/test_watcher_writes_refusal.py finds every route that can reach a store write and fails
+# on one that does not refuse first.
 
 
 @data_router.get("/")
@@ -89,6 +95,7 @@ def _reset_all_years(refresh_tba: bool) -> Dict[str, Any]:
 # a rebuild of every season; busy (writing nothing) when one already runs.
 @data_router.get("/reset_all_years")
 def reset_all_years_endpoint(refresh_tba: bool = False):
+    settings.refuse_when_watcher_writes("reset_all_years")
     return _held_run("cycle-current", lambda: _reset_all_years(refresh_tba))
 
 
@@ -100,6 +107,7 @@ def _reset_curr_year(refresh_tba: bool) -> Dict[str, Any]:
 
 @data_router.get("/reset_curr_year")
 def reset_curr_year_endpoint(refresh_tba: bool = False):
+    settings.refuse_when_watcher_writes("reset_curr_year")
     return _held_run("cycle-current", lambda: _reset_curr_year(refresh_tba))
 
 
@@ -110,11 +118,13 @@ def _update_curr_year(tba_partial: bool) -> Dict[str, Any]:
 
 @data_router.get("/update_curr_year")
 def update_curr_year_endpoint():
+    settings.refuse_when_watcher_writes("update_curr_year")
     return _held_run("cycle-current", lambda: _update_curr_year(True))
 
 
 @data_router.get("/update_curr_year_debug")
 def update_curr_year_debug_endpoint():
+    settings.refuse_when_watcher_writes("update_curr_year_debug")
     return _held_run("cycle-current", lambda: _update_curr_year(False))
 
 
@@ -126,6 +136,7 @@ def update_curr_year_debug_endpoint():
 # (job-tba-sweep, with the season once known) after taking the lock.
 @data_router.get("/revalidate_tba")
 def revalidate_tba_endpoint():
+    settings.refuse_when_watcher_writes("revalidate_tba")
     result = revalidate_tba()
     return _answer(result, bool(result.pop("failed", False)))
 
@@ -136,6 +147,7 @@ def _refresh_teams() -> Dict[str, Any]:
 
 @data_router.get("/refresh_teams")
 def refresh_teams_endpoint():
+    settings.refuse_when_watcher_writes("refresh_teams")
     return _held_run("job-team-refresh", _refresh_teams)
 
 
@@ -145,6 +157,7 @@ def refresh_teams_endpoint():
 # no pipeline lock: it touches nothing a cycle writes.
 @data_router.get("/update_icons")
 def update_icons_endpoint(full: Optional[bool] = None):
+    settings.refuse_when_watcher_writes("update_icons")
     with failures.run("job-icon-update", long=True) as run:
         result = {"status": "success", **avatars.update_live_icons(full=full)}
     return _answer(result, run.failed)
@@ -154,6 +167,7 @@ def update_icons_endpoint(full: Optional[bool] = None):
 def gc_blobs_endpoint(dry_run: bool = False):
     """The grace is the collection's own (storage.BLOB_GRACE), counted from
     when the index stopped naming a file; no request shortens it."""
+    settings.refuse_when_watcher_writes("gc_blobs")
     with failures.run("job-blob-collection", long=True) as run:
         result = {"status": "success", **gc_versioned_blobs(dry_run=dry_run)}
     return _answer(result, run.failed)
@@ -179,11 +193,13 @@ def _trailing_answer(work: Any) -> Any:
 
 @data_router.get("/update_trailing_year")
 def update_trailing_year_endpoint(full: bool = False):
+    settings.refuse_when_watcher_writes("update_trailing_year")
     return _trailing_answer(lambda: data_main.update_trailing_year(full=full))
 
 
 @data_router.get("/close_trailing_year")
 def close_trailing_year_endpoint():
+    settings.refuse_when_watcher_writes("close_trailing_year")
     return _trailing_answer(data_main.close_trailing_year)
 
 
@@ -465,6 +481,7 @@ GATE_BUSY = {"status": "skipped", "reason": "pipeline-busy", "trailing": None, "
 
 @site_router.get("/update_curr_year")
 def update_curr_year_site_endpoint(background_tasks: BackgroundTasks, force: bool = False):
+    settings.refuse_when_watcher_writes("gate")
     # A pipeline is running in this process (a trailing cycle, window close,
     # the sweep, a full reset): its publishes are mid-flight, so neither probe
     # can read a settled baseline. Skip without probing, and without entering
@@ -546,6 +563,7 @@ def pay_owed_endpoint():
     """The payment of a tick that scheduled a cycle, after it, in a tick run of its own
     (the tick's run ended when it answered), inside this request: the tick's last
     background task calls it and it answers when the payment has ended."""
+    settings.refuse_when_watcher_writes("pay_owed")
     with failures.run("tick") as run:
         _pay_live_debts()
     return _answer({"status": "success"}, run.failed)

@@ -194,6 +194,11 @@ def test_cycle_lines_have_their_own_ceiling(monkeypatch, run_lines):
         "files_written", "class_a", "behind_s",
     }
     assert cycles[0]["source"] == "watcher"
+    # The row code this watcher builds rows with, which the writer switch prints beside the
+    # adopted records' at the first production cycle.
+    from src.row_store import rows
+
+    assert cycles[0]["row_code"] == f"{rows.inputs_version()}/{rows.digest_version()}"
 
 
 def test_blind_event(monkeypatch, failures_seen):

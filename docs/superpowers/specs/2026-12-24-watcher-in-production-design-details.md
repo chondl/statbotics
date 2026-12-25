@@ -313,7 +313,9 @@ write, as window close does today (backend CLAUDE.md, "The Events order files").
 
 `watcher/requests.json` in the private bucket: `{"schema": 1, "requests": [{"id", "kind":
 "past-season" | "resync", "year", "close", "rows_only", "by", "at"}]}`, written by make
-targets and by `writer-switch` with the R2 key the rig holds, conditional on the ETag read.
+targets and by `writer-switch`, conditional on the ETag read, through R2's S3 interface with
+the S3 key the rig derives in memory from the Cloudflare token it holds (Cloudflare's v4 object
+interface ignores conditions; "Outside systems" below).
 The grant reads it at each alarm (one Class B read every 30 s, about 1.05 million a year,
 inside R2's free 10 million a month), moves each request into its own storage and writes the
 list back without them, conditional on the ETag it read. The make targets: `make
@@ -537,6 +539,8 @@ as the listed 8 GiB size, the year is $73 more. The first month's bill shows it.
 | System | Fake in the tests | Seen | Believed, and what follows if wrong |
 |---|---|---|---|
 | R2 | `site_store.FakeMirror` with ETag preconditions | conditional puts on an ETag (production's live copy record, `sync_live_copies`, every tick) | — |
+| R2 through the rig (`r2_api.py`): the v4 object interface for reads and plain writes, R2's S3 interface for conditional writes | `test_fakes.CloudflareModel` | the v4 interface ignores `If-Match` and `If-None-Match` (a stale `If-Match` and `If-None-Match: *` over an existing object answered 200 and wrote; Thu 2026-12-24, `testdata/r2/conditional-*.json`); the S3 interface, signed with the key derived from the deploy token, refuses with 412 and writes nothing for `If-None-Match: *` over an existing object, a stale `If-Match` and `If-Match` on an absent object, and writes over the ETag the v4 GET answered (Thu 2026-12-24, `testdata/r2/s3-conditional-*.json`, `make r2-conditional-calibration`) | a request signed with another key id answers 403; a wrong one fails visibly as `R2Error` |
+| The Workers R2 binding's `onlyIf` (the grant's write-back of the request list) | Cloudflare's local runtime | — | a `put` whose `etagMatches` does not hold returns `null` and stores nothing (Cloudflare's Workers R2 reference, read Thu 2026-12-24). If wrong, a rig request added between the grant's read and its write-back is lost. It becomes seen when a rehearsal starter's write-back meets a list the rig changed since its read: the request survives, the grant's next alarm takes it |
 | Cloudflare containers | the starter's suite's machine fakes | starts of 1×6, 2×8, 1×2/4/8, 2×4 GiB; a deploy leaves running instances (Wed 2026-12-16) | 2×6 GiB starts; a container may run as long as a nightly pass or a past-season run of the largest season takes; the account allows two 6 GiB watchers at a handover and a watcher, a nightly pass and a past-season run at once; a past-season run fits 6 GiB. Each becomes seen by the observations before W2; a limit met is found there, on rehearsal-named resources |
 | Durable Objects | Cloudflare's local runtime | alarm re-armed and calendar written each alarm (rehearsal) | — |
 | Cloudflare purge with the deploy token | the purge fake | the zone lists `#cache_purge:edit` for the token (Wed 2026-12-23) | a refused purge is `purge-failed`, visible |

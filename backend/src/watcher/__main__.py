@@ -25,7 +25,7 @@ from src.watcher import asking, nightly, season  # noqa: F401
 from src.watcher.answers import Answers
 from src.watcher.config import GRANT_NONE, PORT, Settings
 from src.watcher.files import Files
-from src.watcher.grant import Alone, Grant, report_nightly
+from src.watcher.grant import Alone, Grant
 from src.watcher.past import Past
 from src.watcher.rows import HolderClient, Rows
 from src.watcher.server import Calls, serve
@@ -102,12 +102,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         from src.data import trailing
 
         years = [y for y in years if trailing.is_live_year(y)]
-        with failures.run("watcher-nightly", long=True):
-            result, computed, teams, answers = nightly.check(store, years, constants.CURR_YEAR)
-            result.changed = nightly.new_answers(answers, years, clock.now_ms())
-            nightly.tables(store, computed, teams)
-            report_nightly(result.differs, result.changed)
-            print(f"WATCHER NIGHTLY differs={len(result.differs)} changed={len(result.changed)}")
+        nightly.run_pass(store, years, constants.CURR_YEAR, clock.now())
         return 0
     s = Settings.from_environment()
     instance = args.instance or settings.required("WATCHER_INSTANCE")

@@ -142,6 +142,7 @@
       {"method": "POST", "path": "/past", "body": {"year": 2019, "serial": 3, "epoch": 2, "close": false, "rows": "whole"}, "status": 200}
     ],
     "result_prefix": "watcher/past_runs/{year}-{serial}/",
-    "ended_without_result": {"source": "past-season-run", "kind": "past-run-ended", "subject": "2025", "tries": 2}
+    "ended_without_result": {"source": "past-season-run", "kind": "past-run-ended", "subject": "2025", "tries": 2},
+    "freeze_while_installing": {"method": "POST", "path": "/freeze", "status": 409, "why": "a result taken by POST /past and not yet installed: the watcher holds a season the past copy does not, so no nightly pass starts until the install (the grant notes freeze-refused and asks again at its next cycle); and the grant starts no nightly pass while a window-close request is queued, running or its result not yet handed"}
   }
 }

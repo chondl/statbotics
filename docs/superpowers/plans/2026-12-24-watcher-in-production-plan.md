@@ -81,7 +81,8 @@ reports it.
    "resync", "year": int | null, "close": bool, "rows_only": bool, "by": str, "at": iso}]}`,
    with the rules of the contract (a resync has no year, close or rows_only; close and
    rows_only never together). The rig adds an entry with `requests_list.add` (read, append,
-   `r2_api.put_conditional` over the ETag read, five tries); the grant parses with
+   `r2_api.put_conditional` over the ETag read, through R2's S3 interface, five tries); the
+   grant parses with
    `watcher-starter/src/requests.ts` `parseRequests`, takes every entry at each alarm into its
    own storage and writes the list back without them over the ETag it read. A list that breaks
    the rules is refused whole by both sides. The contract's `makers` say which request each
@@ -124,7 +125,12 @@ reports it.
     `writer_state.advance` makes every move and refuses any other (`BadMove`);
     `writer_state.remaining` gives the way back's steps left. Absent reads as a settled `tick`.
     Written only by `writer_switch.py`, conditional on its ETag (`writer_state.write`,
-    `r2_api.put_conditional`; a lost write is `Lost`). The holder is the record's `holder`
+    `r2_api.put_conditional`; a lost write is `Lost`). `r2_api.put_conditional` sends the
+    write to R2's S3 interface (`R2_S3`, the scripts' `--s3`), signed with the S3 key derived in
+    memory from the Cloudflare token (key id the token's id, secret the SHA-256 of its value),
+    and reads stay on the v4 interface (`get_tagged`), whose ETag the S3 interface compares;
+    the judging starts (`failures/_started.json`, interface 3) are written the same way. The
+    holder is the record's `holder`
     (`writer_state.holder`).
 14. **A run's open window** (`backend/tests/data/run_open_vectors.json`, built): a record's run
     is open while `last_started` is after `last_finished` and the time is before
@@ -136,7 +142,8 @@ reports it.
 The shared fixtures: `backend/tests/writer_fakes.py` (`record`, `seed_record`,
 `seed_started`: switch records of every step and per-source starts in the suite's private
 bucket); in the deploy suite `test_fakes.writer_record`, `CloudflareModel.seed` and
-`CloudflareModel.stored`, and R2's fake honouring `If-Match` and `If-None-Match: *` with a 412.
+`CloudflareModel.stored`, whose S3 route honours `If-Match` and `If-None-Match: *` with a 412
+and whose v4 route ignores them, each as seen.
 
 The nightly pass's write right and the removal are not interfaces of this build: they ship
 at G1 (unit 9).
@@ -206,8 +213,8 @@ the rest are read from their own records.
    with the run's peak memory; two watchers through a handover, and a watcher, a nightly pass
    and a past-season run at once, start without a refusal; the adoption, run once under
    `tick`, timed.
-5. The calibration of Cloudflare's v4 object interface's conditional writes (below, "Outside
-   systems"), before the first ship whose `writer-switch-prepare` writes the switch record.
+5. The calibration of conditional writes through R2's S3 interface (below, "Outside
+   systems"): done Thu 2026-12-24, honoured; run again if the writer changes.
 6. `make failure-check` answers 200; no 2027 event window falls on the day.
 
 ### W2
@@ -240,8 +247,9 @@ built (the architecture page, §8), past the few-minutes target; that defect is 
 plan's, and these tests must not add to it beyond seconds.
 
 **The fakes**: TBA (the stand-in's `timeline.answer`, `tests/fake_tba.py`); R2
-(`site_store.FakeMirror` with ETag preconditions; the deploy suite's `CloudflareModel`, which
-honours `If-Match` and `If-None-Match: *`); the row store (`tests/fake_row_store.py`;
+(`site_store.FakeMirror` with ETag preconditions; the deploy suite's `CloudflareModel`, whose
+S3 route honours `If-Match` and `If-None-Match: *` and whose v4 route ignores them, as seen);
+the row store (`tests/fake_row_store.py`;
 the holder in the API Worker's local runtime); Google's storage (the suite's fake bucket in
 `tests/conftest.py`, for the adoption and the return job); Cloudflare's Workers, Durable
 Objects, containers and purge (the local runtime through `@cloudflare/vitest-plugin`, with the
@@ -291,8 +299,9 @@ least 7 days old, and runs only with the right and no past-season run
 (`watcher-starter/test/nightly_lease.test.ts`).
 
 **What a real run must still show** (not tests; each read from its own records): the four
-observations before W2; the calibration of the v4 object interface's conditional writes; the
-first production cycle's counts (W2's log); the first nightly pass equal (`watcher-differs`
+observations before W2; the grant's write-back of the request list refused by `onlyIf` when
+the rig changed the list since its read (believed from Cloudflare's reference); the first
+production cycle's counts (W2's log); the first nightly pass equal (`watcher-differs`
 absent); the first handover (W3's or the first later ship's log); TBA's rate at the watcher's
 ask pattern (the calibration before week 0); the bill's rate for an unlisted size (the first
 month's invoice); host restarts and their gaps (the grant's lines); match-day lateness and API
@@ -303,7 +312,9 @@ journals and `make cutover-report`).
 
 | System | Fake | Seen | Believed, and the calibration |
 |---|---|---|---|
-| Cloudflare's v4 object interface (the rig's `r2_api.py`) | `test_fakes.CloudflareModel` | a GET answers the object's quoted ETag as a header; a PUT answers its unquoted ETag in `result` (testdata/r2) | a PUT honours `If-Match` and `If-None-Match: *`, refusing with 412 and writing nothing, as R2's S3 interface does (seen there). The switch record and the request list are written only so. Calibration: `r2_api.py` puts a probe object conditionally in the private bucket, once with a matching and once with a stale ETag and once with `If-None-Match: *` over an existing object, keeping the answers in testdata/r2; run by unit 2 or the coordinator before the first ship whose `writer-switch-prepare` writes the record. If it is not honoured, the rig writes both objects through the server's S3 client run in the backend's environment, as `make private-bucket-check` does, and these interfaces change at a joining step |
+| Cloudflare's v4 object interface (the rig's `r2_api.py`, reads and plain writes) | `test_fakes.CloudflareModel` | a GET answers the object's quoted ETag as a header; a PUT answers its unquoted ETag in `result` (testdata/r2); a PUT ignores `If-Match` and `If-None-Match`, answering 200 and writing (Thu 2026-12-24, testdata/r2/conditional-*.json) | — |
+| R2's S3 interface (the rig's `r2_api.put_conditional`, signed with the S3 key derived from the Cloudflare token) | `test_fakes.CloudflareModel`'s S3 route | `If-None-Match: *` over an existing object, a stale `If-Match` and `If-Match` on an absent object answer 412 with `PreconditionFailed` and write nothing; a PUT over the ETag the v4 GET answered, and `If-None-Match: *` while absent, answer 200 with the new quoted ETag (Thu 2026-12-24, testdata/r2/s3-conditional-*.json; `make r2-conditional-calibration` on `calibration/conditional-probe.json` in the private bucket) | a request signed with another key id answers 403 |
+| The Workers R2 binding (the grant's write-back of the request list) | Cloudflare's local runtime | — | a `put` with `onlyIf: {etagMatches}` that does not hold returns `null` and stores nothing (Cloudflare's Workers R2 reference). Seen when a rehearsal grant's write-back meets a list the rig changed since its read and the rig's request survives to the next alarm |
 
 ## Differences from the design
 

@@ -101,7 +101,10 @@ flowchart TB
   that fails, or a bound that passes, makes `writer-switch` run the way back's steps from
   the step the record names: the starter removed, the return job if a watcher may have
   written, the holder `none`, the server rolled with the refusal off, the five jobs resumed,
-  a full current-season cycle if a watcher may have written. The ship then ends `ship:
+  a full current-season cycle if a watcher may have written. A record that holds the holder
+  `required` and names no starter has the starter removed before the holder goes back to
+  `none`: the starter's deploy may have begun, in a process that died, and the record names
+  only completed steps. The ship then ends `ship:
   failed (writer-switch)`, with the tick writing production. The next `make ship` reads the
   record and starts again from the beginning, with no repair by hand. If the ship's own
   process dies mid-step, the record stays `switching`, the failure check answers 503 once
@@ -157,18 +160,36 @@ flowchart TB
   last began to be judged, which every move of the record sets for the group it starts
   judging; the starter's calendar age counts the same way. So a stopped tick never reads as
   late, a source that returns after weeks is not late at once, and a new source is not late
-  at birth. A judged source with no such moment is itself a failing item. The uptime
-  monitor's address does not change.
+  at birth. A judged source with no such moment is itself a failing item, so every ship
+  writes the missing judging starts (`failure-init`) before it rolls the server. Under the
+  Fallbacks rule, what stays broken or is lost until someone acts is a failure, not a note:
+  a request list the starter refuses whole (`requests-refused`: no request is taken until it
+  is mended), a request dropped because it asked a past-season run of a live season
+  (`request-refused`), a past-season result the watcher refuses (`past-refused`, offered
+  again each cycle) and a past-season run that ends without its result (`past-run-ended`).
+  Calls tried again by themselves (an ask of TBA, a `/changed` or `/resync` the watcher
+  refused, an instance that ended) stay notes. The uptime monitor's address does not change.
 - **First start over production's full state.** The adoption copies the index (Google's
   `manifest.json`) into the watcher's manifest object, the row store's last-sent records and
   ledger, the past seasons' copy and every past season's tables, and only when the switch
   record says the tick wrote the index last. The watcher's first cycle then writes only
-  files and rows whose content differs, expected near none, and the ship prints how many.
+  files and rows whose content differs, expected near none, and the ship prints how many,
+  with the row code the watcher builds with (its cycle line's `row_code`) beside the adopted
+  records' (the tick's): when they differ the first cycle sends every row once.
 - **Past-season runs write only their own keys.** A run writes its season's files under the
-  season's next epoch (named by no index yet) and everything else under its own keys in the
-  private bucket. The watcher installs the result (the past copy, the index header, the
-  tables) when it applies it, holding the right, after the nightly pass's check has ended.
-  So the nightly check and the running watcher always read the same past copy.
+  season's epoch as the tick's rule decides (`unchanged`, `gap_filled` under the current
+  epoch when nothing is there yet, or `advanced` to the next), its season's fixed-name files
+  and its icon files and sheets (from a full fetch of its avatars, as the reprocess job
+  does), and everything else under its own keys in the private bucket. The watcher installs
+  the result (the past copy, the index header, the tables) when it applies it, holding the
+  right, after the nightly pass's check has ended. So the nightly check and the running
+  watcher always read the same past copy. A window close's result is the exception in
+  timing, not in rule: it is handed over as soon as no pass runs, whatever the day, and no
+  nightly pass starts while a window close is queued, running or not yet installed (the
+  watcher answers `/freeze` 409 while a result waits to be installed), because until then
+  the watcher still holds the retiring season as last computed while the past copy lacks it.
+  An install's forced index write that fails is made again at every next cycle until it is
+  written, whether or not the cycle renders a file.
 - **Restarts and deploys at any moment** go unnoticed by visitors and API clients: pages
   read static files and the API answers from the row store whether or not a watcher runs; a
   deploy adds at most the old watcher's last writes; a host restart delays changes about
@@ -374,6 +395,48 @@ in [the details](2026-12-24-watcher-in-production-design-details.md#adversarial-
 - **Rejected**: nothing else. The review's note that W3 need not precede kickoff is taken:
   W3 has no date.
 
+**From the build (the joining step of units 1 to 5, Thu 2026-12-24)**, each settled in the
+code with a test:
+
+- **A false `watcher-differs` between a trailing window's close and the install of its
+  window-close result**: the watcher keeps the retiring season as last computed (its team
+  years in the teams) until the install, while the nightly pass, computing only the live
+  seasons over a past copy that lacks it, reads every team as different. Holding the season
+  in the pass from its frozen answers was tried and rejected: recomputed after the close it
+  is not the season the watcher holds. Settled in timing: the close's result is handed over
+  at once whatever the day, and no pass starts until it is installed.
+- **A past-season run wrote no icons**, so under the watcher no command could rebuild a past
+  season's lost icon file: the run writes them, as the reprocess job does.
+- **The epoch decision's third value**: the run follows the tick's rule, `gap_filled`
+  included, which is what makes a window close by a run equal the tick's; the contract's
+  line names all three.
+- **A starter deploy that fails part way**: the put-back read a flag of its own process, so
+  a ship that died during the deploy left a starter the next ship did not remove. The removal
+  now follows from the record alone (holder `required`, no starter named).
+- **The watcher's row code at the first cycle** was read from the teams table's record,
+  which holds the watcher's code only once every row was sent again: the watcher's cycle line
+  carries it.
+- **An install's forced index write retried only by a cycle that rendered**: it is handed
+  over again at every cycle until written.
+- **The starter's new notes**: a refused request list, a dropped request and a refused result
+  are failures (the Fallbacks rule: what stays broken until someone acts is visible where
+  failures are); an instance that ended stays a note beside `past-run-ended`.
+- **The adoption and the return job would be refused** under `WATCHER_RUNS=starter`, at the
+  very steps that run them: they are left unrefused by the contract, and the walk of entry
+  points finds the writer switch's jobs too.
+- **`failure-init` ran after the roll**, so the first server judging by the switch record
+  would have found every tick source without its judging start (`no-start`, a false alert):
+  it runs before the roll.
+- **Cloudflare's v4 object interface ignores conditional writes** (calibrated Thu
+  2026-12-24: a stale `If-Match` and `If-None-Match: *` over an existing object answered 200
+  and wrote), so the switch record, the rig's additions to the request list and the judging
+  starts were not conditional at Cloudflare. The rig's `r2_api.put_conditional` writes them
+  through R2's S3 interface, signed with the S3 key it derives in memory from the deploy
+  token (the pair production's server already holds; no new credential), which refuses a
+  condition that does not hold with 412 and writes nothing (calibrated Thu 2026-12-24 on the
+  private bucket; answers in the rig's `testdata/r2/s3-conditional-*.json`). Reads stay on
+  the v4 interface, whose ETag is the one the S3 interface compares.
+
 ## Differences from the code as built
 
 - `ship.env` gains `DATA_WRITER`; the Makefile derives `WATCHER_RUNS` (in the roll's and the
@@ -395,3 +458,9 @@ in [the details](2026-12-24-watcher-in-production-design-details.md#adversarial-
 - `api-worker/`: answers the failure check and `/info` from the private bucket (W3).
 - At G1: the removal and the nightly pass's write right for it.
 - Documents: the corrections above; DEPLOY.md and DATA-REFRESH.md for the new steps.
+
+Built by units 1 to 5 and joined on Thu 2026-12-24, with these still to change:
+
+- The past-season run's run lines are judged against the reprocess job's hour (`run-slow`
+  past half): the starter sets a run's container no time limit of its own.
+- The return job runs under the source `job-reprocess`, as the adoption does.

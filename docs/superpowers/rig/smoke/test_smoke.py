@@ -140,8 +140,29 @@ class SmokeTest(unittest.TestCase):
 
     def test_run_update_needs_the_server_url(self):
         with self.assertRaises(SystemExit) as e:
-            smoke.main(["--base-url", API, "--data-url", DATA, "--run-update"], get=Fake(world()[0]).get)
+            smoke.main(["--base-url", API, "--data-url", DATA, "--writer", "tick", "--run-update"],
+                       get=Fake(world()[0]).get)
         self.assertIn("--server-url", str(e.exception.code))
+
+    def test_no_update_call_unless_the_tick_writes(self):
+        # Under the watcher (or while a writer switch is in progress) the server refuses its
+        # writing routes (409 watcher-writes): the suite makes no update call, saying why, and
+        # still runs every read.
+        for writer in ("watcher", "switching", "returning"):
+            with self.subTest(writer):
+                fake = Fake(world()[0])
+                with self.assertRaises(SystemExit) as e:
+                    smoke.main(["--base-url", API, "--data-url", DATA, "--writer", writer, "--server-url", SERVER,
+                                "--run-update"], get=fake.get)
+                self.assertIn(f"the switch record names {writer}", str(e.exception.code))
+                self.assertFalse(fake.asked)
+                fake = Fake(world()[0])
+                self.assertEqual(smoke.main(["--base-url", API, "--data-url", DATA, "--writer", writer, "--year",
+                                             str(CURR)], get=fake.get), 0)
+                self.assertFalse([u for u in fake.asked if "update_curr_year" in u])
+        # Who writes is said every time: the option is required.
+        with self.assertRaises(SystemExit):
+            smoke.main(["--base-url", API, "--data-url", DATA], get=Fake(world()[0]).get)
 
 
 if __name__ == "__main__":

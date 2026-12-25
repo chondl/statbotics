@@ -1,0 +1,21 @@
+{
+ "body": {
+  "errors": [],
+  "messages": [],
+  "result": {
+   "etag": "92b8957646228984486e5ef626632b7f",
+   "key": "calibration/conditional-probe.json",
+   "size": "12",
+   "storage_class": "Standard",
+   "uploaded": "2026-12-25T04:13:11.354Z",
+   "version": "7e5d5498e30f6f5c393325110794bb60"
+  },
+  "success": true
+ },
+ "headers": {
+  "cache-control": "no-store",
+  "content-type": "application/json; charset=UTF-8"
+ },
+ "request": "PUT /client/v4/accounts/ACCOUNT_ID/r2/buckets/statbotics-private/objects/calibration%2Fconditional-probe.json",
+ "status": 200
+}

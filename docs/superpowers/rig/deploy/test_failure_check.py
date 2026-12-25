@@ -3,6 +3,7 @@ for by MirrorModel and the private bucket by CloudflareModel, through openers.""
 import contextlib
 import io
 import json
+import os
 import unittest
 from datetime import datetime, timezone
 
@@ -93,17 +94,112 @@ class TheCheck(Base):
         self.assertIn("paused until 2026-12-16T09:00:00Z", lines)
 
 
+CONTRACT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "backend", "tests",
+                             "data", "writer_state_contract.json")
+with open(CONTRACT_PATH) as f:
+    JUDGED = json.load(f)["judged"]
+NOW_ISO = "2026-12-16T03:10:00Z"
+OLD_ISO = "2026-12-01T00:00:00Z"
+
+
+def starts(group, at=NOW_ISO):
+    return {name: at for name in JUDGED["groups"][group]}
+
+
 class Init(Base):
-    def test_init_writes_started_json_only_if_absent(self):
+    """`--init` (the ship's step failure-init): `_started.json` when absent, and the judging start
+    of every source of the group the switch record judges that has none, as now; nothing else
+    changes (the watcher-in-production plan, interface 3)."""
+
+    def started(self):
+        return json.loads(self.r2().get("failures/_started.json"))
+
+    def test_init_writes_started_json_with_the_judged_group_s_starts_when_absent(self):
         rc, lines = self.run_check("--init", "--bucket", "statbotics-private")
         self.assertEqual(rc, 0)
-        body = json.loads(self.r2().get("failures/_started.json"))
-        self.assertEqual(body, {"schema": 1, "started": "2026-12-16T03:10:00Z"})
-        self.r2().put("failures/_started.json", b'{"schema": 1, "started": "2026-12-01T00:00:00Z"}')
+        self.assertEqual(self.started(), {"schema": 1, "started": NOW_ISO, "sources": starts("tick")})
+
+    def test_init_adds_only_the_missing_starts_and_keeps_the_rest(self):
+        self.r2().put("failures/_started.json", json.dumps(
+            {"schema": 1, "started": OLD_ISO, "sources": {"tick": OLD_ISO}}).encode())
         rc, lines = self.run_check("--init", "--bucket", "statbotics-private")
         self.assertEqual(rc, 0)
-        self.assertEqual(json.loads(self.r2().get("failures/_started.json"))["started"], "2026-12-01T00:00:00Z")
+        self.assertEqual(self.started(), {"schema": 1, "started": OLD_ISO,
+                                          "sources": dict(starts("tick"), tick=OLD_ISO)})
+        self.assertIn("added", lines[-1])
+        rc, lines = self.run_check("--init", "--bucket", "statbotics-private")
         self.assertIn("already", lines[-1])
+
+    def test_a_started_file_from_before_the_sources_gets_them(self):
+        self.r2().put("failures/_started.json", json.dumps({"schema": 1, "started": OLD_ISO}).encode())
+        self.run_check("--init", "--bucket", "statbotics-private")
+        self.assertEqual(self.started(), {"schema": 1, "started": OLD_ISO, "sources": starts("tick")})
+
+    def test_init_follows_the_switch_record(self):
+        self.r2().put("watcher/writer_state.json", json.dumps(fakes.writer_record("watcher", "settled")).encode())
+        self.run_check("--init", "--bucket", "statbotics-private")
+        self.assertEqual(self.started()["sources"], starts("watcher"))
+        # Under a switch in progress the judged source is writer-switch, which needs no start.
+        self.r2().put("failures/_started.json", json.dumps({"schema": 1, "started": OLD_ISO}).encode())
+        self.r2().put("watcher/writer_state.json", json.dumps(fakes.writer_record("switching", "drained")).encode())
+        self.run_check("--init", "--bucket", "statbotics-private")
+        self.assertEqual(self.started(), {"schema": 1, "started": OLD_ISO})
+
+    def test_an_unreadable_switch_record_fails_init_and_writes_nothing(self):
+        self.r2().put("watcher/writer_state.json", b'{"schema": 1,')
+        with self.assertRaises(Exception):
+            self.run_check("--init", "--bucket", "statbotics-private")
+        self.assertIsNone(self.r2().get("failures/_started.json"))
+
+
+class JudgedSince(Base):
+    """`--judged-since GROUP` (writer_switch.py, just before the record moves to `tick` or
+    `watcher`): every source of the group judged from now, the other entries kept."""
+
+    def started(self):
+        return json.loads(self.r2().get("failures/_started.json"))
+
+    def test_the_groups_are_the_contract_s(self):
+        self.assertEqual({g: list(s) for g, s in fc.GROUPS.items()}, JUDGED["groups"])
+        self.assertEqual(fc.BY_WRITER, JUDGED["by_writer"])
+
+    def test_it_writes_every_source_of_the_group_as_now_over_older_starts(self):
+        self.r2().put("failures/_started.json", json.dumps(
+            {"schema": 1, "started": OLD_ISO, "sources": dict(starts("tick", OLD_ISO), watcher=OLD_ISO)}).encode())
+        rc, lines = self.run_check("--judged-since", "watcher", "--bucket", "statbotics-private")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.started(), {"schema": 1, "started": OLD_ISO,
+                                          "sources": dict(starts("tick", OLD_ISO), **starts("watcher"))})
+        self.assertEqual(lines[-1], f"failure-check: judging starts of watcher written ({len(starts('watcher'))} sources, "
+                                    f"{NOW_ISO})")
+
+    def test_with_no_started_file_it_writes_one(self):
+        self.run_check("--judged-since", "tick", "--bucket", "statbotics-private")
+        self.assertEqual(self.started(), {"schema": 1, "started": NOW_ISO, "sources": starts("tick")})
+
+    def test_only_tick_or_watcher(self):
+        rc, _ = self.run_check("--judged-since", "writer-switch", "--bucket", "statbotics-private")
+        self.assertEqual(rc, 2)
+        self.assertIsNone(self.r2().get("failures/_started.json"))
+
+    def test_the_write_is_conditional_on_what_was_read(self):
+        """Another writer between the read and the write: read again, and its change is kept."""
+        self.r2().put("failures/_started.json", json.dumps({"schema": 1, "started": OLD_ISO}).encode())
+        real = r2_api.R2Api.put_conditional
+        raced = []
+
+        def put_conditional(api, key, data, etag, content_type="application/json"):
+            if not raced:
+                raced.append(1)
+                api.put(key, json.dumps({"schema": 1, "started": OLD_ISO, "sources": {"watcher": OLD_ISO}}).encode())
+            return real(api, key, data, etag, content_type)
+
+        r2_api.R2Api.put_conditional = put_conditional
+        try:
+            self.run_check("--judged-since", "tick", "--bucket", "statbotics-private")
+        finally:
+            r2_api.R2Api.put_conditional = real
+        self.assertEqual(self.started()["sources"], dict(starts("tick"), watcher=OLD_ISO))
 
 
 class Pause(Base):

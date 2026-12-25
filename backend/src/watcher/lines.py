@@ -5,7 +5,8 @@ Each cycle sends one line of its own, source ``watcher``, event ``cycle``, with
 ``cycle_s``, ``changes``, ``scores_seen``, ``rows_upserted``, ``rows_written``,
 ``files_written``, ``class_a``, ``behind_s``, and the upload process's figures:
 ``slowest_put_s`` (its slowest put since the line before) and ``upload_queue`` (the files
-waiting for the files writer or in its batch in flight). The lines have their own daily ceiling,
+waiting for the files writer or in its batch in flight), and ``row_code``, the code the
+process builds rows with (`row_code`). The lines have their own daily ceiling,
 ``WATCHER_CYCLE_LINES_PER_DAY`` (a day of 30 s cycles), outside the run lines' ceiling;
 a line past it is printed and counted, not sent.
 """
@@ -29,6 +30,15 @@ FIELDS = (
     "slowest_put_s",
     "upload_queue",
 )
+
+
+def row_code() -> str:
+    """The code this process builds rows with, ``<inputs_version>/<digest_version>``
+    (`src.row_store.rows`), as the adoption's ``ADOPT row-code`` line gives the tick's: the
+    writer switch prints the first production cycle's beside the adopted records'."""
+    from src.row_store import rows
+
+    return f"{rows.inputs_version()}/{rows.digest_version()}"
 
 
 class CycleLines:
@@ -67,6 +77,7 @@ class CycleLines:
             "event": "cycle",
             "cycle": cycle,
             **{f: attrs[f] for f in FIELDS},
+            "row_code": row_code(),
             "release": settings.required("RELEASE_COMMIT"),
         }
         print(f"WATCHER {message}")

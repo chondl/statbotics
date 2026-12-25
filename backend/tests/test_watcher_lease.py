@@ -167,8 +167,8 @@ def test_records_conflict_is_lease_lost(monkeypatch, tmp_path, row_store, failur
         key = record.record_key("main", "matches", SEASON)
         got = store.read(key)
         store.write(key, got.body + b" ", got.etag)  # another watcher wrote it
-        got = store.read(files_mod.manifest_key(SEASON))
-        store.write(files_mod.manifest_key(SEASON), got.body + b" ", got.etag)
+        got = store.read(files_mod.manifest_key())
+        store.write(files_mod.manifest_key(), got.body + b" ", got.etag)
         sl.move(900)
         w.cycle()
         w.drain()

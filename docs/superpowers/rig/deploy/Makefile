@@ -91,6 +91,10 @@ include $(RIG_DIR)/ship.env
 
 # Cloudflare's interface (tests point it at a local fake).
 CF_API       ?= https://api.cloudflare.com/client/v4
+# R2's S3 interface, through which the rig makes its conditional writes (the switch record, the
+# request list, the judging starts), signed with the S3 key r2_api.py derives from the
+# Cloudflare token in memory; the v4 interface ignores conditions (tests point it at a local fake).
+R2_S3        ?= https://$(R2_ACCOUNT_ID).r2.cloudflarestorage.com
 
 # Build/deploy from the repository root checkout, which since 2026-07-20 IS the
 # `cph-staging` branch (the deployed fork line) — the former dedicated worktree
@@ -125,7 +129,7 @@ SCHED_JOBS   := $(shell python3 -c 'import json,sys; print(" ".join(s["job"] for
 # The rig's scripts.
 SENTRY_REPORT = python3 $(RIG_DIR)/sentry_report.py
 FAILURE_CHECK = python3 $(RIG_DIR)/failure_check.py
-PRIVATE_ARGS  = --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API)
+PRIVATE_ARGS  = --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API) --s3 $(R2_S3)
 
 .DEFAULT_GOAL := help
 
@@ -269,13 +273,18 @@ API_WORKER_DEPS_CMD = yarn --cwd $(API_WORKER_DIR) install --frozen-lockfile --n
 # Phase 2 adds the limits' switch (LIMITS_ACT of ship.env) and the server's own run.app
 # address (SERVER_ORIGIN, read from the service here), which the API Worker asks again when
 # a copy's answer differs from the server's. The match-day watcher adds the row store's holder
-# check, ROW_STORE_HOLDER, `none` (the tick sends no holder) until the watcher's cutover.
+# check, ROW_STORE_HOLDER: the switch record's holder (`writer_switch.py --holder`), `none` (the
+# tick sends no holder) until the writer switch's step `holder`, `required` while a watcher may
+# send rows, and `none` again only after the way back has removed the starter.
 DEPLOY_API_WORKER_CMD = origin=$$($(GC) run services describe $(API_SERVICE) --region $(REGION) \
   --format="value(status.url)") && { test -n "$$origin" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; \
-  exit 1; }; } && $(PRIMARY_CF) $(API_WORKER_WRANGLER) deploy --compatibility-date $(WORKER_COMPATIBILITY_DATE) \
+  exit 1; }; } && holder=$$($(WRITER_SWITCH_PY) $(PRIVATE_ARGS) --holder) \
+  && { test -n "$$holder" || { echo "ERROR: no holder read from the switch record" >&2; exit 1; }; } \
+  && echo "deploy-api-worker: ROW_STORE_HOLDER=$$holder (the switch record)" \
+  && $(PRIMARY_CF) $(API_WORKER_WRANGLER) deploy --compatibility-date $(WORKER_COMPATIBILITY_DATE) \
   --var RELEASE_COMMIT:$(RELEASE) \
   --var SENTRY_DSN:$(SENTRY_DSN_SERVER) --var LIMITS_ACT:$(LIMITS_ACT) --var SERVER_ORIGIN:$$origin \
-  --var TEST_ADDRESS:$(TEST_ADDRESS) --var WORKER_NAME:$(API_WORKER) --var ROW_STORE_HOLDER:none
+  --var TEST_ADDRESS:$(TEST_ADDRESS) --var WORKER_NAME:$(API_WORKER) --var ROW_STORE_HOLDER:$$holder
 # The match-day rehearsal's Worker (MATCHDAY_WORKER at MATCHDAY_ADDRESS, ship.env), from the
 # same source at the same commit, with the configuration matchday_worker.py writes from
 # api-worker/wrangler.toml (its own Durable Object namespaces, so its own row store; its own
@@ -326,6 +335,49 @@ API_WORKER_CHECK_CMD = python3 -u $(RIG_DIR)/api_worker_check.py --address https
   --commit $(RELEASE) --served-by $(API_ADDRESSES_SERVED_BY) --api-host $(API_DOMAIN) \
   --legacy-host $(LEGACY_API_DOMAIN) --api $(CF_API)
 
+# The writer switch (the watcher-in-production plan, unit 2; DEPLOY.md §1, "The writer switch").
+# DATA_WRITER of ship.env is the declared state, the switch record watcher/writer_state.json in
+# the private bucket the actual one; writer_switch.py brings production from one to the other in
+# two steps around the roll. Under tick with a settled tick record every new step only checks.
+# - watcher-image, after build-api: the release's watcher image built and pushed to
+#   WATCHER_STARTER's repository, its reference kept beside the ship log for starter-deploy,
+#   then `src.settings --check watcher` over the production container's settings.
+# - deploy-api-worker's ROW_STORE_HOLDER is the record's holder (`writer_switch.py --holder`).
+# - writer-switch-prepare, directly before the roll; writer-switch, directly after it.
+# - starter-deploy: the production starter at this release under a settled watcher; under a
+#   settled tick, a check that none exists. handover-check: the grant's calendar names this
+#   release's watcher ready (or none), behind an open handover too; under a tick, the same check.
+# The put-back's roll (WATCHER_RUNS=none) is the roll's own settings with the tick's value.
+WRITER_SWITCH_PY = python3 -u $(RIG_DIR)/writer_switch.py
+WATCHER_DEPLOY_PY = python3 -u $(RIG_DIR)/watcher_deploy.py
+HANDOVER_CHECK_PY = python3 -u $(RIG_DIR)/handover_check.py
+WATCHER_IMAGE_REF = $(SHIP_LOG_DIR)/watcher-images/$(RELEASE12).ref
+WATCHER_IMAGE_BUILD = python3 $(RIG_DIR)/watcher_image.py --commit $(RELEASE) --repository $(WATCHER_STARTER)
+ROLL_ENV_TICK = $(subst WATCHER_RUNS=$(WATCHER_RUNS),WATCHER_RUNS=none,$(ROLL_ENV))
+WATCHER_DEPLOY_ARGS = --starter $(WATCHER_STARTER) --private-bucket $(R2_PRIVATE_BUCKET) --site-bucket $(R2_BUCKET) \
+  --data-address $(DATA_DOMAIN) --watcher-size $(WATCHER_SIZE) --nightly-size $(NIGHTLY_SIZE) \
+  --sentry-dsn $(SENTRY_DSN_SERVER) --row-store-url $(ROW_STORE_URL) \
+  --send-budget $(ROW_STORE_SEND_BUDGET_S_API_WORKER) --image-file $(WATCHER_IMAGE_REF) \
+  --wrangler "$(API_WORKER_WRANGLER)" --tba-secret tba-auth-key --row-store-secret $(ROW_STORE_TOKEN_SECRET)
+WATCHER_IMAGE_CMD = ref=$$($(WATCHER_IMAGE_BUILD)) && test -n "$$ref" && echo "watcher-image: $$ref" \
+  && mkdir -p $(dir $(WATCHER_IMAGE_REF)) && echo "$$ref" > $(WATCHER_IMAGE_REF) \
+  && $(WATCHER_DEPLOY_PY) check-settings --release $(RELEASE) --backend-dir $(BACKEND_DIR) --api $(CF_API) \
+  $(WATCHER_DEPLOY_ARGS)
+WRITER_SWITCH_ARGS = $(PRIVATE_ARGS) --release $(RELEASE) --data-writer $(DATA_WRITER) --curr-year $(CURR_YEAR) \
+  --project $(PROJECT_ID) --region $(REGION) --service $(API_SERVICE) --image $(IMAGE_API) --jobs "$(SCHED_JOBS)" \
+  --google-bucket $(BUCKET_NAME) --backend-dir $(BACKEND_DIR) --roll-env '$(ROLL_ENV_TICK)' \
+  --roll-secrets "$(ROLL_SECRETS)" --job-env "$(JOB_ENV)|RELEASE_COMMIT=$(RELEASE)" --job-secrets "$(JOB_SECRETS)" \
+  --job-memory $(API_MEMORY) --api-worker $(API_WORKER) $(WATCHER_DEPLOY_ARGS)
+STARTER_DEPLOY_CMD = $(WATCHER_DEPLOY_PY) deploy --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API) --release $(RELEASE) \
+  --project $(PROJECT_ID) --backend-dir $(BACKEND_DIR) $(WATCHER_DEPLOY_ARGS)
+HANDOVER_CHECK_CMD = $(HANDOVER_CHECK_PY) --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API) --release $(RELEASE) \
+  --starter $(WATCHER_STARTER)
+# The make targets that ask the pipeline for work: under a settled watcher, a request on the
+# request list (the contract's `makers`); under a settled tick `tick`, and the target runs as
+# before; while a switch is in progress, refused.
+WRITER_REQUEST = $(WRITER_SWITCH_PY) $(PRIVATE_ARGS) --curr-year $(CURR_YEAR) --request
+WRITER_READ = $(WRITER_SWITCH_PY) $(PRIVATE_ARGS) --writer
+
 .PHONY: build-api
 build-api: require-ship check-deploy-src ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) Build the backend image
 	$(BUILD_API_CMD)
@@ -350,12 +402,15 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # (both proxies and the API Worker hold the copy token; read-only), archive-check (each build
 # archive's builds.json reads; an archive without its list stops the ship
 # before anything is built or written), pages-precondition (check_prepared.py
-# --only over PAGES_READ_FIRST by this release's declared list; read-only), build-api, export-site,
-# upload-tool (fetches wrangler), api-worker-deps and deploy-api-worker (the API
-# Worker), upload-proxies (both accounts' proxy Workers with COPY_REQUESTS and the
-# routing switch, then the primary's log export), legacy-forward-check (the legacy API
-# address's forward), roll, api-routes (the primary API address's route names
-# API_ADDRESSES_SERVED_BY), then the two-step upload: upload-files
+# --only over PAGES_READ_FIRST by this release's declared list; read-only), build-api,
+# watcher-image (the production watcher's image pushed, its container's settings checked),
+# export-site, upload-tool (fetches wrangler), api-worker-deps and deploy-api-worker (the API
+# Worker, its holder the switch record's), upload-proxies (both accounts' proxy Workers with
+# COPY_REQUESTS and the routing switch, then the primary's log export), legacy-forward-check
+# (the legacy API address's forward), writer-switch-prepare, roll, writer-switch (the writer
+# switch's two steps around the roll), starter-deploy and handover-check (the production
+# starter and the hand-over of the write right), api-routes (the primary API address's route
+# names API_ADDRESSES_SERVED_BY), then the two-step upload: upload-files
 # (step one: the live build's pages with every build's files), files-check (the
 # new build's files asked at the site until served, bounded) and upload-pages
 # (step two: the new pages, then `shipped`). Both halves are built before
@@ -403,13 +458,19 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  first archive-check $(ARCHIVE_CHECK_CMD); \
 	  first pages-precondition $(PAGES_PRECONDITION_CMD); \
 	  first build-api $(BUILD_API_CMD); \
+	  first watcher-image bash -c '$(WATCHER_IMAGE_CMD)'; \
 	  first export-site bash -c '$(EXPORT_CMD)'; \
 	  first upload-tool $(WRANGLER) --version; \
 	  first api-worker-deps $(API_WORKER_DEPS_CMD); \
 	  first deploy-api-worker bash -c '$(DEPLOY_API_WORKER_CMD)'; \
 	  first upload-proxies $(UPLOAD_PROXIES_CMD); \
 	  first legacy-forward-check $(LEGACY_FORWARD_CHECK_CMD); \
+	  first writer-switch-prepare $(WRITER_SWITCH_PY) --prepare $(WRITER_SWITCH_ARGS); \
+	  first failure-init $(FAILURE_CHECK) --init $(PRIVATE_ARGS); \
 	  first roll bash -c '$(ROLL_CMD)'; \
+	  first writer-switch $(WRITER_SWITCH_PY) --switch $(WRITER_SWITCH_ARGS); \
+	  first starter-deploy $(STARTER_DEPLOY_CMD); \
+	  first handover-check $(HANDOVER_CHECK_CMD); \
 	  first api-routes $(API_ROUTES_CMD); \
 	  first upload-files bash -c '$(UPLOAD_FILES_CMD)'; \
 	  first files-check $(FILES_CHECK_CMD); \
@@ -418,7 +479,6 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  live=$$(( $$(date -u +%s) - start )); \
 	  echo "ship: live in $$live s"; \
 	  [ $$live -le 300 ] || echo "ship: finding: over 5 minutes to live"; \
-	  step failure-init $(FAILURE_CHECK) --init $(PRIVATE_ARGS); \
 	  step api-worker-check $(API_WORKER_CHECK_CMD); \
 	  step ship-check $(SHIP_CHECK_CMD) --commit $(RELEASE); \
 	  step check-prepared $(CHECK_PREPARED_CMD); \
@@ -445,13 +505,22 @@ server_curl = curl -s -A 'statbotics-rig (make $@)' --max-time $(2) -w '\nHTTP %
 server_get = server_url=$$($(SERVER_URL_READ)) && $(SERVER_URL_REQUIRE) && $(call server_curl,$(1),$(2))
 
 .PHONY: reprocess-curr-year update-curr-year
-reprocess-curr-year: ## Full current-year recompute (re-ingests fresh from TBA; picks up new offseason events). ~4-6 min; a curl time-out is fine, it continues server-side.
-	@echo "Triggering full current-year recompute (reset_curr_year)..."
-	@server_url=$$($(SERVER_URL_READ)) && $(SERVER_URL_REQUIRE) && { $(call server_curl,/v3/data/reset_curr_year,900) || true; }
-	@echo "If curl timed out, poll: make logs | grep 'Write Storage'"
+# Under the watcher (a settled watcher record), each target that asks the pipeline for work adds
+# a request to the request list instead and touches nothing at Google ($(call asked,KIND ARGS)
+# exits the recipe then; each such recipe is one logical line, since macOS's make 3.81 ignores
+# .ONESHELL); under a settled tick it runs as before.
+asked = r=$$($(WRITER_REQUEST) $(1) --by 'make $@') || exit 1; \
+  if [ "$$r" = requested ]; then echo "$@: the watcher writes production's data; asked through the request list ($(1))"; exit 0; fi
 
-update-curr-year: ## Cheap incremental current-year update (etag pre-check, same gate as the five-minute tick; force=1 probes even when idle)
-	@$(call server_get,/v3/site/update_curr_year?force=1,300)
+reprocess-curr-year: ## Full current-year recompute (re-ingests fresh from TBA; picks up new offseason events). ~4-6 min; a curl time-out is fine, it continues server-side. Under the watcher: a resync request
+	@$(call asked,resync); \
+	echo "Triggering full current-year recompute (reset_curr_year)..."; \
+	server_url=$$($(SERVER_URL_READ)) && $(SERVER_URL_REQUIRE) && { $(call server_curl,/v3/data/reset_curr_year,900) || true; }; \
+	echo "If curl timed out, poll: make logs | grep 'Write Storage'"
+
+update-curr-year: ## Cheap incremental current-year update (etag pre-check, same gate as the five-minute tick; force=1 probes even when idle). Under the watcher: a resync request
+	@$(call asked,resync); \
+	$(call server_get,/v3/site/update_curr_year?force=1,300)
 
 .PHONY: tba-sweep
 tba-sweep: ## Manually run the daily TBA historical revalidation sweep (one round-robin year, serial conditional GETs; reprocesses the year in-request if anything changed — can take minutes)
@@ -520,8 +589,9 @@ RESUME_ALL = for j in $(SCHED_JOBS); do $(GC) scheduler jobs resume $$j --locati
 # Writes a one-hour pause window and pauses the jobs; on every exit, failure
 # included, the trap resumes them and deletes the window.
 .PHONY: reprocess-year
-reprocess-year: require-YEAR ## Reprocess ONE historical year end-to-end, then chain a full current-year re-render. Usage: make reprocess-year YEAR=2025 [REFRESH_TBA=1 to bypass the TBA cache manifest]
+reprocess-year: require-YEAR ## Reprocess ONE historical year end-to-end, then chain a full current-year re-render. Usage: make reprocess-year YEAR=2025 [REFRESH_TBA=1 to bypass the TBA cache manifest]. Under the watcher: a past-season run request
 	@set -e; \
+	$(call asked,past-season --year $(YEAR)); \
 	$(REQUIRE_JOB_SETTINGS); \
 	trap 'rc=$$?; rfail=0; $(RESUME_ALL); [ $$rfail = 0 ] || rc=1; exit $$rc' EXIT; \
 	$(FAILURE_CHECK) --pause 1 --by reprocess-year $(PRIVATE_ARGS); \
@@ -685,8 +755,9 @@ make_row_store_job = if $(GC) run jobs describe $(1) --region $(REGION) >/dev/nu
 	$(GC) run jobs execute $(1) --region $(REGION) --wait
 
 .PHONY: row-store-fill replay-match-day
-row-store-fill: ## Bring the row store to the pipeline tables, season by season, then check it (scheduled jobs paused meanwhile). Usage: make row-store-fill [YEAR=2019] [STORE=main] [CHECK_ONLY=1]
+row-store-fill: ## Bring the row store to the pipeline tables, season by season, then check it (scheduled jobs paused meanwhile). Usage: make row-store-fill [YEAR=2019] [STORE=main] [CHECK_ONLY=1]. Under the watcher (YEAR needed): a resync for a live season, a rows-only past-season run for a past one
 	@set -e; \
+	$(call asked,fill --store $(FILL_STORE)$(if $(YEAR), --year $(YEAR))$(if $(filter 1,$(CHECK_ONLY)), --check-only)); \
 	$(REQUIRE_JOB_SETTINGS); \
 	trap 'rc=$$?; rfail=0; $(RESUME_ALL); [ $$rfail = 0 ] || rc=1; exit $$rc' EXIT; \
 	$(FAILURE_CHECK) --pause 1 --by row-store-fill $(PRIVATE_ARGS); \
@@ -878,9 +949,14 @@ resume-cron: ## Resume the five scheduled jobs and delete the pause window
 CURR_YEAR := $(shell sed -n 's/^CURR_YEAR = //p' $(MAIN_DIR)/backend/src/constants.py)
 
 SMOKE_PY = python3 $(SMOKE)
-smoke: ## Run the smoke suite against the mirror: the public API, and the prepared files through the index (its --run-update asks the server's own address)
-	@server_url=$$($(SERVER_URL_READ)) && $(SERVER_URL_REQUIRE) && \
-	$(SMOKE_PY) --base-url $(API_URL) --data-url https://$(DATA_DOMAIN) --server-url $$server_url --year $${YEAR:-$(CURR_YEAR)}
+# The suite is told who writes production's data (the switch record's writer): under any writer
+# but the tick it is given no server address, so it makes no update call, which the server
+# refuses then (409 watcher-writes).
+smoke: ## Run the smoke suite against the mirror: the public API, and the prepared files through the index (its --run-update asks the server's own address, only while the tick writes)
+	@writer=$$($(WRITER_READ)) || exit 1; \
+	if [ "$$writer" = tick ]; then server_url=$$($(SERVER_URL_READ)) && $(SERVER_URL_REQUIRE) || exit 1; \
+	  set -- --server-url "$$server_url"; else set --; fi; \
+	$(SMOKE_PY) --base-url $(API_URL) --data-url https://$(DATA_DOMAIN) --writer $$writer "$$@" --year $${YEAR:-$(CURR_YEAR)}
 
 verify-web: ## Primary site/API + legacy API expect 200; legacy site expects a 301 to the primary
 	@for u in https://$(FRONTEND_DOMAIN)/ https://$(API_DOMAIN)/v3/year/$(CURR_YEAR) https://$(LEGACY_API_DOMAIN)/v3/year/$(CURR_YEAR); do \
@@ -1079,6 +1155,18 @@ private-bucket-check: ## Test that the server's R2 key can write the private buc
 	ksecret=$$($(GC) secrets versions access latest --secret $(R2_SECRET_SECRET)); \
 	R2_ACCOUNT_ID=$(R2_ACCOUNT_ID) R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET) PROD=False \
 	  R2_ACCESS_KEY_ID="$$kid" R2_SECRET_ACCESS_KEY="$$ksecret" $(PRIVATE_PROBE)
+
+# The calibration of conditional writes through R2's S3 interface (the watcher-in-production plan,
+# "Outside systems"): the switch record, the request list and the judging starts are written only
+# over the ETag read (If-Match) or while absent (If-None-Match: *). Run with the deploy token when
+# the writer changes or a discrepancy is seen; it puts, overwrites and deletes only
+# calibration/conditional-probe.json in the private bucket, keeps each answer in
+# testdata/r2/s3-conditional-*.json, and exits 1 unless every condition was honoured. Seen
+# honoured Thu 2026-12-24. (Cloudflare's v4 object interface was seen ignoring both conditions,
+# Thu 2026-12-24, testdata/r2/conditional-*.json.)
+.PHONY: r2-conditional-calibration
+r2-conditional-calibration: ## Whether R2's S3 interface refuses If-Match and If-None-Match: * that do not hold, on the private bucket; answers kept in testdata/r2
+	python3 $(RIG_DIR)/r2_api.py --calibrate-conditional $(R2_PRIVATE_BUCKET) --out $(RIG_DIR)/testdata/r2 --api $(CF_API) --s3 $(R2_S3)
 
 # ------------------------------ BUILD ARCHIVE ---------------------------------
 # F12.5: the coordinator copies SITE_ARCHIVE to SITE_ARCHIVE_ALSO once before

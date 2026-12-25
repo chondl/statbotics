@@ -369,6 +369,28 @@ def test_uploads_in_own_process(monkeypatch, tmp_path, failures_seen):
     assert [s[3] for s in failures_seen if s[2] == "write-failed"] == ["home/live"]
 
 
+def test_manifest_object_key_is_season_independent(monkeypatch):
+    """The manifest object is one key whatever the season: a watcher started after a season
+    prep (``CURR_YEAR`` one higher) reads the index the watcher of the season before kept
+    (or the adoption copied), never an empty one (the details, "The first start over
+    production's full state", "The key")."""
+    import src.constants as constants
+    from src.google.publish import Manifest
+    from src.watcher import files as files_mod, store
+    from src.watcher.grant import Alone
+    from src.watcher.uploads import Uploads
+
+    kept = Manifest(blobs={"events/2026": "v2/events/2026.aaaa", "event/2026arli": "v2/event/2026arli.bbbb"})
+    monkeypatch.setattr(constants, "CURR_YEAR", 2026)
+    store.write(files_mod.manifest_key(), kept.to_json().encode("utf-8"), None)
+    monkeypatch.setattr(constants, "CURR_YEAR", 2027)  # the season prep
+    f = files_mod.Files(store, Alone(), None, Uploads(1, separate=False))
+    f.load([2027])
+    assert f.published() == kept.blobs
+    assert f.manifest_etag is not None  # its next write is over the version read
+    assert files_mod.manifest_key() == "watcher/manifest.json"
+
+
 # --- the real sinks, on the slice ----------------------------------------------------
 
 

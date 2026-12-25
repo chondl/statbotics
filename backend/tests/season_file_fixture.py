@@ -144,7 +144,7 @@ def _bodies(sl: Slice) -> Dict[str, bytes]:
     from src.google.publish import Manifest
     from src.watcher import files as files_mod, store
 
-    got = store.read(files_mod.manifest_key(sl.season))
+    got = store.read(files_mod.manifest_key())
     assert got is not None, "the watcher published no index"
     manifest = Manifest.from_json(got.body)
     out: Dict[str, bytes] = {}

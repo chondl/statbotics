@@ -1,5 +1,5 @@
 {
-  "about": "The request list (the watcher-in-production plan, interface 7; the design details, 'The request list'). One object in the private bucket through which a make target or writer-switch asks the production grant for a past-season run or a resynchronisation. The rig adds an entry (docs/superpowers/rig/deploy/requests_list.py: read, append, write over the ETag read, If-None-Match: * while absent; a lost write is read again and applied again, five tries, then refused). The grant takes every entry at an alarm into its own storage and writes the list back without them over the ETag it read (watcher-starter/src/requests.ts parses; unit 4b takes). A list or an entry that breaks these rules is refused whole by both sides, never read in part. Held by docs/superpowers/rig/deploy/test_requests_list.py and watcher-starter/test/requests_contract.test.ts.",
+  "about": "The request list (the watcher-in-production plan, interface 7; the design details, 'The request list'). One object in the private bucket through which a make target, writer-switch or the nightly pass asks the production grant for a past-season run or a resynchronisation. The rig adds an entry (docs/superpowers/rig/deploy/requests_list.py: read, append, write over the ETag read, If-None-Match: * while absent, through R2's S3 interface as the switch record is, since Cloudflare's v4 object interface ignores conditions; a lost write is read again and applied again, five tries, then refused). The grant takes every entry at an alarm into its own storage and writes the list back without them over the ETag it read (watcher-starter/src/requests.ts parses; unit 4b takes). A list or an entry that breaks these rules is refused whole by both sides, never read in part. Held by docs/superpowers/rig/deploy/test_requests_list.py and watcher-starter/test/requests_contract.test.ts.",
   "key": "watcher/requests.json",
   "schema": 1,
   "empty": {"schema": 1, "requests": []},
@@ -9,7 +9,7 @@
     "year": "for past-season a season from 2002, an integer; for resync null",
     "close": "boolean; true only for past-season (the trailing season's window close)",
     "rows_only": "boolean; true only for past-season, never with close (the row store's fill of a past season)",
-    "by": "who asked: `make <target>` or `writer-switch`",
+    "by": "who asked: `make <target>`, `writer-switch` or `watcher-nightly` (the nightly pass's recheck of a past season, backend/src/watcher/sweep.py)",
     "at": "when it was asked, ISO 8601 UTC to the second with Z"
   },
   "makers": {
@@ -19,6 +19,7 @@
     "make row-store-fill YEAR=<live season>": {"kind": "resync", "year": null, "close": false, "rows_only": false},
     "make row-store-fill YEAR=<past season>": {"kind": "past-season", "year": "Y", "close": false, "rows_only": true},
     "writer-switch (step starter)": {"kind": "resync", "year": null, "close": false, "rows_only": false},
+    "the nightly pass (a past season whose recheck found a change)": {"kind": "past-season", "year": "Y", "close": false, "rows_only": false, "by": "watcher-nightly"},
     "the grant at Dec 28 00:00 PT": {"kind": "past-season", "year": "the trailing season", "close": true, "rows_only": false, "note": "queued in the grant's own storage, not through the list"}
   },
   "valid": [

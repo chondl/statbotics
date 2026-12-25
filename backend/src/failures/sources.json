@@ -28,5 +28,7 @@
    "where": ["plain", "starter"]},
   {"name": "watcher-nightly", "job": null,
    "late": {"rule": "no-finish", "minutes": 1560}, "visible": {"minutes": 1560}, "where": ["starter"]},
-  {"name": "starter", "job": null, "late": {"rule": "calendar-age", "seconds": 150}, "visible": {"minutes": 60}, "where": ["starter"]}
+  {"name": "starter", "job": null, "late": {"rule": "calendar-age", "seconds": 150}, "visible": {"minutes": 60}, "where": ["starter"]},
+  {"name": "writer-switch", "job": null, "late": {"rule": "switch-bound"}, "visible": {"minutes": 60}},
+  {"name": "past-season-run", "job": null, "late": {"rule": "never"}, "visible": {"until": "season-reprocessed"}}
 ]}

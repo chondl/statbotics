@@ -1,7 +1,10 @@
 """Tests of r2_api.py: each call's request, and the answer it reads, from testdata/r2/
 (the calibration's recorded answers) where one was recorded, else from CloudflareModel."""
 import io
+import json
 import os
+import shutil
+import tempfile
 import unittest
 import urllib.error
 import urllib.parse
@@ -178,6 +181,144 @@ class BelievedCalls(unittest.TestCase):
         self.assertIn("DELETE ", text)
         self.assertNotIn(TOKEN, text)
         self.assertIsNone(self.r2.get(r2_api.PROBE_KEY))
+
+
+class ConditionalWrites(unittest.TestCase):
+    """put_conditional through R2's S3 interface, signed with the key derived from the token."""
+
+    def setUp(self):
+        self.model = fakes.CloudflareModel(buckets=["statbotics-private"])
+        self.log = []
+        self.r2 = api("statbotics-private", fakes.opener(self.model, self.log))
+
+    def test_the_v4_interface_writes_whatever_the_condition_says_as_seen(self):
+        # testdata/r2/conditional-match-stale.json and -existing-none-match.json: 200, written.
+        for name in ("conditional-match-stale.json", "conditional-existing-none-match.json"):
+            self.assertEqual(fakes.recorded(name)[1], 200, name)
+        self.r2.put("k", b"1")
+        path = "/client/v4/accounts/ACCOUNT_ID/r2/buckets/statbotics-private/objects/k"
+        for headers in ({"if-match": '"stale"'}, {"if-none-match": "*"}):
+            status, _, _ = self.model.handle("PUT", path, {}, b"2", headers)
+            self.assertEqual(status, 200)
+        self.assertEqual(self.r2.get("k"), b"2")
+
+    def test_a_condition_that_does_not_hold_is_a_conflict_and_writes_nothing(self):
+        etag = self.r2.put_conditional("watcher/writer_state.json", b"1", None)
+        self.assertEqual(self.r2.get_tagged("watcher/writer_state.json"), (b"1", etag))
+        with self.assertRaises(r2_api.Conflict):
+            self.r2.put_conditional("watcher/writer_state.json", b"2", None)
+        newer = self.r2.put_conditional("watcher/writer_state.json", b"3", etag)
+        with self.assertRaises(r2_api.Conflict):
+            self.r2.put_conditional("watcher/writer_state.json", b"4", etag)
+        self.assertEqual(self.r2.get_tagged("watcher/writer_state.json"), (b"3", newer))
+        self.r2.delete("watcher/writer_state.json")
+        with self.assertRaises(r2_api.Conflict):
+            self.r2.put_conditional("watcher/writer_state.json", b"5", newer)
+        self.assertIsNone(self.r2.get("watcher/writer_state.json"))
+
+    def test_the_put_goes_to_r2_s_s3_interface_signed_with_the_derived_key_never_carrying_a_secret(self):
+        self.r2.put_conditional("watcher/requests.json", b"{}", None)
+        method, url, headers, _, _ = self.log[-1]
+        self.assertEqual((method, url), ("PUT", "https://ACCOUNT_ID.r2.cloudflarestorage.com/statbotics-private/watcher/requests.json"))
+        self.assertTrue(headers["authorization"].startswith("AWS4-HMAC-SHA256 Credential=planted-token-id/"))
+        self.assertIn("/auto/s3/aws4_request, SignedHeaders=content-type;host;if-none-match;x-amz-content-sha256;x-amz-date,",
+                      headers["authorization"])
+        import hashlib
+        secret = hashlib.sha256(TOKEN.encode()).hexdigest()
+        every = json.dumps([[str(x) for x in entry] for entry in self.log])
+        self.assertNotIn(secret, every)
+        self.assertNotIn(TOKEN, json.dumps([str(e[2].get("authorization")) for e in self.log if "r2.cloudflarestorage" in e[1]]))
+        # The key id is asked of token verify once, however many writes.
+        self.r2.put_conditional("watcher/requests.json", b"[]", self.r2.get_tagged("watcher/requests.json")[1])
+        self.assertEqual(sum(1 for e in self.log if e[1].endswith("/user/tokens/verify")), 1)
+
+    def test_the_signature_is_fixed_by_its_inputs_and_covers_the_condition(self):
+        # The real interface accepting the signature is the calibration's to show (seen Thu
+        # 2026-12-24); here: the same request at the same moment signs the same, and a change
+        # of the condition changes the signature.
+        self.r2.now = lambda: 1798761600.0  # Thu 2026-12-31 16:00 PT
+        self.r2._key_id = "planted-token-id"
+        a = self.r2._s3_request("PUT", "k", b"x", {"Content-Type": "application/json", "If-Match": '"a"'})
+        b = self.r2._s3_request("PUT", "k", b"x", {"Content-Type": "application/json", "If-Match": '"a"'})
+        c = self.r2._s3_request("PUT", "k", b"x", {"Content-Type": "application/json", "If-Match": '"b"'})
+        self.assertEqual(a.get_header("Authorization"), b.get_header("Authorization"))
+        self.assertNotEqual(a.get_header("Authorization"), c.get_header("Authorization"))
+        self.assertEqual(a.get_header("X-amz-date"), "20270101T000000Z")
+
+    def test_another_refusal_raises_naming_s3_s_code(self):
+        r2 = r2_api.R2Api("statbotics-private", TOKEN, ACCOUNT, opener=fakes.opener(self.model))
+        r2._key_id = "another-id"
+        with self.assertRaises(r2_api.R2Error) as cm:
+            r2.put_conditional("k", b"1", None)
+        self.assertIn("403 InvalidAccessKeyId", str(cm.exception))
+
+    def test_the_model_answers_as_the_recordings_do(self):
+        r2 = r2_api.R2Api("statbotics-private", TOKEN, ACCOUNT, opener=fakes.opener(self.model))
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out)
+        self.assertTrue(r2_api.calibrate_conditional(r2, out, out=lambda line: None))
+        for name in sorted(r2_api.CONDITIONAL_CASES):
+            with open(os.path.join(out, f"s3-conditional-{name}.json")) as f:
+                got = json.load(f)
+            with open(os.path.join(fakes.TESTDATA_R2, f"s3-conditional-{name}.json")) as f:
+                seen = json.load(f)
+            self.assertEqual((got["status"], got["body"], sorted(got["headers"])),
+                             (seen["status"], seen["body"], sorted(seen["headers"])), name)
+            self.assertEqual(got["request"], seen["request"], name)
+
+
+class ConditionalCalibration(unittest.TestCase):
+    """The calibration of conditional writes through R2's S3 interface (the watcher-in-production
+    plan, "Outside systems"), run here against the model, which answers as the recordings."""
+
+    def setUp(self):
+        self.model = fakes.CloudflareModel(buckets=["statbotics-private"])
+        self.r2 = r2_api.R2Api("statbotics-private", TOKEN, "planted-account-0123", opener=fakes.opener(self.model))
+        self.out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.out)
+
+    def test_each_conditional_answer_is_kept_and_the_verdict_printed(self):
+        lines = []
+        honoured = r2_api.calibrate_conditional(self.r2, self.out, out=lines.append)
+        self.assertTrue(honoured)
+        kept = sorted(os.listdir(self.out))
+        self.assertEqual(kept, [f"s3-conditional-{n}.json" for n in sorted(r2_api.CONDITIONAL_CASES)])
+        answers = {}
+        for name in kept:
+            with open(os.path.join(self.out, name)) as f:
+                rec = json.load(f)
+            self.assertEqual(sorted(rec), ["body", "headers", "request", "status"])
+            self.assertNotIn("planted-account-0123", json.dumps(rec))
+            self.assertEqual("PUT https://ACCOUNT_ID.r2.cloudflarestorage.com/statbotics-private/calibration/conditional-probe.json",
+                             rec["request"])
+            answers[name] = rec["status"]
+        self.assertEqual(answers, {"s3-conditional-absent-none-match.json": 200, "s3-conditional-match-current.json": 200,
+                                   "s3-conditional-match-stale.json": 412, "s3-conditional-existing-none-match.json": 412,
+                                   "s3-conditional-match-absent.json": 412})
+        self.assertEqual(lines[-1], "conditional-writes: honoured (If-Match and If-None-Match: * refused with 412,"
+                                    " nothing written)")
+        # The probe is gone after the run; the token is printed nowhere.
+        self.assertIsNone(self.r2.get(r2_api.CONDITIONAL_KEY))
+        for n in kept:
+            with open(os.path.join(self.out, n)) as f:
+                self.assertNotIn(TOKEN, f.read())
+        self.assertNotIn(TOKEN, "\n".join(lines))
+
+    def test_a_write_that_ignores_the_condition_is_not_honoured(self):
+        # As if Cloudflare's v4 interface took a PUT whatever its condition: the verdict says so,
+        # naming the case, and the answers are kept all the same.
+        real = self.model.handle
+
+        def careless(method, path, query, body, headers):
+            headers = {k: v for k, v in headers.items() if k not in ("if-match", "if-none-match")}
+            return real(method, path, query, body, headers)
+
+        self.model.handle = careless
+        lines = []
+        self.assertFalse(r2_api.calibrate_conditional(self.r2, self.out, out=lines.append))
+        self.assertIn("conditional-writes: NOT honoured", lines[-1])
+        self.assertIn("match-stale answered 200", lines[-1])
+        self.assertEqual(len(os.listdir(self.out)), 5)
 
 
 class Environment(unittest.TestCase):
