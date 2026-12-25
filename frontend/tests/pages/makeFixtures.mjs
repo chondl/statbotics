@@ -20,7 +20,12 @@
 //   lagging version B with the live set of T_BEFORE: the index names B, but 2027aaa's
 //           live copy still answers 404 (a copy not made yet, or a 404 kept at the edge);
 //   collected version B after the blob collection: A's versioned objects are gone, so an
-//           index of state A names files that answer 404.
+//           index of state A names files that answer 404;
+//   figuresBehind, eventBehind
+//           version B with one live copy a publish behind at the edge (A's): the current
+//           season's season figures file, or 2027aaa's event file. Each season figures file
+//           names its own state's event files' digests, so the live copies are of two
+//           publishes (Choice 3).
 //
 // Each state exists under both values of the setting SEASON_WIDE_FIELDS (the season-file
 // build's shared contract): by its own name with `embedded` (live seasons' event and team
@@ -489,6 +494,15 @@ function versioned(objects, path, body) {
 // `at`: the instant whose live set the state holds (T0 unless closed).
 function stateObjects(v, { closed = false, at = null, value = "embedded" } = {}) {
   const files = filesAt(v, { value, closed });
+  // Each live season's season figures file names the digest of each of its event files as
+  // this state writes them (the backend's season_figures.event_digests; Choice 3: a page
+  // joins only matching files); a past season's names none.
+  for (const year of closed ? [CURR] : [CURR, TRAILING]) {
+    const keys = Object.keys(files).filter((p) => p.startsWith(`event/${year}`)).sort();
+    files[`season_figures/${year}`].event_digests = Object.fromEntries(
+      keys.map((p) => [p.slice("event/".length), hash12(zip(files[p]))])
+    );
+  }
   const objects = {};
   const blobs = {};
   const histEpochs = { [String(PAST)]: EPOCH[v] };
@@ -551,6 +565,13 @@ function stateObjects(v, { closed = false, at = null, value = "embedded" } = {})
   return { objects, index };
 }
 
+// State `now` with the live copy of `path` as state `then` holds it.
+function behind(now, then, path) {
+  const key = `live/${path}.bin`;
+  if (!now.objects[key] || !then.objects[key]) throw new Error(`no live copy ${key} to hold behind`);
+  return { ...now, objects: { ...now.objects, [key]: then.objects[key] } };
+}
+
 // Builds every state under both values of SEASON_WIDE_FIELDS. Returns { states: { A, B,
 // closed, …, "A.left_out", … } } where each state is
 // { objects: Map(R2 key -> { body, kind }), index }, and `keyOf(state, path)`, the R2 key
@@ -581,6 +602,11 @@ export async function makeFixtures() {
       [stateName("lagging", value)]: build(lagging, kept),
       // B after the blob collection deleted A's versioned files.
       [stateName("collected", value)]: build(b),
+      // B with one live copy at the edge a publish behind (Choice 3: the two live copies
+      // expire on their own clocks): the current season's season figures file still A's, or
+      // the unsettled event 2027aaa's still A's.
+      [stateName("figuresBehind", value)]: build(behind(b, a, "season_figures/2027"), kept),
+      [stateName("eventBehind", value)]: build(behind(b, a, "event/2027aaa"), kept),
     });
   }
 

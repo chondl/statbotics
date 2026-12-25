@@ -460,6 +460,59 @@ def test_failed_file_recorded_and_written_next_cycle(monkeypatch, tmp_path, row_
     assert w.files.published()["event/2026arli"] == refused[0]
 
 
+def test_held_together_keeps_a_season_s_figures_and_event_files_in_one_index_write():
+    """A failed event file holds back its season's season figures file and event files, and
+    a failed season figures file its season's event files; other seasons and kinds go on."""
+    from src.watcher.files import held_together
+
+    batch = {"event/2026arli", "event/2026casj", "season_figures/2026", "team/254",
+             "event/2025casj", "season_figures/2025"}
+    assert held_together(batch, {"event/2026arli"}) == {"event/2026arli", "event/2026casj", "season_figures/2026"}
+    assert held_together(batch, {"season_figures/2025"}) == {"season_figures/2025", "event/2025casj"}
+    assert held_together(batch, {"team/254"}) == {"team/254"}
+
+
+def test_failed_event_file_holds_back_its_season_figures_file(monkeypatch, tmp_path, row_store, failures_seen):
+    """Choice 3: the index never names a season figures file beside event files of other
+    digests than it names. An event file whose put fails leaves the season's season figures
+    file out of that index write; at the next cycle both are written, and agree."""
+    import json
+    import zlib
+
+    sl = Slice(monkeypatch, tmp_path, row_store)
+    start, _ = sl.day_window()
+    sl.at(start + timedelta(hours=3))
+    w = sl.watcher()
+    put = site_store.mirror_put
+    refused = []
+
+    def flaky(key, data, cache_control):
+        if key.startswith("v2/event/2026arli.") and not refused:
+            refused.append(key)
+            raise site_store.MirrorWriteError(f"R2 put {key} failed")
+        put(key, data, cache_control)
+
+    def agree():
+        index = w.files.published()
+        figures = json.loads(zlib.decompress(site_store.mirror_get(index["season_figures/2026"])))
+        named = {p[len("event/"):]: k.rsplit(".", 1)[-1] for p, k in index.items() if p.startswith("event/2026")}
+        return figures["event_digests"] == named
+
+    monkeypatch.setattr(site_store, "mirror_put", flaky)
+    with sl.running(w):
+        w.rebuild()
+        w.cycle()
+        w.drain()
+        assert refused
+        index = w.files.published()
+        assert "event/2026arli" not in index and "season_figures/2026" not in index
+        assert not any(p.startswith("event/2026") for p in index)
+        w.cycle()
+        w.drain()
+    assert w.files.published()["event/2026arli"] == refused[0]
+    assert agree()
+
+
 def test_failed_rows_sent_next_cycle(monkeypatch, tmp_path, row_store, failures_seen):
     sl = Slice(monkeypatch, tmp_path, row_store)
     start, _ = sl.day_window()

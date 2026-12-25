@@ -13,6 +13,7 @@
   sentry_setup.py cutover-report --at ISO [--before-hours N] [--after-hours N]
                   [--min-requests N] [--min-sample N]   make cutover-report AT=…
   sentry_setup.py quiet-hours --window HH-HH [--days N]   make quiet-hours [DAYS=N]
+  sentry_setup.py figures-mismatch [--days N]       make figures-mismatch [DAYS=N]
   sentry_setup.py open --failure-check-url URL      make sentry-open
   sentry_setup.py archive-tests                     (inside make sentry-test)
 
@@ -79,6 +80,11 @@ largest group first with its newest line; when more lines were written than it r
 hours, one row per client nearest a limit first (the larger of its most requests in flight over
 the cap of 4 and its most in a minute over the budget of 600), with its requests and how many
 would have waited or been refused; the lines hold no address.
+`figures-mismatch` prints the pages' note `season-figures-mismatch` of the last N days (7), by
+Pacific day: the browsers that sent one (one a browser a UTC day, in the reporting share), the
+pairs of two publishes they met (each line's `mismatches`, every pair since that browser's
+previous line), the wait for the read again (`waited_ms`: median, 90th percentile, maximum) and
+the lines whose visitor saw the status line (the season-file design's Choice 3).
 `api-latency` also prints the API Worker's lines by size and address (phase 3).
 `cutover-report` (phase 3, interfaces 16.7) prints, per route family and size, three blocks:
 the server's summary lines over the `--before-hours` before `--at` (its lines carry no size, so
@@ -109,6 +115,7 @@ or written, and never sent anywhere but Sentry. Standard library only.
 """
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
@@ -1586,6 +1593,53 @@ def _paged(api: Sentry, mirror: Mirror, period, query: str, fields: list, sort: 
     return None, rows, False
 
 
+MISMATCH_PAGES = 50
+
+
+def _quantile(values: list, p: float) -> int:
+    """The nearest-rank `p` quantile of a non-empty list of numbers."""
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(len(ordered) * p) - 1)]
+
+
+def figures_mismatch(api: Sentry, mirror: Mirror, report: Report, days: int, now: datetime) -> int:
+    """The pages' note `season-figures-mismatch` of the last `days` days, by Pacific day: a page
+    met an event file and a season figures file of two publishes and read the matching pair
+    again (the season-file design's Choice 3). Each line is one browser's first of its UTC day
+    in the share of browsers that report; its `mismatches` counts every pair the browser met
+    since its previous line, so the day's sum is how often visitors waited, and `waited_ms`
+    how long the read again took."""
+    period = (now - timedelta(days=days), now)
+    fields = ["timestamp", "waited_ms", "mismatches", "reread", "outcome", "read"]
+    refused, rows, whole = _paged(api, mirror, period, "kind:season-figures-mismatch", fields, "-timestamp",
+                                  MISMATCH_PAGES)
+    if refused:
+        report.say(f"figures-mismatch: Sentry answered {refused}")
+        return 1
+    if not rows:
+        report.say(f"figures-mismatch: no season-figures-mismatch lines in the last {days} days")
+        return 0
+    by_day: dict = {}
+    for r in rows:
+        day = by_day.setdefault(_pacific_day(r["timestamp"]), {"browsers": 0, "met": 0, "waits": [], "status": 0})
+        day["browsers"] += 1
+        day["met"] += int(r["mismatches"])
+        day["waits"].append(int(r["waited_ms"]))
+        day["status"] += r["outcome"] == "status-line"
+    report.say(f"figures-mismatch: the last {days} days by Pacific day; a line is a browser's first of its day,"
+               " mismatches every pair met since that browser's previous line")
+    report.say(f"{'day':<10} {'browsers':>8} {'mismatches':>10} {'wait median':>12} {'wait 90%':>9}"
+               f" {'wait max':>9} {'status line':>11}")
+    for (_, label), d in sorted(by_day.items()):
+        w = d["waits"]
+        report.say(f"{label:<10} {d['browsers']:>8} {d['met']:>10} {_quantile(w, 0.5):>9} ms"
+                   f" {_quantile(w, 0.9):>6} ms {max(w):>6} ms {d['status']:>11}")
+    if not whole:
+        report.say(f"figures-mismatch: more lines than the {MISMATCH_PAGES * PAGE} read; the oldest days are short")
+        return 1
+    return 0
+
+
 def _is_true(value) -> bool:
     """A boolean attribute read as `tags[name,boolean]` (_bool) on a line that need not carry
     it (the server's slow lines' `first_request`): a JSON boolean, or null without it."""
@@ -2293,7 +2347,7 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
     ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived", "runs",
                                         "api-latency", "copy-differences",
                                         "limits-table", "slow-requests", "cutover-report", "quiet-hours",
-                                        "open", "archive-tests"))
+                                        "figures-mismatch", "open", "archive-tests"))
     ap.add_argument("--failure-check-url", help="the failure check at the server's run.app address")
     ap.add_argument("--minutes", type=int, default=60)
     ap.add_argument("--hours", type=int, default=24, help="the period in hours (24)")
@@ -2356,6 +2410,8 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return copy_differences(api, mirror, report, args.hours)
     if args.command == "limits-table":
         return limits_table(api, mirror, report, args.hours)
+    if args.command == "figures-mismatch":
+        return figures_mismatch(api, mirror, report, args.days or 7, now())
     if args.command == "slow-requests":
         return slow_requests(api, mirror, report, args.hours)
     if args.command == "cutover-report":

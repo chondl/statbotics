@@ -24,7 +24,7 @@ import src.constants as constants
 import src.data.main as data_main
 from src import settings
 from src.google import site_store, storage
-from src.google.publish import Manifest
+from src.google.publish import Manifest, content_hash
 from src.google.year_path import effective_hist_epoch, year_from_path
 from src.site import season_figures as sf
 from src.site.event import _read_event
@@ -114,7 +114,11 @@ def test_every_writer_builds_both_families(monkeypatch):
     for live in (True, False):
         got = storage.render_site_blobs(2025, season_source(2025), TEAMS, live=live)
         figures = json.loads(zlib.decompress(got["season_figures/2025"]))
-        assert figures == json.loads(json.dumps(sf.season_figures(season_source(2025))))
+        # A live season's names the digest of each event file rendered beside it (Choice 3);
+        # a past season's none, so its bytes stay the fill's.
+        digests = {p[len("event/"):]: content_hash(d) for p, d in got.items() if p.startswith("event/")}
+        expected = sf.season_figures(season_source(2025), digests if live else None)
+        assert figures == json.loads(json.dumps(expected))
         assert len([p for p in got if p.startswith("team_figures/2025.part=")]) == (11 if live else 0)
 
 

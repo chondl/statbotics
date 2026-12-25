@@ -12,6 +12,7 @@ import type { APITeamEvent } from "../../types/api";
 import type { EventData } from "../../types/data";
 import type { NormEpaTable, SeasonFiguresFile } from "../../types/seasonFigures";
 import type { Fetched } from "./fetched";
+import type { UnsettledWindow } from "./freshness";
 import type { Freshness } from "./store";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { paths } from "./paths.ts";
@@ -80,6 +81,63 @@ export function joinSeasonFigures(
   return times.length ? { status: "ok", data, storedAt: Math.min(...times) } : { status: "ok", data };
 }
 
+// Whether a season figures file and an event file come from the same publish (the design's
+// Choice 3, decided Thu 2026-12-24: a page joins only matching files): the season figures
+// file names the event file's digest, the one the event file's bytes have. A copy whose
+// digest is not known (stored by an earlier build) or an event the file does not name does
+// not match.
+export function matching(
+  key: string,
+  event: Fetched<EventData>,
+  figures: Fetched<SeasonFiguresFile>
+): boolean {
+  if (event.status !== "ok" || figures.status !== "ok") return false;
+  const named = figures.data.event_digests?.[key];
+  return named !== undefined && named === event.digest;
+}
+
+// A pair that did not match, read again to match, and how it went: the page collector's
+// note `season-figures-mismatch`. `waitedMs`: from the mismatch seen to the pair in hand;
+// `reread`: the files read again (the season figures file alone when the event file in hand
+// is the current publish's, else both); `outcome`: the visitor's data, or the status line
+// when even the current index named no matching pair (a defect at the writer).
+export type FiguresMismatch = {
+  path: string;
+  waitedMs: number;
+  reread: "season-figures" | "both";
+  outcome: "data" | "status-line";
+  read: "page" | "intent";
+};
+
+// The note's log line (the collector's `season-figures-mismatch`, errorReports.ts): its title
+// and first step, made here so that their text stays out of the scripts every page loads.
+export function mismatchNote(
+  m: FiguresMismatch
+): FiguresMismatch & { title: string; firstStep: string } {
+  const count =
+    "The lines are one a browser a day; mismatches counts every pair this browser met since its last line " +
+    "(`make figures-mismatch`). A growing count is more visitors waiting for it.";
+  const firstStep =
+    m.outcome === "status-line"
+      ? "First step: find why the current index names a season figures file and an event file of two publishes " +
+        `(the writer); the visitor saw the status line, which has its own report. ${count}`
+      : `First step: none for one line: the visitor saw the data, after waiting waited_ms for the read again. ${count}`;
+  return { ...m, title: `Page read a matching season figures file again: ${m.path}`, firstStep };
+}
+
+// A store's readCurrent (core/store.ts).
+type ReadCurrent = (
+  files: { path: string; freshness: Freshness<unknown>; unless?: string | null }[]
+) => Promise<(Fetched<unknown> | null)[]>;
+
+// What an event read needs to read a matching pair when the two it holds do not match.
+export type Rejoin = {
+  readCurrent: ReadCurrent;
+  now: () => number;
+  mismatched: (m: FiguresMismatch) => void;
+  read: "page" | "intent";
+};
+
 // An event page's and a match page's data: the event file, fresh inside the event's own
 // window, joined with its season's season figures file, read with it in the same stage
 // (core/companions.ts) and judged by the event's window. The page draws once, when both
@@ -87,12 +145,55 @@ export function joinSeasonFigures(
 // season figures itself (`carriesSeasonFigures`: written with the old fields embedded) is
 // drawn from its own fields as soon as it is in hand: the store reads no season figures
 // file for such a copy drawn with no request, and the one a network read asked for in its
-// stage is not waited for.
-export async function readEventFile(key: string, read: Read): Promise<Fetched<EventData>> {
+// stage is not waited for. Two files of different publishes (`matching`) are never joined:
+// the pair is read once more through the index read now (`rejoin`).
+export async function readEventFile(
+  key: string,
+  read: Read,
+  rejoin: Rejoin
+): Promise<Fetched<EventData>> {
   const path = paths.event(key);
   const event = read<EventData>(path, eventFreshness as Freshness<EventData>);
   const figures = read<SeasonFiguresFile>(seasonFiguresPathOf(path), seasonFiguresFreshness(path) as Freshness<SeasonFiguresFile>);
   const e = await event;
   if (e.status === "ok" && carriesSeasonFigures(e.data)) return e;
-  return joinSeasonFigures(e, await figures);
+  const f = await figures;
+  if (e.status !== "ok" || f.status !== "ok" || matching(key, e, f)) return joinSeasonFigures(e, f);
+  return rejoined(key, e, rejoin);
+}
+
+// A pair of two publishes made to match (Choice 3): one read through the index read now at
+// an address no cache can hold, which names the current publish's season figures file and
+// event file, both read in one stage after it; the event file only when that index names
+// another digest than the copy in hand. Through one index the two match, unless the writer
+// wrote them apart: then the status line, naming the season figures file, and never the
+// values of two publishes.
+async function rejoined(
+  key: string,
+  e: Fetched<EventData>,
+  rejoin: Rejoin
+): Promise<Fetched<EventData>> {
+  const t = rejoin.now();
+  const path = paths.event(key);
+  const figuresPath = seasonFiguresPathOf(path);
+  const own = e.status === "ok" ? e : null;
+  const windows = own ? (eventFreshness.windows(own.data) as UnsettledWindow[] | null) : null;
+  const [ev, fig] = await rejoin.readCurrent([
+    { path, freshness: eventFreshness as Freshness<unknown>, unless: own?.digest ?? null },
+    { path: figuresPath, freshness: { kind: "given", windows } },
+  ]);
+  const event = (ev ?? e) as Fetched<EventData>;
+  const figures = fig as Fetched<SeasonFiguresFile>;
+  const apart = event.status === "ok" && figures.status === "ok" && !matching(key, event, figures);
+  const out: Fetched<EventData> = apart
+    ? { status: "missing", path: figuresPath, httpStatus: 200 }
+    : joinSeasonFigures(event, figures);
+  rejoin.mismatched({
+    path,
+    waitedMs: rejoin.now() - t,
+    reread: ev ? "both" : "season-figures",
+    outcome: out.status === "ok" ? "data" : "status-line",
+    read: rejoin.read,
+  });
+  return out;
 }

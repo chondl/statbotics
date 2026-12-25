@@ -4,6 +4,7 @@ import { Fetched } from "./core/fetched";
 import { teamMatchesOf, unlistedIsNotFound } from "./core/paths";
 import { readEventFile } from "./core/seasonFigures";
 import { readEventsList } from "./header";
+import { rejoin } from "./rejoin";
 import { installSeasonFigures } from "./seasonFiguresReads";
 import { readFreshOrSettled } from "./storage";
 
@@ -13,7 +14,7 @@ import { readFreshOrSettled } from "./storage";
 // not_found when the event file cannot be read and `events/all` holds no such event.
 export async function getEvent(key: string): Promise<Fetched<EventData>> {
   installSeasonFigures();
-  const result = await readEventFile(key, readFreshOrSettled);
+  const result = await readEventFile(key, readFreshOrSettled, rejoin("page"));
   if (result.status !== "missing") return result;
   return unlistedIsNotFound(result, await readEventsList(), (e) => e?.key === key);
 }

@@ -28,7 +28,7 @@ from src.models.epa import unitless
 from src.models.epa.constants import NORM_MEAN, NORM_SD
 from src.site import season_figures as sf
 from src.utils.utils import r
-from tests.season_file_fixture import slice_embedded  # noqa: F401 (a fixture)
+from tests.season_file_fixture import slice_embedded, slice_left_out  # noqa: F401 (fixtures)
 from tests.season_file_shapes import check
 from tests.watcher_harness import SEASON
 
@@ -313,6 +313,52 @@ def test_joined_values_equal_old_fields_every_cycle(slice_embedded):
                 assert page_value(table, te["epa"]["total_points"]) == te["epa"]["norm"], (path, te["team"])
                 joined += 1
     assert joined > 100
+
+
+def test_event_digests_are_the_index_s_every_cycle(slice_embedded, slice_left_out):  # noqa: F811
+    """Choice 3 as decided (a page joins only matching files): the published season figures
+    file names, for every event file of its season the same index names, the digest that
+    index names it by (the first 12 hex digits of the SHA-256 of its bytes, the end of its
+    versioned key), and no other event; at every cycle under both values, though a cycle
+    renders only the event files whose inputs moved."""
+    for run in (slice_embedded, slice_left_out):
+        for cycle in run.cycles:
+            figures = published(cycle, sf.season_figures_path(SEASON))
+            assert shape("season_figures_file", figures) == []
+            named = {
+                p[len("event/"):]: d for p, d in cycle.watcher_files.items()
+                if p.startswith(f"event/{SEASON}")
+            }
+            assert named, "the run published no event file"
+            assert figures["event_digests"] == named, (run.value, cycle.at)
+
+
+def test_builder_names_event_digests_only_when_given():
+    """A live season's file names its event files' digests, sorted by key; a past season's
+    file (the fill's, a reprocess's, window close's) names none, so its bytes do not move."""
+    from records_data import event, objs, team_year as record_team_year
+
+    year = 2019
+    o = objs(year, [event(f"{year}casj", year)], [], team_years=[record_team_year(t, year, epa=5.0 + t) for t in range(1, 5)])
+    past = sf.season_figures(o)
+    assert "event_digests" not in past
+    live = sf.season_figures(o, {f"{year}zzz": "bbbbbbbbbbbb", f"{year}casj": "aaaaaaaaaaaa"})
+    assert list(live["event_digests"]) == [f"{year}casj", f"{year}zzz"]
+    assert {k: v for k, v in live.items() if k != "event_digests"} == past
+    assert shape("season_figures_file", live) == [] and shape("season_figures_file", past) == []
+
+
+def test_event_digests_take_built_bytes_else_the_published_copy():
+    """The digests a publish writes: an event file built now by its bytes, else the copy
+    the index already names; an event with neither has no file and is not named."""
+    from src.google.publish import content_hash
+
+    from src.google.publish import Manifest
+
+    built = {"event/2027aaa": b"new bytes", "team/254": b"other"}
+    index = Manifest(blobs={"event/2027aaa": "v2/event/2027aaa.111111111111", "event/2027bbb": "v2/event/2027bbb.222222222222"})
+    got = sf.event_digests(["2027aaa", "2027bbb", "2027ccc"], built, index.hash_for)
+    assert got == {"2027aaa": content_hash(b"new bytes"), "2027bbb": "222222222222"}
 
 
 def test_part_rows_equal_team_file_rows(slice_embedded):

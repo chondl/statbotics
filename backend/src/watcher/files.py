@@ -58,7 +58,7 @@ from src.site.event import _read_event, _read_events, _read_team_to_events
 from src.site.home import _places
 from src.site.noteworthy import render_noteworthy, render_upcoming, upcoming_events
 from src.site.records_teams import AllTimeFold
-from src.site.season_figures import season_figures, season_figures_path, team_year_row
+from src.site.season_figures import event_digests, season_figures, season_figures_path, team_year_row
 from src.site.team import _read_all_teams, _read_team
 from src.types.enums import EventType
 from src.watcher.uploads import NO_END, Uploads
@@ -326,10 +326,12 @@ def render_current(
     published: Dict[str, str],
     others: List[Tuple[Dict[str, Any], str]],
     out: storage.Rendered,
+    planned: Optional[Dict[str, str]] = None,
 ) -> None:
     """The current season's files whose inputs moved (``changes``; every file when it is a
     whole render), into ``out``. ``past_by_team``: each team's earlier seasons' team years
-    (``get(num, [])``)."""
+    (``get(num, [])``). ``planned``: each file's digest as last handed over (``Files.planned``),
+    which the season figures file names for an event file not built now."""
     year_obj = objs[0]
     team_years = list(objs[1].values())
     events = list(objs[2].values())
@@ -349,10 +351,6 @@ def render_current(
             season_paths(year),
             lambda: storage.season_lists(year, year_obj, team_years, events, team_events),
         )
-    # season_figures/{year}: the season object and the normalised-EPA table, from the EPAs of
-    # the season's teams (a team event at an event that is not an offseason one).
-    if year_moved or c.table("team_years") or c.membership("team_events") or c.fields("events", lambda e: e.type):
-        out.one(season_figures_path(year), lambda: season_figures(objs))
     # events/{year}: the season object, every event whole (sorted by time, so their order
     # too), and each event's place by its key.
     if year_moved or c.table("events"):
@@ -377,6 +375,17 @@ def render_current(
                     year_obj, event, matches_by_event.get(event.key, []), tes_by_event.get(event.key, [])
                 ),
             )
+    # season_figures/{year}: the season object and the normalised-EPA table, from the EPAs of
+    # the season's teams (a team event at an event that is not an offseason one), and the
+    # digest of every event file the index names after this cycle (`event_digests`: an event
+    # file built now by its bytes, else the version published), so after the event files.
+    events_built = any(f"event/{e.key}" in out.files for e in events)
+    if (
+        year_moved or c.table("team_years") or c.membership("team_events") or c.membership("events")
+        or c.fields("events", lambda e: e.type) or events_built
+    ):
+        digests = event_digests([e.key for e in events], out.files, (planned or {}).get)
+        out.one(season_figures_path(year), lambda: season_figures(objs, digests))
 
     curr_ty = {ty.team: ty for ty in team_years}
     teams_by_num = {t.team: t for t in teams}
@@ -428,12 +437,15 @@ def same_season(objs: objs_type, digests: Digests, last: Optional[Tuple[objs_typ
     return digests == prev_digests and all(list(objs[i]) == list(prev_objs[i]) for i in range(1, 5))
 
 
-def render_trailing(year: int, objs: objs_type, teams: List[Team], changes: Changes, out: storage.Rendered) -> None:
+def render_trailing(
+    year: int, objs: objs_type, teams: List[Team], changes: Changes, out: storage.Rendered,
+    planned: Optional[Dict[str, str]] = None,
+) -> None:
     """A trailing live season's files, as its trailing publish renders them, when any of
-    its objects moved."""
+    its objects moved (``planned``: as ``render_current``'s)."""
     if not changes.season():
         return
-    storage.render_site_blobs(year, objs, teams, live=True, out=out)
+    storage.render_site_blobs(year, objs, teams, live=True, out=out, digest_of=(planned or {}).get)
 
 
 # --- the fixed-name files and events/all ----------------------------------------------
@@ -462,6 +474,20 @@ def purge_urls(data_url: str, indexed: bool, live_written: List[str], fixed_writ
         + [f"{data_url}/{site_store.live_key(p)}" for p in live_written]
         + [f"{data_url}/{site_store.r2_key(p)}" for p in fixed_written]
     )
+
+
+_JOINED = re.compile(r"^(?:season_figures/|event/)(\d{4})")
+
+
+def held_together(paths: Set[str], failed: Set[str]) -> Set[str]:
+    """The files of a batch the index leaves out: those whose upload ``failed`` and, with
+    any of them, every season figures file and event file of the batch of the same season.
+    The season figures file names each event file's digest (Choice 3, a page joins only
+    matching files), so an index names a season's new season figures file and its new
+    event files together or none of them; those left out are handed over again at the next
+    cycle (``unwritten``), and pages read the versions the index named before, which agree."""
+    seasons = {m.group(1) for m in map(_JOINED.match, failed) if m}
+    return failed | {p for p in paths if (m := _JOINED.match(p)) and m.group(1) in seasons}
 
 
 def is_fixed(path: str) -> bool:
@@ -805,9 +831,10 @@ class Files:
             upcoming = other_upcoming(others[0] if others else None, clock.now().timestamp())
             render_current(
                 year, objs, inputs.teams, TeamYearsByTeam(inputs), changes, self.published(), upcoming, out,
+                self.digests(),
             )
         else:
-            render_trailing(year, objs, inputs.teams, changes, out)
+            render_trailing(year, objs, inputs.teams, changes, out, self.digests())
         render_fixed(year, objs, changes, inputs, self.home_stored, self.summaries, self.memo, out)
         return self.changed(out)
 
@@ -890,7 +917,7 @@ class Files:
         jobs = {key: (key, data, site_store.IMMUTABLE_CACHE) for key, data in plan.uploads.items()}
         bad, refused = self._upload(jobs, logical_of)
         # Not written: failed (recorded) or not started for want of the right.
-        failed = bad | refused
+        failed = held_together(set(files), bad | refused)
         for logical in failed:
             plan.blob_updates.pop(logical, None)
         written_keys = [k for k in jobs if logical_of[k] not in failed]

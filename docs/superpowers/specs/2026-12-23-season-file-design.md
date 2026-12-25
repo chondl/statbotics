@@ -8,9 +8,10 @@ are marked **measured** (with the pipeline's own code over the recorded 2026 sea
 teams post-processed as the watcher's cycle makes them), **seen** (in code or a document) or
 **estimated** (computed from measured figures).
 
-Nothing is needed from the owner to build and prove this design. Three choices are the
+Nothing is needed from the owner to build and prove this design. Three choices were the
 owner's ([Choices for the owner](#choices-for-the-owner)); the build proceeds on the option
-recommended for each.
+recommended for Choices 1 and 2, and on the owner's decision of Thu 2026-12-24 for Choice 3
+(a page joins only matching files).
 
 ## Terms
 
@@ -39,7 +40,11 @@ recommended for each.
 - **The season figures file**, `season_figures/{year}`, one per season, holds `year` exactly
   as event files carry it today and **the normalised-EPA table**: the 101 pairs of EPA and
   normalised EPA from which the pipeline computes every team event's normalised EPA; 2.2 KB
-  compressed (measured).
+  compressed (measured). A live season's file also holds **the event digests**: each event
+  file of the season by the **digest** the same publish's index names it by (the first 12
+  hex digits of the SHA-256 of its compressed bytes, the end of its versioned key). An event
+  file and a season figures file **match** when the season figures file names the event
+  file's digest.
 - **A team figures part**, `team_figures/{year}.part={start}`, one per live season and each
   of the 11 team-number ranges of the season parts, holds its teams' current-season rows
   exactly as `team/{n}` carries them today; 11 to 21 KB (measured). It is distinct from the
@@ -61,6 +66,14 @@ epoch with them, in the index write that retires the season, so no page reads on
 the other. Past seasons' files are written once by a fill under each season's current epoch,
 a name no page has read, so no epoch moves. The team figures parts exist for live seasons
 only. Once pages have moved, the old fields leave live seasons' files; past ones keep them.
+A live season's season figures file is built after the publish's event files and names each
+by the digest that publish's index names it by: the bytes built now, else the version
+published (the tick: the index it read; the watcher: the version last handed over). So
+through one index a season figures file and every event file match. The watcher's index
+names a season's new season figures file and its new event files together or none of them:
+they go in one batch, and a failed upload of any holds back the others to the next cycle.
+A past season's file names no digests: its event files carry the old fields and are never
+joined, and its bytes stay the fill's.
 
 **Pages.** No component changes; the readers join files:
 
@@ -91,6 +104,23 @@ only. Once pages have moved, the old fields leave live seasons' files; past ones
   as today; both are judged as `team/{n}` is there. A team with a current-season row and none
   in the part has the part read once more from the network, then the status line.
 
+- **A page joins only matching files** (Choice 3, decided). The reader takes every event
+  file's digest from its bytes, wherever it read them (live copy, index, probe), and the
+  store keeps it with the copy. When the event file in hand and the season figures file do
+  not match (two live copies a publish apart at the edge, a copy held one publish longer, a
+  copy stored by an earlier build with no digest), the page reads the index once more at an
+  address no cache holds (`manifest.bin?fresh=…`) and, in one stage after it, the current
+  publish's season figures file and, when that index names another digest than the copy in
+  hand, its event file: one more read through the index. Through one index the two match;
+  the page draws them and keeps them, so the visit's next read draws the matching pair from
+  memory. It never draws values of two publishes: should even the current index name a pair
+  that does not match (a writer defect), the status line names the season figures file.
+- **The wait is counted**: each such read again is the note `season-figures-mismatch`, a log
+  line of the pages' Sentry project, never an issue, at most one a browser a day (as
+  `store-silent` and `stale-index-recovered`), with `waited_ms` (from the mismatch seen to
+  the pair in hand) and `mismatches` (every pair the browser met since its previous line);
+  `make figures-mismatch` prints them by Pacific day.
+
 A missing season figures file (for an event file without the old fields) or team figures
 part is a defect: the status line names it and the ship's check fails. There is no fallback
 to the old fields.
@@ -119,16 +149,22 @@ Every entry path, its requests and its measurement are in
 - **The open case** remains only for unsettled events whose event file lacks the old fields
   (from ship 3), whose two live copies expire at the edge on their own 60 s clocks. Under the watcher a publish purges the season figures file
   where today it purges every live event's file: misses after a publish are no more frequent.
-- **Values**: exactly today's for files of one publish; a page can join two publishes' files
-  for up to about two minutes, a choice put to the owner
-  ([Choice 3](#choice-3-values-joined-from-two-publishes)).
+- **Values**: exactly today's: a page joins only files of one publish
+  ([Choice 3](#choice-3-values-joined-from-two-publishes)). When the two it holds are a
+  publish apart (for up to about two minutes after a publish under the tick, one under the
+  watcher), the page waits for one more read through the index before it draws; when they
+  match, nothing is added.
+- **Bytes**: the event digests add about 4.3 KB to a live season's season figures file
+  (estimated: 343 made-up event keys with 12-hex-digit digests, compressed as the writer
+  compresses), which an event page whose event file lacks the old fields reads.
 
 ## Requirements and how each is proven
 
 | Requirement | Proven by |
 |---|---|
 | No page slower, every page kind, entry path and load mode | the page suite (the frontend's tests in a real browser over a fake site and data address) asserts each path's requests against today's, named per path in the details; the page-load harness's runner over the same fakes, before ship 2; the live harness after it |
-| Every value exactly today's (for files of one publish) | a backend test over every cycle of the recorded slice; the browser's computation held to the pipeline's over shared vectors from the recorded season; the rehearsal's contained run over the whole recorded Saturday and week 1 comparing new files with old fields at every publish; the fill's check over every past season (run without writing: 154,357 of 154,357 values equal, measured) |
+| A page never joins files of two publishes, and a mismatch costs one more read through the index, counted | the season figures file names the index's digest of every event file at every cycle of the recorded slice, tick and watcher, both values (backend); a failed event upload holds its season figures file out of the watcher's index; the join's rule over every case of a pair (unit); a page test with the fake data address serving two publishes, each live copy in turn a publish behind: the requests, the values drawn, the note |
+| Every value exactly today's | a backend test over every cycle of the recorded slice; the browser's computation held to the pipeline's over shared vectors from the recorded season; the rehearsal's contained run over the whole recorded Saturday and week 1 comparing new files with old fields at every publish; the fill's check over every past season (run without writing: 154,357 of 154,357 values equal, measured) |
 | Static files only; no Worker; no fallback | versioned files in R2; the fallback guards; a page test that a missing file is the status line naming it; the declared list and the ship's check |
 | Prepared files change only by adding | [the steps](#steps-to-production-and-to-the-rehearsal) |
 | The watcher's proof of equality with the tick holds at every step | both call the same renderers and read the same setting; the slice test compares every file the index names and every fixed-name file, byte for byte, under each value of the setting |
@@ -164,6 +200,14 @@ flowchart TB
    figures parts (the fill's marker says they are all written; until then ship 1's check
    does not require them). No page reads an old field from then on.
 4. **Wait 7 days** from ship 2's `shipped` line, with no ship of pages reading the old fields.
+   **The matching ship** (Choice 3) goes out in this wait, before ship 3: in one `make ship`
+   the writers add the event digests to live seasons' season figures files (an added field)
+   and the pages join only matching files. A page needs a digest only for an event file
+   without the old fields, and the first such file in production is written at ship 3 by a
+   writer that already adds the digests, so no page meets a file lacking them. Its effect
+   for visitors starts at ship 3. A tab still open on ship 2's build after ship 3 joins
+   without the check until the carry period of the matching ship's successor ends; ship 3 at
+   least 7 days after the matching ship's `shipped` line leaves none.
 5. **Ship 3, writers drop the old fields** of live seasons, and the setting with them:
    production then writes as the rehearsal does under `left_out`.
 
@@ -194,6 +238,8 @@ flowchart TB
 
 - **How often the open case happens live**, on unsettled events under the tick; the live
   measurement after ship 2 gives it, and Choice 1 says what follows.
+- **How often a visitor meets a pair of two publishes**, and how long the read again takes
+  live; the note `season-figures-mismatch` counts them from ship 3 (`make figures-mismatch`).
 - The render and upload times at production's speed; the rehearsal measures them.
 
 ## New entities & identifiers
@@ -203,11 +249,17 @@ flowchart TB
 | Season figures file | `season_figures/{year}`, every season with matches; R2 keys `v2/…`, `live/…`, `hist/{epoch}/…` like an event file's | one per season, never removed; versions collected like every versioned file | the path grammar and its shared vectors, the declared list |
 | Team figures part | `team_figures/{year}.part={start}`, the season parts' 11 starts | while its season is live; no longer named after window close | the same |
 | Setting `SEASON_WIDE_FIELDS` | `embedded` or `left_out` | from ship 1 to ship 3, then removed | `backend/src/settings.py` and its check |
+| The event digests | `event_digests` in a live season's season figures file: event key to the event file's digest | every version of the file while its season is live; a past season's file has none | `backend/tests/data/season_file_shapes.json`, `src/site/season_figures.py` |
+| The note `season-figures-mismatch` | a log line of the pages' Sentry project; the browser's count `statbotics.errors.v1:figures-mismatches` in localStorage | one a browser a UTC day; the count until the next line | `frontend/src/api/errorReports.ts`, DEPLOY.md, `make figures-mismatch` |
 | The fill's marker | `state/season_figures_filled` in the site bucket (`no-store`) | written once by the fill; read by the ship's check at the data address; a 404 the edge cached only delays the stricter check | `season_figures_fill.py`, the declared list's `until_marker` |
 
-Both follow the existing grammar of a season's files; no name is derived, so none is renamed.
+The two families follow the existing grammar of a season's files; no name is derived, so none
+is renamed.
 
 ## Choices for the owner
+
+Choices 1 and 2 are built on the recommendation; Choice 3 was decided by the owner on Thu
+2026-12-24.
 
 ### Choice 1: what an event page draws before the season figures file arrives
 
@@ -240,21 +292,23 @@ lines copied into TypeScript: a second copy of a rule. As built only the pipelin
 
 ### Choice 3: values joined from two publishes
 
-A page can join an event file and a season figures file of two publishes: for the seconds
-between a publish's writes and while a copy one publish old is still held. Measured, joining
-consecutive publishes: one score moves 611 of 11,951 team-event normalised EPA values by one
-point; 22 scores 1,289 by one point; a week-1 score 1,450 by up to two points; the
-percentiles, and so cell colours, move by fractions of a point. It lasts until the older copy
-is read again: about two minutes at most under the tick, one under the watcher (estimated).
+**Decided Thu 2026-12-24: a page joins only matching files, and the note
+`season-figures-mismatch` measures how often this makes a visitor wait** ("Pages" above).
+Without the check, a page could join an event file and a season figures file a publish
+apart while a copy one publish old is still held: measured, joining consecutive publishes,
+one score moves 611 of 11,951 team-event normalised EPA values by one point, a week-1 score
+1,450 by up to two, for up to about two minutes under the tick, one under the watcher.
 
-| | (a) Accept the bound | (b) Join only matching files | (c) Values stay in event files |
-|---|---|---|---|
-| What it is | as above | event files carry the publish that wrote them, the season figures file each event's last; a page re-reads the older file at an address no cache holds when they differ | today's layout |
-| Cost | none | no extra writes; about 2 KB more in the season figures file (estimated); one R2 read more in the mixed case, and a rule for a publish caught mid-write | 2,200 files a score |
-
-**Recommendation (a)**: the differences are one or two points on 5 to 12% of the values, for
-a minute or two, where (b) slows exactly those loads. **Not known**: how often a visitor
-meets a joined pair. **The build proceeds on (a).**
+The files say which publish they belong to by content, not by a publish number: the season
+figures file names each event file's digest, the name the index already gives it. Both
+writers compute the same digests from the same bytes, so the watcher and the tick still
+write equal files; an event file not rewritten keeps its digest, so no file is written for
+the check, and no field is added to event files. The pairs a publish caught mid-write could
+make are none through one index: the tick writes its index after every file, and the watcher
+indexes a season's season figures file and event files together. **Cost**: about 4.3 KB more
+in a live season's season figures file (estimated), a digest of each event file's bytes in
+the browser, and one more read through the index (an index and up to two files, in two
+stages) when a pair does not match. **Not known**: how often that is, which the note counts.
 
 ## Adversarial review (folded in)
 
@@ -272,4 +326,8 @@ Live seasons' files lose the old fields (ship 3); two versioned families, a fill
 setting and narrower rendering are added; the event, match, Summary and Compare reads join
 files and the head script asks
 for one more; the watcher design's "later improvement" for files is this design, and its cost
-table loses $110. [The code-level list](2026-12-23-season-file-design-details.md#differences-from-the-code-as-built).
+table loses $110. Choice 3 as decided adds the event digests to live seasons' season figures
+files, builds them after the event files in both writers, keeps a season's season figures
+file and event files in one index write in the watcher, takes and keeps each event file's
+digest in the pages' reader and store, and adds the read through the index read now, the
+note and `make figures-mismatch`. [The code-level list](2026-12-23-season-file-design-details.md#differences-from-the-code-as-built).

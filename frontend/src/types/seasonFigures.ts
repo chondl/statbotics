@@ -14,10 +14,14 @@ export type NormEpaTable = {
 };
 
 // season_figures/{year}: `year` exactly as an event file carries it, and the table, null for
-// a season with no season team.
+// a season with no season team. A live season's file also names `event_digests`: each event
+// file of the season, by event key, by the digest the same publish's index names it by (the
+// first 12 hex digits of the SHA-256 of its bytes); a page joins an event file only with the
+// file naming its digest (Choice 3). A past season's file names none.
 export type SeasonFiguresFile = {
   year: APIYear;
   norm_epa: NormEpaTable | null;
+  event_digests?: { [eventKey: string]: string };
 };
 
 // One team's row of a season: exactly the entry of team/{team}'s team_years for that season.

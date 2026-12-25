@@ -3,10 +3,12 @@
 //   missing    the file could not be read (absent, unresolvable, network failure)
 //   not_found  the file was read and the thing asked for is not in it
 // storedAt: set when a stored copy is served after a failed read (its fetch time, ms).
+// digest: an event file's, the first 12 hex digits of the SHA-256 of its bytes, which the
+// reader takes and the store keeps with the copy (the season-file design's Choice 3).
 // httpStatus: the answer's status when one arrived, null on a network failure.
 // read: what the reader asked for, which its status line's report carries (ReadNote).
 export type Fetched<T> =
-  | { status: "ok"; data: T; storedAt?: number }
+  | { status: "ok"; data: T; storedAt?: number; digest?: string }
   | { status: "missing"; path: string; httpStatus?: number | null; read?: ReadNote }
   | { status: "not_found" };
 
