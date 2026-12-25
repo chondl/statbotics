@@ -8,53 +8,24 @@ import { byteLength, sha256, VECTORS, withVectors } from "./vectors";
 
 const DEFAULTS: UpcomingParams = { minutes: -1, limit: 100, metric: "predicted_time" };
 
-type Item = { match: { key: string; time: number; pred: { red_score: number | null; blue_score: number | null } } };
+type Item = { match: { key: string } };
 
 const keysOf = (body: string) => (JSON.parse(body) as Item[]).map((r) => r.match.key);
 
-// The value the server sorts by (src/db_duckdb/main.py `get_upcoming_matches`).
-function sortValue(metric: UpcomingParams["metric"], item: Item): number | null {
-  const { red_score: red, blue_score: blue } = item.match.pred;
-  if (metric === "time") return item.match.time;
-  if (metric === "max_epa") return red === null ? blue : blue === null ? red : Math.max(red, blue);
-  if (metric === "sum_epa") return red === null || blue === null ? null : red + blue;
-  if (metric === "diff_epa") return red === null || blue === null ? null : Math.abs(red - blue);
-  throw new Error(`the server gives ${metric} no order`);
-}
-
-// The server's order among matches of equal sort value is DuckDB's and not specified:
-// equal when the sort values run alike and each run holds the same rows, byte for byte.
-function equalUnderTies(metric: UpcomingParams["metric"], a: string, b: string): boolean {
-  if (metric === "predicted_time") return false;
-  const rowsOf = (body: string) =>
-    (JSON.parse(body) as Item[]).map((item) => ({ value: sortValue(metric, item), text: JSON.stringify(item) }));
-  const [ra, rb] = [rowsOf(a), rowsOf(b)];
-  if (ra.length !== rb.length || ra.some((r, i) => r.value !== rb[i].value)) return false;
-  const runs = (rows: { value: number | null; text: string }[]) => {
-    const out = new Map<number | null, string[]>();
-    for (const r of rows) out.set(r.value, [...(out.get(r.value) ?? []), r.text]);
-    return [...out.values()].map((texts) => texts.sort().join("\n"));
-  };
-  return JSON.stringify(runs(ra)) === JSON.stringify(runs(rb));
-}
-
+// The server orders the answer wholly, ties included (by the metric, then the season's
+// place in `upcoming_seasons`, then the key: src/db_duckdb/main.py `get_upcoming_matches`),
+// so every answer is the server's byte for byte, its order among equal sort values too.
 describe("the filtered Upcoming list", () => {
   it("each vector's answer is the server's, byte for byte", async () => {
     expect(VECTORS.upcoming.length).toBeGreaterThan(10);
-    let exact = 0;
     for (const v of VECTORS.upcoming) {
       const params = v.params as UpcomingParams;
       const got = await withVectors((sql) => answerUpcoming(sql, params, VECTORS.meta, VECTORS.now_ms));
       expect(got.status, v.request).toBe(v.status);
       expect(byteLength(got.body), v.request).toBe(v.length);
-      if (got.body === v.body) {
-        expect(await sha256(got.body), v.request).toBe(v.sha256);
-        exact += 1;
-      } else {
-        expect(equalUnderTies(params.metric, got.body, v.body as string), v.request).toBe(true);
-      }
+      expect(got.body, v.request).toBe(v.body);
+      expect(await sha256(got.body), v.request).toBe(v.sha256);
     }
-    expect(exact).toBeGreaterThan(VECTORS.upcoming.length - 5);
   });
 
   it("each vector's request through the Worker's fetch, at the recording's clock, is answered as the server answered it", async () => {
@@ -77,9 +48,7 @@ describe("the filtered Upcoming list", () => {
       for (const v of VECTORS.upcoming) {
         const got = await get(v.request);
         expect(got.status, v.request).toBe(v.status);
-        if (got.body !== v.body) {
-          expect(equalUnderTies((v.params as UpcomingParams).metric, got.body, v.body as string), v.request).toBe(true);
-        }
+        expect(got.body, v.request).toBe(v.body);
         if (keysOf(got.body).length > 0) listing += 1;
       }
       // Most vectors list matches: the comparison is not of empty lists.

@@ -75,11 +75,10 @@ def server(monkeypatch):
 
     base = str(FIXTURE)
     monkeypatch.setattr(duck, "_sync", lambda: base)
-    # One thread: tied rows of a metric sort come in an order DuckDB leaves undefined,
-    # which with several threads changes from run to run. With one they come the same at
-    # every run, so the record can be compared byte for byte; the order is still one the
-    # server may give (equal under ties, interfaces 9.4).
-    con = duckdb.connect(config={"threads": 1})
+    # Several threads, as the server runs: every list read is ordered, its ties included
+    # (schema.ORDER_KEYS), so the answers are the same at every run and the record is
+    # compared byte for byte (tests/test_list_order.py).
+    con = duckdb.connect(config={"threads": 4})
     monkeypatch.setattr(duck, "_con", con)
     # The answers read the calendar clock (the API's upcoming cut): held at CLOCK.
     monkeypatch.delenv("CLOCK_PLAN", raising=False)

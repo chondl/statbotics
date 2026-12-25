@@ -248,11 +248,38 @@ def site_lines() -> List[str]:
     return lines
 
 
+def season_order_lines() -> List[str]:
+    """Lists whose rows span seasons in the fixture (NorCal 2026 and 2027, Ontario's
+    district 2019 and 2026, every season), whole, by pages that cross from one season to
+    the next, and sorted by a metric with ties across seasons: the season order and the
+    order of ties are compared, not only a list's first rows (tests/test_list_order.py)."""
+    lines = []
+    for path, filt, metric in [
+        ("/v3/team_events", "district=norcal", "week"),
+        ("/v3/team_events", "district=socal", "week"),
+        ("/v3/team_events", "district=ca", "week"),
+        ("/v3/team_events", "district=ont", "week"),
+        ("/v3/matches", "district=ont", "week"),
+        ("/v3/matches", "district=norcal", "week"),
+        ("/v3/team_years", "district=norcal", "rookie_year"),
+        ("/v3/events", "district=norcal", "week"),
+        ("/v3/events", "", "week"),
+        ("/v3/years", "", "score_mean"),
+        ("/v3/teams", "district=ca", "rookie_year"),
+    ]:
+        lines.append(join(path, filt))
+        for offset in (40, 80, 120):
+            lines.append(join(path, filt, "limit=40", f"offset={offset}"))
+        lines.append(join(path, filt, f"metric={metric}"))
+        lines.append(join(path, filt, f"metric={metric}", "ascending=true", "limit=40", "offset=40"))
+    return lines
+
+
 def edge_requests() -> List[str]:
     schema = json.loads(SCHEMA.read_text())
     seen = set()
     out = []
-    for line in list_route_lines(schema) + single_route_lines() + site_lines():
+    for line in list_route_lines(schema) + single_route_lines() + site_lines() + season_order_lines():
         if line not in seen:
             seen.add(line)
             out.append(line)

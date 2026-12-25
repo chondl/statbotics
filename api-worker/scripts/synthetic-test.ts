@@ -18,7 +18,9 @@
 // window (Pacific hours) and stops at its end, writing where; the run also stops when the
 // median of side A's last 20 answers in a part is over three times the part's baseline (the
 // median of its first 20) or three of its last 20 are 5xx or no answer. `--resume <run file>`
-// goes on from the line after the last one written. No pipeline path is ever sent to the
+// goes on from the line after the last one written. `--window-override <note>` runs this
+// invocation at any hour on the owner's word, the note (who said it and when) written to the
+// run file first; the stop rule still holds. No pipeline path is ever sent to the
 // server: `askServer` refuses it.
 //
 // One JSON line per request line is appended to the run file
@@ -139,7 +141,7 @@ export const BULK_MS = 5_000;
 
 const USAGE =
   "usage: synthetic-test --server <origin> --public <origin> --legacy <origin> --worker <origin> --catalogue <file> " +
-  "--window <HH-HH> --project <id> [--part <part>] [--resume <run file>] | --make-catalogue --server <origin> --catalogue <file> " +
+  "--window <HH-HH> --project <id> [--part <part>] [--resume <run file>] [--window-override <note>] | --make-catalogue --server <origin> --catalogue <file> " +
   "| --count --catalogue <file> | --fixture-lines";
 
 type Args = {
@@ -152,10 +154,14 @@ type Args = {
   project?: string;
   part?: PartName;
   resume?: string;
+  // `--window-override <note>`: the owner's word that this invocation runs outside the window
+  // (who said it and when). Recorded in the run file before any request; it holds for this
+  // invocation only, so a later resume keeps to the recorded window again.
+  "window-override"?: string;
   mode: "run" | "make-catalogue" | "count" | "fixture-lines";
 };
 
-const VALUED = ["--server", "--public", "--legacy", "--worker", "--catalogue", "--window", "--project", "--part", "--resume"];
+const VALUED = ["--server", "--public", "--legacy", "--worker", "--catalogue", "--window", "--project", "--part", "--resume", "--window-override"];
 
 function parseArgs(argv: string[]): Args {
   const args: Args = { mode: "run" };
@@ -246,6 +252,11 @@ type StopLine = { stop: string; at: string; reason: string; time: string };
 // The run file's first line: the window the run started in, which every resume keeps to, and
 // the moment it started, from which the bursts part's requests are made (`runOf`).
 type WindowLine = { window: string; time: string };
+// A line written when an invocation runs outside the run's window on the owner's word: the
+// window overridden, the owner's note (who said it and when), and when the invocation began.
+type OverrideLine = { window_overridden: string; note: string; time: string };
+// Every hour: the window of an invocation that carries `--window-override`.
+const ALL_HOURS = { start: 0, end: 24 };
 
 /** The run's value for the generator: the minute the run started, from its window line's time. */
 export function runOf(time: string): number {
@@ -1102,10 +1113,12 @@ export async function run(argv: string[], io: RunnerIo): Promise<number> {
     let at: string | undefined;
     for (const text of (await io.readFile(runFile)).split("\n")) {
       if (text === "") continue;
-      const record = JSON.parse(text) as RunLine | StopLine | WindowLine;
+      const record = JSON.parse(text) as RunLine | StopLine | WindowLine | OverrideLine;
       if ("window" in record) {
         recorded = record.window;
         at = record.time;
+      } else if ("window_overridden" in record) {
+        io.print(`synthetic-test: an earlier invocation ran outside the window ${record.window_overridden} PT at ${record.time}: ${record.note}`);
       } else resumed.push(record);
     }
     if (recorded === undefined) throw new Error(`synthetic-test: ${runFile} records no window; a resume keeps to the window its run started in`);
@@ -1127,7 +1140,14 @@ export async function run(argv: string[], io: RunnerIo): Promise<number> {
   }
   // The bursts part's requests are made from the run's start, so a resume asks what its run asked.
   const lines = generate("production", catalogue, SCHEMA, runOf(started));
-  const window = parseWindow(args.window as string);
+  parseWindow(args.window as string);
+  const override = args["window-override"];
+  if (override !== undefined) {
+    const line: OverrideLine = { window_overridden: args.window as string, note: override, time: new Date(io.now()).toISOString() };
+    await io.appendFile(runFile, JSON.stringify(line) + "\n");
+    io.print(`synthetic-test: the window ${args.window} PT is overridden for this invocation, recorded in ${runFile}: ${override}`);
+  }
+  const window = override === undefined ? parseWindow(args.window as string) : ALL_HOURS;
   const publishLines = lines.filter((l) => l.part === "publish");
   const runner = new Runner(io, args, runFile, window, publishLines);
   runner.resumeFrom(resumed);

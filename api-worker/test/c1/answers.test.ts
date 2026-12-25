@@ -120,9 +120,10 @@ describe("the answer comparison", () => {
     }
     const counted = `${answers.length} answers: ${verdicts.equal} equal, ${verdicts.ties} equal under ties`;
     expect(differences.length, `${counted}, ${differences.length} differ:\n${differences.slice(0, 20).join("\n")}`).toBe(0);
-    // Most answers are equal byte for byte; ties judge only the few whose order the
-    // server leaves undefined (the phase 1 review, finding 15).
-    expect(verdicts.ties, counted).toBeLessThan(answers.length / 10);
+    // Every answer is equal byte for byte: the server orders every list wholly, its ties
+    // and its seasons included, in the row store's order (backend/tests/test_list_order.py),
+    // and the recorded answers were made on several threads.
+    expect(verdicts.ties, counted).toBe(0);
   }, 600_000);
 });
 
