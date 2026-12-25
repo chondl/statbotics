@@ -1,5 +1,11 @@
 # The starter of the match-day watcher, under the rehearsal's names
 # (docs/superpowers/specs/2026-12-23-match-day-watcher-design.md, "Where it runs").
+# The production starter is this file under production's names: the production deploy
+# (docs/superpowers/rig/deploy/watcher_deploy.py) writes the configuration it deploys from it,
+# with the script, container application and image repository WATCHER_STARTER
+# (statbotics-watcher) and the private bucket R2_PRIVATE_BUCKET (statbotics-private), from
+# ship.env (backend/tests/data/watcher_production_contract.json, `resources`); the rehearsal's
+# deploy keeps these names. Neither deploy accepts the other's names.
 # No [vars] here: every setting is passed at deploy (src/settings.ts lists them, none has a
 # default), and its secrets TBA_AUTH_KEY and PURGE_TOKEN are Worker secrets.
 name = "statbotics-watcher-matchday"

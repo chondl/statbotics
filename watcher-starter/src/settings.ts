@@ -93,6 +93,9 @@ export const SEASON_WIDE_VALUES: readonly SeasonWideFields[] = ["embedded", "lef
 export const REHEARSAL_ONLY = ["WITHOUT_PLAY", "STARTER_REHEARSAL_TOKEN"] as const;
 // The container's settings the grant gives each start itself, never from the Worker's own.
 export const GRANT_SET = ["WATCHER_GRANT", "WATCHER_INSTANCE", "WATCHER_DATA_URL"];
+// The settings that make a process of the backend a rehearsal's (backend/src/settings.py,
+// REHEARSAL_SETTINGS): never passed to a production starter's containers.
+export const REHEARSAL_PROCESS = ["CLOCK_PLAN", "CURRENT_SEASON", "TBA_URL"] as const;
 
 // The data addresses a starter may purge at: production's and the rehearsal's.
 export const PRODUCTION_DATA_ADDRESS = "data-statbotics.popcornpenguins.com";
@@ -161,11 +164,17 @@ function stretches(env: Env): [number, number][] {
   });
 }
 
-function containerEnv(env: Env): Record<string, string> {
+function containerEnv(env: Env, rehearsal: boolean): Record<string, string> {
   const names = text(env, "WATCHER_SETTING_NAMES").split(",").map((n) => n.trim());
   const out: Record<string, string> = {};
   for (const name of names) {
     if (!/^[A-Z][A-Z0-9_]*$/.test(name)) throw new BadSetting(`WATCHER_SETTING_NAMES: ${JSON.stringify(name)} is not a setting's name`);
+    // A container given any of these is a rehearsal process (backend/src/settings.py,
+    // REHEARSAL_SETTINGS), whose guards refuse production's buckets: a production starter's
+    // own season, TBA address and clock stay with it.
+    if (!rehearsal && (REHEARSAL_PROCESS as readonly string[]).includes(name)) {
+      throw new BadSetting(`WATCHER_SETTING_NAMES names ${name}, which would make a production container a rehearsal process`);
+    }
     // The deploy token, held as the purge token, stays with the starter: the container asks
     // the starter to purge.
     if (name === "PURGE_TOKEN" || name === "STARTER_REHEARSAL_TOKEN") {
@@ -223,7 +232,7 @@ export function settingsOf(env: Env): Settings {
   const midDays = positive(env, "WATCHER_MID_DAYS");
   const nearDays = positive(env, "WATCHER_NEAR_DAYS");
   if (midDays < nearDays) throw new BadSetting("the setting WATCHER_MID_DAYS is less than WATCHER_NEAR_DAYS");
-  const passed = containerEnv(env);
+  const passed = containerEnv(env, rehearsal);
   const seasonWideFields = seasonWide(env, rehearsal, passed);
   return {
     release: text(env, "RELEASE_COMMIT"),

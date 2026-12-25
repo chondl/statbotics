@@ -10,6 +10,10 @@
 
 export const RECORD_KEY = "failures/starter.json";
 export const FAILURE_KINDS = ["purge-failed"];
+// The source `past-season-run`'s record, which the grant writes too (past.ts): a past-season run
+// whose container ended without a result.
+export const PAST_RECORD_KEY = "failures/past-season-run.json";
+export const PAST_FAILURE_KINDS = ["past-run-ended"];
 
 // A note of the source `starter`: what failed, its subject, since when, how often.
 export type Note = { kind: string; subject: string; first_ms: number; last_ms: number; count: number; detail: string };
@@ -19,16 +23,17 @@ export function iso(ms: number): string {
   return new Date(Math.floor(ms / 1000) * 1000).toISOString().slice(0, 19) + "Z";
 }
 
-export function recordOf(notes: Note[]) {
+export function recordOf(notes: Note[], source: "starter" | "past-season-run") {
+  const failureKinds = source === "starter" ? FAILURE_KINDS : PAST_FAILURE_KINDS;
   const entry = (n: Note) => ({ kind: n.kind, subject: n.subject, first: iso(n.first_ms), last: iso(n.last_ms), count: n.count, detail: n.detail });
   const sorted = [...notes].sort((a, b) => (a.kind + " " + a.subject < b.kind + " " + b.subject ? -1 : 1));
   return {
     schema: 1,
-    source: "starter",
-    // The starter runs no run of the backend's: its lateness is never judged.
+    source,
+    // The grant runs no run of the backend's: neither source's lateness is judged.
     last_started: null,
     last_finished: null,
-    failures: sorted.filter((n) => FAILURE_KINDS.includes(n.kind)).map(entry),
-    notes: sorted.filter((n) => !FAILURE_KINDS.includes(n.kind)).map(entry),
+    failures: sorted.filter((n) => failureKinds.includes(n.kind)).map(entry),
+    notes: sorted.filter((n) => !failureKinds.includes(n.kind)).map(entry),
   };
 }
