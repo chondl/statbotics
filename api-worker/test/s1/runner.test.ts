@@ -305,6 +305,32 @@ describe("the synthetic test's runner", () => {
     expect(outside.out.join("\n")).toContain("outside the window 01-07 PT; not started");
   });
 
+  it("--window-override runs a resume outside its recorded window, writing the owner's note first, for that invocation only", async () => {
+    const s = standIns({ handler: stopAt2004 });
+    await run([...ARGS, "--part", "seasons"], s.io);
+    const file = runFileOf(s.files);
+    const before = recordsOf(s.files[file]).length;
+    const note = "the owner, Fri 2026-12-25 09:50 PT: run now";
+    // At 12:00 PT, outside the recorded 01-07.
+    const over = standIns({ start: OUTSIDE, files: { [file]: s.files[file] } });
+    await run([...ARGS, "--part", "seasons", "--resume", file, "--window-override", note], over.io);
+    expect(over.out.join("\n")).not.toContain("not started");
+    expect(over.calls.filter((c) => c.side === "server").length).toBe(162 - 13);
+    const records = recordsOf(over.files[file]);
+    // The note is the first line this invocation wrote, before any request's line.
+    expect(records[before]).toEqual({ window_overridden: "01-07", note, time: new Date(OUTSIDE).toISOString() });
+    expect(records.filter((r) => r.window !== undefined).length).toBe(1);
+    expect(over.out.join("\n")).toContain(`the window 01-07 PT is overridden for this invocation, recorded in ${file}: ${note}`);
+    // The note is no stop and no request line: the summary counts the earlier stop alone.
+    expect(over.out.at(-1)).toContain("stops 1;");
+    // A later resume without the option keeps to the recorded window again, and names the override.
+    const after = standIns({ start: OUTSIDE, files: { [file]: s.files[file] + JSON.stringify(records[before]) + "\n" } });
+    expect(await run([...ARGS, "--part", "seasons", "--resume", file], after.io)).toBe(1);
+    expect(after.calls.filter((c) => c.side === "server")).toEqual([]);
+    expect(after.out.join("\n")).toContain(`an earlier invocation ran outside the window 01-07 PT at ${new Date(OUTSIDE).toISOString()}: ${note}`);
+    expect(after.out.join("\n")).toContain("outside the window 01-07 PT; not started");
+  });
+
   it("a resume of a run file that records no window fails, naming it", async () => {
     const resumed = standIns({ files: { "old.jsonl": JSON.stringify({ stop: "synthetic-test", at: "lookups/0", reason: "x", time: "t" }) + "\n" } });
     await expect(run([...ARGS, "--resume", "old.jsonl"], resumed.io)).rejects.toThrow(/old.jsonl records no window/);

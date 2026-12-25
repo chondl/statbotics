@@ -253,7 +253,9 @@ synthetic-test RESUME=…` checks that recorded window, not the setting. The run
 start such a part outside the window, and pauses at the window's end, writing where. Parts
 that ask only the test address or the legacy API address run at any hour, as does `publish`
 (it asks the server one paced request a publish), and `make synthetic-test PART=` one of
-them checks no window.
+them checks no window. Only the owner overrides the window, for one invocation at a time:
+`make synthetic-test WINDOW_OVERRIDE='<who said it and when>'` writes that note to the run
+file before any request and runs at any hour, the pacing and the stop rule unchanged.
 
 **The stop rule.** For each part, route (a path's first two segments) and size band the
 runner keeps a baseline, the median time of side A's first 20 such answers in that part;

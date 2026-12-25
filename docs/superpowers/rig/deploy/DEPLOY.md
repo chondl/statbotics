@@ -1242,7 +1242,11 @@ call. `make info` and `make failure-check` read the API address.
   first line the window the run started in, which a resume keeps to: with `RESUME=` that
   recorded window is the one checked and given to the runner. `PART=` a part that runs
   at any hour (`http-legacy`, `bursts`, `idle`, which ask no server, and `publish`, which
-  asks it one paced request a publish) checks no window.
+  asks it one paced request a publish) checks no window. `WINDOW_OVERRIDE='<who said it and
+  when>'` runs one invocation outside the window on the owner's word: `quiet-hours` is still
+  read and printed but its refusal does not stop the run, and the runner writes a line
+  `{"window_overridden", "note", "time"}` to the run file before any request and asks at any
+  hour; the stop rule still holds, and the next invocation without it keeps to the window.
   `make synthetic-catalogue` makes its catalogue once from the server's own address.
 - `make cutover-report AT=<ISO> [BEFORE_HOURS=72] [AFTER_HOURS=24] [MIN_REQUESTS=100]
   [MIN_SAMPLE=100]`: the server's latency, 4xx and 5xx over the hours before `AT` beside the

@@ -790,22 +790,26 @@ SYNTHETIC_ANY_HOUR_PARTS = http-legacy bursts idle publish
 # checked. The run file's path is the repository's, as the runner reads it.
 SYNTHETIC_RUN_WINDOW = python3 -c 'import json, os, sys; print(json.loads(open(os.path.join(sys.argv[1], sys.argv[2])).readline())["window"])' $(API_WORKER_DIR)/..
 SYNTHETIC_CATALOGUE = $(API_WORKER_DIR)/scripts/synthetic/catalogue.json
+# WINDOW_OVERRIDE='<who said it and when>': the owner's word that this invocation runs outside
+# the window. quiet-hours is still read and printed, but its refusal does not stop the run;
+# the runner writes the note to the run file before any request and asks at any hour, this
+# invocation only (no single quote in the note).
 OUTSIDE_CALLERS_PY = python3 $(RIG_DIR)/outside_callers.py
 ROUTE_FLIP_CHECK_PY = python3 $(RIG_DIR)/route_flip_check.py
 ROUTE_TEST_DOMAIN ?= api-route-test-statbotics.popcornpenguins.com
 
 .PHONY: synthetic-test synthetic-catalogue cutover-report quiet-hours outside-callers legacy-forward-check route-flip-check
-synthetic-test: ## The synthetic test against the server and the API Worker, in SYNTHETIC_WINDOW. Usage: make synthetic-test [PART=<part>] [RESUME=<run file>]
+synthetic-test: ## The synthetic test against the server and the API Worker, in SYNTHETIC_WINDOW. Usage: make synthetic-test [PART=<part>] [RESUME=<run file>] [WINDOW_OVERRIDE='<who said it and when>']
 	@set -e; \
 	window=$(SYNTHETIC_WINDOW); \
 	$(if $(RESUME),window=$$($(SYNTHETIC_RUN_WINDOW) $(RESUME)); echo "synthetic-test: resuming in the window its run recorded: $$window";) \
-	$(if $(filter $(PART),$(SYNTHETIC_ANY_HOUR_PARTS)),echo "synthetic-test: PART=$(PART) runs at any hour; no window is checked";,$(SENTRY_SETUP) quiet-hours --days 7 --window $$window $(QUIET_HOURS_LOGS);) \
+	$(if $(filter $(PART),$(SYNTHETIC_ANY_HOUR_PARTS)),echo "synthetic-test: PART=$(PART) runs at any hour; no window is checked";,$(if $(WINDOW_OVERRIDE),$(SENTRY_SETUP) quiet-hours --days 7 --window $$window $(QUIET_HOURS_LOGS) || echo "synthetic-test: quiet-hours refused the window $$window; the owner overrode it: $(WINDOW_OVERRIDE)";,$(SENTRY_SETUP) quiet-hours --days 7 --window $$window $(QUIET_HOURS_LOGS);)) \
 	server_url=$$($(SERVER_URL_READ)); $(SERVER_URL_REQUIRE); \
 	$(API_WORKER_DEPS_CMD) >/dev/null; \
 	cd $(API_WORKER_DIR); \
 	node --import tsx scripts/synthetic-test.ts --server $$server_url --public https://$(API_DOMAIN) \
 	  --legacy https://$(LEGACY_API_DOMAIN) --worker https://$(TEST_ADDRESS) --catalogue $(SYNTHETIC_CATALOGUE) \
-	  --window $$window --project $(PROJECT_ID)$(if $(PART), --part $(PART))$(if $(RESUME), --resume $(RESUME))
+	  --window $$window --project $(PROJECT_ID)$(if $(PART), --part $(PART))$(if $(RESUME), --resume $(RESUME))$(if $(WINDOW_OVERRIDE), --window-override '$(WINDOW_OVERRIDE)')
 
 synthetic-catalogue: ## Make the synthetic test's catalogue from the server's own address (read-only; checked in by a pull request)
 	@set -e; \
