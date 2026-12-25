@@ -603,16 +603,19 @@ season's fill a rows-only past-season run) and touches nothing at Google; while 
 progress they refuse. `make smoke` is told the record's writer and, under any writer but the
 tick, is given no server address and makes no update call, which the server would refuse.
 
-**The calibration before the first switch record.** The record and the request list are
-written only over the ETag read (`If-Match`) or while absent (`If-None-Match: *`). That
-Cloudflare's v4 object interface honours both, refusing with 412 and writing nothing, is
-believed from R2's S3 interface, where it is seen. `make r2-conditional-calibration` checks it
-once, before the first ship whose `writer-switch-prepare` writes the record: it puts,
-overwrites and deletes only `calibration/conditional-probe.json` in the private bucket, keeps
-each answer in `testdata/r2/conditional-*.json`, prints `conditional-writes: honoured …` or
-`… NOT honoured: <case>`, and exits 1 unless honoured. Its answers are committed through a pull
-request; if they say "not honoured", the record and the list are written through the server's
-own S3 client instead, and the interfaces change at a joining step.
+**Conditional writes, and their calibration.** The switch record, the request list and the
+judging starts (`failures/_started.json`) are written only over the ETag read (`If-Match`) or
+while absent (`If-None-Match: *`). The rig makes these writes through R2's S3 interface
+(`R2_S3`, `https://<account>.r2.cloudflarestorage.com`), signed with the S3 key `r2_api.py`
+derives from the Cloudflare token in memory (key id: the token's id from token verify; secret:
+the SHA-256 of the token's value; the pair production's server already holds), never printed.
+Cloudflare's v4 object interface, which the rig uses for every other read and write, ignores
+both conditions (seen Thu 2026-12-24, `testdata/r2/conditional-*.json`); the S3 interface
+refuses a write whose condition does not hold with 412 and writes nothing (seen Thu
+2026-12-24, `testdata/r2/s3-conditional-*.json`). `make r2-conditional-calibration` checks it
+again when the writer changes or a discrepancy is seen: it puts, overwrites and deletes only
+`calibration/conditional-probe.json` in the private bucket, keeps each answer, prints
+`conditional-writes: honoured …` or `… NOT honoured: <case>`, and exits 1 unless honoured.
 
 ## 2. MANDATORY pre-deploy checklist
 

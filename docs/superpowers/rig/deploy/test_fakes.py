@@ -116,6 +116,32 @@ class CloudflareModel:
                 return _ok(None)
         return _err(404, 7003, "Could not route")
 
+    def _s3(self, method, bucket, key, body, headers):
+        """R2's S3 interface, path style (`/{bucket}/{key}`), conditional PUT only: the rig writes
+        nothing else through it.
+
+        SEEN Thu 2026-12-24 (testdata/r2/s3-conditional-*.json, signed with the key derived from
+        the token): If-None-Match: * over an existing object, If-Match with an ETag the object no
+        longer has, and If-Match while the object does not exist each answer 412 with an XML
+        `PreconditionFailed` and write nothing; a PUT whose condition holds answers 200, an empty
+        body and the new ETag quoted in its header, the same quoted MD5 the v4 GET answers.
+        BELIEVED: a request signed with another key id answers 403 (`InvalidAccessKeyId`)."""
+        if not headers.get("authorization", "").startswith("AWS4-HMAC-SHA256 Credential=planted-token-id/"):
+            return 403, {"content-type": "application/xml"}, b"<Error><Code>InvalidAccessKeyId</Code></Error>"
+        if method != "PUT" or bucket not in self.buckets:
+            return 404, {"content-type": "application/xml"}, b"<Error><Code>NoSuchBucket</Code></Error>"
+        objects = self.buckets[bucket]
+        held = objects.get(key)
+        if_match, if_none = headers.get("if-match"), headers.get("if-none-match")
+        if (if_match is not None and (held is None or if_match.strip('"') != _md5(held[0]))) or (
+            if_none == "*" and held is not None
+        ):
+            return 412, {"content-type": "application/xml"}, (
+                b'<?xml version="1.0" encoding="UTF-8"?><Error><Code>PreconditionFailed</Code><Message>At least one'
+                b" of the pre-conditions you specified did not hold.</Message></Error>")
+        objects[key] = (body, headers.get("content-type", "application/octet-stream"))
+        return 200, {"content-type": "text/plain;charset=UTF-8", "etag": f'"{_md5(body)}"'}, b""
+
     def seed(self, bucket, key, obj):
         """Plant a JSON object as a writer would have stored it (the switch record, the request
         list, a source's failure record)."""
@@ -132,6 +158,8 @@ class CloudflareModel:
             if m == method and path.startswith(prefix):
                 return _err(status, 10000, "made to fail by the test")
         parts = path.split("/")
+        if parts[1:3] != ["client", "v4"]:
+            return self._s3(method, parts[1], urllib.parse.unquote("/".join(parts[2:])), body, headers)
         if parts[1:4] == ["client", "v4", "zones"]:
             return _ok([z for z in self.zones if z["name"] == query.get("name", z["name"])])
         if parts[1:5] == ["client", "v4", "user", "tokens"]:  # as testdata/r2/token-verify.json
@@ -175,20 +203,9 @@ class CloudflareModel:
             data, ctype = objects[key]
             return 200, {"content-type": ctype, "etag": f'"{_md5(data)}"'}, data
         if method == "PUT":  # as object-put.json: the size is a string, the ETag the unquoted MD5
-            # SEEN WRONG on Thu 2026-12-24 (`make r2-conditional-calibration`, answers in
-            # testdata/r2/conditional-*.json): Cloudflare's v4 object interface answers 200 and
-            # writes over the object with a stale If-Match and with If-None-Match: * over an
-            # existing object. The writes that rely on it (the switch record, the request list)
-            # change at a joining step; until then this fake models the interface as designed,
-            # not as it is. Designed: If-Match and If-None-Match: * are honoured
-            # as R2's S3 interface honours them (seen there), a put whose condition fails is
-            # refused 412 and changes nothing.
-            held = objects.get(key)
-            if_match, if_none = headers.get("if-match"), headers.get("if-none-match")
-            if (if_match is not None and (held is None or if_match.strip('"') != _md5(held[0]))) or (
-                if_none == "*" and held is not None
-            ):
-                return _err(412, 10031, "At least one of the pre-conditions you specified did not hold.")
+            # SEEN Thu 2026-12-24 (testdata/r2/conditional-*.json): the v4 object interface
+            # ignores If-Match and If-None-Match, answering 200 and writing whatever they say.
+            # Conditional writes go through R2's S3 interface (`_s3`).
             objects[key] = (body, headers.get("content-type", "application/octet-stream"))
             return _ok({"key": key, "size": str(len(body)), "etag": _md5(body), "storage_class": "Standard"})
         if method == "DELETE":  # as object-delete.json; an absent key as object-delete-absent.json
@@ -323,13 +340,16 @@ class FakeServices:
                 query = dict(urllib.parse.parse_qsl(url.query))
                 body = self.rfile.read(int(self.headers.get("content-length") or 0))
                 headers = {k.lower(): v for k, v in self.headers.items()}
-                if url.path.startswith("/client/v4/"):
+                path = url.path
+                if path.startswith("/client/v4/"):
                     model = outer.cloudflare
+                elif path.startswith("/s3/"):  # R2's S3 interface, handed on path style
+                    model, path = outer.cloudflare, path[len("/s3"):]
                 elif url.path.startswith("/api/"):
                     model = outer.sentry
                 else:
                     model = outer.mirror
-                status, rh, out = model.handle(self.command, url.path, query, body, headers)
+                status, rh, out = model.handle(self.command, path, query, body, headers)
                 self.send_response(status)
                 for k, v in rh.items():
                     self.send_header(k, v)
@@ -347,6 +367,11 @@ class FakeServices:
     @property
     def cf_api(self):
         return self.url + "/client/v4"
+
+    @property
+    def s3(self):
+        """R2's S3 interface (make's R2_S3, the scripts' --s3)."""
+        return self.url + "/s3"
 
     def dsn(self, project="1"):
         return f"http://publickey@127.0.0.1:{self.server.server_address[1]}/{project}"

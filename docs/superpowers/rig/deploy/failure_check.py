@@ -28,11 +28,13 @@ group (`tick` or `watcher`) as now, keeping every other entry: writer_switch.py 
 failure-init) writes `_started.json` when absent and adds, as now, the start of each source of
 the group the switch record judges that has none; under `switching` and `returning` the judged
 source is `writer-switch`, which is judged from the record alone and needs no start. Both write
-over the ETag read (`r2_api.put_conditional`), reading again after another writer, three tries.
+over the ETag read (`r2_api.put_conditional`, through R2's S3 interface, which refuses a write
+whose condition does not hold), reading again after another writer, three tries.
 
 `--init`, `--judged-since`, `--pause` and `--unpause` write the private bucket through
 r2_api.py with the Cloudflare token (`POPCORNPENGUINS_CLOUDFLARE_API_TOKEN`,
-`POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID`).
+`POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID`), the conditional writes signed with the S3 key derived
+from it.
 """
 import argparse
 import json
@@ -258,12 +260,13 @@ def main(argv=None, opener=urllib.request.urlopen, r2=None, now=lambda: datetime
     ap.add_argument("--try-timeout", type=float, default=TRY_TIMEOUT_S)
     ap.add_argument("--sources-file", default=SOURCES_FILE, help=argparse.SUPPRESS)
     ap.add_argument("--api", default=r2_api.API, help=argparse.SUPPRESS)  # tests point it at a local fake
+    ap.add_argument("--s3", help=argparse.SUPPRESS)  # R2's S3 interface; tests point it at a local fake
     a = ap.parse_args(argv)
 
     if a.init or a.judged_since or a.pause is not None or a.unpause:
         if not a.bucket:
             ap.error("--init, --judged-since, --pause and --unpause need --bucket")
-        bucket = r2 or r2_api.from_environment(a.bucket, a.api)
+        bucket = r2 or r2_api.from_environment(a.bucket, a.api, a.s3)
         if a.init:
             return init(bucket, now())
         if a.judged_since:

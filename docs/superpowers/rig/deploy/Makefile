@@ -91,6 +91,10 @@ include $(RIG_DIR)/ship.env
 
 # Cloudflare's interface (tests point it at a local fake).
 CF_API       ?= https://api.cloudflare.com/client/v4
+# R2's S3 interface, through which the rig makes its conditional writes (the switch record, the
+# request list, the judging starts), signed with the S3 key r2_api.py derives from the
+# Cloudflare token in memory; the v4 interface ignores conditions (tests point it at a local fake).
+R2_S3        ?= https://$(R2_ACCOUNT_ID).r2.cloudflarestorage.com
 
 # Build/deploy from the repository root checkout, which since 2026-07-20 IS the
 # `cph-staging` branch (the deployed fork line) — the former dedicated worktree
@@ -125,7 +129,7 @@ SCHED_JOBS   := $(shell python3 -c 'import json,sys; print(" ".join(s["job"] for
 # The rig's scripts.
 SENTRY_REPORT = python3 $(RIG_DIR)/sentry_report.py
 FAILURE_CHECK = python3 $(RIG_DIR)/failure_check.py
-PRIVATE_ARGS  = --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API)
+PRIVATE_ARGS  = --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API) --s3 $(R2_S3)
 
 .DEFAULT_GOAL := help
 
@@ -1152,17 +1156,17 @@ private-bucket-check: ## Test that the server's R2 key can write the private buc
 	R2_ACCOUNT_ID=$(R2_ACCOUNT_ID) R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET) PROD=False \
 	  R2_ACCESS_KEY_ID="$$kid" R2_SECRET_ACCESS_KEY="$$ksecret" $(PRIVATE_PROBE)
 
-# The one-off calibration of conditional writes at Cloudflare's v4 object interface (the
-# watcher-in-production plan, "Outside systems"): the switch record and the request list are
-# written only over the ETag read (If-Match) or while absent (If-None-Match: *), believed to be
-# honoured as R2's S3 interface honours them. Run once, by a person or an agent holding the deploy
-# token, before the first ship whose writer-switch-prepare writes the switch record; it puts,
-# overwrites and deletes only calibration/conditional-probe.json in the private bucket, keeps each
-# answer in testdata/r2/conditional-*.json (committed by a pull request, so the fake's belief
-# becomes seen), and exits 1 unless every condition was honoured.
+# The calibration of conditional writes through R2's S3 interface (the watcher-in-production plan,
+# "Outside systems"): the switch record, the request list and the judging starts are written only
+# over the ETag read (If-Match) or while absent (If-None-Match: *). Run with the deploy token when
+# the writer changes or a discrepancy is seen; it puts, overwrites and deletes only
+# calibration/conditional-probe.json in the private bucket, keeps each answer in
+# testdata/r2/s3-conditional-*.json, and exits 1 unless every condition was honoured. Seen
+# honoured Thu 2026-12-24. (Cloudflare's v4 object interface was seen ignoring both conditions,
+# Thu 2026-12-24, testdata/r2/conditional-*.json.)
 .PHONY: r2-conditional-calibration
-r2-conditional-calibration: ## One-off: whether Cloudflare's object interface honours If-Match and If-None-Match: * on the private bucket; answers kept in testdata/r2
-	python3 $(RIG_DIR)/r2_api.py --calibrate-conditional $(R2_PRIVATE_BUCKET) --out $(RIG_DIR)/testdata/r2 --api $(CF_API)
+r2-conditional-calibration: ## Whether R2's S3 interface refuses If-Match and If-None-Match: * that do not hold, on the private bucket; answers kept in testdata/r2
+	python3 $(RIG_DIR)/r2_api.py --calibrate-conditional $(R2_PRIVATE_BUCKET) --out $(RIG_DIR)/testdata/r2 --api $(CF_API) --s3 $(R2_S3)
 
 # ------------------------------ BUILD ARCHIVE ---------------------------------
 # F12.5: the coordinator copies SITE_ARCHIVE to SITE_ARCHIVE_ALSO once before

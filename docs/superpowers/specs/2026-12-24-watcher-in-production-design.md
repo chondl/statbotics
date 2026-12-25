@@ -427,6 +427,15 @@ code with a test:
 - **`failure-init` ran after the roll**, so the first server judging by the switch record
   would have found every tick source without its judging start (`no-start`, a false alert):
   it runs before the roll.
+- **Cloudflare's v4 object interface ignores conditional writes** (calibrated Thu
+  2026-12-24: a stale `If-Match` and `If-None-Match: *` over an existing object answered 200
+  and wrote), so the switch record, the rig's additions to the request list and the judging
+  starts were not conditional at Cloudflare. The rig's `r2_api.put_conditional` writes them
+  through R2's S3 interface, signed with the S3 key it derives in memory from the deploy
+  token (the pair production's server already holds; no new credential), which refuses a
+  condition that does not hold with 412 and writes nothing (calibrated Thu 2026-12-24 on the
+  private bucket; answers in the rig's `testdata/r2/s3-conditional-*.json`). Reads stay on
+  the v4 interface, whose ETag is the one the S3 interface compares.
 
 ## Differences from the code as built
 
@@ -452,15 +461,6 @@ code with a test:
 
 Built by units 1 to 5 and joined on Thu 2026-12-24, with these still to change:
 
-- **Cloudflare's v4 object interface does not honour conditional writes** (the calibration of
-  Thu 2026-12-24, `make r2-conditional-calibration`, answers in the rig's
-  `testdata/r2/conditional-*.json`): a put with a stale `If-Match`, and one with
-  `If-None-Match: *` over an existing object, answer 200 and write. The switch record and the
-  rig's additions to the request list, written through it by the rig's `r2_api.py`, are
-  therefore not conditional at Cloudflare; the deploy suite's fake still models them as
-  designed. Before any ship writes the switch record, they move to a writer whose conditions
-  are honoured (the plan names the server's S3 client run in the backend's environment, as
-  `make private-bucket-check` runs); that changes interfaces 7 and 13 at a joining step.
 - The past-season run's run lines are judged against the reprocess job's hour (`run-slow`
   past half): the starter sets a run's container no time limit of its own.
 - The return job runs under the source `job-reprocess`, as the adoption does.

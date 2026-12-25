@@ -152,7 +152,7 @@ class MakeCase(unittest.TestCase):
         args = ["make", "-s", "-C", HERE, target, f"DEPLOY_DIR={self.checkout}", f"BACKEND_DIR={BACKEND}",
                 f"SHIP_LOG_DIR={self.logs}", f"SENTRY_DSN_SERVER={self.services.dsn('1')}",
                 f"SENTRY_DSN_PAGES={self.services.dsn('2')}", f"SENTRY_DSN_MATCHDAY={self.services.dsn('3')}",
-                f"CF_API={self.services.cf_api}",
+                f"CF_API={self.services.cf_api}", f"R2_S3={self.services.s3}",
                 f"API_URL={self.services.url}", "WRANGLER=wrangler", "SITE_STATIC=site_static",
                 "SHIP_CHECK_CMD=ship_check", "FILES_CHECK_CMD=files_check", "CHECK_PREPARED_CMD=check_prepared",
                 "PAGES_PRECONDITION_CMD=pages_precondition", "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe",

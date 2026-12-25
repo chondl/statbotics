@@ -544,7 +544,8 @@ class CloudOps:
 
     def judged_since(self, group):
         done = subprocess.run([sys.executable, str(HERE / "failure_check.py"), "--judged-since", group,
-                               "--bucket", self.api.bucket, "--api", self.api.api], capture_output=True, text=True,
+                               "--bucket", self.api.bucket, "--api", self.api.api, "--s3", self.api.s3],
+                              capture_output=True, text=True,
                               timeout=120)
         if done.returncode != 0:
             raise StepFailed(f"failure_check.py --judged-since {group} failed: {(done.stdout + done.stderr).strip()[-400:]}")
@@ -581,6 +582,7 @@ class CloudOps:
 def add_arguments(ap):
     ap.add_argument("--bucket", required=True, help="the private bucket")
     ap.add_argument("--api", default=r2_api.API, help=argparse.SUPPRESS)  # tests point it at a local fake
+    ap.add_argument("--s3", help=argparse.SUPPRESS)  # R2's S3 interface; tests point it at a local fake
     ap.add_argument("--release", help="the commit of this ship")
     ap.add_argument("--data-writer", choices=("tick", "watcher"))
     ap.add_argument("--curr-year", type=int)
@@ -617,7 +619,7 @@ def main(argv=None):
 
     watcher_deploy.add_arguments(ap, common=False)
     a = ap.parse_args(argv)
-    api = r2_api.from_environment(a.bucket, a.api)
+    api = r2_api.from_environment(a.bucket, a.api, a.s3)
     try:
         if a.holder:
             print(holder(api))
