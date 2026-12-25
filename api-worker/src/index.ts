@@ -29,7 +29,7 @@ export { ClientQueue } from "./limits";
 
 // An answer with what the limits' queue added to it (null when it did not wait on it), and the
 // queue's account of that time when its object gave one.
-type Made = Answered & { queueMs: number | null; queue?: QueueFacts };
+type Made = Answered & { queueMs: number | null; queue?: QueueFacts | null };
 
 const COPY_SINK: copy.CopySink = {
   line: (message, attributes) => lines.copyLine(message, attributes),
@@ -178,7 +178,6 @@ async function answeredUnderLimits(
 ): Promise<Made> {
   if (switchOn(env.LIMITS_ACT, "LIMITS_ACT")) {
     const admission = await admit(request, env, ctx, realClock, named);
-    const account = admission.queue === null ? {} : { queue: admission.queue };
     // The leave runs after the answer is made: its failure (a ticket that then holds a
     // slot until it is dropped) is reported as the limits' (`observeFailed`), never lost.
     const leave = () => ctx.waitUntil(observed("limits", path, () => answeredIn.then((latency) => admission.done(latency))));
@@ -192,13 +191,13 @@ async function answeredUnderLimits(
         timing: null,
         inForceMs: null,
         queueMs: admission.queueMs,
-        ...account,
+        queue: admission.queue,
         storeRetries: 0,
       };
     }
     leave();
     const made = await answeredAndCompared(request, env, ctx, url, path, where);
-    return { ...made, queueMs: admission.queueMs, ...account };
+    return { ...made, queueMs: admission.queueMs, queue: admission.queue };
   }
   ctx.waitUntil(
     observed("limits", path, async () => {
@@ -252,7 +251,7 @@ export default {
       colo: coloOf(request),
       timing: got.timing,
       queueMs: got.queueMs,
-      ...(got.queue === undefined ? {} : { queue: got.queue }),
+      queue: got.queue,
       ...counted,
     });
     lines.flush(ctx);

@@ -45,7 +45,7 @@ export type RequestFacts = {
   queueMs: number | null;
   // The queue object's account of `queueMs` (limits.QueueFacts): absent when the request did
   // not wait on the queue or its object gave none (one of the release before, in a deploy).
-  queue?: QueueFacts;
+  queue?: QueueFacts | null;
   // Phase 3 (interfaces 16.3, 16.7), fixed at step 0 and set by index.ts from
   // requestClass: the address the client asked, the request's size, and whether it is
   // the synthetic test's. L1 writes the lines per these; R1 fills them.
@@ -433,7 +433,7 @@ export function request(e: RequestFacts): void {
       // What the queue's time was spent on: the wait for a turn (the limits), the time inside
       // the object, the rest reaching it and back (its write's confirmation included), and the
       // object's state, so a slow `queue_ms` is told apart (make slow-requests).
-      if (e.queue !== undefined && e.queueMs !== null) {
+      if (e.queue !== undefined && e.queue !== null && e.queueMs !== null) {
         const q = e.queue;
         attrs.queue_wait_ms = Math.round(q.waitedMs);
         attrs.queue_object_ms = Math.round(q.objectMs);
