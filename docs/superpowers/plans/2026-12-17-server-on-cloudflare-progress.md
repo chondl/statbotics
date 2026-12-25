@@ -213,6 +213,95 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Fri 2026-12-25 afternoon: the list order fixed and shipped; the cutover not made, one Worker defect at the publish
+
+Release `79384c70` in production, `API_ADDRESSES_SERVED_BY=statbotics-proxy`. `ship.env`
+unchanged. Nothing waived beyond lines 1 and 15.
+
+**The cause of the seven defects of the morning.** The server's list reads had no `ORDER
+BY`. A plain scan keeps the files' order (each season's table written in key order by
+`parquet.arrow_table`, the seasons read in the glob's order), which is the row store's `ord`
+(the season, then the key as text); that order held on every run and at every thread count.
+A read through a join (`"event" IN (SELECT …)`: team events with `norcal` or `socal`, matches
+with any district) and the ties of a metric sort do not keep it once DuckDB runs on more than
+one thread: on the API fixture the NorCal team events came 2027 first in 77 of 200 runs on
+four threads (7 of 200 on two, 0 on one; the recorded answers were made on one thread). In
+production before the fix the server's own address gave 2027 first on 12 of 12 reads, and
+`matches?district=ne` with 2014 and 2015 interleaved. So the server's order there was not
+stable; the API Worker's (`ord`) was.
+
+**The fix**, PR #200 (`fix/list-season-order`, with `7e32ee48`, the rig option
+`WINDOW_OVERRIDE`), merged at `79384c70`: every list read of the server is ordered by
+`schema.ORDER_KEYS` (the row store's `ord`; with a metric, the metric then `ord`), the
+filtered Upcoming answer by its metric, the season's place in `upcoming_seasons()`, then the
+key. `backend/tests/test_list_order.py` (every list reader and the Upcoming answer, two
+seasons, four threads, 25 runs, by pages) failed before (11 cases) and passes. The recorded
+answers and synthetic answers are recorded on four threads; the edge set gained whole lists,
+season-crossing pages and metric sorts across seasons (2,061 lines); `c1/answers.test.ts` and
+`w2/upcoming.test.ts` require every answer byte for byte. Digest version unchanged
+(`7f5323e1`). Suites: `make test-backend` 2445 passed; `make test-deploy` Ran 633 tests OK;
+`make test-api-worker` 414 passed; `make test-frontend` pass; `make test-watcher-starter` 49
+passed; `make test-pages` 138 of 138.
+
+**Ship 20**, Fri 12-25 12:47 to 13:02 PT, log `20261225T204717Z-79384c707bc4.log`: `ship: live
+in 672 s` (finding: over 5 minutes), `api-worker-check: ok` (the API addresses answered by the
+server), `commit: 79384c707bc4 on the server after 3 s and the pages after 0 s`,
+`check-prepared: ok (10548 files)`, `failure-check: ok`, last line `ship: ok`. After: `make
+smoke` `OK: 10/10`; `make verify-web` 200, 200, 200 and the 301; `site-route-show` names
+`statbotics-site`. In production the server's own address and the test address gave the same
+bytes for 8 of 8 lists (NorCal team events pages at offsets 0, 300, 600, SoCal whole,
+`matches?district=ne` offset 900, metric sorts of events, team years and years), the NorCal
+list 2026 then 2027 at both.
+
+**The synthetic test**, run `20261225T210303Z-79384c707bc4.jsonl`, fresh, whole, with
+`WINDOW_OVERRIDE` naming the owner's words of 09:50 PT, 13:03 to 15:26 PT: `5652 lines, 5637
+equal, 0 equal under ties, 0 order undefined at the server, 14 server defect, 0 unstable, 1
+Worker defect; 1 asked again; legacy 264/264 equal; bursts 7/7 hold; publishes 1 seen; stops
+0; verdict fail`. The walks `walks/2278` to `walks/2284` are equal. The 14 server defects are
+the known `redirect-origin`. The publish: no publish came by itself (the ticks idle for three
+hours), so once the run waited in `publish`, `make pause-cron HOURS=1`, `make
+reprocess-curr-year`, `make resume-cron`, 15:23 to 15:26 PT (judged beforehand: the digest
+version unchanged, so the release's rebuilt rows owe on the 26 h bound only, and the ticks
+had found no change, so no 15-minute `row-store-owed` was expected; after it `row-store-behind
+0, row-store-owed 15 min 0, 26 h 0`, `failure-check: ok`; nothing mailed). Its publish 98 (the
+2027 row store step, ended 23:25:37 UTC) was seen; the request asked again after it,
+`publish/25@98` `GET /v3/team_years?year=2027&metric=epa&limit=100`, differed at
+`/0/epa/ranks/country/team_count` (server 2988, API Worker 2987) on the first ask, 23:25:46 UTC,
+9 s after the commit, and on the three asks again 2 s apart, with the publish number in force 98
+throughout ("unstable with no evidence"). The API Worker's answer was `cf-cache-status: HIT`
+(Honolulu): an answer cached under publish 97. By `api-worker/src/cache.ts` an isolate uses a
+publish number up to 30 s old (`IN_FORCE_MAX_AGE_MS`, re-read in the background after 5 s), so
+"a cached answer outlasts a publish's commit by at most 30 s"; the synthetic test's pass
+condition 6 asks the read 6 s after the commit to be a fresh one. The two documents disagree;
+both answers equal at 15:29 PT. Which rule holds (the cache's 30 s, or the publish's freshness
+at 6 s and a change to the cache) is the owner's decision; the classifier was not changed.
+
+**Server stalls during the reprocess**: real clients' `GET /v3/matches` took up to 11.4 s at
+15:26 to 15:27 PT, 2.2 to 5.1 s of it behind a stall, while the full cycle ran.
+
+**`make cutover-report AT=2026-12-25T23:34Z BEFORE_HOURS=72`**: every copies block of at least
+100 `within` (2 s ordinary, 5 s bulk), 4xx not above the server's, 5xx 0.0% everywhere;
+synthetic hours Thu 12-24 15:00 to 19:00 and Fri 12-25 09:00 to 16:00 PT left out. `make
+sentry-open`: 2 open, both of the pages project from before this work (STATBOTICS-PAGES-A,
+`runtime.sendMessage` Tab not found, and -B, script error from another origin, release
+`e933e6c0`, one event each).
+
+### Before the cutover ship: the conditions on Fri 2026-12-25 afternoon
+
+| Line | State | Evidence |
+|---|---|---|
+| 1 Phase 1 verified | waived | the owner's decision of Thu 12-24 |
+| 2, 7 to 14, 17 | met | as Thu 12-24 night; `legacy-forward-check: ok` and `api-worker-check: ok` at ship 20 |
+| 3 Every difference classified | met | as Thu 12-24 afternoon; `make compare-live` not run again on `79384c70` |
+| 4 The synthetic test passed | not met | 1 Worker defect, `publish/25@98`, and pass item 6 (the read after the publish not fresh) |
+| 5 The timing verdict | met | copies `within` in every block of 100; bursts 7/7, second client and over-limit client hold |
+| 6 The 5xx share | met | 0.0% at the API Worker in every block |
+| 15 The publish step's cost | waived | the owner's decision of Thu 12-24 |
+| 16 The synthetic test after the fixes | not met | as line 4 |
+
+The cutover ship was not made. Its change is ready as a patch (`ship.env` line and the
+documents' tense), not pushed.
+
 ## Fri 2026-12-25: the cutover not made, seven Worker defects in the synthetic test
 
 Release `e933e6c0` in production, `API_ADDRESSES_SERVED_BY=statbotics-proxy`. Nothing
