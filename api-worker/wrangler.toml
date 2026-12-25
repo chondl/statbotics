@@ -25,6 +25,13 @@ class_name = "RowStore"
 name = "CLIENT_QUEUE"
 class_name = "ClientQueue"
 
+# The private bucket (ship.env's R2_PRIVATE_BUCKET): the failure check and /info read the
+# failure record, the switch record and the grant's calendar there, and write the alert record
+# failures/_alerted.json conditionally (src/failure_check/).
+[[r2_buckets]]
+binding = "PRIVATE_BUCKET"
+bucket_name = "statbotics-private"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RowStore"]
