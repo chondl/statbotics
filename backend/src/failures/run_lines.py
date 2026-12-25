@@ -201,6 +201,10 @@ _PHRASES = {
     "watcher-blind": "no answer about {s}",
     "watcher-lease-lost": "another writer wrote {s}",
     "purge-failed": "the purge of {s} was not taken",
+    "requests-refused": "the request list {s} was refused whole",
+    "request-refused": "a past-season run of {s}, a live season, was dropped",
+    "past-refused": "a past-season result was refused by {s}",
+    "past-run-ended": "the past-season run of {s} ended without its result",
 }
 
 # The bound a row-store-owed failure was judged by, from its subject (send.overdue): a
