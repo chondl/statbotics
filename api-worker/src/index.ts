@@ -3,13 +3,15 @@
 // At the test address a path under /_row-store/ is the publish protocol (publish.ts) and
 // `/_compare/sort-values` the sort values read; at the API addresses (a request with the
 // copy token: a copy, a forwarded request) both are the server's 404 (interfaces 16.3). Any
-// other path is a public one (routes.ts), passed through phase 2's two observers: the limits
+// other path is a public one (routes.ts), `/info` and the failure check answered from the
+// private bucket (failure_check/) at every address, passed through phase 2's two observers: the limits
 // (limits/, which with `LIMITS_ACT` 0 only log) and the copy comparison (copy/, for a copy a
 // proxy sent). Every answer carries the server's headers for the request (its CORS headers
 // included), the release, and one request line; the row store's timing headers only at the
 // test address. A request that raises is a 500 with the server's body and one Sentry error,
 // as the server's route errors are.
 import * as copy from "./copy";
+import { answerPath as answerFailurePath, PATHS as FAILURE_CHECK_PATHS } from "./failure_check";
 import { admit, clientOf, realClock } from "./limits";
 import type { Latency, Named, QueueFacts } from "./limits";
 import * as lines from "./lines";
@@ -17,6 +19,7 @@ import { storeWaitMs } from "./latency";
 import type { Observer } from "./lines";
 import { handlePublish, switchOn } from "./publish";
 import { familyOf, isPreflight, json, publicPathname, route, SERVER_ERROR } from "./routes";
+// (`/info` and the failure check: answered by ./failure_check, no longer passed through.)
 import type { Answered } from "./routes";
 import { percentDecode } from "./params";
 import { carriesCopyToken, requestClass } from "./request_class";
@@ -94,6 +97,13 @@ async function answered(request: Request, env: Env, ctx: ExecutionContext, where
   if (where.atTest && url.pathname === SORT_VALUES_PATH) {
     const response = await sortValues(request, env);
     return { response, family: "compare", cached: false, storeMs: null, timing: null, inForceMs: null, storeRetries: 0 };
+  }
+  // `/info` and the failure check, answered here from the private bucket at every address
+  // (the watcher-in-production plan, unit 6); a preflight is the router's, as for every path.
+  const path = percentDecode(publicPathname(url.pathname));
+  if (FAILURE_CHECK_PATHS.has(path) && !isPreflight(request)) {
+    const response = await answerFailurePath(path, request, env, ctx);
+    return { response, family: familyOf(path), cached: false, storeMs: null, timing: null, inForceMs: null, storeRetries: 0 };
   }
   // At an API address both are paths of no route: the server's 404 (the plan's decision 25).
   return route(request, env, ctx, where.host);
