@@ -1,0 +1,253 @@
+"""The return job (``python -m src.watcher.return_to_tick``; the watcher-in-production plan,
+interface 5; the design details, "The way back, as steps", step 2): what the watcher wrote
+that the tick reads, copied into Google's storage once the starter is removed, so the tick's
+full cycle after the way back starts from the watcher's state.
+
+Google's storage is the suite's fake bucket, the private bucket ``site_store.PRIVATE_FAKE``.
+"""
+
+import io
+import json
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from src import writer_state
+from src.db.models import Team, TeamYear, Year
+from src.google import parquet, site_store, storage
+from src.google.publish import content_hash
+from src.watcher import adopt, return_to_tick, seed_copy
+from tests import writer_fakes
+from tests.fake_gcs import FakeBucket
+
+DATA = Path(__file__).parent / "data"
+CONTRACT = json.loads((DATA / "watcher_production_contract.json").read_text())["jobs"]["return"]
+PAST = 2025
+
+
+def run_return(capsys):
+    """The job's main as its process runs it: its exit code and its own lines (the run's
+    lines left out)."""
+    try:
+        return_to_tick.main()
+        code = 0
+    except SystemExit as e:
+        code = e.code
+    return code, [x for x in capsys.readouterr().out.splitlines() if x.startswith("RETURN ")]
+
+
+def changed_table(raw: bytes) -> bytes:
+    """A past season's team years as a past-season run recomputed them: one value moved."""
+    table = pq.read_table(io.BytesIO(raw))
+    norm = table.column("norm_epa").to_pylist()
+    norm[0] = (norm[0] or 0) + 1.0
+    table = table.set_column(table.schema.get_field_index("norm_epa"), "norm_epa", pa.array(norm, pa.float64()))
+    return parquet.table_bytes(table)
+
+
+@pytest.fixture
+def stores(monkeypatch):
+    """Google's side as the tick left it at the switch (one past season's tables, the row
+    store's records), and the private bucket as a watcher left it: newer records, and the
+    past season recomputed by a past-season run whose result the watcher installed (its
+    tables and its epoch in the index header)."""
+    gcs = FakeBucket()
+    monkeypatch.setattr(storage, "_bucket", lambda: gcs)
+    monkeypatch.setattr(parquet, "_bucket", lambda: gcs)
+    teams = [Team(team=254, name="Cheesy Poofs"), Team(team=1678, name="Citrus Circuits")]
+    team_years = {f"{t.team}_{PAST}": TeamYear(team=t.team, year=PAST, name=t.name, count=1, norm_epa=1500.0)
+                  for t in teams}
+    parquet.write_parquet(PAST, (Year(year=PAST), team_years, {}, {}, {}, {}), teams)
+    gcs.put("state/row_store/main/2027/matches.json", b'{"schema":1,"publish":3,"rows":{}}')
+    gcs.put("state/row_store/main/teams.json", b'{"schema":1,"publish":9,"rows":{"254":"cd"}}')
+    manifest = storage.read_manifest()
+    private = site_store.PRIVATE_FAKE
+    for key, body in (("state/row_store/main/2027/matches.json", b'{"schema":1,"publish":40,"rows":{"k":"h"}}'),
+                      ("state/row_store/main/teams.json", b'{"schema":1,"publish":9,"rows":{"254":"cd"}}'),
+                      ("state/row_store/main/owed.json", b'{"schema":1,"owed":{}}')):
+        private.put(key, body, "no-store", "application/json")
+    for table in ("team_years", "events", "team_events", "matches", "teams", "year"):
+        raw = gcs.objects[manifest.blobs[parquet.parquet_logical(PAST, table)]]
+        private.put(adopt.table_key(PAST, table), changed_table(raw) if table == "team_years" else raw,
+                    "no-store", "application/octet-stream")
+    epoch = manifest.hist_epoch + 1
+    header = {"hist_epoch": manifest.hist_epoch, "hist_epochs": {str(PAST): epoch}}
+    private.put(seed_copy.INDEX_HEADER_KEY, json.dumps(header).encode(), "no-store", "application/json")
+    return gcs, epoch
+
+
+def test_return_copies_records_tables_and_epochs(stores, capsys):
+    """Every record and the ledger to Google's storage, byte for byte; the installed past
+    season's changed table under its versioned key, named by `manifest.json` with its epoch;
+    a table the run left as it was stays as it was; one line per object."""
+    gcs, epoch = stores
+    writer_fakes.seed_record("returning", "starter-removed")
+    code, lines = run_return(capsys)
+    assert code == 0
+    for key in ("state/row_store/main/2027/matches.json", "state/row_store/main/teams.json",
+                "state/row_store/main/owed.json"):
+        assert gcs.objects[key] == site_store.PRIVATE_FAKE.objects[key]
+    for key in ("state/row_store/main/2027/matches.json", "state/row_store/main/owed.json"):
+        assert gcs.metadata[key]["cache_control"] == "no-store"
+    manifest = storage.read_manifest()
+    body = site_store.PRIVATE_FAKE.objects[adopt.table_key(PAST, "team_years")]
+    logical = parquet.parquet_logical(PAST, "team_years")
+    assert manifest.hash_for(logical) == content_hash(body)
+    assert gcs.objects[manifest.blobs[logical]] == body
+    assert manifest.hist_epochs[str(PAST)] == epoch
+    # The changed team years make team pages stale until the full cycle that follows.
+    assert manifest.chain_pending is True
+    objects = site_store.PRIVATE_FAKE.objects
+    for key, outcome in (("state/row_store/main/2027/matches.json", "written"),
+                         ("state/row_store/main/teams.json", "unchanged")):
+        assert f"RETURN {key} {outcome} bytes={len(objects[key])}" in lines
+    assert f"RETURN {logical} written bytes={len(body)}" in lines
+    events = parquet.parquet_logical(PAST, "events")
+    assert f"RETURN {events} unchanged bytes={len(objects[adopt.table_key(PAST, 'events')])}" in lines
+    assert any(line.startswith("RETURN manifest.json written bytes=") for line in lines)
+    for line in lines:
+        assert line.startswith("RETURN ") and line.split()[2] in ("written", "unchanged"), line
+
+    # A second run finds everything returned.
+    code, lines = run_return(capsys)
+    assert code == 0
+    assert all(line.split()[2] == "unchanged" for line in lines)
+
+
+def test_return_keeps_the_higher_epoch(stores, capsys):
+    """An epoch Google's index already holds higher than the header's stays."""
+    gcs, epoch = stores
+    storage.update_manifest(lambda m: m.hist_epochs.update({str(PAST): epoch + 5}))
+    writer_fakes.seed_record("returning", "starter-removed")
+    code, _ = run_return(capsys)
+    assert code == 0
+    assert storage.read_manifest().hist_epochs[str(PAST)] == epoch + 5
+
+
+REFUSED = [
+    ("tick", "settled"),
+    ("watcher", "settled"),
+    ("switching", "drained"),
+    ("switching", "first-cycle"),
+    ("returning", "begun"),
+    ("returning", "returned"),
+    ("returning", "holder-none"),
+    ("returning", "full-cycle"),
+]
+
+
+@pytest.mark.parametrize("writer,step", REFUSED)
+def test_return_refuses_but_at_starter_removed(stores, capsys, writer, step):
+    """Only after the starter is removed may Google's side be written: exit 3, the refusal's
+    line, nothing written anywhere."""
+    gcs, _ = stores
+    writer_fakes.seed_record(writer, step)
+    google = dict(gcs.objects)
+    private = dict(site_store.PRIVATE_FAKE.objects)
+    code, lines = run_return(capsys)
+    assert code == CONTRACT["refused_exit"]
+    assert lines == [f"RETURN refused: the switch record is {writer} {step}"]
+    assert dict(gcs.objects) == google and dict(site_store.PRIVATE_FAKE.objects) == private
+
+
+def test_return_runs_from_exactly_the_contract_s_record():
+    for allowed in CONTRACT["allowed_when"]:
+        assert return_to_tick.permitted(writer_fakes.record(allowed["writer"], allowed["step"]))
+    assert not return_to_tick.permitted(dict(writer_state.ABSENT))
+    assert CONTRACT["command"] == "python -m src.watcher.return_to_tick"
+
+
+def test_return_stops_without_the_watcher_s_records(monkeypatch, capsys):
+    """A private bucket with no row store record is not a watcher's state to return: the job
+    fails, writing nothing to Google."""
+    gcs = FakeBucket()
+    monkeypatch.setattr(storage, "_bucket", lambda: gcs)
+    writer_fakes.seed_record("returning", "starter-removed")
+    with pytest.raises(return_to_tick.NothingToReturn):
+        return_to_tick.main()
+    assert gcs.uploads == []
+
+
+# --- the real parts together ------------------------------------------------------------
+
+
+def tick_full_cycle(monkeypatch):
+    from src import failures
+    from src.data import main as data_main
+
+    monkeypatch.setenv("ROW_STORE_RECORDS", "google")
+    with failures.run("cycle-current", long=True):
+        data_main._update_curr_year_held(False, False)
+
+
+@pytest.fixture
+def way_back(monkeypatch, tmp_path, row_store, capsys):
+    """The slice published by the tick, adopted, then written by a watcher through new
+    scores; the starter removed and the return job run. Returns the slice, the watcher and
+    a count of the rows the row store takes from here."""
+    from src.watcher import files as files_mod
+    from tests.test_watcher_adopt import tick_full_cycle as tick_twice
+    from tests.watcher_harness import Slice
+
+    sl = Slice(monkeypatch, tmp_path, row_store)
+    # The watcher's one manifest object (interface 9; unit 4a's `files.manifest_key()`).
+    monkeypatch.setattr(files_mod, "manifest_key", lambda year=None: adopt.MANIFEST_KEY)
+    tick_twice(monkeypatch)
+    writer_fakes.seed_record("switching", "drained")
+    adopt.main()
+    monkeypatch.setenv("ROW_STORE_RECORDS", "r2")
+    w = sl.watcher()
+    with sl.running(w):
+        w.rebuild()
+        seen = 0
+        for _ in range(3):
+            sl.move(900)
+            seen += w.cycle()["scores_seen"]
+        w.drain()
+    assert seen >= 1 and w.rows.rows_written > 0
+    writer_fakes.seed_record("returning", "starter-removed")
+    capsys.readouterr()
+    code, _ = run_return(capsys)
+    assert code == 0
+    taken = []
+    rows = row_store._rows
+
+    def counted(store, n, body):
+        answer = rows(store, n, body)
+        taken.append(answer["rows_written"])
+        return answer
+
+    monkeypatch.setattr(row_store, "_rows", counted)
+    return sl, w, taken
+
+
+@pytest.mark.row_store_step
+def test_tick_full_cycle_after_return_resolves_every_file(way_back, monkeypatch):
+    """What only the real parts together show: after the way back, the tick's full cycle
+    writes an index every file of which the site bucket holds, and its prepared files are
+    the watcher's but for those that follow the clock."""
+    from matchday.reference import differences, prepared
+    from src.watcher import store
+    from src.google.publish import Manifest
+    from tests.test_watcher_adopt import clock_files
+
+    sl, w, _ = way_back
+    got = store.read(adopt.MANIFEST_KEY)
+    watchers = prepared(site_store.FAKE, Manifest.from_json(got.body))
+    tick_full_cycle(monkeypatch)
+    tick = prepared(site_store.FAKE, storage.read_manifest())  # LookupError on a file not held
+    assert [p for p in differences(tick, watchers) if not clock_files(p)] == []
+
+
+@pytest.mark.row_store_step
+def test_records_after_return_are_the_watchers(way_back, monkeypatch):
+    """The row store's last-sent records in Google's storage are the watcher's, which hold
+    what the row store holds: the tick's full cycle after the way back sends no row."""
+    sl, w, taken = way_back
+    private = site_store.PRIVATE_FAKE
+    for key, _ in private.list(adopt.ROW_STORE_PREFIX):
+        assert sl.gcs.objects[key] == private.objects[key], key
+    tick_full_cycle(monkeypatch)
+    assert sum(taken) == 0

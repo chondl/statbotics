@@ -1,0 +1,162 @@
+"""The return job: what the watcher wrote that the tick reads, copied into Google's storage on
+the way back (the watcher-in-production plan, interface 5; the design details, "The way back,
+as steps", step 2; the contract ``tests/data/watcher_production_contract.json``,
+``jobs.return``).
+
+``python -m src.watcher.return_to_tick``, the Cloud Run job ``statbotics-return`` (the
+release's image, the reprocess job's settings), source ``job-reprocess``.
+
+**Its permission.** It reads the switch record first and runs only from ``returning`` at step
+``starter-removed``: the starter and its containers are gone, so no watcher writes the
+private bucket any more, and ``writer-switch`` takes this step only when a watcher wrote the
+index (``index_last_written_by: watcher``). Any other record: the line ``RETURN refused: …``
+and exit 3, having written nothing. A record that does not parse ends the job
+(``writer_state.BadRecord``).
+
+**What it copies:**
+
+- every object under ``state/row_store/main/`` (the watcher's last-sent records and ledger,
+  newer than Google's) from the private bucket to the same keys in Google's storage
+  (``no-store``, conditional on the generation read just before), so the tick's next publish
+  sends only what differs from what the row store holds;
+- each past season's tables the watcher holds (``watcher/parquet/{year}/{table}.parquet``,
+  installed from a past-season run since the switch) that differ from the tables
+  ``manifest.json`` names, each under its versioned key, and the index header's epochs
+  (``watcher/index_header.json``'s ``hist_epochs``, the higher of the two), in one
+  ``manifest.json`` write through ``storage.update_manifest``, which marks the chained
+  current-season render due when a season's team years changed, as ``parquet.write_parquet``
+  does. A table the watcher holds as Google's index names it is not written.
+
+Nothing is restored: every file Google's index names is still in R2, since nothing deletes
+superseded files before G1. One line per object, ``RETURN <key> written|unchanged
+bytes=<n>`` (the table's logical path, and ``manifest.json``). Every failure raises.
+
+Not refused under ``WATCHER_RUNS=starter``: a put-back of a failed W2 runs it with that
+setting, and it writes only what the tick reads after the way back.
+"""
+
+import json
+import sys
+from typing import Any, Dict, List, Tuple
+
+from src import failures, writer_state
+from src.google import site_store, state_objects, storage
+from src.google.publish import Manifest, content_hash, versioned_key
+from src.watcher import adopt, seed_copy, store
+
+SOURCE = "job-reprocess"
+REFUSED_EXIT = 3
+ALLOWED: Tuple[Dict[str, str], ...] = ({"writer": "returning", "step": "starter-removed"},)
+
+
+class NothingToReturn(Exception):
+    """The private bucket lacks what a watcher always leaves (the row store's records, the
+    index header), or Google's storage its index: never returned as empty."""
+
+
+def permitted(record: Dict[str, Any]) -> bool:
+    return any(all(record[k] == v for k, v in allowed.items()) for allowed in ALLOWED)
+
+
+def refusal(record: Dict[str, Any]) -> str:
+    return f"RETURN refused: the switch record is {record['writer']} {record['step']}"
+
+
+def line(key: str, written: bool, size: int) -> None:
+    print(f"RETURN {key} {'written' if written else 'unchanged'} bytes={size}")
+
+
+def _private(key: str) -> bytes:
+    got = store.read(key)
+    if got is None:
+        raise NothingToReturn(f"{key}: listed in the private bucket, then not there")
+    return got.body
+
+
+def return_records(bucket: Any) -> None:
+    keys = [k for k, _ in site_store.private().list(adopt.ROW_STORE_PREFIX)]
+    if not keys:
+        raise NothingToReturn(f"the private bucket holds nothing under {adopt.ROW_STORE_PREFIX}")
+    for key in keys:
+        body = _private(key)
+        got = state_objects.read(bucket, key)
+        if got is not None and got[0] == body:
+            line(key, False, len(body))
+            continue
+        state_objects.upload(bucket, key, body, "application/json",
+                             if_generation_match=0 if got is None else got[1])
+        line(key, True, len(body))
+
+
+def _tables() -> List[Tuple[str, bytes]]:
+    """(logical path, bytes) of each past season's table the watcher holds, in key order."""
+    from src.google import parquet
+
+    out: List[Tuple[str, bytes]] = []
+    for year in seed_copy.past_seasons():
+        prefix = f"watcher/parquet/{year}/"
+        for key, _ in site_store.private().list(prefix):
+            table = key[len(prefix):-len(".parquet")]
+            out.append((parquet.parquet_logical(year, table), _private(key)))
+    return out
+
+
+def return_tables_and_epochs(bucket: Any) -> None:
+    from src.google.storage import IMMUTABLE_CACHE
+
+    manifest = storage.read_manifest(bucket)
+    if manifest is None:
+        raise NothingToReturn("Google's storage holds no manifest.json")
+    raw = store.read(seed_copy.INDEX_HEADER_KEY)
+    if raw is None:
+        raise NothingToReturn(f"the private bucket holds no {seed_copy.INDEX_HEADER_KEY}")
+    epochs = {str(y): int(e) for y, e in json.loads(raw.body)["hist_epochs"].items()}
+    updates: Dict[str, str] = {}
+    for logical, body in _tables():
+        digest = content_hash(body)
+        if manifest.hash_for(logical) == digest:
+            line(logical, False, len(body))
+            continue
+        key = versioned_key(logical, digest)
+        blob = bucket.blob(key)
+        blob.cache_control = IMMUTABLE_CACHE
+        blob.upload_from_string(body, "application/octet-stream")
+        updates[logical] = key
+        line(logical, True, len(body))
+    raised = {y: e for y, e in epochs.items() if e > max(manifest.hist_epochs.get(y, 0), manifest.hist_epoch)}
+    if not updates and not raised:
+        line("manifest.json", False, len(manifest.to_json()))
+        return
+    chain = any(logical.endswith("/team_years.parquet") for logical in updates)
+
+    def mutate(m: Manifest) -> None:
+        m.blobs.update(updates)
+        for y, e in raised.items():
+            m.hist_epochs[y] = max(m.hist_epochs.get(y, 0), e)
+        if chain:
+            m.chain_pending = True
+
+    written = storage.update_manifest(mutate, bucket)
+    line("manifest.json", True, len(written.to_json()))
+
+
+def return_to_tick() -> None:
+    bucket = storage._bucket()
+    return_records(bucket)
+    return_tables_and_epochs(bucket)
+
+
+def main() -> None:
+    record, _ = writer_state.read(site_store.private())
+    if not permitted(record):
+        print(refusal(record))
+        sys.exit(REFUSED_EXIT)
+    from src.failures import sentry
+
+    sentry.init()
+    with failures.run(SOURCE, long=True):
+        return_to_tick()
+
+
+if __name__ == "__main__":
+    main()
