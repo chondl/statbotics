@@ -1,6 +1,11 @@
 # The mirror's move to Cloudflare: overview
 
-State as of Fri 2026-12-25 21:00 PT. This page is the front door: the requirements, where
+**Start with [the one page on the writer switch](2026-12-26-watcher-switch-one-page.md)**: what
+changes, where it stands, what the owner will notice and what is still open, as of Sat
+2026-12-26 11:30 PT. The rest of this page is the detail behind it.
+
+State as of Fri 2026-12-25 21:00 PT; the owner's decisions since are folded in as of Sat
+2026-12-26 11:30 PT. This page is the front door: the requirements, where
 production is now, what shipped, what is left in order of risk, the dated gates, and a map
 of the other documents. Read after: nothing.
 
@@ -84,11 +89,13 @@ The owner's six requirements for the mirror, against which every figure here is 
   it inside an open visit. Week 1 is
   derived to hold, not measured end to end.
 - **Cost: $27 to $40 a month, $32 at the middle** (estimated), under $50.
-- **Next**: the writer switch, on a day without play after Fri 2027-01-01 20:14 PT at the
-  earliest; then the whole-day real rehearsal before the first events; Google deleted only
-  after two real weeks of 2027 and the owner's yes.
-- **For the owner**: one choice, the API Worker's cache bound after a publish; rotating the
-  legacy account's Cloudflare token; later, the yes to delete the Google project.
+- **Next**: the writer switch, on a day without play once its gates pass, planned for Sat
+  2026-12-26 about 17:03 PT; it waits neither for season-file ship 3 nor for the trailing
+  season's window close (the owner's decision of Fri 2026-12-25). Then the whole-day real
+  rehearsal before the first events; Google deleted only after two real weeks of 2027 and
+  the owner's yes.
+- **For the owner**: rotating the legacy account's Cloudflare token; later, the yes to
+  delete the Google project. No choice is open.
 
 ## Where production is now
 
@@ -144,8 +151,9 @@ about $5.00 at list prices and left production untouched.
    deliberate restart: 361 s to the API, 376 s to a page loaded, 436 s to a page inside an
    open visit. Risky because it is the one measured miss of requirement 3 and it recurs:
    every ship after the writer switch replaces the watcher, by a hand-over between two
-   watchers never yet seen, and Cloudflare restarts hosts at a rate not known. No remedy is
-   designed. [Figures](2026-12-24-match-day-architecture.md#a-lateness).
+   watchers never yet seen, and Cloudflare restarts hosts at a rate not known. The owner
+   accepted this lateness on Fri 2026-12-25: it comes once per restart, and restarts are
+   counted in weeks 1 and 2 of 2027. [Figures](2026-12-24-match-day-architecture.md#a-lateness).
 2. **Week 1 is not measured end to end.** Derived from its parts, the slowest score reaches
    a page inside an open visit after 290 s, 10 s inside the bound. Risky because the margin
    is small, the first real week 1 is in production, and the next measurement first needs
@@ -170,8 +178,9 @@ about $5.00 at list prices and left production untouched.
    real client can now meet either; neither recurred in the first hour.
 6. **The writer switch itself.** Its steps (the copy from Google's storage, the server
    refusing writes, the starter started) have never run against production. A failed step
-   puts the tick back in the same ship, and Google stays as the way back. Gated by items
-   3, 8 and 9 and the API cutover's first 24 hours.
+   puts the tick back in the same ship, and Google stays as the way back. Gated by item 3
+   and the API cutover's first 24 hours; not by items 8 and 9 (the owner's decision of Fri
+   2026-12-25).
 7. **The whole-day real rehearsal**, before the first events. Risky in resources: about 10
    hours with no ship while it runs, about $7 to $9 at list prices, and the recording gap of
    item 2 fixed first. It is the only test of a whole day: host restarts, memory past
@@ -181,10 +190,11 @@ about $5.00 at list prices and left production untouched.
    current season's next publish writes. Little risk. A second page comparison before it
    was recommended on Thu 12-24 and is not among its conditions: a gap for the agents, not
    a choice for the owner.
-9. **The trailing season's window close**, done by the tick by itself. It writes 2026 as a
-   past season and takes the file of a dropped offseason event (`2026mnbt2`) out of the
-   site's index, so it is deleted by Wed 2026-12-30. Little risk; if it fails, the writer
-   switch waits.
+9. **The trailing season's window close**, done by whichever writes production at that
+   moment: the match-day watcher, through a past-season run, when the writer switch comes
+   first. It writes 2026 as a past season and takes the file of a dropped offseason event
+   (`2026mnbt2`) out of the site's index (the tick's jobs then delete it by Wed 2026-12-30;
+   under the watcher it is kept, unnamed, until Google is no longer deployed). Little risk.
 10. **The API Worker answering the failure check and the server's status page**, so the
     server is no longer needed for them. A build of known shape, after the writer switch.
 11. **Stopping the deploys to Google, then deleting the project.** After the whole-day real
@@ -199,19 +209,22 @@ a day; the whole test suite takes 13 to 14 minutes, against a target of a few.
 | When (Pacific) | Gate | What it allows |
 |---|---|---|
 | Sat 2026-12-26 about 17:03 | The API cutover in force 24 hours, through one daily sweep, latency within bounds, no rows left unsent | The writer switch (one of its gates) |
-| Mon 2026-12-28, first tick after 00:00 | The trailing season's window close | The writer switch (one of its gates) |
+| A day without play after the row above and item 3, planned for Sat 2026-12-26 about 17:03 | The writer switch | The match-day watcher writes production |
+| Mon 2026-12-28 00:00 | The trailing season's window close, by the writer of the moment | 2026 written as a past season |
 | Mon 2026-12-28 about 17:03 | The API cutover's 72-hour reading | The API cutover's observation ends |
-| Fri 2027-01-01 20:14, at the earliest | Season-file ship 3: 7 days after season-file ship 2 and the matching-files ship | The writer switch, which refuses to start before it |
-| A day without play, after all of the above and item 3 | The writer switch | The match-day watcher writes production |
+| Fri 2027-01-01 20:14, at the earliest | Season-file ship 3: 7 days after season-file ship 2 and the matching-files ship | The old copies of season-wide figures dropped; the writer switch does not wait for it |
 | Before kickoff, Sat 2027-01-09 | The API Worker answers the failure check (planned; the writer switch's design gives it no date) | The server needed for nothing a client reaches |
 | About the end of February 2027 | The whole-day real rehearsal | The first events of 2027 on the match-day watcher |
 | After weeks 1 and 2 of 2027, then 7 idle days | Stopping the deploys to Google; the owner's yes | Deleting the Google project |
 
 ## For the owner
 
-- **The cache bound**: keep 30 s, or go to 5 s once its burst fault is fixed. Written up
-  with figures and a recommendation in
-  [the architecture page, section 7](2026-12-24-match-day-architecture.md#7-the-open-choice-the-api-workers-cache-bound-after-a-publish).
+- **Decided, no longer open**: the cache bound stays 30 s for the initial release
+  ([the architecture page, section 7](2026-12-24-match-day-architecture.md#7-the-api-workers-cache-bound-after-a-publish));
+  on the way back, a starter that does not confirm it stood down is removed after 5 minutes
+  and the tick put back; a normalised EPA may now and then differ from upstream's in its last
+  shown digit, in exchange for the same values on every machine. The last two are written up
+  in [the watcher-in-production design](https://github.com/chondl/statbotics/blob/cph-staging/docs/superpowers/specs/2026-12-24-watcher-in-production-design.md).
 - **The legacy account's Cloudflare token** (the account that holds the mirror's former
   domain and its API address) is due to be replaced: a new token with the old one's
   permissions under the same name, then the old one revoked. It is the owner's step because
@@ -227,8 +240,9 @@ a day; the whole test suite takes 13 to 14 minutes, against a target of a few.
 
 | Document | Read after | Explains |
 |---|---|---|
+| [The one page on the writer switch](2026-12-26-watcher-switch-one-page.md) | nothing | The writer switch for the owner: what changes, where it stands, what the owner will notice, the decisions made, what is open |
 | This page | nothing | The requirements, where production is, what shipped, what is left in order of risk, the dated gates, the owner's items |
-| [The match-day architecture](2026-12-24-match-day-architecture.md), with [its details](2026-12-24-match-day-architecture-details.md) | this page | The architecture against the six requirements; measured lateness; cost; week 1; the cache-bound choice |
+| [The match-day architecture](2026-12-24-match-day-architecture.md), with [its details](2026-12-24-match-day-architecture-details.md) | this page | The architecture against the six requirements; measured lateness; cost; week 1; the cache bound, decided |
 | [The watcher-in-production design](https://github.com/chondl/statbotics/blob/cph-staging/docs/superpowers/specs/2026-12-24-watcher-in-production-design.md) | this page | How the writer switch runs, its four observations, the way back, the ships in time, the order to retire Google |
 | [The match-day watcher's design](https://github.com/chondl/statbotics/blob/cph-staging/docs/superpowers/specs/2026-12-23-match-day-watcher-design.md) | this page | The match-day watcher's cycle, the starter, the nightly pass, the calendar of asking |
 | [The season-file design](https://github.com/chondl/statbotics/blob/cph-staging/docs/superpowers/specs/2026-12-23-season-file-design.md) | this page | Season figures files, the three season-file ships, matching files |

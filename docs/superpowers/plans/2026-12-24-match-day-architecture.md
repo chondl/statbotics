@@ -1,6 +1,8 @@
-# Match days: the architecture, its measured speed and cost, and the open choice
+# Match days: the architecture, its measured speed and cost, and the cache bound
 
-State as of Fri 2026-12-25 21:00 PT. Read after:
+State as of Fri 2026-12-25 21:00 PT; the owner's decisions since are folded in as of Sat
+2026-12-26 11:30 PT. The short version for the owner is
+[the one page on the writer switch](2026-12-26-watcher-switch-one-page.md). Read after:
 [the overview](2026-12-17-server-on-cloudflare-overview.md), which gives the requirements,
 the terms, where production stands, what is left in order of risk and the dated gates. The
 working behind each section is in [the details](2026-12-24-match-day-architecture-details.md),
@@ -24,15 +26,16 @@ This page judges the architecture after the writer switch.
   151 s at the median and 211 s at the slowest of 105 scores (measured in a container).
   Across a restart of the match-day watcher it took up to 361 s to the API and 436 s to a
   page inside an open visit. Week 1 was not measured end to end; derived from its parts, the
-  slowest of 13 scores reaches a page inside an open visit after 290 s.
+  slowest of 13 scores reaches a page inside an open visit after 290 s. The owner accepted
+  the lateness across a restart on Fri 2026-12-25.
 - **Postings are at the bound for a loaded page.** Team lists and schedules reached a loaded
   page after 301 s at the slowest, within the measurement's 15 s resolution of 300 s; inside
   an open visit the page's own copies would take them past it.
 - **Cost: $27 to $40 a month, $32 at the middle** (estimated), under $50 at every point. The
   watcher's memory peaked at 1.73 GB in the container, well inside its 6 GiB.
-- **One choice is the owner's:** how long the API Worker may serve an answer cached before a
-  publish ([section 7](#7-the-open-choice-the-api-workers-cache-bound-after-a-publish)).
-  The recommendation is to keep 30 s.
+- **The cache bound is decided:** the API Worker may serve an answer cached before a
+  publish for up to 30 s, for the initial release
+  ([section 7](#7-the-api-workers-cache-bound-after-a-publish)).
 
 ## 2. Requirements against evidence
 
@@ -40,7 +43,7 @@ This page judges the architecture after the writer switch.
 |---|---|---|---|
 | **API latency** | First hour after the API cutover: ordinary 1.2 s (1,371 requests), 1,000-row pages 0.58 s (395), no 5xx, no 429, one client queued for 0.10 s in all. While the match-day watcher sent rows in the container: 0.24 s and 0.40 s. The last comparison before the API cutover, 2,516 requests asked of both the server and the API Worker after the list order was fixed, found no difference | measured on the real service; measured in a container | **Met** in the first hour. The readings at 24 and 72 hours are not yet made |
 | **Pages read static files only**, and get no slower | Pages read only prepared files. Until season-file ship 3 the new pages differ from the old by −4 to +10 ms at the median on a phone; after it event pages +11 to +20 ms and the move from a match page to its event page +22 ms ([5b](#b-page-speed)) | measured locally | **Met by construction**; the differences after season-file ship 3 are small and have a cause |
-| **At most 5 minutes behind TBA**, API and pages | Scores of weeks 2 to 8: at most 211 s to the API and a page loaded, 271 s to a page inside an open visit. Across a restart: up to 361, 376 and 436 s. Week 1: at most 290 s, derived ([5a](#a-lateness)) | measured in a container; week 1 derived | **Met in steady running. Not met across a restart.** Week 1 not shown end to end |
+| **At most 5 minutes behind TBA**, API and pages | Scores of weeks 2 to 8: at most 211 s to the API and a page loaded, 271 s to a page inside an open visit. Across a restart: up to 361, 376 and 436 s. Week 1: at most 290 s, derived ([5a](#a-lateness)) | measured in a container; week 1 derived | **Met in steady running. Not met across a restart**, which the owner accepted on Fri 2026-12-25. Week 1 not shown end to end |
 | **About $50 a month or less** | $27 to $40 a month, $32 at the middle ([4](#4-likely-cost)) | estimated | **Met** at every point |
 | **On Cloudflare**, with Google dropped | The API, the row store and the pages are on Cloudflare; the data is written at Google until the writer switch | measured on the real service | **Met for the API.** The rest follows the overview's gates |
 | **Upcoming events' team lists and schedules promptly** | 32 postings at real pace: to the API 166 s at the median and 286 s at the slowest; to a page loaded 166 s and 301 s. Inside an open visit not measured; the page's copies would add up to 60 s | measured in a container | **At the bound** for a page loaded; over it inside an open visit if the copies' full 60 s is added |
@@ -151,7 +154,8 @@ a container; the measurement's resolution is 15 s):
   write came 3 min 12 s after the restart was asked: a rebuild (66 to 84 s across the
   measurement's five starts), then the cycles to catch up. The 9 scores whose writes the
   restart cut off reached the API after up to 361 s, 61 s over; the page paths miss by up
-  to 136 s. How often restarts come is item 1 of
+  to 136 s. The owner accepted this lateness on Fri 2026-12-25: it comes once per restart.
+  How often restarts come is item 1 of
   [the overview's list](2026-12-17-server-on-cloudflare-overview.md#what-is-left-riskiest-first).
 
 **Week 1**, the first Saturday (derived, not end to end): the measurement's watcher ran 13
@@ -199,7 +203,7 @@ rehearsal's recording lacks. A week-1 measurement end to end needs that recordin
 
 | Option | Saves | Costs |
 |---|---|---|
-| The API Worker's cache bound from 30 s to 5 s | Up to 25 s to the API | The fault in [section 7](#7-the-open-choice-the-api-workers-cache-bound-after-a-publish) fixed first |
+| The API Worker's cache bound from 30 s to 5 s | Up to 25 s to the API | The fault in [section 7](#7-the-api-workers-cache-bound-after-a-publish) fixed first |
 | Pages keeping their copies 30 s instead of 60 s | Up to 30 s inside an open visit | Not built; in [the backlog](../backlog.md) |
 
 **The path to week 1 of 2027.** The writer switch, in the offseason; the whole-day real
@@ -207,7 +211,7 @@ rehearsal before the first events (about the end of February 2027); then weeks 1
 2027 on the match-day watcher, with Google and the way back to the tick kept until they
 have passed. The dates are in the overview's gates.
 
-## 7. The open choice: the API Worker's cache bound after a publish
+## 7. The API Worker's cache bound after a publish
 
 **What it is.** Cloudflare's cache keeps the API Worker's answers. After a publish, an
 identical request can still get the answer cached before it, for as long as the cache bound
@@ -228,12 +232,12 @@ a publish 9 s after the publish's commit: within 30 s, as designed. Every latene
 | **(a) Keep 30 s** | None | Up to 30 s after a publish, a repeated request may get the previous answer. A change reaches the API up to 25 s later than at 5 s; the slowest steady figure to the API is 211 s |
 | (b) 5 s, with the burst fault fixed first | A change to how the API Worker reads the publish number, so that a waiting reading never holds a cached answer; how is not worked out. Then the synthetic test and a ship | The previous answer for at most 5 s; changes up to 25 s sooner. If the fix falls short, a burst after a publish waits seconds again, over the 2 s line |
 
-**Recommendation: (a).** On the API path, which is the only path the cache bound touches,
+**Decided: (a), 30 s, for the initial release.** The reasons: on the API path, which is the only path the cache bound touches,
 steady running reaches the API within 211 s, 89 s inside the 5-minute requirement. The one
 measured miss, across a restart, is 61 s over on that path, more than option (b) would save.
 And 5 s brings back a fault that broke the latency requirement. In week 1, the derived
 280 s for every row when two sends queue is within 25 s of the requirement, but it is
-derived; revisit this choice if week 1, measured end to end, confirms a figure that close.
+derived; the choice is to be revisited if week 1, measured end to end, confirms a figure that close.
 
 **Not known:** how the burst fault would be fixed; how much of each measured lateness the
 cache added (anywhere from 0 to 30 s); how often real clients repeat a request within 30 s
@@ -273,6 +277,10 @@ Three more limit the figures on this page:
   container measurement run; 2 processors and 6 GiB; pages join only matching files; the
   dropped offseason event's file taken out of the index at the trailing season's window
   close and deleted by Wed 2026-12-30. Those were the page's open choices on Thu 12-24.
+- **The owner's decisions since Fri 12-25** are folded in too: the lateness across a restart
+  accepted (Fri 12-25); the writer switch no longer waits for season-file ship 3 (Fri 12-25);
+  the cache bound kept at 30 s for the initial release, so section 7 is no longer an open
+  choice.
 - **The cost's low end rises** from the $248 a year this page gave on Thu 12-24 to $321,
   because the container is 6 GiB at every point and the writer switch's additions are
   counted. The year was $248 to $477 and is $321 to $484.

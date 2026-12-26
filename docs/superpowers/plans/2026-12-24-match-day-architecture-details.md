@@ -208,7 +208,7 @@ belong to teams with no match yet. A typical change is 0.02 EPA points.
 177 to 152 s in the week-1 simulation (measured locally); pages' copies at 30 s save up to
 30 s inside a visit ([the backlog](../backlog.md)).
 
-## 7. The open choice: the API Worker's cache bound after a publish
+## 7. The API Worker's cache bound after a publish
 
 - **The approved figure.** The server design as approved on Thu 2026-12-17 said "a cached
   answer can outlast a publish by up to 5 seconds and no longer".
