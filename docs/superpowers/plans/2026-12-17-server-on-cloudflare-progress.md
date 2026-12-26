@@ -213,6 +213,39 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Fri 2026-12-25 evening: the watcher-in-production preparation release (W1) shipped, writer switch `tick`
+
+PR #196 (`feature/watcher-in-production`, with `origin/cph-staging` at `975acac8` merged in:
+conflicts only in DATA-REFRESH.md and DEPLOY.md, the cutover's wording kept and its references
+to DEPLOY.md §3 pointed at the heading's new name "The routing switch") merged and shipped from
+release `b418f3c4`, `DATA_WRITER=tick`, `API_ADDRESSES_SERVED_BY=statbotics-api-worker`. Suites
+on the merged branch: backend 2,609 passed (179 s), frontend 9 s, deploy 721 (59 s), API Worker
+426 (44 s), watcher starter 69 (10 s), pages 138 (216 s; one run before had 137 of 138, the
+current-season team page's reload "inside the minute" reading `manifest` in
+`teamFigures.test.mjs`, a code path with no change in this release: a flaky page test, open).
+
+**The ship**, log `20261226T023154Z-b418f3c49da5.log`, 18:31 to 18:46 PT: `ship: live in 672 s`
+(the finding "over 5 minutes to live"), last line `ship: ok`. The new steps' lines:
+`watcher-image: registry.cloudflare.com/<account>/statbotics-watcher@sha256:635e5c4b…` (the
+first push to that repository, with the token the rehearsal's pushes use) and `watcher-settings:
+the production container's 27 settings pass`; `deploy-api-worker: ROW_STORE_HOLDER=none (the
+switch record)`; `writer-switch: record tick settled bound_at=none`; `failure-check:
+failures/_started.json: judging starts added for` the 12 tick-group sources `(tick,
+2026-12-15T10:28:26Z, the file's start)`; `roll: WATCHER_RUNS=none (the switch record)`;
+`writer-switch` printed nothing; `starter-deploy: no production starter`; `handover-check: no
+watcher`; `api-routes: … names statbotics-api-worker (unchanged)`; `api-worker-check: ok`;
+`check-prepared: ok (10548 files)`; `failure-check: ok`.
+
+**After it**: the switch record holds `writer` `tick`, `step` `settled`, `holder` `none`,
+`starter` `absent`, `index_last_written_by` `tick` (written 18:40 PT); every judging start equals
+the file's `started`. `make failure-check` ok, `/info` names the release and the same 12
+sources; `make smoke` 10 of 10; `make verify-web` as wanted; seven API paths and one event's
+two answers byte-equal at both API addresses and the server's own address, each carrying the
+release's header; the home page, `/event/2026cacc` and `/team/1678` loaded in a browser with
+content drawn and no status line. Ticks from 18:45 PT on the new release, `row_store_owed` 0.
+Watched to 19:19 PT: `make sentry-open` empty, no warning or error log line, no alert.
+PRs #198 and #199 retargeted to `cph-staging`, both mergeable.
+
 ## Fri 2026-12-25 evening: the cutover made, both API addresses answered by the API Worker
 
 **The catalogue checked before a run.** Why it went stale unseen: nothing compared the
