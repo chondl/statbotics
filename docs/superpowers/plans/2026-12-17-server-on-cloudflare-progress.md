@@ -213,6 +213,42 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Sat 2026-12-26 early morning: PR #207 (W2 ready) shipped, writer switch `tick`
+
+PR #207 (`feature/w2-ready`) joins #205 and #206 (both closed in its favour) and fixes what the
+observations before W2 found: the rig's ETag read at R2's S3 interface, the starter's purge of
+live copies named with `=`, the freeze before the nightly pass asked then confirmed, every
+starter deploy arming its grant, a stand-in serving a past season's recording, and the way back
+keeping every row store debt no watcher cycle proved paid. The independent review ("ready after
+fixes", no High) was fixed on the branch test-first (M1, M2, L1 to L4; L5 left to the next
+observation run). Suites on the head `9dad1534`: backend 2,694 passed in 195 s, frontend 7 s,
+deploy 769 + 7 + 3 in 59 s, api-worker 426 in 25 s, watcher-starter 95 in 8 s, pages 141 in
+238 s; 532 s in all. Merged at `fb827ed7`. Before the ship: failure check ok, `make sentry-open`
+empty, load 0.23, no rehearsal running (no starter, no container application, no rehearsal
+execution running, the stand-in at no minimum instances), Sentry 94 of 5,000 for the mirror.
+
+**The ship** from release `fb827ed78222`, log `20261226T121107Z-fb827ed78222.log`, 04:11 to
+04:22 PT: `ship: live in 445 s`, `site_static: build lpZw3cIOOH9DpP5VzOc4r shipped`,
+`watcher-settings: the production container's 27 settings pass`, `deploy-api-worker:
+ROW_STORE_HOLDER=none (the switch record)`, `writer-switch-prepare` and `writer-switch` printed
+nothing, `roll: WATCHER_RUNS=none (the switch record)` (revision `statbotics-api-00104-rjm`),
+`starter-deploy: no production starter`, `handover-check: no watcher`, `api-routes: … names
+statbotics-api-worker (unchanged)`, `api-worker-check` each API address serving the release
+after 0 s, `commit: fb827ed78222 on the server after 13 s and the pages after 0 s`,
+`check-prepared: ok (10550 files)`, `failure-check: ok`, last line `ship: ok`.
+
+**After it**: the switch record still a settled `tick` (holder `none`, starter `absent`, index
+last written by the tick), the service's `WATCHER_RUNS` `none`, no production starter, no
+container application, and workers.dev turned on for no `statbotics*` script. `make
+failure-check` ok, `/info` names the release, `make smoke` 10 of 10, `make verify-web` as
+wanted, `make site-route-show` `-> statbotics-site`. Eight API paths (a 404 among them) were
+byte-equal at both API addresses and the server's own address, with the release's header on both
+API addresses. A browser load of the home page, `/event/2026cmptx` and `/team/254/2026` drew
+content with no status line and no request to the server or the API. Ticks ran as before (every
+one ok, the ones at 04:25 to 04:40 PT idle). Watched to 04:42 PT: `make failure-check` ok, `make
+check-prepared` ok (10,550 files), `make sentry-open` empty, no warning or error log line, no
+alert.
+
 ## Fri 2026-12-25 night: PR #204 (before W2) shipped, writer switch `tick`
 
 PR #204 (`feature/pre-w2`: the stand-down of the starter before its removal, no cycle without a
