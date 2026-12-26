@@ -91,10 +91,12 @@ export type GrantState = {
   // What is still to be handed to the watcher: changed paths with their digests, and a
   // resynchronisation (read the records again, write every difference).
   pending: { paths: Record<string, string>; resync: boolean };
-  nightly: { date: string | null; name: string | null; frozen: boolean; starting?: boolean };
+  nightly: { date: string | null; name: string | null; frozen: boolean; starting?: boolean; stopping?: boolean };
   record: Record<string, Note>;
   // Past-season runs: the queue, the run in progress, results waiting for the watcher (past.ts).
   past: PastState;
+  // A `retire` request was taken: the starter is about to be removed (`retire`).
+  retiring: boolean;
 };
 
 export type ContainerReply = { status: number; body: unknown };
@@ -116,6 +118,7 @@ const fresh = (): GrantState => ({
   nightly: { date: null, name: null, frozen: false },
   record: {},
   past: freshPast(),
+  retiring: false,
 });
 
 // The role an instance's notes are kept under: a watcher's names change at every start, so a
@@ -151,6 +154,8 @@ export class Grant extends DurableObject<Env> {
     const stored = await this.ctx.storage.get<GrantState>("state");
     if (stored === undefined) return fresh();
     if (!("past" in stored)) (stored as GrantState).past = freshPast();
+    // A state stored by a release before the retirement has taken no `retire` request.
+    if (!("retiring" in stored)) (stored as GrantState).retiring = false;
     return stored;
   }
 
@@ -215,9 +220,12 @@ export class Grant extends DurableObject<Env> {
       await this.ctx.storage.put({ state, kept, ...events });
       await this.takeRequests(state, now);
       await this.refresh(state, now);
-      await this.keepWatcher(state, s, watch, now);
-      await this.nightly(state, s, cal, now);
-      await this.pastRuns(state, s, cal, now);
+      if (state.retiring) await this.retire(state, now);
+      else {
+        await this.keepWatcher(state, s, watch, now);
+        await this.nightly(state, s, cal, now);
+        await this.pastRuns(state, s, cal, now);
+      }
       this.prune(state, now);
       await this.save(state);
       return state;
@@ -270,6 +278,11 @@ export class Grant extends DurableObject<Env> {
     const run = state.past.running!;
     state.past.running = null;
     if (run.done) return;
+    if (state.retiring) {
+      // Stopped by the retirement: the starter is being removed, with its queue.
+      line({ instance: run.name, year: run.year, ended: "stopped: the starter retired", request: run.id });
+      return;
+    }
     const q = state.past.queue.find((x) => x.id === run.id)!;
     q.ended += 1;
     const how = end === null ? "the container was gone" : end.detail;
@@ -390,6 +403,46 @@ export class Grant extends DurableObject<Env> {
       if (state.old?.stop_asked) state.lease.designated = w.name;
     }
     if (w?.ready && !w.stop_asked && state.old === null) await this.deliver(state, watch, now);
+  }
+
+  // The starter is about to be removed (a `retire` request; the watcher-in-production details,
+  // "The way back, as steps", step 1). Deleting it does not stop its containers (a watcher cycled
+  // 10.5 and 15 minutes after its container application was deleted, seen in the short
+  // measurement of Fri 2026-12-25), so the grant stops them first and the ship waits for its
+  // calendar to say `retired`: no right is given to anyone from now (renewals of the right held
+  // are still answered, so the watcher finishes its writes), each watcher is asked to stop (it
+  // finishes its cycle and writes, freezes and exits), a nightly pass or past-season run is
+  // stopped at once (each writes only its own keys), and nothing new starts.
+  private async retire(state: GrantState, now: number): Promise<void> {
+    state.lease.designated = null;
+    for (const r of [state.old, state.watcher]) {
+      if (r === null) continue;
+      if (r.starting) {
+        // Named and saved, its start not done: whatever container it began is stopped.
+        await this.instance(r.name).destroy("the starter is retiring");
+        delete r.starting;
+      } else if (!r.stop_asked) await this.askStop(state, r, now);
+    }
+    if (state.nightly.name !== null && !state.nightly.stopping) {
+      await this.instance(state.nightly.name).destroy("the starter is retiring");
+      state.nightly.stopping = true;
+      delete state.nightly.starting;
+      line({ instance: state.nightly.name, stopped: "the starter is retiring" });
+    }
+    const run = state.past.running;
+    if (run !== null && !run.stopping) {
+      await this.instance(run.name).destroy("the starter is retiring");
+      run.stopping = true;
+      delete run.starting;
+      line({ instance: run.name, stopped: "the starter is retiring" });
+    }
+  }
+
+  // Retired: asked to retire, no instance running and no right held (the ship's evidence that
+  // nothing it started can still write; writer_switch.py `_retired`).
+  private retired(state: GrantState): boolean {
+    const p = state.past;
+    return state.retiring && state.watcher === null && state.old === null && state.nightly.name === null && p.running === null && state.lease.right === null;
   }
 
   private async askStop(state: GrantState, r: Running, now: number): Promise<void> {
@@ -514,7 +567,8 @@ export class Grant extends DurableObject<Env> {
     for (const r of read.list.requests) {
       if (taken.has(r.id)) continue;
       taken.add(r.id);
-      if (r.kind === "resync") state.pending.resync = true;
+      if (r.kind === "retire") state.retiring = true;
+      else if (r.kind === "resync") state.pending.resync = true;
       else if (sameAsQueued(state.past, r)) {
         line({ request: r.id, kind: r.kind, year: r.year, by: r.by, at: r.at, dropped: "the same as a request queued" });
         continue;
@@ -619,6 +673,7 @@ export class Grant extends DurableObject<Env> {
       pending_paths: Object.keys(state.pending.paths).length,
       pending_resync: state.pending.resync,
       nightly: { date: state.nightly.date, name: state.nightly.name, frozen: state.nightly.frozen },
+      retired: this.retired(state),
     };
     await this.env.PRIVATE.put(CALENDAR_KEY, JSON.stringify(body), { httpMetadata: { contentType: "application/json" } });
     // The source `starter`'s record, written when it changed (a note's `last` moves with

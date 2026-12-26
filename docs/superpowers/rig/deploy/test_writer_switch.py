@@ -86,18 +86,54 @@ class World:
         self.roll_takes_s = 0
         self._scheduled = []
         self._removed_at = None
+        # The starter's watcher process. Deleting the starter does not stop it: it went on
+        # cycling 10.5 and 15 minutes after its container application was deleted (SEEN in
+        # the short measurement, Fri 2026-12-25). A retire request makes the grant ask it to
+        # stop and confirm in the calendar, which takes `retire_takes_s`.
+        self.watcher_running = False
+        self.linger_s = 15 * 60
+        self.retire_takes_s = 40
+        self.retire_confirms = True
+        self.while_watcher_runs = []
 
     # -------------------------------------------------------------- plumbing
     def due(self, t):
+        self._grant_takes_requests()
         for at, fn in [s for s in self._scheduled if s[0] <= t]:
             self._scheduled.remove((at, fn))
             fn()
+
+    def _grant_takes_requests(self):
+        """The deployed starter's grant takes the request list at its alarm; a retire request
+        stops its instances (the watcher finishes its writes and exits) and the calendar then
+        says `retired`, written after the request."""
+        if self.starter != "deployed" or self._removed_at is not None:
+            return
+        raw = self.model.stored(BUCKET, requests_list.KEY)
+        if not raw or not raw["requests"]:
+            return
+        left = [r for r in raw["requests"] if r["kind"] != "retire"]
+        if len(left) == len(raw["requests"]):
+            return
+        self.model.seed(BUCKET, requests_list.KEY, {"schema": 1, "requests": left})
+        if self.retire_confirms:
+            self.later(self.retire_takes_s, self._retired)
+
+    def _retired(self):
+        self.watcher_running = False
+        self.model.seed(BUCKET, ws.CALENDAR_KEY, {"written_ms": int(self.clock.t.timestamp() * 1000), "watcher": None,
+                                                  "handing_over_from": None, "holder": None, "retired": True})
+
+    def _linger_ends(self):
+        self.watcher_running = False
 
     def later(self, s, fn):
         self._scheduled.append((self.clock.t + timedelta(seconds=s), fn))
 
     def _op(self, name):
         self.calls.append(name)
+        if self.watcher_running and name in ("return", "holder:none", "roll-tick", "full-cycle", "resume"):
+            self.while_watcher_runs.append(name)
         if name in self.fail:
             raise ws.StepFailed(f"{name} failed (made to fail by the test)")
         if name in self.slow:
@@ -171,6 +207,7 @@ class World:
     def deploy_starter(self):
         self._op("starter-deploy")
         self.starter = "deployed"
+        self.watcher_running = True
         if not self.watcher_never_ready:
             self.later(self.watcher_ready_after_s, self._first_cycle)
 
@@ -184,6 +221,8 @@ class World:
     def remove_starter(self):
         self._op("starter-remove")
         self._removed_at = self.clock.t
+        if self.watcher_running:
+            self.later(self.linger_s, self._linger_ends)
 
     def starter_present(self):
         self.calls.append("starter-present")
@@ -580,6 +619,41 @@ class WayBack(SwitchCase):
         self.assertIsNone(self.ship("tick"))
         self.assertLess(self.world.calls.index("full-cycle"), self.world.calls.index("resume"))
 
+    def test_a_watcher_that_outlives_its_removal_never_writes_beside_the_tick(self):
+        """Deleting the starter does not stop its watcher (it cycled 15 minutes after, SEEN): the
+        way back asks the grant to retire first, and removes the starter only once the calendar,
+        written after the request, says no instance runs and no right is held. Nothing of the
+        tick's return (the return job, the holder `none`, the roll, the full cycle, the jobs)
+        runs while the watcher does, and the watcher had stopped before the removal."""
+        self.assertIsNone(self.ship("watcher"))
+        self.world.calls.clear()
+        self.assertIsNone(self.ship("tick"))
+        self.assertEqual(self.world.while_watcher_runs, [])
+        self.assertFalse(self.world.watcher_running)
+        self.assert_tick_writes()
+
+    def test_a_put_back_waits_for_the_watcher_to_stop_too(self):
+        """A switch whose first cycle never came (the watcher runs, its line never read) puts the
+        tick back the same way: retired, then removed, then the return."""
+        self.world.figures = None
+        self.world.cycle_figures = lambda release, since: None
+        e = self.ship("watcher")
+        self.assertIsInstance(e, ws.PutBack)
+        self.assertEqual(self.world.while_watcher_runs, [])
+        self.assert_tick_writes()
+
+    def test_a_starter_that_does_not_confirm_its_retirement_is_not_removed(self):
+        """No sleep stands in for the evidence: a grant that never says `retired` leaves the
+        step at its bound, the starter in place, the holder `required` and nothing returned."""
+        self.assertIsNone(self.ship("watcher"))
+        self.world.retire_confirms = False
+        e = self.ship("tick")
+        self.assertIsInstance(e, ws.StepFailed)
+        self.assertNotIn("starter-remove", self.world.calls)
+        self.assertNotIn("holder:none", self.world.calls)
+        rec = self.record()
+        self.assertEqual((rec["writer"], rec["step"]), ("returning", "begun"))
+
     def test_the_starter_s_instances_not_gone_in_their_bound_fail_the_way_back(self):
         self.assertIsNone(self.ship("watcher"))
         self.world.instances_gone_after_s = writer_state.BOUNDS["WRITER_SWITCH_STARTER_GONE_S"] + 60
@@ -617,15 +691,6 @@ class RollRuns(unittest.TestCase):
 
 
 class Mirrors(unittest.TestCase):
-    def test_the_lease_is_the_backend_s_default(self):
-        """WATCHER_LEASE_S copies backend/src/settings.py's TUNABLE_DEFAULTS (read as text: the rig
-        imports nothing of the backend's)."""
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "backend", "src",
-                            "settings.py")
-        with open(path) as f:
-            m = re.search(r'^\s*"WATCHER_LEASE_S": "(\d+)",', f.read(), re.M)
-        self.assertEqual(ws.WATCHER_LEASE_S, int(m.group(1)))
-
     def test_the_rehearsal_s_jobs_are_matchday_env_s(self):
         self.assertEqual(ws.rehearsal_jobs(), {"statbotics-matchday-run", "statbotics-matchday-setup",
                                                "statbotics-matchday-fill", "statbotics-matchday-watcher"})

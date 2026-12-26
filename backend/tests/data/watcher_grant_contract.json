@@ -101,7 +101,8 @@
       "holder": null,
       "pending_paths": 1,
       "pending_resync": false,
-      "nightly": {"date": "2026-03-21", "name": null, "frozen": false}
+      "nightly": {"date": "2026-03-21", "name": null, "frozen": false},
+      "retired": false
     }
   },
   "starter_record": {

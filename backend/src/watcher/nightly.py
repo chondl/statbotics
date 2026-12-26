@@ -34,7 +34,9 @@ Google's jobs go"; its details, "Where each job goes") run here too, after the c
   for a season TBA changed.
 
 `run_pass` is the whole pass, in that order, the report to the grant before the icons and
-the recheck so that the watcher's repairs never wait on them.
+the recheck so that the watcher's repairs never wait on them. Over a recorded match day (the
+rehearsal's stand-in, `recorded_match_day`) the icons and the recheck are left out: their
+paths are outside every match day's recording.
 """
 
 import base64
@@ -49,7 +51,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 import orjson
 import zstandard
 
-from src import failures
+from src import failures, settings
 from src.data import avatars
 from src.data import invariants as invariants_mod
 from src.data.utils import objs_type
@@ -552,6 +554,13 @@ def run_pass(store: Any, curr: int, now: datetime, post: Optional[Callable[..., 
         result.changed = new_answers(answers, years, int(now.timestamp() * 1000))
         tables(store, computed, teams)
         grant_mod.report_nightly(result.differs, result.changed, post=post)
+        if recorded_match_day():
+            # The stand-in serves a recorded match day, which holds only the live season's
+            # paths (`matchday/record.py`): the icons ask `team_media` and team media paths,
+            # the recheck a past season's, none of which a match day's recording holds.
+            print(f"WATCHER NIGHTLY differs={len(result.differs)} changed={len(result.changed)} "
+                  f"left_out={','.join(LEFT_OUT_ON_A_RECORDED_DAY)} (TBA is a recorded match day)")
+            return result
         icons(store, computed, night)
         visit = sweep_mod.recheck(store, now)
         print(
@@ -559,3 +568,18 @@ def run_pass(store: Any, curr: int, now: datetime, post: Optional[Callable[..., 
             f"past_season={visit.year} past_queued={'yes' if visit.queued else 'no'}"
         )
     return result
+
+
+# The steps a pass over a recorded match day leaves out: the paths each asks are outside every
+# match day's recording (`recorded_match_day`).
+LEFT_OUT_ON_A_RECORDED_DAY = ("icons", "recheck")
+
+
+def recorded_match_day() -> bool:
+    """Whether TBA is the rehearsal's stand-in for a recorded match day: ``TBA_URL`` is not TBA's
+    own address (a setting only a rehearsal process may hold, `settings.rehearsal_problems`).
+    The stand-in answers a path its recording does not hold 422, which fails the read; so the
+    pass there runs only the steps whose paths a match day's recording holds, and the icons and
+    the past season's recheck (production's nightly jobs) are left out, named on the pass's
+    line. Every other path the pass asks still fails when the recording lacks it."""
+    return settings.tba_url() != settings.TUNABLE_DEFAULTS["TBA_URL"]

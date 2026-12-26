@@ -294,7 +294,10 @@ take over in seconds. **As built** the tick runs again from its last snapshot.
 | Added a year | $0 | $178 to $251 |
 
 **Recommendation (a)** until the rehearsal and the first weeks of 2027 show how often hosts
-restart; none was seen in 85 minutes of measurement. **The build proceeds on (a).**
+restart; none was seen in 85 minutes of measurement. **The build proceeds on (a).** The short
+measurement of Fri 2026-12-25 measured a whole restart at 192 s to the first write and its
+changes up to 361 s to the API: the restart's choice, with those figures, is
+[the watcher-in-production design's](2026-12-24-watcher-in-production-design.md#choice-a-host-restart-during-play).
 
 ### Choice 4: how often events further away are asked
 

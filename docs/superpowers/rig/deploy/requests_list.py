@@ -3,7 +3,8 @@
 backend/tests/data/watcher_requests_contract.json). Standard library only.
 
 `watcher/requests.json` in the private bucket is how a make target or writer-switch asks the
-production grant for a past-season run or a resynchronisation. `add` reads the list, appends one
+production grant for a past-season run or a resynchronisation, and how writer-switch asks it to
+retire before the starter is removed. `add` reads the list, appends one
 request and writes it over the ETag read (If-None-Match: * while absent); a write that lost to
 the grant taking the list, or to another adder, is read again and applied again, TRIES in all,
 then `Unwritable` naming the key. A list that breaks the contract is `BadList` and is never
@@ -17,7 +18,7 @@ import r2_api
 KEY = "watcher/requests.json"
 SCHEMA = 1
 EMPTY = {"schema": SCHEMA, "requests": []}
-KINDS = ("past-season", "resync")
+KINDS = ("past-season", "resync", "retire")
 FIELDS = ("id", "kind", "year", "close", "rows_only", "by", "at")
 FIRST_SEASON = 2002
 TRIES = 5
@@ -42,8 +43,8 @@ def _entry_problem(e):
         return f"kind {e['kind']!r} is not one of {', '.join(KINDS)}"
     if not (isinstance(e["close"], bool) and isinstance(e["rows_only"], bool)):
         return "close and rows_only must be true or false"
-    if e["kind"] == "resync" and (e["year"] is not None or e["close"] or e["rows_only"]):
-        return "a resync has no year, close or rows_only"
+    if e["kind"] in ("resync", "retire") and (e["year"] is not None or e["close"] or e["rows_only"]):
+        return f"a {e['kind']} has no year, close or rows_only"
     if e["kind"] == "past-season":
         if not (type(e["year"]) is int and e["year"] >= FIRST_SEASON):
             return f"year {e['year']!r} is not a season from {FIRST_SEASON}"

@@ -640,8 +640,14 @@ record `returning` at the last step completed; the next ship finishes it first.
 **The way back** (`DATA_WRITER=tick` merged and shipped, while Google exists). The ship's
 `deploy-api-worker` deploys `required` (the record is `watcher`), its roll keeps the refusal on
 (`WATCHER_RUNS=starter`, read from the record), and `writer-switch` records `begun`, then:
-removes the starter and its container application and waits until none is listed and the
-watcher's write right has lapsed (`starter-removed`, bounded by 300 s); runs the return job
+retires the starter, then removes it (`starter-removed`, bounded by 300 s): a `retire` request
+on the request list makes the grant give the right to no one, ask its watcher to stop (it
+finishes its writes and exits) and stop any nightly pass or past-season run, and once none runs
+and no right is held its calendar says `retired: true`. Only after a calendar written after the
+request says so does the ship delete the starter and its container application and wait until
+neither is listed. Deleting a starter does not stop its containers: a watcher went on cycling 15
+minutes after (the short measurement), so the deletion is never the evidence. A grant that does
+not confirm leaves the step at its bound with the starter in place. Then it runs the return job
 `statbotics-return` (`python -m src.watcher.return_to_tick`, source `writer-switch-jobs`;
 `returned`: the records, the past seasons' record summaries, tables and epochs into Google's
 storage, and Google's `manifest.json` only, the index pages read left as the watcher wrote it);
@@ -2513,10 +2519,18 @@ conductor places every appearance of the day on the wall clock.
 - **What the first runs met** (Fri 2026-12-25). An instance went on running and billing 10.5
   and 15 minutes after `watcher-remove` deleted its application, so "nothing keeps running" is
   confirmed from Cloudflare's container analytics a quarter of an hour after a run, not from the
-  removal's answer. A plan that covers 03:00 Pacific of the rehearsal calendar starts the
-  nightly pass, whose icons ask `/event/{key}/team_media`, which the recording lacks: the
-  conductor stops ("asked a path it has not recorded"); week 1's first Saturday covers it, the
-  recorded busy Saturday does not.
+  removal's answer (the rehearsal's `watcher-remove` deletes without retiring; production's way
+  back retires first, §1, "The writer switch"). A plan that covers 03:00 Pacific of the
+  rehearsal calendar starts the nightly pass. Its icons asked `/event/{key}/team_media`, which
+  the recording lacks, and the conductor stopped ("asked a path it has not recorded"); week 1's
+  first Saturday covers it, the recorded busy Saturday does not. The pass now leaves out its
+  icons and its past season's recheck when TBA is the stand-in (`TBA_URL` not TBA's own),
+  since no match day's recording holds team media or past seasons' paths. Every other path it
+  asks is one `make matchday-record` records, and one the recording lacks still stops the
+  conductor (`backend/tests/test_watcher_nightly_recorded.py`). Recording team media instead
+  would need the recorder to fetch it and a new recording written to
+  `statbotics-matchday-inputs` by an account that may write there, and would still leave the
+  recheck asking past seasons.
 - **The report's cycle lines.** For a `watcher-cloudflare` run the report adds the watcher's
   cycle lines from Sentry (`matchday.cycle_lines`), per start (a start is told by its cycle
   numbers and its rebuild's seconds): each step's seconds (asking, computing, finding changed

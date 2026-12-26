@@ -248,12 +248,12 @@ def _request_problem(e: Any) -> Optional[str]:
         return f"a request's fields are not {', '.join(_FIELDS)}"
     if not (isinstance(e["id"], str) and _UUID.fullmatch(e["id"])):
         return f"id {e['id']!r} is not a UUID"
-    if e["kind"] not in ("past-season", "resync"):
-        return f"kind {e['kind']!r} is not past-season or resync"
+    if e["kind"] not in ("past-season", "resync", "retire"):
+        return f"kind {e['kind']!r} is not past-season, resync or retire"
     if not (isinstance(e["close"], bool) and isinstance(e["rows_only"], bool)):
         return "close and rows_only must be true or false"
-    if e["kind"] == "resync" and (e["year"] is not None or e["close"] or e["rows_only"]):
-        return "a resync has no year, close or rows_only"
+    if e["kind"] in ("resync", "retire") and (e["year"] is not None or e["close"] or e["rows_only"]):
+        return f"a {e['kind']} has no year, close or rows_only"
     if e["kind"] == "past-season":
         if not (type(e["year"]) is int and e["year"] >= FIRST_SEASON):
             return f"year {e['year']!r} is not a season from {FIRST_SEASON}"

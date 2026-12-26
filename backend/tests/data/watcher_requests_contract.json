@@ -5,8 +5,8 @@
   "empty": {"schema": 1, "requests": []},
   "entry": {
     "id": "a UUID (8-4-4-4-12 lowercase hex) the adder makes",
-    "kind": "past-season | resync",
-    "year": "for past-season a season from 2002, an integer; for resync null",
+    "kind": "past-season | resync | retire",
+    "year": "for past-season a season from 2002, an integer; for resync and retire null",
     "close": "boolean; true only for past-season (the trailing season's window close)",
     "rows_only": "boolean; true only for past-season, never with close (the row store's fill of a past season)",
     "by": "who asked: `make <target>`, `writer-switch` or `watcher-nightly` (the nightly pass's recheck of a past season, backend/src/watcher/sweep.py)",
@@ -19,6 +19,7 @@
     "make row-store-fill YEAR=<live season>": {"kind": "resync", "year": null, "close": false, "rows_only": false},
     "make row-store-fill YEAR=<past season>": {"kind": "past-season", "year": "Y", "close": false, "rows_only": true},
     "writer-switch (step starter)": {"kind": "resync", "year": null, "close": false, "rows_only": false},
+    "writer-switch (step starter-removed, before the starter is removed)": {"kind": "retire", "year": null, "close": false, "rows_only": false, "note": "the grant asks every instance to stop and confirms with `retired: true` in its calendar once none runs and no right is held; it starts nothing and gives no right from then"},
     "the nightly pass (a past season whose recheck found a change)": {"kind": "past-season", "year": "Y", "close": false, "rows_only": false, "by": "watcher-nightly"},
     "the grant at Dec 28 00:00 PT": {"kind": "past-season", "year": "the trailing season", "close": true, "rows_only": false, "note": "queued in the grant's own storage, not through the list"}
   },
@@ -28,7 +29,8 @@
       {"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "resync", "year": null, "close": false, "rows_only": false, "by": "writer-switch", "at": "2026-12-31T18:00:00Z"},
       {"id": "6fa459ea-ee8a-4ca4-894e-db77e160355e", "kind": "past-season", "year": 2025, "close": false, "rows_only": false, "by": "make reprocess-year", "at": "2026-12-31T18:01:00Z"},
       {"id": "16fd2706-8baf-433b-82eb-8c7fada847da", "kind": "past-season", "year": 2019, "close": false, "rows_only": true, "by": "make row-store-fill", "at": "2026-12-31T18:02:00Z"},
-      {"id": "886313e1-3b8a-4372-9b90-0c9aee199e5d", "kind": "past-season", "year": 2027, "close": true, "rows_only": false, "by": "make reprocess-year", "at": "2027-12-28T08:00:00Z"}
+      {"id": "886313e1-3b8a-4372-9b90-0c9aee199e5d", "kind": "past-season", "year": 2027, "close": true, "rows_only": false, "by": "make reprocess-year", "at": "2027-12-28T08:00:00Z"},
+      {"id": "9a3e7c51-0b2d-4f6e-8a1c-3d5b7e9f1a2c", "kind": "retire", "year": null, "close": false, "rows_only": false, "by": "writer-switch", "at": "2027-12-28T09:00:00Z"}
     ]}
   ],
   "invalid": [
@@ -38,6 +40,7 @@
     {"why": "extra field on the list", "list": {"schema": 1, "requests": [], "more": 1}},
     {"why": "kind", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "reprocess", "year": 2025, "close": false, "rows_only": false, "by": "make reprocess-year", "at": "2026-12-31T18:00:00Z"}]}},
     {"why": "a resync with a year", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "resync", "year": 2026, "close": false, "rows_only": false, "by": "make reprocess-curr-year", "at": "2026-12-31T18:00:00Z"}]}},
+    {"why": "a retire with a year", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "retire", "year": 2026, "close": false, "rows_only": false, "by": "writer-switch", "at": "2026-12-31T18:00:00Z"}]}},
     {"why": "a resync with close", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "resync", "year": null, "close": true, "rows_only": false, "by": "make reprocess-curr-year", "at": "2026-12-31T18:00:00Z"}]}},
     {"why": "a past season without a year", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "past-season", "year": null, "close": false, "rows_only": false, "by": "make reprocess-year", "at": "2026-12-31T18:00:00Z"}]}},
     {"why": "a year before 2002", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "past-season", "year": 2001, "close": false, "rows_only": false, "by": "make reprocess-year", "at": "2026-12-31T18:00:00Z"}]}},

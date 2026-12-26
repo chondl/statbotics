@@ -50,7 +50,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -67,10 +67,6 @@ CALENDAR_KEY = "watcher/calendar.json"
 TEAMS_RECORD_KEY = "state/row_store/main/teams.json"
 SEASON_WIDE = "SEASON_WIDE_FIELDS"
 USER_AGENT = "statbotics-rig/1 (writer-switch)"
-# The longest a watcher may still write after its starter is gone: its write right ends within
-# the lease (WATCHER_LEASE_S, backend/src/settings.py's TUNABLE_DEFAULTS), and it starts no write
-# with less than half of it left (the details, "The way back, as steps", step 1).
-WATCHER_LEASE_S = 60
 MATCHDAY_ENV = REPO / "backend" / "matchday" / "matchday.env"
 
 
@@ -399,17 +395,29 @@ class Switch:
         self._return(rolled_by_ship)
 
     def _remove_starter(self):
+        """The starter retired, then removed. Deleting it does not stop its containers (a
+        watcher cycled 10.5 and 15 minutes after its container application was deleted, SEEN in
+        the short measurement), so nothing here waits on the deletion: a retire request on the
+        request list makes the grant stop every instance (the watcher finishes its writes and
+        exits, a nightly pass or past-season run is stopped), give no right and start nothing,
+        and the starter is removed only once its calendar, written after the request, says
+        `retired` (no instance running, no right held). A starter already absent ran nothing
+        that can still write: its watcher's renewals go unanswered, so its right ends within
+        the lease (SEEN: the lingering watcher wrote no row and no file)."""
+        if self.ops.starter_present():
+            asked = _now()
+            requests_list.add(self.api, requests_list.request("retire", None, "writer-switch", asked))
+            self._wait("the starter retired (its calendar: no instance running, no right held)",
+                       lambda: self._retired(asked))
+        # Whatever a deploy cut part way left (removal says what is absent).
         self.ops.remove_starter()
-        gone_at = []
+        self._wait("the starter gone", lambda: not self.ops.starter_present())
 
-        def gone():
-            if not gone_at:
-                if self.ops.starter_present():
-                    return False
-                gone_at.append(_now())
-            return _now() >= gone_at[0] + timedelta(seconds=WATCHER_LEASE_S)
-
-        self._wait("the starter's instances gone and the write right lapsed", gone)
+    def _retired(self, asked):
+        """Whether the grant's calendar, written at or after `asked`, says it has retired."""
+        raw = self.api.get(CALENDAR_KEY)
+        cal = json.loads(raw) if raw is not None else {}
+        return cal.get("retired") is True and cal.get("written_ms", 0) >= int(asked.timestamp() * 1000)
 
     def _return(self, rolled_by_ship):
         """The way back's steps that apply, from the step the record names, then the judging
