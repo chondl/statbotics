@@ -168,6 +168,18 @@ come "after the minute" sets the clock with `pg.later(61_000)` (the page's clock
 the minute), never the earlier load's clock time plus 61 s, which left one second of
 margin and failed under CPU load.
 
+Every page read races the browser store against its head start, a timer of the page's time
+(`storeHeadStartMs`), so on a loaded machine a main thread busy after a draw can run the
+timer before the store's answer, and the read goes to the network: through the index
+(`manifest`), the versioned file then from the browser's own cache, unseen by the fake. A
+step asserting that a load asks nothing (the current-season team page's reload inside the
+minute, whose team figures part is read four frames after content drawn) pauses the page's
+clock through the load and moves it a frame at a time, waiting between moves until the
+store has answered every look begun (`reloadStoreFirst` in `tests/pages/teamFigures.test.mjs`:
+a readwrite transaction on the store completes only after every earlier one). Left to run,
+that step failed in 2 of 12 runs of its file with ten processes busy on eight processors
+(Fri 2026-12-25), and in one of three whole suite runs before that.
+
 What a report says follows the report rule
 ([DEPLOY.md, "What a report says"](../docs/superpowers/rig/deploy/DEPLOY.md#what-a-report-says)),
 so that Sentry's mail alone says what went wrong and where:

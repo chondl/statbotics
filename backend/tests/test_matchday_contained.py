@@ -310,9 +310,11 @@ def test_slice_volume_figures(run):
 
     # Prepared files written per cycle: the event's, its matches' and its teams' files, the
     # season files (the season figures file and the team figures parts whose rows moved among
-    # them), the index; at most 167.
+    # them), the index; at most 167. The season figures file names every event file's digest
+    # (`event_digests`), so a publish that rewrites an event file and moves no season figure
+    # (one publish with no score, 12 files) rewrites it too.
     written = [f["files"] for f in figures]
-    assert sum(written) == 2_089 and max(written) == 167
+    assert sum(written) == 2_090 and max(written) == 167
 
 
 # ----------------------------------------------------------------------------- the empty state

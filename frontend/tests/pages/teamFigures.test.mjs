@@ -39,6 +39,58 @@ async function allTimeSelect(pg) {
   return input;
 }
 
+// A reload whose browser store answers every look before its head start passes, however
+// slow the machine. The part is read four frames after content drawn (the collector's two,
+// then `afterPaint`'s two), and every read races the store against a timer of the page's
+// time (`storeHeadStartMs`, 20 ms for the part): on a loaded machine the main thread, busy
+// after the draw, ran the timer before the store's answer, the part was read through the
+// index (`manifest`, the versioned part then from the browser's cache) and this test failed
+// once in several whole runs. So the page's time is paused through the reload and moved a
+// frame at a time; between moves the test waits until the store has answered every look
+// begun so far: a readwrite transaction on the store completes only after every transaction
+// created before it, and three in turn cover a look begun in an earlier look's answer
+// (`peekStored`, then the read). The page's time then runs again until the page is quiet.
+// Returns the requests after content drawn (as `listed` takes them).
+const FRAME_MS = 16;
+const FRAMES = 12;
+const storeAnswered = (pg) =>
+  pg.page.evaluate(
+    () =>
+      new Promise((done, failed) => {
+        const open = indexedDB.open("keyval-store");
+        open.onerror = () => failed(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const tx = db.transaction("keyval", "readwrite");
+          tx.oncomplete = () => {
+            db.close();
+            done();
+          };
+          tx.onerror = () => failed(tx.error);
+          tx.objectStore("keyval").get("test:store-answered");
+        };
+      })
+  );
+
+async function reloadStoreFirst(pg, at) {
+  // Frozen at `at` first, so the pause consumes nothing however late it takes hold (pauseAt
+  // refuses a time already past); the resume restarts the time from `at` plus the moves.
+  await pg.context.clock.setFixedTime(at);
+  await pg.context.clock.pauseAt(at);
+  const drawn = await pg.load("/team/254", { how: "reload", settle: false });
+  const mark = S.data.mark();
+  for (let i = 0; i < FRAMES; i += 1) {
+    for (let j = 0; j < 3; j += 1) await storeAnswered(pg);
+    await pg.context.clock.runFor(FRAME_MS);
+  }
+  for (let j = 0; j < 3; j += 1) await storeAnswered(pg);
+  await pg.context.clock.setSystemTime(at + FRAMES * FRAME_MS);
+  await pg.context.clock.resume();
+  await pg.waitQuiet();
+  const since = S.data.since(mark).map((e) => ({ path: e.path.replace(/\.bin$/, ""), status: e.status }));
+  return [...drawn.after, ...since];
+}
+
 const summaryText = (pg) =>
   pg.page.evaluate(() => document.querySelector("#__next .min-h-screen > :nth-child(2)")?.textContent ?? "");
 
@@ -61,8 +113,8 @@ for (const value of SEASON_WIDE_VALUES) {
       if (summaries.has("summary")) assert.equal(text, summaries.get("summary"), `${value} draws other values`);
       else summaries.set("summary", text);
       // A later load: the stored part, under the season part's windows, inside its minute.
-      const inside = await pg.load("/team/254", { clock: (await pg.later(0)) + 10_000, how: "reload" });
-      assert.deepEqual(listed(inside.after, other), [], "inside the minute: after content drawn");
+      const inside = await reloadStoreFirst(pg, (await pg.later(0)) + 10_000);
+      assert.deepEqual(listed(inside, other), [], "inside the minute: after content drawn");
     } finally {
       await pg.close();
     }

@@ -432,8 +432,8 @@ matching ship (the design's Choice 3), goes out between ship 2 and ship 3.
 |---|---|---|
 | 1, writers | both families written by the tick, the watcher and its nightly pass; the old fields still written; the declared list (both families with `until_marker`), path grammar, live set and the ship's check with them; the fill and its marker; `pages-precondition` | `make test`; the contained day under `embedded` prints every publish equal |
 | 2, pages | the event, match, Summary view and Compare reads of the new files; the head script's season figures read; `until_marker` removed from both families in the declared list | `make page-load-contained` passing; the files being there is the ship's own `pages-precondition` |
-| matching (Choice 3) | the writers' event digests in live seasons' season figures files (an added field); the pages join only matching files, read a pair of two publishes again through the index read at a fresh address, and send the note `season-figures-mismatch` | `make test`; `make page-load-contained` passing; before ship 3, since the first event file a page must check is written by ship 3's writer, which adds the digests (ship 3 at least 7 days after this ship's `shipped` line leaves no tab of ship 2's build joining without the check) |
-| 3, the old fields leave | `_read_event`, `_read_team` and the render gate as under `SEASON_WIDE_FIELDS=left_out`; the setting, its guard and `matchday.env`'s line removed | 7 days from ship 2's `shipped` line with no ship of pages reading the old fields since; the matching ship shipped |
+| matching (Choice 3) | the writers' event digests in live seasons' season figures files (an added field); the pages join only matching files, read a pair of two publishes again through the index read at a fresh address, and send the note `season-figures-mismatch`; the ship's check of the digests (below) | `make test`; `make page-load-contained` passing; before ship 3, since the first event file a page must check is written by ship 3's writer, which adds the digests (ship 3 at least 7 days after this ship's `shipped` line leaves no tab of ship 2's build joining without the check) |
+| 3, the old fields leave | `_read_event`, `_read_team` and the render gate as under `SEASON_WIDE_FIELDS=left_out`; the setting, its guard and `matchday.env`'s line removed | 7 days from ship 2's `shipped` line with no ship of pages reading the old fields since; 7 days from the matching ship's `shipped` line; `make check-prepared` names each live season's season figures file as naming the index's digest of each of its event files, none waiting for `event_digests` |
 
 **How the ship's check reads the two families.** Both entries of the declared list carry
 `"until_marker": "state/season_figures_filled"`, the marker the fill writes in the site bucket
@@ -444,6 +444,24 @@ live season's season figures file and 11 team figures parts once the index names
 them. From the marker on, it requires every season's file, and a missing one is a real
 miss. Ship 2 removes `until_marker` from both entries: its pages read the files, so they
 are required whatever the marker says.
+
+**How the ship's check reads the digests** (from the matching ship). For each live season
+whose season figures file it read, `check-prepared` reads the season figures file the index
+names (its versioned key, so the pair is one publish's even when a publish lands between two
+reads) and requires its `event_digests` to name every event file of the season the index
+names, by the digest the index names it by (the end of the versioned key): a page joins an
+event file only with the season figures file naming its digest. A miss names the file and up
+to five events with both digests (`event 2026casj: the file names 'aaa…', the index 'bbb…'`).
+A file naming no `event_digests` was written before the matching ship's writers: it is printed
+as `season_figures/<year>: names no event_digests yet …` with the command whose publish writes
+them (`make reprocess-curr-year`, or `make reprocess-year YEAR=<trailing season>`), not a miss,
+since this release's pages join only event files without the old fields, which only those
+writers write. Every publish of a live season after the matching ship writes the digests (an
+event file rewritten moves its digest, so the season figures file is rewritten with it). From
+the trailing close instant the check reads the trailing season's season figures file through
+the index, as pages do (`isLiveYearAt`): the writers' live set drops its live copy by the same
+clock rule, while the index names the season until window close retires it.
+`pages-precondition` (`--only`) does not read the digests.
 
 **Ship 1.** Before it: `make test`, and the contained whole day under `embedded`, `make
 matchday-local DAY=2026-03-21 PIPELINE=watcher SEASON_WIDE_FIELDS=embedded`, printing

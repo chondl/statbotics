@@ -34,6 +34,14 @@ resolved as a page resolves them from the index `manifest.bin`:
     so this stays after the live seasons' files lose them); and each sampled `team/{n}`
     holds every field of its row of each season but the current one (the row keys of the
     shapes file, `backend/tests/data/season_file_shapes.json`).
+  * each live season's season figures file as this index names it (its versioned key, so the
+    pair is one publish's) names, in `event_digests`, every event file of the season the index
+    names by the digest the index names it by (the end of its versioned key): a page joins an
+    event file only with the season figures file naming its digest (the season-file design's
+    Choice 3). A miss names the file and up to five events with both digests. A file naming
+    no `event_digests` (written before the writers that add them) is printed with the publish
+    that writes them, not a miss: this release's pages join only event files without the old
+    fields, which only those writers write.
   * a declared entry with `until_marker` (both season-file families until ship 2): while the
     marker (`state/season_figures_filled`, written by the fill once every season's file is
     there; `backend/src/site/season_figures_fill.py`) answers 404 at the data address, no past
@@ -356,6 +364,30 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
             miss(u, "a live season's file without its windows (`unsettled`): pages read it as missing; "
                  f"a publish of its season writes them ({republish(year)})")
 
+    def event_digests_agree(y, u, content):
+        """Season `y`'s season figures file names every event file of `y` the index names, by
+        the end of its versioned key. A file naming no `event_digests` was written before the
+        writers that add them (the matching ship): this release's pages join only event files
+        without the old fields, which only those writers write, so it is printed with the
+        publish that writes them, not a miss."""
+        named = content.get("event_digests") if isinstance(content, dict) else None
+        if named is None:
+            say(f"season_figures/{y}: names no event_digests yet (written before the writers that add them); "
+                f"the season's next publish writes them ({republish(y)})")
+            return
+        if not isinstance(named, dict):
+            miss(u, "`event_digests` is not a mapping of event key to digest")
+            return
+        indexed = {p[len("event/"):]: k.rsplit(".", 1)[-1] for p, k in blobs.items()
+                   if p.startswith(f"event/{y}")}
+        wrong = [f"event {e}: the file names {'none' if e not in named else repr(named[e])}, the index {d!r}"
+                 for e, d in sorted(indexed.items()) if named.get(e) != d]
+        if wrong:
+            miss(u, f"{len(wrong)} of the {len(indexed)} event file(s) the index names are not named by the "
+                 f"index's digest: " + "; ".join(wrong[:5]))
+            return
+        say(f"season_figures/{y}: names the index's digest of each of its {len(indexed)} event file(s)")
+
     # Every file of the declared list that is not one per listed entity.
     fixed_files, windowed_files, sheet_indexes, entity_entries, figures_files = [], [], [], [], []
     windowed_year = {}  # a windowed file's URL: its season (None for a yearless file)
@@ -374,9 +406,13 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
             for y in years:
                 concrete = path.replace("{year}", str(y)) if y is not None else path
                 starts = TEAM_PART_STARTS if "{start}" in concrete else [None]
+                # From the trailing close instant the writers keep no live copy of the trailing
+                # season (the clock rule, `desired_live_copies`), while the index names it
+                # until window close: pages then read it through the index (`isLiveYearAt`).
+                closed = season_kind == "trailing" and kind == "live" and now_ms >= trailing_close_ms(y)
                 for s in starts:
                     p = concrete.replace("{start}", str(s)) if s is not None else concrete
-                    key, why = resolve(p, kind, y)
+                    key, why = resolve(p, "manifest" if closed else kind, y)
                     if why:
                         miss(p, why)
                     elif key and p.startswith("icon_sheets/"):
@@ -423,6 +459,23 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
                 miss(u, f"holds season and range {held}, want ({y}, {s}) with its `teams`")
     if only is not None:
         return misses, judged[0]
+
+    # Each live season's season figures file names each event file the index names by the
+    # digest the index names it by: a page joins only such a pair (the season-file design's
+    # Choice 3). The file read is the one this index names, so the pair is one publish's.
+    # A season whose live copy was missing or malformed has its miss already.
+    live_figures = sorted(y for y in season_figures if y in live_index)
+    figures_keys = {}
+    for y in live_figures:
+        key = blobs.get(f"season_figures/{y}")
+        if key is None:
+            miss(f"season_figures/{y}", "not in the index; its event files' digests cannot be checked")
+        else:
+            figures_keys[y] = key
+    figures_versions = list(figures_keys.items())
+    for (y, key), (st, _, b) in zip(figures_versions, want([url(k) for _, k in figures_versions])):
+        if st == 200:
+            event_digests_agree(y, url(key), decode(b, url(key)))
 
     # Sheet indexes are read twice, each copy naming its sheet image: the copy Cloudflare
     # serves a visitor (cached up to a day, and a browser keeps it a day more) and R2's

@@ -425,3 +425,33 @@ test("offline, a stored event file with the old fields and no stored season figu
     await pg.close();
   }
 });
+
+// Between the trailing close instant and the window close that retires the season, the index
+// still names the trailing season (`trailing_year`) while the writers' live set, by the same
+// clock rule as the pages' (`isLiveYearAt`, `desired_live_copies`), no longer holds its
+// season figures file or its events: their live copies are gone. A trailing event's page then
+// reads its event file and season figures file through the index's versioned keys and never
+// asks for a live copy of the season, so the dropped copy reaches no page.
+for (const value of SEASON_WIDE_VALUES) {
+  test(`trailing season after its close instant, index not yet retired (${value}): through the index, no live copy`, async () => {
+    const k = (path) => S.fx.keyOf(stateName("A", value), path);
+    S.data.use(stateName("A", value));
+    const pg = await S.open();
+    const liveAsked = [];
+    try {
+      await pg.context.route(`${DATA_ORIGIN}/live/**/2026*`, (route) => {
+        liveAsked.push(route.request().url());
+        return route.fulfill({ status: 404, contentType: "text/html", body: "Not Found" });
+      });
+      const cold = await pg.load("/event/2026ccc", { clock: T_CLOSED });
+      assert.deepEqual(listed(cold.before), ["manifest", k("event/2026ccc"), k("season_figures/2026")].sort());
+      assert.deepEqual(listed(cold.after), []);
+      assert.deepEqual(liveAsked, [], "a live copy of the trailing season was asked for");
+      const text = await lastText(pg);
+      assert.match(text, /Marker A/);
+      assert.doesNotMatch(await pg.page.innerText("body"), /Could not load this page's data/);
+    } finally {
+      await pg.close();
+    }
+  });
+}

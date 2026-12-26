@@ -98,7 +98,10 @@ dates is asked as one playing.
   the starter starts the watcher with the list of changed paths and their digests; the
   watcher asks those paths itself until its answers carry the same digests (TBA's cache may
   answer it a copy up to 61 s older than the starter's), writes, and stops when a cycle
-  finds nothing new. A path still differing 145 s after the start is `watcher-blind`.
+  finds nothing new, every past-season result it was handed is installed and reported to
+  the grant, and that cycle began after the grant saw it ready (`Watcher.done`), so what
+  the grant hands it in the alarm that found it ready is taken first. A path still
+  differing 145 s after the start is `watcher-blind`.
 - **7 days, 60 days**: competition events start each week, so 7 days holds the next
   weekend's events; 60 days holds the season's first weeks in January.
 - **Volume** (the recorded Saturday, measured from the recording): 38 events played, 36
@@ -134,6 +137,12 @@ contained harness already uses), then `apply_locations`, `src/data/avg.py`
 `process_year` (the match loop, `agg`, `metrics`). Its results are the tick's by
 construction; the tests compare them with the tick's whole-season publish of the same
 answers anyway.
+
+The live seasons are the current season and the trailing season while its window is open,
+and after it until the past copy holds it, its window close's result installed
+(`past.live_years`, read from the past copy). So a watcher started between a window close's
+date and that install computes what a watcher already running computes, and the nightly
+pass, which takes its seasons by the same rule, computes the same seasons.
 
 **Timings** (measured, median of 3 runs, the season at 13:29 PT Sat 03-21: 7,859 matches,
 7,026 scored): averages and wins 0.08 s; `start_season` and the season's order 0.13 s; the
@@ -296,8 +305,17 @@ data address confirms it.
 - **The check, on the same inputs**: the grant asks the running watcher to freeze
   (`POST /freeze`); the watcher writes the answers it holds and the digests of every row
   and file it computed for them to `watcher/{year}/frozen.json.zst`, with the cycle's
-  number. On a day the watcher is not running, the frozen set is the one it wrote when it
-  last stopped. The pass computes each live season whole from those answers and compares
+  number. `/freeze` first finishes every write handed over, so the digests frozen are those
+  of what is published, and answers 409 while a past-season result's install has writes
+  not done (the grant asks again). On a day the watcher is not running, the frozen set is
+  the one it wrote when it last stopped: a watcher's loop freezes at its stop, after its
+  last writes and before it gives up the right (`Watcher.finish`). A watcher that lost the
+  right, or stops with an install half done, freezes nothing; the grant hands that result
+  to the next watcher, which freezes at its own stop. A watcher whose container ended
+  uncleanly (a host restart, a crash) froze nothing, so the grant queues a
+  resynchronisation, and the next watcher reads the records again, writes the difference
+  and freezes at its stop. The pass computes each live season whole from those answers
+  (the seasons of `past.live_years`, above, "Computing") and compares
   its digests with the watcher's and with what is published (the files the index in the
   site bucket names and the fixed-name files there, the row store's last-sent records, and
   the row store through its check as built, `send.check_season`): any difference is
@@ -342,12 +360,14 @@ production's at the writer switch, as the switch record's holder; `none`, produc
 field); and the write of `manifest.bin` and of the private manifest object, conditional on
 the ETag the watcher last wrote or read, ahead of every fixed-name file. The row store's last-sent records and its ledger of owed
 rows (both as built) are written conditionally too: a conflict there is the failure
-`watcher-lease-lost`, never re-read and re-applied.
+`watcher-lease-lost`, never re-read and re-applied. A season's records read again (a right
+given, a resynchronisation) forget only that season's held records (`Rows.load`): the
+copies held of another season's carry the ETags its next record write is made over.
 
 **A deploy**, in four steps: the new release's grant starts a new instance, which rebuilds
 and then keeps cycling without writing; when it answers ready, the grant asks the old one
 to stop (`POST /stop`): it starts no new cycle, finishes its writes (at most one cycle),
-releases the right and exits; the grant gives the right, with a higher number, to the new
+freezes (`Watcher.finish`, above, "The nightly pass"), releases the right and exits; the grant gives the right, with a higher number, to the new
 one; the new one reads the records and the private manifest again and writes the
 difference between its newest state and them. A deploy therefore adds at most the old
 watcher's last writes to the changes of that moment. Under the `durable_object` policy a
@@ -355,7 +375,8 @@ deploy does not replace running instances (measured Wed 2026-12-16).
 
 **A host restart**: the grant sees the instance gone at its next alarm (within 30 s) and
 starts a new one: 30 + 108.5 s, about 140 s on a slow host (measured restart), about 90 s on
-a fast one. No restart was seen in 85 minutes
+a fast one. The ended watcher froze nothing, so the grant queues a resynchronisation for the
+new one. No restart was seen in 85 minutes
 of measurement; Cloudflare documents restarts at an irregular cadence and no rate.
 
 ### Failures
@@ -428,8 +449,15 @@ store's records when the process is the watcher), `watcher/parquet/{year}/{table
 `watcher/calendar.json` (the grant's).
 
 **The watcher and the starter** (units 4 and 6): the container answers on port 8080
-`GET /ready` (200 once rebuilt), `POST /stop`, `POST /freeze`, `POST /resync` (read the
-records again and write every difference) and `POST /changed` (`{"paths": {path: sha256}}`). The grant answers the
+`GET /ready` (200 once rebuilt), `POST /stop`, `POST /freeze` (409 while an install's
+writes are not done), `POST /resync` (read the
+records again and write every difference), `POST /changed` (`{"paths": {path: sha256}}`),
+`POST /past` (a past-season run's result `{"year", "serial", "epoch", "close", "rows"}`,
+answered 409 when an object its install reads is absent: the grant keeps the result, records
+`past-refused` and offers it again each cycle) and `GET /past` (the installs' report,
+`{"finished": [{"year", "serial"}], "installing": […]}`: finished means the season's rows
+sent, the index written and the fixed-name files settled; the grant lets each finished
+result go). The grant answers the
 container at the intercepted host `starter.internal`: `POST /lease {"instance": id}` gives
 `{"holder": n, "until_ms": t}` or 409 naming the holder; `POST /lease/renew {"instance": id,
 "holder": n}` `{"holder": n, "until_ms": t}`, or 409 when the right held is not this
@@ -798,7 +826,18 @@ interface and adds the edge's 60 s; the run in a container reads through the edg
   during a rehearsal. In production the adoption makes it at the writer switch, and the
   watcher installs each past-season run's result into it
   ([the watcher-in-production design](2026-12-24-watcher-in-production-design.md), "Where
-  Google's jobs go").
+  Google's jobs go"; the rules in
+  [its details](2026-12-24-watcher-in-production-design-details.md), "Past-season runs"):
+  - The grant keeps a result until the watcher it was handed to reports the install
+    finished (`GET /past`), and hands it to every next watcher meanwhile; a second install
+    of a result writes only what differs. An install's rows not acknowledged and its index
+    write are handed over again, after a right lost and given again or a
+    resynchronisation too.
+  - While a result of a season is kept, the grant starts no run of that season.
+  - A run stores only its own season's paths (those the TBA cache keeps in the season's
+    archive), never TBA's team list.
+  - A run still going an hour after its container started is stopped by the grant and
+    counts as a run that ended without a result.
 
 ## Credentials
 

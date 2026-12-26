@@ -128,6 +128,9 @@ def world(teams=(1, 254, 1001, 6631, 66140), past_events=("2025ddd", "2024eee"),
     for y in range(FIRST, CURR + 1):
         figures = {"year": year_of(y), "norm_epa": TABLE}
         if y in live:
+            # A live season's file names each event file of the season by the digest the
+            # same publish's index names it by (the end of its versioned key).
+            figures["event_digests"] = {e["key"]: "cc" for e in live_events.get(y, [])}
             w[f"{DATA}/live/season_figures/{y}.bin"] = (200, {}, z(figures))
             blobs[f"season_figures/{y}"] = f"v2/season_figures/{y}.ii"
             put(blobs[f"season_figures/{y}"], figures)
@@ -596,6 +599,109 @@ class SeasonFigures(unittest.TestCase):
     def test_the_row_keys_are_the_shapes_file_s(self):
         self.assertTrue(str(cp.SHAPES_PATH).endswith("backend/tests/data/season_file_shapes.json"))
         self.assertEqual(len(ROW_KEYS), 15)
+
+
+def figures_with(w, y, change):
+    """The season figures file the index names for live season `y`, changed by `change`."""
+    u = f"{DATA}/v2/season_figures/{y}.ii.bin"
+    content = json.loads(zlib.decompress(w[u][2]))
+    change(content)
+    w[u] = (200, {}, z(content))
+
+
+class EventDigests(unittest.TestCase):
+    """A live season's season figures file names, for each event file the index names, the
+    digest the index names it by (the end of its versioned key): a page joins an event file
+    only with the season figures file naming its digest (the season-file design's Choice 3),
+    so a writer that publishes the two out of step leaves pages re-reading or on the status
+    line. The file read is the one the same index names, so a publish between two reads is
+    never taken for a mismatch."""
+
+    def test_the_complete_world_agrees_with_its_index(self):
+        misses, out, asked, _ = run(world())
+        self.assertEqual(misses, [])
+        for y in (CURR, TRAILING):
+            self.assertIn(("GET", f"{DATA}/v2/season_figures/{y}.ii.bin"), asked)
+        self.assertIn(f"season_figures/{CURR}: names the index's digest of each of its 2 event file(s)", out)
+        self.assertIn(f"season_figures/{TRAILING}: names the index's digest of each of its 1 event file(s)", out)
+        # A past season's file names no digests and is not asked for them.
+        self.assertNotIn(("GET", f"{DATA}/v2/season_figures/2025.ii.bin"), asked)
+
+    def test_another_digest_is_a_miss_naming_the_file_and_the_event(self):
+        w = world()
+        figures_with(w, CURR, lambda c: c["event_digests"].update({"2027bbb": "0123456789ab"}))
+        misses, _, _, _ = run(w)
+        self.assertEqual(misses, [
+            f"MISS {DATA}/v2/season_figures/{CURR}.ii.bin: 1 of the 2 event file(s) the index names are not named "
+            "by the index's digest: event 2027bbb: the file names '0123456789ab', the index 'cc'"])
+
+    def test_an_event_the_file_does_not_name_is_a_miss_naming_it(self):
+        w = world()
+        figures_with(w, TRAILING, lambda c: c["event_digests"].pop("2026ccc"))
+        misses, _, _, _ = run(w)
+        self.assertEqual(len(misses), 1, misses)
+        self.assertIn(f"{DATA}/v2/season_figures/{TRAILING}.ii.bin", misses[0])
+        self.assertIn("event 2026ccc: the file names none, the index 'cc'", misses[0])
+
+    def test_a_file_written_before_the_digests_is_printed_waiting_for_its_publish(self):
+        """A live season's file the writers before the matching ship wrote names no
+        `event_digests`; this release's pages join only event files without the old fields,
+        which only writers that add the digests write, so it is no miss: the line names the
+        publish that writes them."""
+        w = world()
+        figures_with(w, CURR, lambda c: c.pop("event_digests"))
+        figures_with(w, TRAILING, lambda c: c.pop("event_digests"))
+        misses, out, _, _ = run(w)
+        self.assertEqual(misses, [])
+        self.assertIn(f"season_figures/{CURR}: names no event_digests yet (written before the writers that add "
+                      "them); the season's next publish writes them (make reprocess-curr-year)", out)
+        self.assertIn(f"season_figures/{TRAILING}: names no event_digests yet (written before the writers that "
+                      f"add them); the season's next publish writes them (make reprocess-year YEAR={TRAILING})", out)
+
+    def test_event_digests_that_are_not_a_mapping_are_a_miss(self):
+        w = world()
+        figures_with(w, CURR, lambda c: c.update({"event_digests": ["cc"]}))
+        misses, _, _, _ = run(w)
+        self.assertEqual(len(misses), 1, misses)
+        self.assertIn("`event_digests` is not a mapping of event key to digest", misses[0])
+
+    def test_a_live_season_s_figures_file_the_index_does_not_name_is_a_miss(self):
+        w = world()
+        edit_manifest(w, lambda m: m["blobs"].pop(f"season_figures/{TRAILING}"))
+        misses, _, _, _ = run(w)
+        self.assertEqual(misses, [f"MISS season_figures/{TRAILING}: not in the index; its event files' digests "
+                                  "cannot be checked"])
+
+    def test_after_the_close_instant_before_window_close_the_trailing_figures_are_read_through_the_index(self):
+        """From the trailing close instant the writers' live set holds no live copy of the
+        trailing season (the clock rule, `desired_live_copies`), while the index names the
+        season until window close retires it; pages then read its season figures file through
+        the index (`isLiveYearAt`), and so does the check."""
+        w = world()
+        del w[f"{DATA}/live/season_figures/{TRAILING}.bin"]
+        del w[f"{DATA}/live/event/2026ccc.bin"]
+        # Every event of the world has settled by then: no event keeps its live copy.
+        w[f"{DATA}/live/event/2027aaa.bin"] = (404, {"cf-cache-status": "MISS"}, b"")
+        after_close = cp.trailing_close_ms(TRAILING) + 60_000
+        misses, _, asked, _ = run(w, now=after_close)
+        self.assertEqual(misses, [])
+        self.assertNotIn(("GET", f"{DATA}/live/season_figures/{TRAILING}.bin"), asked)
+        self.assertIn(("GET", f"{DATA}/v2/season_figures/{TRAILING}.ii.bin"), asked)
+
+    def test_after_the_trailing_close_only_the_current_season_is_checked(self):
+        misses, out, asked, _ = run(world(trailing_live=False))
+        self.assertEqual(misses, [])
+        self.assertNotIn(("GET", f"{DATA}/v2/season_figures/{TRAILING}.ii.bin"), asked)
+        self.assertFalse(any(line.startswith(f"season_figures/{TRAILING}:") for line in out), out)
+
+    def test_the_precondition_before_the_ship_does_not_read_the_digests(self):
+        """`--only` (pages-precondition) checks that the files are there before anything
+        changes; the release before this one wrote no digests."""
+        w = world()
+        figures_with(w, CURR, lambda c: c["event_digests"].update({"2027bbb": "0123456789ab"}))
+        misses, _, asked, _ = run(w, only=["season_figures/{year}"])
+        self.assertEqual(misses, [])
+        self.assertNotIn(("GET", f"{DATA}/v2/season_figures/{CURR}.ii.bin"), asked)
 
 
 def without_live_figures(w, years=(CURR, TRAILING)):
