@@ -12,7 +12,7 @@ compared with fitted no table of its own (``Slice.tick_publish`` now empties the
 
 The suite runs ``CYCLES`` cycles a minute apart through the recorded Saturday's busiest stretch
 with the stand-in's corrections on, compared every ``EVERY`` cycles and at the last; the rig
-command ``make watcher-long-run`` runs the same test over ``WATCHER_LONG_RUN_CYCLES`` cycles
+command ``make watcher-long-run [LONG_RUN_CYCLES=400]`` runs the same test over that many cycles
 (400, both values, 41 comparisons each: 131 s on an aarch64 Linux machine, Sat 2026-12-26).
 """
 
