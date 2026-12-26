@@ -27,7 +27,11 @@ the copy read just before (``seed_copy._put``):
 - the past seasons' copy and the index header (``seed_copy.copy_past_seasons`` and
   ``copy_past_inputs``), and every other table of every past season to
   ``watcher/parquet/{year}/{table}.parquet``, all from one table directory taken at a fresh
-  check of the table index (``db_duckdb.snapshot``);
+  check of the table index (``db_duckdb.snapshot``). The past seasons are the adopted
+  index's (``seed_copy.past_seasons``: every season before the current one but its
+  ``trailing_year``), never the clock's, so an adoption after the trailing close instant over
+  an index whose close has not run leaves that season to the watcher, which computes it
+  until its close's result is installed;
 - the icon update's state ``state/avatars/…`` to ``watcher/avatars/…``, for the nightly
   pass's icons;
 - for each past season, each path the TBA cache's archive holds with its ETag and the digest
@@ -117,12 +121,12 @@ def copy_row_store(bucket: Any) -> None:
         write(name, _read(bucket, name))
 
 
-def copy_tables(base: str) -> None:
-    """Every table of every past season but its team years, which the past copy writes
-    (``seed_copy.seed_key``)."""
+def copy_tables(base: str, index: Any) -> None:
+    """Every table of every past season (by ``index``, the adopted index) but its team
+    years, which the past copy writes (``seed_copy.seed_key``)."""
     from src.db_duckdb.schema import PARQUET_PREFIX
 
-    for year in seed_copy.past_seasons():
+    for year in seed_copy.past_seasons(index):
         season = os.path.join(base, PARQUET_PREFIX, str(year))
         if not os.path.isdir(season):
             continue  # a season the index holds no table of has no rows (as seed_copy's)
@@ -170,13 +174,13 @@ def _member(tar: tarfile.TarFile, members: Dict[str, tarfile.TarInfo], name: str
     return handle.read()
 
 
-def copy_answers(bucket: Any) -> None:
+def copy_answers(bucket: Any, index: Any) -> None:
     """Each past season's stored answers, in the nightly recheck's own shape
     (``sweep.answers_key``, ``sweep.answers_body``)."""
     from src.tba import cache as tba_cache
     from src.watcher import sweep
 
-    for year in seed_copy.past_seasons():
+    for year in seed_copy.past_seasons(index):
         name = f"{tba_cache.ARCHIVE_PREFIX}/{year}.tar.gz"
         got = state_objects.read(bucket, name)
         if got is None:
@@ -196,11 +200,14 @@ def adopt() -> None:
     bucket = storage._bucket()
     copy_row_store(bucket)
     base, _ = db_duckdb.snapshot()
-    seed_copy.copy_past_seasons(base, write)
-    seed_copy.copy_past_inputs(base, write)
-    copy_tables(base)
+    # Which seasons are past is the adopted index's (its trailing_year), never the clock's: a
+    # season it still names as trailing stays out of the past copy, and the watcher computes
+    # it until its window close's result is installed.
+    seed_copy.copy_past_seasons(manifest, base, write)
+    seed_copy.copy_past_inputs(manifest, base, write)
+    copy_tables(base, manifest)
     copy_avatars(bucket)
-    copy_answers(bucket)
+    copy_answers(bucket, manifest)
     write(MANIFEST_KEY, manifest.to_json().encode("utf-8"))
     print(f"ADOPT row-code inputs={rows.inputs_version()} digests={rows.digest_version()}")
 

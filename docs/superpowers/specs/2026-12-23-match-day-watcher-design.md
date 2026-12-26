@@ -50,7 +50,7 @@ build proceeds on the option recommended for each.
   changes about 2,440 more rows. In prepared files they are kept in files of their own, the
   season figures file and the team figures parts of
   [the season-file design](2026-12-23-season-file-design.md), so one score writes 45 files
-  (61 writes with the index, team part files and live copies; measured, `make
+  (60 writes with the index, team part files and live copies; measured Fri 2026-12-25, `make
   season-file-volume`).
 - **The starter** is a small Cloudflare Worker that asks TBA when the watcher is not
   running, starts and stops the watcher, purges Cloudflare's copies of changed files, and

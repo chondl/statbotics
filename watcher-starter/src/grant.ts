@@ -409,11 +409,14 @@ export class Grant extends DurableObject<Env> {
       const years = r.status === 200 ? readyYears(r.body) : null;
       if (r.status === 200 && years === null) {
         // A ready answer that does not say what the watcher holds is not of the contract: the
-        // watcher is not taken as ready (no right, no hand-over), asked again next cycle.
-        line({ instance: w.name, ready: false, refused: r.body.slice(0, 200) });
+        // watcher is not taken as ready (no right, no hand-over), asked again next cycle, and
+        // the note `ready-refused` stands in the source `starter`'s record, as each other
+        // refused answer of a container's does.
+        this.note(state, "ready-refused", "watcher", `${w.name}: ${r.body.slice(0, 200)}`, now);
       } else if (years !== null) {
         w.ready = true;
         this.clear(state, "instance-ended", "watcher");
+        this.clear(state, "ready-refused", "watcher");
         line({ instance: w.name, ready: true, live_years: years });
         if (closeOwedByWatcher(state.past, years, s.currentSeason, cal)) {
           line({ request: "window close owed", year: s.currentSeason - 1, by: w.name, live_years: years });

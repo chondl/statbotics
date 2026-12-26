@@ -1906,6 +1906,24 @@ class WriterSwitchShip(MakeCase):
         roll = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "services", "update"]][0]
         self.assertIn("WATCHER_RUNS=starter", roll[roll.index("--update-env-vars") + 1].split(","))
 
+    def test_a_record_saying_a_watcher_wrote_the_index_last_under_a_settled_tick_stops_the_ship_before_the_roll(self):
+        # The refusal that remains (the switch record must say the tick wrote the index last).
+        # The record's contract already refuses a settled tick whose index a watcher wrote
+        # last, so the ship meets it at its first read of the record, deploy-api-worker,
+        # before writer-switch-prepare and the roll: the reason printed, nothing changed.
+        cf = self.services.cloudflare
+        planted = fakes.writer_record("tick", "settled", index_last_written_by="watcher")
+        cf.seed(PRIVATE, writer_state.KEY, planted)
+        cf.requests.clear()
+        rc, out, err = self.make("ship", "DATA_WRITER=watcher")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("a settled tick holds", out + err)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (deploy-api-worker)")
+        self.assertNotIn("writer-switch-prepare", self.steps(out))
+        self.assertFalse([c for c in self.calls("gcloud") if c["args"][:3] == ["run", "services", "update"]])
+        self.assertEqual(cf.stored(PRIVATE, writer_state.KEY), planted)
+        self.assertFalse([r for r in cf.requests if r[0] in ("PUT", "PATCH", "DELETE")])
+
     def test_a_failed_roll_after_the_switch_began_puts_the_tick_back_in_the_same_ship(self):
         # DATA_WRITER=watcher before the trailing season's window close and before season-file
         # ship 3 (this backend lists SEASON_WIDE_FIELDS): writer-switch-prepare begins the switch

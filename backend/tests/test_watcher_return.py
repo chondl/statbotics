@@ -75,6 +75,8 @@ def stores(monkeypatch):
     epoch = manifest.hist_epoch + 1
     header = {"hist_epoch": manifest.hist_epoch, "hist_epochs": {str(PAST): epoch}}
     private.put(seed_copy.INDEX_HEADER_KEY, json.dumps(header).encode(), "no-store", "application/json")
+    # The watcher's own index (its manifest object), which says which seasons are past.
+    private.put(adopt.MANIFEST_KEY, manifest.to_json().encode(), "no-store", "application/json")
     return gcs, epoch
 
 

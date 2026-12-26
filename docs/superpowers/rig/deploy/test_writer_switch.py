@@ -409,6 +409,27 @@ class Preconditions(SwitchCase):
         self.assertIn("index last written by watcher", str(e.exception))
         self.assertIsNone(ws.preconditions(fakes.writer_record()))
 
+    def test_a_refused_precondition_prints_its_line_and_changes_nothing(self):
+        # A record the contract accepts never fails the precondition (writer_state refuses a
+        # settled tick last written by a watcher first: test_ship_target's "a record saying a
+        # watcher wrote the index last"); the step's own refusal still prints the contract's
+        # line, writes no record version and rolls nothing.
+        self.plant("tick", "settled")
+        before = len(self.model.requests)
+        with mock.patch.object(ws, "preconditions", side_effect=ws.Refused("the switch record has the index last"
+                                                                            " written by watcher")):
+            e = self.ship("watcher")
+        self.assertIsInstance(e, ws.Refused)
+        with open(ws.CONTRACT) as f:
+            pattern = [x["pattern"] for x in json.load(f)["ship_log_lines"]["lines"]
+                       if x["format"].startswith("writer-switch: refused")][0]
+        refused = [line for line in self.lines if line.startswith("writer-switch: refused: ")]
+        self.assertEqual(refused, ["writer-switch: refused: the switch record has the index last written by watcher"])
+        self.assertRegex(refused[0], pattern)
+        self.assertNotIn("roll:starter", self.world.calls)
+        self.assertFalse([r for r in self.model.requests[before:] if r[0] == "PUT"])
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("tick", "settled"))
+
     def test_starting_line_names_what_the_switch_starts_from(self):
         # The index's own trailing season (M1: never CURR_YEAR - 1) and the release's mode.
         self.assertEqual(ws.starting({"trailing_year": 2026, "blobs": {}}, LISTED + ["SEASON_WIDE_FIELDS"]),

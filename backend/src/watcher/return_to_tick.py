@@ -28,7 +28,11 @@ and exit 3, having written nothing. A record that does not parse ends the job
   (``watcher/index_header.json``'s ``hist_epochs``, the higher of the two), in one
   ``manifest.json`` write through ``storage.update_manifest``, which marks the chained
   current-season render due when a season's team years changed, as ``parquet.write_parquet``
-  does. A table the watcher holds as Google's index names it is not written. That write
+  does, and retires in it a trailing season the watcher retired (its window close installed:
+  no trailing year, no entry of the season but its tables), so the resumed tick closes no
+  season a second time. The past seasons are those of the watcher's own index
+  (``watcher/manifest.json``'s ``trailing_year``), never the clock's. A table the watcher
+  holds as Google's index names it is not written. That write
   leaves the index pages read (``manifest.bin``, its team parts, the live copies) as the
   watcher wrote it (``update_manifest(..., index=False)``): built from Google's index, it
   would name every live season's files as at the switch until the tick's full cycle, which
@@ -95,12 +99,22 @@ def return_records(bucket: Any) -> None:
         line(key, True, len(body))
 
 
-def _tables() -> List[Tuple[str, bytes]]:
+def watcher_index() -> Manifest:
+    """The index the watcher last wrote (its manifest object, ``watcher/manifest.json``), whose
+    ``trailing_year`` says which seasons are past (``seed_copy.past_seasons``): the one source,
+    as at the adoption."""
+    got = store.read(adopt.MANIFEST_KEY)
+    if got is None:
+        raise NothingToReturn(f"the private bucket holds no {adopt.MANIFEST_KEY}")
+    return Manifest.from_json(got.body)
+
+
+def _tables(index: Manifest) -> List[Tuple[str, bytes]]:
     """(logical path, bytes) of each past season's table the watcher holds, in key order."""
     from src.google import parquet
 
     out: List[Tuple[str, bytes]] = []
-    for year in seed_copy.past_seasons():
+    for year in seed_copy.past_seasons(index):
         prefix = f"watcher/parquet/{year}/"
         for key, _ in site_store.private().list(prefix):
             table = key[len(prefix):-len(".parquet")]
@@ -108,8 +122,9 @@ def _tables() -> List[Tuple[str, bytes]]:
     return out
 
 
-def return_tables_and_epochs(bucket: Any) -> None:
+def return_tables_and_epochs(bucket: Any, index: Manifest) -> None:
     from src.google.storage import IMMUTABLE_CACHE
+    from src.google.year_path import year_from_path
 
     manifest = storage.read_manifest(bucket)
     if manifest is None:
@@ -119,7 +134,7 @@ def return_tables_and_epochs(bucket: Any) -> None:
         raise NothingToReturn(f"the private bucket holds no {seed_copy.INDEX_HEADER_KEY}")
     epochs = {str(y): int(e) for y, e in json.loads(raw.body)["hist_epochs"].items()}
     updates: Dict[str, str] = {}
-    for logical, body in _tables():
+    for logical, body in _tables(index):
         digest = content_hash(body)
         if manifest.hash_for(logical) == digest:
             line(logical, False, len(body))
@@ -131,7 +146,13 @@ def return_tables_and_epochs(bucket: Any) -> None:
         updates[logical] = key
         line(logical, True, len(body))
     raised = {y: e for y, e in epochs.items() if e > max(manifest.hist_epochs.get(y, 0), manifest.hist_epoch)}
-    if not updates and not raised:
+    # A trailing season the watcher retired (its window close's result installed: the
+    # watcher's index names no trailing year where Google's still does) is retired in Google's
+    # index too, as the tick's window close retires it in its manifest write: no trailing year
+    # or windows, no entry of the season but its tables. So the resumed tick has no close left
+    # to run (``data_main.close_needed``) and the season is closed once.
+    retired = manifest.trailing_year if index.trailing_year is None else None
+    if not updates and not raised and retired is None:
         line("manifest.json", False, len(manifest.to_json()))
         return
     chain = any(logical.endswith("/team_years.parquet") for logical in updates)
@@ -142,6 +163,12 @@ def return_tables_and_epochs(bucket: Any) -> None:
             m.hist_epochs[y] = max(m.hist_epochs.get(y, 0), e)
         if chain:
             m.chain_pending = True
+        if retired is not None:
+            for k in [k for k in m.blobs if year_from_path(k) == retired and not k.startswith("parquet/")]:
+                del m.blobs[k]
+            m.render_failed = [p for p in m.render_failed if year_from_path(p) != retired]
+            m.trailing_year = None
+            m.trailing_windows = {}
 
     # Google's index only: the index pages read (manifest.bin, its team parts, the live
     # copies) stays the watcher's, newer than this one, until the tick's full cycle publishes
@@ -150,13 +177,13 @@ def return_tables_and_epochs(bucket: Any) -> None:
     line("manifest.json", True, len(written.to_json()))
 
 
-def return_summaries(bucket: Any) -> None:
+def return_summaries(bucket: Any, index: Manifest) -> None:
     """Each past season's record summary the watcher holds (``watcher/records/{year}``, renewed
     by every past-season result it installed) to Google's ``state/records/{year}``, which the
     tick rebuilds the All time pair from, conditional on the generation read just before."""
     from src.site.records_files import summary_key
 
-    for year in seed_copy.past_seasons():
+    for year in seed_copy.past_seasons(index):
         got_private = store.read(seed_copy.records_key(year))
         if got_private is None:
             continue  # a season with no record summary (none since the records began)
@@ -172,9 +199,10 @@ def return_summaries(bucket: Any) -> None:
 
 def return_to_tick() -> None:
     bucket = storage._bucket()
+    index = watcher_index()
     return_records(bucket)
-    return_summaries(bucket)
-    return_tables_and_epochs(bucket)
+    return_summaries(bucket, index)
+    return_tables_and_epochs(bucket, index)
 
 
 def main() -> None:

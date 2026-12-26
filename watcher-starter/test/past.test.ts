@@ -386,11 +386,14 @@ describe("the trailing season's window close", () => {
 
   // A grant whose first cycle comes after Dec 28 00:00 Pacific takes the season as closed by
   // the tick. Its first watcher says what it holds (`GET /ready`'s `live_years`, from the past
-  // copy): one still holding the trailing season has it unretired (a writer switch whose
-  // starter came after the instant while the tick, paused, never ran the close), so the grant
-  // queues the close; one that holds only the current season confirms the tick's.
-  async function firstWatcherReady(liveYears: number[]): Promise<void> {
-    at("2026-12-28T09:00:00Z");
+  // copy): one still holding the trailing season has it unretired (an adoption over an index
+  // whose close has not run, whatever the clock), so the grant queues the close; one that
+  // holds only the current season confirms it closed. The answers are the contract's
+  // `window_close`, which backend/tests/test_watcher_window_close.py holds the real watcher's
+  // answers to, after an adoption past the instant and after the close's install.
+  const windowClose = contractJson.window_close;
+  async function firstWatcherReady(answer: unknown): Promise<void> {
+    at(windowClose.at);
     await cycle(settings);
     expect((await grant().state()).past.closed).toBe(2026);
     await putRequests([request({ kind: "resync", by: "writer-switch" })]);
@@ -398,15 +401,19 @@ describe("the trailing season's window close", () => {
     await cycle(settings);
     const w = (await grant().state()).watcher!.name;
     for (const p of ["/ready", "/resync"]) machines.of(w).answers.set(p, 200);
-    machines.of(w).bodies.set("GET /ready", { ready: true, live_years: liveYears });
+    machines.of(w).bodies.set("GET /ready", answer);
     advance(30_000);
     await cycle(settings);
     advance(30_000);
     await cycle(settings);
   }
 
+  it("the contract's window close is this suite's season", () => {
+    expect(String(windowClose.current_season)).toBe(settings.CURRENT_SEASON);
+  });
+
   it("queues the close when the first watcher still holds the trailing season after the instant", async () => {
-    await firstWatcherReady([2026, 2027]);
+    await firstWatcherReady(windowClose.ready_unretired);
     const st = await grant().state();
     expect(st.past.running!.name).toBe("past-2026-1");
     expect(machines.of("past-2026-1").spec!.entrypoint).toEqual(["python", "-m", "src.watcher.past_run", "--year", "2026", "--close"]);
@@ -414,13 +421,13 @@ describe("the trailing season's window close", () => {
   });
 
   it("queues none when the first watcher holds only the current season: the tick closed it", async () => {
-    await firstWatcherReady([2027]);
+    await firstWatcherReady(windowClose.ready_retired);
     const st = await grant().state();
     expect([st.watcher!.ready, st.past.running, st.past.queue, st.past.closed]).toEqual([true, null, [], 2026]);
   });
 
-  it("refuses a ready answer that does not say what the watcher holds: not ready", async () => {
-    at("2026-12-28T09:00:00Z");
+  it("refuses a ready answer that does not say what the watcher holds: not ready, the note ready-refused until a good one", async () => {
+    at(windowClose.at);
     await putRequests([request({ kind: "resync", by: "writer-switch" })]);
     await cycle(settings);
     const w = (await grant().state()).watcher!.name;
@@ -428,7 +435,21 @@ describe("the trailing season's window close", () => {
     machines.of(w).bodies.set("GET /ready", { ready: true });
     advance(30_000);
     await cycle(settings);
-    expect((await grant().state()).watcher!.ready).toBe(false);
+    advance(30_000);
+    await cycle(settings);
+    let st = await grant().state();
+    expect(st.watcher!.ready).toBe(false);
+    const note = st.record["ready-refused watcher"];
+    expect(note).toMatchObject({ kind: "ready-refused", subject: "watcher", count: 2 });
+    // Written where the failure check reads the source `starter`'s notes.
+    const stored = (await (await env.PRIVATE.get("failures/starter.json"))!.json()) as { notes?: unknown };
+    expect(JSON.stringify(stored)).toContain("ready-refused");
+    machines.of(w).bodies.set("GET /ready", windowClose.ready_retired);
+    advance(30_000);
+    await cycle(settings);
+    st = await grant().state();
+    expect(st.watcher!.ready).toBe(true);
+    expect(st.record["ready-refused watcher"]).toBeUndefined();
   });
 });
 

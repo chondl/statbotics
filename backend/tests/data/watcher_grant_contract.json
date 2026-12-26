@@ -74,6 +74,13 @@
       {"action": "stop", "at": "2026-03-21T21:00:30Z", "auth": false, "status": 401, "answer": {"detail": "Not authenticated"}}
     ]
   },
+  "window_close": {
+    "about": "A trailing season's window close owed after its instant: the watcher's GET /ready answers over a past copy that lacks the season (an adoption over an index still naming it trailing, whatever the clock) and over one that holds it (its close installed). backend/tests/test_watcher_window_close.py holds the real watcher's answers to these; watcher-starter/test/past.test.ts gives them to the grant, which owes the close on the first and on the second does not.",
+    "current_season": 2027,
+    "at": "2026-12-28T09:00:00Z",
+    "ready_unretired": {"ready": true, "live_years": [2026, 2027]},
+    "ready_retired": {"ready": true, "live_years": [2027]}
+  },
   "grant_to_container": [
     {"method": "GET", "path": "/ready", "body": null, "status": 200, "answer": {"ready": true, "live_years": [2026, 2027]}},
     {"method": "POST", "path": "/freeze", "body": null, "status": 200},

@@ -398,12 +398,19 @@ its first ready watcher: `GET /ready` answers `{"ready": true, "live_years": [..
 (`Watcher.years`, `past.live_years`, from the past copy), and a watcher that still computes
 the trailing season holds it unretired, so the grant owes the close and queues it at once
 (`closeOwedByWatcher`; nothing changes while a close is queued, running, kept or owed). A
-ready answer without `live_years` is not taken as ready. So a switch whose starter is
-deployed after 00:00 PT while the tick, paused, never ran the close still gets it (derived;
-`watcher-starter/test/past.test.ts`, "the trailing season's window close"). The watcher
-keeps computing the trailing season as a live season until the past copy holds it
-(`past.live_years`): so a watcher started between the close's date and the install of its result (on a day without play, which Dec 28 is; at a
-deploy; after a restart) holds what a watcher already running holds, never dropping the
+ready answer without `live_years` is not taken as ready, and stands as the note
+`ready-refused` of the source `starter` until a ready answer is. What the watcher holds rests
+on one source, the index: the adoption copies as past every season before the current one
+but the trailing season the adopted index names (`seed_copy.past_seasons`), whatever the
+clock; the clock-based rule it replaces copied a season past its close instant whose close
+had not run, so the watcher held it as past and nothing owed its close (the review of pull
+request 206, H1). So a switch whose adoption and starter come after 00:00 PT while the tick,
+paused, never ran the close still gets it, once (`test_watcher_window_close.py`, seen in the
+contained run; `watcher-starter/test/past.test.ts`, "the trailing season's window close", over
+the same contract answers `window_close`). The watcher keeps computing the trailing season
+as a live season until the past copy holds it (`past.live_years`): so a watcher started
+between the close's date and the install of its result (on a day without play, which Dec 28
+is; at a deploy; after a restart) holds what a watcher already running holds, never dropping the
 season's rows or its teams from the teams table and files, and the nightly pass, which reads
 the seasons by the same rule, computes them too. The index keeps the season's
 `manifest.blobs` entries and its `trailing_year` until the install: the close's result
@@ -512,9 +519,13 @@ What the first cycle writes is expected near zero (equivalence: the watcher's fi
 equal the tick's for the same answers; measured at 16 points and 5 week-1 cycles, ARCH §1),
 except the clock's files (home, Upcoming) and whatever TBA changed since the last tick. The
 row code version can differ between the server's image (Cloud Build) and the watcher's
-(`watcher_image.py`, packages by `uv`) if their Python or package versions differ; the rows
-are then sent once more (about 40,000 for 2027, under a minute at 800 rows a second and
-about 3 minutes at 226; believed), not a failure.
+(`watcher_image.py`, packages by `uv`) if their Python or package versions differ; every row
+is then built again (about 40,000 for 2027) and sent only where its bytes differ from the
+record's (`Rows.build` keeps a row only where its hash differs): none when the two codes make
+the same bytes, at most every row once (under a minute at 800 rows a second and about 3
+minutes at 226; believed), not a failure. Every later ship of a new release, season-file ship
+3 among them, builds every row again the same way (`test_watcher_ship_3.py`: a new code
+version, every row built, none sent).
 
 **What it writes per score.** The release decides, in one place: every writer of the tick
 and the watcher reads `settings.season_wide_left_out()` at call time (`storage`,
@@ -632,7 +643,12 @@ same ship, has deployed `required` (the record is `watcher`).
      `manifest.json`'s `hist_epochs` (the higher of the two), through `update_manifest` with
      `index=False`: Google's index only. The index pages read (`manifest.bin`, its team
      parts, the live copies) stays the watcher's, newer than Google's of the switch, until
-     the full cycle (step 5) publishes the tick's own;
+     the full cycle (step 5) publishes the tick's own. In the same write, a trailing season
+     the watcher retired (its window close installed: the watcher's index names no trailing
+     year where Google's does) is retired in Google's index as the tick's window close retires
+     it (no trailing year or windows, no entry of the season but its tables), so the tick,
+     resumed, finds no close to run and closes no season twice (`test_watcher_window_close.py`).
+     The past seasons are the watcher's index's (`seed_copy.past_seasons`), as at the adoption;
    - one line per object.
    Every file Google's index names is still in R2, since nothing deletes superseded files
    before G1.
@@ -679,7 +695,8 @@ What does not wait for the rehearsal: W1, W2 and W3.
   waited for (the owner's decision of Fri 2026-12-25); step 0 prints which of them came first.
 - **Season-file ship 3 after W2** is a hand-over to a watcher of the release that leaves the
   old fields out (the design, "Season-file ship 3 under the watcher"). Its first cycle, on the
-  recorded slice, sends no row and rewrites exactly the live season's 5 event files, its 128
+  recorded slice, under a new code version, builds all 624 rows again and sends none, and
+  rewrites exactly the live season's 5 event files, its 128
   team files and its season figures file, with 3 live copies, the index and the home file
   whose stamp moved; every row and file then equals the tick's own publish under `left_out`,
   with no failure and no note recorded (`test_watcher_ship_3.py`). On production's index of
@@ -780,8 +797,8 @@ The documents corrected at the plan's unit 8, each to say what follows:
 - WD "Cost through the year" and the server overview's watcher cost
   ([the overview](../plans/2026-12-17-server-on-cloudflare-overview.md)): ARCH §4's figures at
   6 GiB, as tabled here. Their lateness tables: ARCH §5's.
-- WD "Terms" and backend CLAUDE.md "The match-day watcher": 61 writes a score, measured
-  (`make season-file-volume`).
+- WD "Terms" and backend CLAUDE.md "The match-day watcher": 60 writes a score, measured Fri
+  2026-12-25 (`make season-file-volume`).
 - WDD "Running beside production until the cutover" and the docstring of
   `src/watcher/seed_copy.py`: the past copy is made by the adoption and installed by the
   watcher from each past-season run's result. `src/watcher/store.py`'s docstring:
@@ -867,7 +884,7 @@ replaced by the put-back (H1).
   before G1; the return job's restore branch goes. The removal's rules are recorded under
   "Where each job goes" as G1's input.
 - **M7. The season-file ships are not in the design.** Verified for the volume: production
-  under `embedded` writes about 2,200 files a score against the rehearsal's 45, and the
+  under `embedded` writes 2,212 files a score against the rehearsal's 45, and the
   starter refuses `left_out` on a production starter (`settings.ts` l.185-193). Now the
   season-file ships are placed in the timeline; the owner decided on Fri 2026-12-25 that W2
   may come before season-file ship 3, the watcher then writing the embedded set as the tick

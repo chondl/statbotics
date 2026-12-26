@@ -5,7 +5,8 @@ hands the write right to a watcher of the release that leaves them out.
 
 What this shows that no faster test can: the new release's first cycle, over the index, the
 records and the files the old watcher left, writes exactly what the tick's own publish under
-``left_out`` holds (every row and every prepared file, byte for byte), sends no row, and
+``left_out`` holds (every row and every prepared file, byte for byte), builds every row again
+under the new release's code version and sends none of them (their bytes are unchanged), and
 rewrites only the live season's event and team files, its season figures file and the files
 that follow the clock (with the index and the live copies), which is what the page's rule
 "prepared files change only by adding" allows at ship 3 and nothing more.
@@ -63,9 +64,25 @@ def test_ship_3_hands_over_from_an_embedded_watcher_to_one_that_leaves_the_old_f
     # rebuilds, reads the index and the records the old one wrote, and cycles at the same
     # moment of the same answers).
     monkeypatch.setattr(settings, "SEASON_WIDE_FIELDS", "left_out")
+    # A new release builds rows with another code version (`rows.inputs_version`: a digest of
+    # `src`, which ship 3 changes): its first cycle builds every row again.
+    from src.row_store import rows as row_code
+
+    old_version = row_code.inputs_version()
+    monkeypatch.setattr(row_code, "inputs_version", lambda: "5eaf11e03bed")
     sl.move(1)  # its journal's parts are named by the moment, as two real processes' are
     grant = Purging()
     new = sl.watcher(grant=grant, data_url=DATA_URL)
+    assert row_code.inputs_version() != old_version
+    rebuilt: List[int] = []
+    plan = new.rows.plan
+
+    def counted(year, objs, teams):
+        p = plan(year, objs, teams)
+        rebuilt.append(sum(len(tp.rebuild) for tp in p.tables.values()))
+        return p
+
+    new.rows.plan = counted
     seen_before = len(failures_seen)
     with sl.running(new):
         new.rebuild()
@@ -81,8 +98,11 @@ def test_ship_3_hands_over_from_an_embedded_watcher_to_one_that_leaves_the_old_f
     assert differences(rows, tick_rows) == []
     assert differences(files, tick_files) == []
 
-    # The first cycle sends no row: rows are built from the season's objects, never from files.
-    assert rows == old_rows and new.rows.rows_written == 0
+    # The first cycle builds every row again under the new code version and sends none: a row's
+    # body is built from the season's objects, never from files, so its hash is the one the row
+    # store holds (the release's rebuild, which a release that changed a row's bytes would send).
+    assert rows == old_rows and new.rows.rows_written == 0 and new.rows.upserted == 0
+    assert sum(rebuilt) == len(old_rows) > 500
     # It rewrites every event file and every team file of the live season (each loses its old
     # fields) and the season figures file (its event digests follow the event files), with the
     # live copies of those that have one and the index's names of the versioned ones; the

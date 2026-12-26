@@ -1378,10 +1378,11 @@ the tick imports it (`tests/test_watcher_isolation.py`).
   (`test_watcher_equivalence.py`, both values); the rehearsal runs `left_out`, where a score
   writes its forced set (its event's, its teams' and their events' files, the season lists
   and parts, the season figures file, home, Upcoming, records) and nothing else
-  (`test_watcher_volume.py::test_score_writes_forced_set`): 45 files and 61 writes for one
-  qualification score of the recorded season (measured, `make season-file-volume`; the
-  design's ceiling is 64), against 2,200 and 2,264 with the old fields
-  embedded. The nightly pass compares both families as it compares every other file. Past
+  (`test_watcher_volume.py::test_score_writes_forced_set`): 45 files and 60 writes for one
+  qualification score of the recorded season (measured Fri 2026-12-25, `make
+  season-file-volume`; the design's ceiling is 64), against 2,212 files and 2,267 writes with
+  the old fields embedded (`make season-file-volume SEASON_WIDE_FIELDS=embedded`, the same
+  day). The nightly pass compares both families as it compares every other file. Past
   seasons' inputs come from the past seasons' copy (`seed_copy`), made in production by the
   adoption at the writer switch and installed by the watcher from each past-season run's
   result; in the rehearsal by `python -m src.watcher.seed_copy`. The
@@ -1394,8 +1395,12 @@ the tick imports it (`tests/test_watcher_isolation.py`).
   (`{"ready": true, "live_years": [...]}`, `server.answer`): a grant whose first cycle came
   after a trailing season's close instant queues that close when its first ready watcher still
   computes the season (`watcher-starter/src/past.ts` `closeOwedByWatcher`), so 2026's window
-  close is done whether the writer switch comes before Mon 2026-12-28 00:00 PT, across it, or
-  after the tick's close.
+  close is done once whether the writer switch comes before Mon 2026-12-28 00:00 PT, across
+  it, or after the tick's close. **Which seasons are past has one source, the index**:
+  `seed_copy.past_seasons(index)` is every season before the current one but the index's
+  `trailing_year` (the adoption passes the index it adopts, the return job the watcher's own
+  `watcher/manifest.json`), never `trailing.is_live_year`; `Past.read` takes the summaries of
+  the seasons its copy holds (`tests/test_watcher_window_close.py`).
 - **A past-season result is kept until installed whole** (the rules in
   [the watcher-in-production details](../docs/superpowers/specs/2026-12-24-watcher-in-production-design-details.md),
   "Past-season runs"): `POST /past` refuses 409 a result an object of whose install is

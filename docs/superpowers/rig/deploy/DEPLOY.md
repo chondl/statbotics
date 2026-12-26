@@ -557,7 +557,9 @@ byte-equal, and the release of ship 3 leaves them out in both.
   watcher"): the new release's watcher renders every file at its first cycle and writes those
   whose bytes differ, every event file and team file of the live season and the season figures
   file, whose `event_digests` follow them in the same index write, with their live copies and the
-  index; it sends no row. On production's index of Sun 2026-12-20 that is about 8,820 files and
+  index. As at every ship of a new release, it builds every row again under the new code
+  version (about 40,000 for 2027) and sends those whose bytes differ: none, since ship 3
+  changes no row. On production's index of Sun 2026-12-20 that is about 8,820 files and
   as many Class A writes (224 event files of 2027, 8,597 team files), with purges of the index,
   the season figures file's live copy and the home files. No score is pending in January, so no
   `watcher-behind` and no lateness; `handover-check` sees the new watcher ready before that
@@ -636,7 +638,8 @@ From `tick` to `watcher` (W2: `DATA_WRITER=watcher` merged and shipped):
    cycle files_written=<n> rows_written=<n> row_code=<v>/<g> adopted=<v>/<g>` (the cycle's
    figures and the watcher's own row code from its cycle line at Sentry; the adopted records'
    row code, the tick's, from the teams table's last-sent record in the private bucket after
-   the adoption; when the two differ the first cycle sends every row once), records
+   the adoption; when the two differ the first cycle builds every row again and sends those
+   whose bytes differ, none when the two codes make the same bytes), records
    `first-cycle`, writes the judging starts of the watcher's group (`failure_check.py
    --judged-since watcher`), and settles the record at `watcher`.
 
@@ -648,11 +651,15 @@ an index naming 2026: the watcher computes 2026 as a live season, and at 00:00 P
 queues a past-season run with `close` for 2026, whose result is handed over at once and
 installed (the index write that names 2026's new epoch and drops its entries, its Events order
 files settled after it), equal to the tick's window close; no nightly pass starts until then,
-and `event/2026mnbt2`'s object stays, unnamed, until G1. A switch whose starter comes after
-00:00 PT while the tick, paused, never closed 2026 gets the close too: its first ready watcher's
-`GET /ready` names the seasons it computes, and one still computing 2026 makes the grant queue
-the close (the design, "2026's window close in either order"). The grant's line `{"request":
-"window close", "year": 2026, …}` (and `"window close owed"` in the last case) says when.
+and `event/2026mnbt2`'s object stays, unnamed, until G1. A switch whose adoption and starter
+come after 00:00 PT while the tick, paused, never closed 2026 gets the close too, once: the
+adoption takes the past seasons from the index it adopts, which still names 2026 as trailing,
+so 2026 stays out of the past copy whatever the clock; the first ready watcher's `GET /ready`
+names it, and the grant owes and queues the close (the design, "2026's window close in either
+order"; `backend/tests/test_watcher_window_close.py`). The grant's line `{"request": "window
+close", "year": 2026, …}` (and `"window close owed"` in the last case) says when. A way back
+after the watcher's close retires 2026 in Google's index too (the return job), so the tick does
+not close it again.
 
 **The put-back.** A step that fails, or a bound that passes, puts the tick back inside the
 same step: `writer-switch: put back from <writer> <step>: <reason>`, then the steps of the
@@ -2505,8 +2512,8 @@ taken as before. What a watcher run adds:
   `MATCHDAY_SEASON_WIDE_FIELDS`; §1, "The season-file ships"): the watcher, the rehearsal
   pipeline and the fill job's reference publish all write as production will after ship 3,
   so rule 4 compares files written alike, and a score writes its forced set alone (45 files
-  and 61 writes for one qualification score of the recorded season, measured by `make
-  season-file-volume` under the design's 45 and 64; 388 and 437 for a week-1 score).
+  and 60 writes for one qualification score of the recorded season, measured Fri 2026-12-25
+  by `make season-file-volume` under the design's 45 and 64; 388 and 437 for a week-1 score).
 - **On this machine, before a real run**: `make matchday-local DAY=2026-03-21 PIPELINE=watcher
   SEASON_WIDE_FIELDS=left_out` (and `=embedded`) runs the real watcher over the whole day,
   compares it with the tick's publish written under the same value and prints
