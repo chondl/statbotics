@@ -81,6 +81,8 @@ class World:
         self.watcher_ready_after_s = 40
         self.watcher_never_ready = False
         self.google_index = dict(CLOSED_INDEX)
+        # Google's row store ledger (`state/row_store/main/owed.json`'s `owed`): owing nothing.
+        self.google_owed = {}
         self.listed = list(LISTED)
         # The first cycle's line: the watcher's own row code, here another image's than the
         # adopted records'.
@@ -199,6 +201,10 @@ class World:
     def google_manifest(self):
         self._op("google-manifest")
         return self.google_index
+
+    def google_ledger(self):
+        self._op("google-ledger")
+        return dict(self.google_owed)
 
     def list_watcher(self):
         self._op("list-watcher")
@@ -430,6 +436,26 @@ class Preconditions(SwitchCase):
         self.assertFalse([r for r in self.model.requests[before:] if r[0] == "PUT"])
         self.assertEqual((self.record()["writer"], self.record()["step"]), ("tick", "settled"))
 
+    def test_refuses_while_google_s_ledger_owes_rows(self):
+        """The review of pull request 207 (M2): the adoption copies Google's row store ledger,
+        and no watcher pays a past season's debt, so the switch begins only from a ledger owing
+        nothing: refused with its line, nothing changed; an empty ledger (or none) switches."""
+        self.plant("tick", "settled")
+        self.world.google_owed = {"2019": {"since": 1, "rows": 7, "changed": 0, "changed_since": None},
+                                  "2027": {"since": 2, "rows": 3, "changed": 3, "changed_since": 2}}
+        before = len(self.model.requests)
+        e = self.ship("watcher")
+        self.assertIsInstance(e, ws.Refused)
+        self.assertIn("writer-switch: refused: Google's row store ledger owes 10 rows (2019: 7, 2027: 3); the"
+                      " daily sweep and the seasons' publishes pay them, and the switch waits for a ledger owing"
+                      " nothing", self.lines)
+        self.assertNotIn("roll:starter", self.world.calls)
+        self.assertFalse([r for r in self.model.requests[before:] if r[0] == "PUT"])
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("tick", "settled"))
+        self.world.google_owed = {}
+        self.assertIsNone(self.ship("watcher"))
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("watcher", "settled"))
+
     def test_starting_line_names_what_the_switch_starts_from(self):
         # The index's own trailing season (M1: never CURR_YEAR - 1) and the release's mode.
         self.assertEqual(ws.starting({"trailing_year": 2026, "blobs": {}}, LISTED + ["SEASON_WIDE_FIELDS"]),
@@ -443,7 +469,7 @@ class TickToWatcher(SwitchCase):
         self.assertIsNone(self.ship("watcher"))
         calls = [c for c in self.world.calls if c not in ("executions", "starter-present", "figures")]
         self.assertEqual(calls, [
-            "deploy-api-worker:none", "google-manifest", "list-watcher", "roll:starter", "pause", "adopt",
+            "deploy-api-worker:none", "google-ledger", "google-manifest", "list-watcher", "roll:starter", "pause", "adopt",
             "holder:required", "starter-deploy", "judged-since:watcher"])
         steps = [line.split()[3] for line in self.record_lines()]
         self.assertEqual(steps, ["settled", "prepared", *SWITCH_STEPS, "settled"])

@@ -65,6 +65,8 @@ REPO = HERE.parents[3]
 CONTRACT = REPO / "backend" / "tests" / "data" / "watcher_production_contract.json"
 CALENDAR_KEY = "watcher/calendar.json"
 TEAMS_RECORD_KEY = "state/row_store/main/teams.json"
+# Google's row store records, its ledger `owed.json` among them (backend record.owed_key).
+LEDGER_PREFIX = "state/row_store/main/"
 SEASON_WIDE = "SEASON_WIDE_FIELDS"
 USER_AGENT = "statbotics-rig/1 (writer-switch)"
 # The write right's lease (WATCHER_LEASE_S, backend/src/settings.py's TUNABLE_DEFAULTS): a watcher
@@ -142,6 +144,18 @@ def preconditions(record):
     if record["index_last_written_by"] != "tick":
         raise Refused(f"the switch record has the index last written by {record['index_last_written_by']}")
     return None
+
+
+def ledger_owes_nothing(owed):
+    """Google's row store ledger (`state/row_store/main/owed.json`'s entries) owes nothing, or
+    Refused naming each entry's rows (the review of pull request 207, M2). The adoption copies it
+    and no watcher pays a past season's debt, so a switch begins only from a ledger the tick has
+    paid: the daily sweep pays every entry, a season's publishes its own."""
+    if owed:
+        rows = sum(int(e["rows"]) for e in owed.values())
+        each = ", ".join(f"{k}: {int(e['rows'])}" for k, e in sorted(owed.items()))
+        raise Refused(f"Google's row store ledger owes {rows} rows ({each}); the daily sweep and the seasons'"
+                      " publishes pay them, and the switch waits for a ledger owing nothing")
 
 
 def starting(google_index, listed):
@@ -283,6 +297,7 @@ class Switch:
         if data_writer == "watcher" and self.record["writer"] == "tick":
             try:
                 preconditions(self.record)
+                ledger_owes_nothing(self.ops.google_ledger())
             except Refused as e:
                 self.say(f"writer-switch: refused: {e}")
                 raise
@@ -535,6 +550,20 @@ class CloudOps:
 
     def google_manifest(self):
         return json.loads(self._gcloud("storage", "cat", f"gs://{self.a.google_bucket}/manifest.json", timeout=300))
+
+    def google_ledger(self):
+        """The entries of Google's row store ledger (`record.read_owed`'s object): none when the
+        prefix lists no ledger (an absent ledger owes nothing, as the pipeline reads it); a
+        ledger not of the record's shape fails the step."""
+        prefix = f"gs://{self.a.google_bucket}/{LEDGER_PREFIX}"
+        url = prefix + "owed.json"
+        if url not in self._gcloud("storage", "ls", prefix, timeout=300).split():
+            return {}
+        obj = json.loads(self._gcloud("storage", "cat", url, timeout=300))
+        if not isinstance(obj, dict) or not isinstance(obj.get("owed"), dict) or not all(
+                isinstance(e, dict) and "rows" in e for e in obj["owed"].values()):
+            raise StepFailed(f"{url} is not a row store ledger")
+        return obj["owed"]
 
     def list_watcher(self):
         done = subprocess.run([sys.executable, "-m", "src.settings", "--list", "watcher"], cwd=self.a.backend_dir,

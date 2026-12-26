@@ -1931,6 +1931,22 @@ class WriterSwitchShip(MakeCase):
         self.assertEqual(cf.stored(PRIVATE, writer_state.KEY), planted)
         self.assertFalse([r for r in cf.requests if r[0] in ("PUT", "PATCH", "DELETE")])
 
+    def test_a_switch_is_refused_while_google_s_ledger_owes_rows(self):
+        # The review of pull request 207 (M2): writer-switch-prepare reads Google's row store
+        # ledger beside its manifest and refuses while it owes anything; the ship ends at
+        # writer-switch-prepare with the record a settled tick, nothing rolled.
+        ledger = "gs://statbotics-staging-site/state/row_store/main/owed.json"
+        self.answer("gcloud", ["storage", "ls", "gs://statbotics-staging-site/state/row_store/main/"],
+                    f"gs://statbotics-staging-site/state/row_store/main/teams.json\n{ledger}\n")
+        self.answer("gcloud", ["storage", "cat", ledger], json.dumps(
+            {"schema": 1, "owed": {"2019": {"since": 1, "rows": 7, "changed": 0, "changed_since": None}}}))
+        rc, out, err = self.make("ship", "DATA_WRITER=watcher")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("writer-switch: refused: Google's row store ledger owes 7 rows (2019: 7)", out)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (writer-switch-prepare)")
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("tick", "settled"))
+        self.assertFalse([c for c in self.calls("gcloud") if c["args"][:3] == ["run", "services", "update"]])
+
     def test_a_failed_roll_after_the_switch_began_puts_the_tick_back_in_the_same_ship(self):
         # DATA_WRITER=watcher before the trailing season's window close and before season-file
         # ship 3 (this backend lists SEASON_WIDE_FIELDS): writer-switch-prepare begins the switch
