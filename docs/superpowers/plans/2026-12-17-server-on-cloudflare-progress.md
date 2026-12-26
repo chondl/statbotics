@@ -270,6 +270,22 @@ differ`. `make sentry-open`: STATBOTICS-PAGES-A (an extension's
 `runtime.sendMessage` error: no frames, no file; no site code calls it) and -B (`Script
 error.` of another origin, no file) resolved with comments saying why.
 
+**The publish part again, 16:18 to 16:21 PT.** The contained tests first (`runner.test.ts`
+"the read after a commit, against the cache's bound": 5 passed, the half-second publish
+seen). Run `20261226T001824Z-79384c707bc4.jsonl`, `PART=publish` with `WINDOW_OVERRIDE`,
+then `pause-cron`, `make reprocess-curr-year` 16:19:28 to 16:21:04 PT, `resume-cron`.
+Publish 103 seen: the previous answer asked at its opening, the read 6.1 s after the commit
+`equal`, the read at 30.1 s `equal`, 0 Worker defects; verdict `fail` on item 6's statuses
+alone: `/v3/team/0` (publish/3 and /12) answered 404 where its line states 200. The
+catalogue's team with no events was team 0, which is gone from the teams table (the
+lookups part's `lookups/46` answered 404 at both sides in the afternoon run, and publish 98's
+lines carried the same two 404s). `make synthetic-catalogue` at 16:28 PT made it again (team
+10; 8,518 teams against 8,529; committed `1dba552c`); `api-worker/test/s1` 97 passed. The
+publish part has to run once more over the new catalogue, with a publish, before line 4 can
+be met. Stalls around the recompute: 5.9 s of loop stall in the five minutes to 16:20 PT
+(real clients at most 1.3 s), 3.8 s to 16:25 PT (`GET /v3/matches` up to 2.0 s, 0.63 s behind
+a stall); the 18 s stall of 15:47 PT did not repeat in the ten minutes after.
+
 ### Before the cutover ship: the conditions on Fri 2026-12-25 evening
 
 | Line | State | Evidence |
@@ -277,7 +293,7 @@ error.` of another origin, no file) resolved with comments saying why.
 | 1 Phase 1 verified | waived | the owner's decision of Thu 12-24 |
 | 2, 7 to 14, 17 | met | as Fri 12-25 afternoon |
 | 3 Every difference classified | met | `make compare-live` on `79384c70`: `D` = 0 |
-| 4 The synthetic test passed | not met | its publish part not yet judged under the new item 6: no publish seen |
+| 4 The synthetic test passed | not met | the publish part of 16:18 PT: reads after the commit equal at 6 s and 30 s, no Worker defect, verdict fail on the stale catalogue's team 0 (404 stated 200); to run again over the new catalogue |
 | 5 The timing verdict, 6 the 5xx share | met | the cutover report above; bursts 7/7 in the afternoon run |
 | 15 The publish step's cost | waived | the owner's decision of Thu 12-24 |
 | 16 The synthetic test after the fixes | not met | as line 4 |
