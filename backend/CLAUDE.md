@@ -1418,9 +1418,16 @@ the tick imports it (`tests/test_watcher_isolation.py`).
   after its last drain, before the right is given up), so the nightly pass on a night with
   no watcher compares what the last watcher published; it freezes nothing when it lost the
   right or an install is half done. A watcher that ended uncleanly makes the grant queue a
-  resynchronisation, and that next watcher freezes at its own stop. `/freeze` drains the
-  writers before it computes the digests and answers 409 while an install's writes are not
-  done.
+  resynchronisation, and that next watcher freezes at its own stop. **The freeze before a
+  night's pass is asked, then read back**: `POST /freeze {"night"}` answers at once
+  (`Watcher.ask_freeze`), the cycle's thread freezes after its cycle in progress
+  (`Watcher.freeze_for`), and `GET /freeze` answers the ask's state, which the grant reads at
+  its next alarms (`frozenFor` in `watcher-starter/src/grant.ts`). Never hold a request open for
+  work the cycle's thread does: it takes calls only after a cycle and its pause, up to 30.9 s
+  over the whole 2026 season against the grant's 10 s call bound (`make freeze-measure`; the
+  freeze itself 0.92 s, 7.76 MB). The freeze drains the writers before it computes the digests,
+  prints `WATCHER freeze: …` with its parts, and is refused while an install's writes are not
+  done (`POST /freeze` answers 409).
 - **`Rows.load` forgets only its own season's held records** (`state_objects.release_r2` on
   each of the season's record keys): the copies held of another season's are the ETags its
   next record write is made over, and forgetting every season's would make that write one
@@ -1497,7 +1504,10 @@ the tick imports it (`tests/test_watcher_isolation.py`).
 - **The nightly pass over a recorded match day** (`TBA_URL` not TBA's own,
   `nightly.recorded_match_day`) leaves out the icons and the past season's recheck, whose paths
   no match day's recording holds; every other path it asks still fails when the recording lacks
-  it (`tests/test_watcher_nightly_recorded.py`).
+  it (`tests/test_watcher_nightly_recorded.py`). A past-season run there leaves out its icons
+  the same way (`past_run.run`); its season's paths come from the stand-in's past recordings
+  (`STAND_IN_PAST_RECORDINGS`, made by `make matchday-record-past SEASON=2025` from production's
+  TBA cache archive).
 - `seen` and `written` are written a part per cycle (`src/watcher/journal.py`);
   `matchday/watcher_lines.py` joins the parts.
 

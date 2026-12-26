@@ -632,9 +632,14 @@ From `tick` to `watcher` (W2: `DATA_WRITER=watcher` merged and shipped):
    `required` through Cloudflare's script settings, read back (`holder`, which also records the
    index as the watcher's: from here a watcher may write); a `resync` request is added to the
    request list and the production starter `statbotics-watcher` is deployed with the release's
-   image and its secrets (`starter`).
+   image and its secrets, its workers.dev address on, then armed: `POST /arm` there with the
+   bearer token derived from the deploy token (`starter-arm: the grant's alarm set at once`),
+   so the grant's first alarm does not wait for the Worker's cron (seen 8.0 and 9.5 minutes
+   after a deploy); asked 24 times 5 s apart, and a starter that answers none of them, or
+   answers 401, fails the step (`starter`).
 4. The step waits until the grant's calendar names a ready watcher of this release and the
-   source `watcher` has finished a cycle (bounded by 900 s), prints `writer-switch: first
+   source `watcher` has finished a cycle (bounded by 900 s from the starter's deploy: about
+   190 s of it used at the observations' figures, derived), prints `writer-switch: first
    cycle files_written=<n> rows_written=<n> row_code=<v>/<g> adopted=<v>/<g>` (the cycle's
    figures and the watcher's own row code from its cycle line at Sentry; the adopted records'
    row code, the tick's, from the teams table's last-sent record in the private bucket after
@@ -642,6 +647,40 @@ From `tick` to `watcher` (W2: `DATA_WRITER=watcher` merged and shipped):
    whose bytes differ, none when the two codes make the same bytes), records
    `first-cycle`, writes the judging starts of the watcher's group (`failure_check.py
    --judged-since watcher`), and settles the record at `watcher`.
+
+**What to expect at the switch** (the design's "W2's gates after the observations"):
+
+- *Before it*: a daily sweep has run since the last ship that changed `backend/src`, and the
+  tick's run line shows `row_store_owed` 0, so the ledger the adoption copies owes nothing.
+- *No writer for about 9 to 9.5 minutes* (derived) from the drain's end to the first cycle's
+  writes: the adoption 350 to 367 s (seen), the holder about 5 s (derived), the request and the
+  starter's deploy 18 to 23 s (seen), the arm and first alarm a few seconds (believed), the
+  container's start and rebuild 131 s (seen), the first cycle's hand-over about 38 s (seen). A
+  change at TBA in that time reaches the site at the first cycle.
+- *The first cycle's rows*: `rows_written` near 0 on a day without play (derived). Rows are sent
+  only where their bytes differ from the adopted records'; the row code (`row_code=` beside
+  `adopted=`) decides only which rows are built again. Equal codes are expected (one commit,
+  pinned packages, the digest version `9b9da2a5` seen in both images); were they to differ,
+  every row (about 48,000 for 2026 and the teams, a few hundred for 2027) would be built again,
+  about 1 to 2 minutes more in the first cycle (21.8 s for 40,293 rows on an aarch64 Linux
+  machine, 3 to 5 times that in production's processes; derived), still sent only where the
+  bytes differ. Were every
+  row sent, about 53 s at 908 rows a second (the rehearsal's first watcher, seen, which started
+  from records its setup had emptied). No alert follows either way: nothing judged under the
+  watcher counts a row debt, and the API answers the same bytes throughout.
+- *What can mail the owner*: Sentry's uptime monitor (two failed failure-check calls in a row,
+  5 minutes apart, then the recovery) and a Sentry error (a newly failing source, a run's
+  uncaught exception, a route error). During the switch the check judges `writer-switch` alone,
+  late only past the record's `bound_at`, so a switch whose steps keep their bounds mails
+  nothing; the adoption's job sends `run-failed` if it raises. Once the record is `watcher`, a
+  newly failing source of the watcher's group mails: `starter` (`purge-failed`,
+  `requests-refused`, `request-refused`, `past-refused`), `watcher` (`watcher-differs` after
+  the first night's pass, `watcher-lease-lost`), `watcher-nightly` (late 26 h after its last
+  pass), `past-season-run` (`past-run-ended`, as for 2026's window close when the switch comes
+  first). A put-back or the way back mails only if a step outlives its bound or the return job
+  or the full cycle raises; the tick resumes with the watcher's records and a ledger owing
+  nothing (the return job), so no `row-store-owed` follows from the switch, while a failure
+  that stood in a tick source's record before the switch stands again.
 
 **2026's window close and the writer switch, in either order.** A switch after the tick's
 window close (Mon 2026-12-28 00:00 PT and the first tick after it) starts from an index with
@@ -702,7 +741,7 @@ an earlier ship left past its bound is taken up again with a bound of its own (`
 resumed returning …`), so the next ship finishes it. Then it runs the return job
 `statbotics-return` (`python -m src.watcher.return_to_tick`, source `writer-switch-jobs`;
 `returned`: the records, the past seasons' record summaries, tables and epochs into Google's
-storage, and Google's `manifest.json` only, the index pages read left as the watcher wrote it);
+storage, the row store's ledger written owing nothing (the adoption's copy is the switch's), and Google's `manifest.json` only, the index pages read left as the watcher wrote it);
 sets the holder `none` (`holder-none`); rolls the server with `WATCHER_RUNS=none` (`rolled`:
 the refusal goes off only now, after the starter is gone, so no writing route writes while a
 watcher may); runs `reprocess-curr-year`'s full cycle at the server's own address and waits
@@ -2463,7 +2502,10 @@ taken as before. What a watcher run adds:
   publish of the run's watcher is then refused.
 - **The row store's records**: the watcher keeps them in the private bucket
   (`ROW_STORE_RECORDS=r2`); the tick, its jobs and the rehearsal pipeline in Google's storage
-  (`google`, which every roll and job sets).
+  (`google`, which every roll and job sets). A run's setup deletes the watcher's records
+  (`setup.watcher_kept`), so the run's first watcher cycle sends every row of the season
+  (47,780 for the whole 2026 recording: 52.6 s at 908 rows a second, Sat 2026-12-26); production's
+  first cycle starts from the records the adoption copies instead.
 - **The watcher's settings** (`backend/src/settings.py`): what a watcher process must hold,
   `REQUIRED_WATCHER` (no Google setting; `ROW_STORE_RECORDS=r2`), checked by `python3 -m
   src.settings --check watcher`, and its tunables `WATCHER_TUNABLES`, each with its default
@@ -2503,7 +2545,39 @@ taken as before. What a watcher run adds:
   (`TBA_AUTH_KEY`), the deploy token (`PURGE_TOKEN`), the rehearsal token, the R2 key and the
   row store's token, each piped from Google's secret store or the environment. The running
   instance, if any, is then stopped through `POST /rehearsal/restart`, so the grant starts one
-  with the run's settings (a deploy does not replace a running instance).
+  with the run's settings (a deploy does not replace a running instance). Once its secrets are
+  set the deploy arms the grant (`POST /arm` at the workers.dev address, as production's deploy
+  does, §1, "The writer switch"), so the first alarm does not wait for the cron.
+- **Past seasons in the stand-in.** The stand-in serves past seasons' recordings beside the
+  run's, for the watcher's past-season runs. `matchday.env`'s `MATCHDAY_PAST_SEASONS` names them
+  (`2025`, or `none`); the rig passes each as `STAND_IN_PAST_RECORDINGS`, a required setting of
+  the stand-in, checks at `checks` that each recording exists and reads it back with the other
+  settings. A path of a past recording's season (`events/2025`, `districts/2025`, `event/2025…`,
+  `district/2025…`) is answered from that recording alone, its final answer at every rehearsal
+  time; every other path, TBA's team pages among them, from the run's recording; a path its
+  recording lacks is answered 422 "not recorded" and listed, never looked for in the other. The
+  health read names each recording. `make matchday-record-past SEASON=2025` makes a past season's
+  recording from production's TBA cache archive `tba-cache/2025.tar.gz` (read by generation,
+  never written) into the rehearsal bucket's `recordings/2025/`, the one destination it accepts,
+  which the stand-in's account reads and the setup's emptying keeps; the inputs bucket
+  `statbotics-matchday-inputs` is never written. Each answer is TBA's last 200 as the cache holds
+  it, as JSON rather than TBA's bytes, dated by the archive's generation, with no answer time
+  (the stand-in draws waits from the run's recording). It prints every path a past-season run's
+  ingest asks that the archive lacks; such a path stops a past-season run, so the list says what
+  an observation of one will meet. A past-season run over the stand-in leaves out its icons, as
+  the nightly pass does there (no recording holds team media).
+- **Three containers at once.** `make matchday-past-request YEAR=2025` adds a past-season request
+  to the rehearsal's request list. Added a few minutes before 03:00 Pacific of the plan's watch
+  day, the grant starts the run beside the watcher at once and the nightly pass beside both at
+  03:00, once the watcher's freeze is read back done: a watcher, a nightly pass and a past-season
+  run at once, with the run going on to its end and its peak memory at 6 GiB (its run line's
+  `rss_peak_mb`, the grant's `past_done` line). Nothing in the grant serialises the three starts
+  (`watcher-starter/test/past.test.ts`, "three containers at once").
+- **The freeze's time** at production's size: `make freeze-measure DAY=2026-03-21` runs the real
+  watcher over the whole 2026 recording (less the 17 events the stand-in cannot place) on this
+  machine and prints the freeze's seconds, parts and bytes and how long a call held open for it
+  would wait (Sat 2026-12-26: ask answered in 0.1 ms, freeze 0.92 s, 7.76 MB, a cycle 11.1 s,
+  a held call up to 30.9 s against the grant's 10 s). It reaches nothing outside the machine.
 - **Rule 4's reference.** After the day, `watcher stop` stops the watcher, so what it published
   is what is judged. `reference` puts the rehearsal's Google bucket back to the morning's start
   (`matchday.setup --google-only`: past seasons' tables alone, the R2 buckets untouched), then

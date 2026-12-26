@@ -114,7 +114,8 @@ flowchart TB
   request limit, 3,600 s); the adoption copies
   the index, the row store's records and the past seasons; the production API Worker's
   holder becomes `required`; the production starter is deployed with a resynchronisation
-  queued on the request list; the ship waits for the first watcher's first cycle.
+  queued on the request list and armed at once (its grant's first alarm set by the deploy,
+  not left to the Worker's cron); the ship waits for the first watcher's first cycle.
 - **A writer switch that cannot complete puts the tick back in the same step.** Any step
   that fails, or a bound that passes, makes `writer-switch` run the way back's steps from
   the step the record names: the starter removed, the return job if a watcher may have
@@ -249,6 +250,14 @@ flowchart TB
   watcher wrote when it stopped, after its last writes; a watcher that ended uncleanly
   froze nothing, so the grant has the next watcher resynchronise, and it freezes at its own
   stop. The pass runs its health checks, icons, dated copies and recheck every night.
+- **On a night with a watcher running** (a watch day across 03:00 Pacific, as events abroad
+  make it) the grant asks the watcher to freeze and reads back that it did: the ask is
+  answered at once, the watcher freezes between two cycles, and the pass starts at the alarm
+  that reads the freeze done, about one cycle after 03:00. No request waits for the freeze: a
+  call held open for it waits for the cycle in progress and the pause after it, up to 31 s
+  over the whole 2026 season against the grant's 10 s bound, though the freeze itself takes
+  under a second (measured, the details' "The nightly pass on a night with a watcher
+  running").
 - **Restarts and deploys at any moment**: pages read static files and the API answers from
   the row store whether or not a watcher runs. A deploy hands over with no cycle left
   without a writer ([Lateness across a ship and a host restart](#lateness-across-a-ship-and-a-host-restart)).
@@ -297,6 +306,78 @@ read from its own records and written into the details' table of outside systems
 4. The adoption's duration, from one run under `tick` (it writes only the private bucket's
    keys nothing in production reads before W2, and a second run writes only what changed),
    so W2's gap without a writer is known.
+
+## W2's gates after the observations
+
+The observations ran on Sat 2026-12-26 on rehearsal-named resources (the details' "Outside
+systems" table holds each mark). W2 is gated on the fixes they called for being shipped in a
+W1: every ETag a conditional write is made over read at R2's S3 interface (the v4 read gives
+JSON objects of 51 bytes or more a weak ETag, which the S3 interface refuses, so W2's first
+move of the switch record would have failed); the starter purging live copies whose names
+carry `=` (refused, they would stand as `purge-failed` under the watcher); the freeze asked
+and then confirmed, so a nightly pass starts beside a running watcher; the starter armed at
+deploy; and the way back leaving the tick a ledger owing nothing. Two observations remain for
+the next observation run, neither gating W2, since W2 queues no past-season run and no watch
+window opens at 03:00 Pacific in January: a past-season run over 2025 to its end with its
+peak memory at 6 GiB, and a watcher, a nightly pass and a past-season run at once. The
+stand-in now serves a past season's recording and the rehearsal can ask the run, so that run
+can show both. A further gate, so that a put-back finds no old debt: W2 comes after a daily
+sweep that followed the last ship changing `backend/src`, with the tick's run line showing
+`row_store_owed` 0.
+
+**W2's gap without a writer**, from the tick's last write (the jobs paused, the drain ended)
+to the watcher's first writes, on a day without play:
+
+| Step | Seconds | Mark |
+|---|---|---|
+| The adoption: the job's creation and execution | 350 to 367 | seen, twice |
+| The holder set and read back | about 5 | derived from the rehearsal's holder step |
+| The `resync` request and the starter's deploy with its six secrets | 18 to 23 | seen, the handovers' deploys |
+| The arm and the grant's first alarm | a few | believed |
+| The container's start and rebuild until ready | 131 | seen, alarm to ready, twice |
+| The first cycle until its rows and files are handed over | about 38 | seen |
+| **The gap** | **about 545 to 570, 9 to 9.5 minutes** | derived |
+
+The adoption is two thirds of it. Before the arm, the first alarm waited for the Worker's cron,
+8.0 and 9.5 minutes after a deploy (seen), which made the gap 15 to 19 minutes and left the
+first-cycle bound (`WRITER_SWITCH_FIRST_CYCLE_S`, 900 s from the starter's deploy) 160 to
+250 s to spare; armed, the bound holds about 190 s of work and about 710 s to spare
+(derived). A change at TBA in the gap reaches the site at the first cycle.
+
+**The first cycle's rows.** The first cycle sends only rows whose bytes differ from the adopted
+records', none on a day without play (derived): the observations' resend of every row (47,780
+rows in 52.6 s) came from the rehearsal's setup emptying the watcher's records, and their two
+row codes from the two seasons they were computed for. Were every row sent, about 53 s at the
+rate seen; nothing judged under the watcher counts a row debt, so no alert follows either way,
+and the API answers the same bytes throughout (the details' "The first start over
+production's full state").
+
+**What can mail the owner.** Two things mail: Sentry's uptime monitor on the failure check
+(after two failed calls in a row, 5 minutes apart, and again on recovery), and a Sentry error,
+which a newly failing source, an exception that ends a run (`run-failed`) and a route error
+each send once.
+
+- *During a switch* the failure check judges `writer-switch` alone, late only once the
+  record's step outlives its bound: a switch whose steps keep their bounds answers 200
+  throughout, and the roll's new revision loses at most one call, which does not mail. An
+  adoption that raises sends `run-failed`. A step that fails or outlives its bound puts the
+  tick back; the uptime monitor mails only if the record's bound passes first (a ship's
+  process that died mid-step).
+- *Once the record is `watcher`* the judged group starts from that moment (no lateness at
+  birth). A newly failing source of the group mails: `starter` (`purge-failed`, a request list
+  refused, a request dropped, a result refused), `watcher` (`watcher-differs` from the first
+  night's pass, `watcher-lease-lost`, late only inside a watch window), `watcher-nightly`
+  (late 26 h after its last pass, or failed), `past-season-run` (`past-run-ended`, as for
+  2026's window close when the switch comes before Mon 2026-12-28). Notes (`instance-ended`,
+  `freeze-refused`, `ready-refused`, TBA's notes) do not mail.
+- *During a put-back or the way back* the failure check judges `writer-switch` alone until the
+  record settles at `tick`, as above; the return job and the full cycle each send `run-failed`
+  if they raise. Once at `tick`, the tick's sources are judged from that moment, and the full
+  cycle and the first ticks publish against the watcher's returned records and a ledger owing
+  nothing, so no `row-store-owed` follows from the switch's ledger. A failure that already
+  stood in a tick source's record before the switch, still within its visibility, stands again
+  (one uptime mail if it makes the check 503; its Sentry error was sent when it was first
+  recorded).
 
 ## The way back, and the point of no return
 
@@ -347,7 +428,7 @@ Nothing in the writer switch waits for the rehearsal. The retirement does.
 | Window close of 2026 | Mon 2026-12-28 00:00 PT: the first tick after it, or, when the writer switch came before, the past-season run the grant queues | the writer of the moment, by itself | 2026 retired under its epoch; its season figures file written; `event/2026mnbt2` unnamed (its object deleted by the blob collection while the tick's jobs run, by Wed 2026-12-30, else kept until G1) |
 | The matching-files change | shipped Fri 2026-12-25 20:13 PT, release `6e0356c3cf41` | the season-file work's tests | Pages join only matching files |
 | Season-file ship 3 | earliest Fri 2027-01-01 20:14 PT, before or after W2 | 7 days from season-file ship 2's `shipped` line with no ship of pages reading the old fields since; 7 days from the matching-files change's `shipped` line | The old fields leave live seasons' files; `SEASON_WIDE_FIELDS` removed. Under the watcher, a hand-over whose first cycle rewrites the live season's event and team files |
-| **W2: the writer switch** | a day without play, after all of its gates | the routing switch in force 24 h through one daily sweep; the four observations; units 1 to 5 shipped in W1 | `DATA_WRITER=watcher`: the switch record moves through the switch, the server refuses writes, the scheduler jobs pause, the adoption runs, the holder becomes `required`, the production starter runs and its watcher writes production |
+| **W2: the writer switch** | a day without play, after all of its gates | the routing switch in force 24 h through one daily sweep; the four observations, and the fixes they called for shipped in a W1 ([W2's gates after the observations](#w2s-gates-after-the-observations)); units 1 to 5 shipped in W1 | `DATA_WRITER=watcher`: the switch record moves through the switch, the server refuses writes, the scheduler jobs pause, the adoption runs, the holder becomes `required`, the production starter runs and its watcher writes production |
 | **W3** | after W2, when unit 6 merges | W2 | The failure check and `/info` answered by the API Worker; the server's routes for them removed. The first production handover of the write right, unless an earlier ship after W2 was |
 | TBA calibration | before week 0 of 2027 | — | The watcher's ask pattern against TBA for ten minutes, read from its lines: TBA's rate moves from believed to seen |
 | **G1** | after the rehearsal and week 2 of 2027's events | the point of no return's first two conditions | `make ship` stops building and rolling the server and deploying the rehearsal's Google parts; billing figures from Cloudflare; the removal and the nightly pass's write right for it begin. Google is left idle and intact: the way back is to revert G1 and ship |
@@ -810,3 +891,28 @@ restart's lateness accepted):
 - The host restart's choice section is the decided text; options (b), a standby watcher on
   watch days ($178 to $251 a year more, $735 at the high end), and (c), a faster restart
   (about 30 s sooner, still over 5 minutes), are not built.
+
+Changed before W2, after the observations of Sat 2026-12-26 (the gates above):
+
+- The rig reads the ETag a conditional write is made over at R2's S3 interface
+  (`r2_api.get_tagged`, a signed GET; it read Cloudflare's v4 GET, whose ETag for a JSON object
+  of 51 bytes or more is weak and refused as `If-Match`); `watcher_deploy.py` and
+  `handover_check.py` take `--s3`. Every other read-then-write pair already took its ETag from
+  the interface it writes through: the server's and the watcher's records, the live copy
+  record and the frozen sets through boto3 at the S3 interface, the grant's request list through
+  the Workers binding (`onlyIf`).
+- The starter's purge rule takes `=` in a live copy's name (`watcher-starter/src/purge.ts`),
+  and the contract's `purge_paths`, built by the writers' own path builders, holds both sides to
+  every shape of key a purge can name.
+- The rehearsal's parts carry the pipeline's `WATCHER_RUNS` only from `start` to `watcher stop`
+  (`matchday_command.py`), and the stand-in serves past seasons' recordings beside the run's
+  (`STAND_IN_PAST_RECORDINGS`, `make matchday-record-past`); a past-season run over the
+  stand-in leaves out its icons, as the nightly pass does there; `make matchday-past-request`.
+- The freeze is asked and then read back (`POST /freeze {"night"}`, `GET /freeze`; the grant's
+  `frozenFor`, `FREEZE_CONFIRM_MS`); `POST /freeze` waited for the freeze, and the grant's
+  10 s call gave up first at the whole season's size.
+- Every starter deploy arms the grant (`POST /arm`, `watcher_deploy.arm_starter`,
+  `matchday_watcher.arm`; the production starter's workers.dev address on, `WORKERS_DEV`); the
+  first alarm waited for the cron.
+- The return job writes the ledger `owed.json` owing nothing (it copied the adoption's).
+- `make freeze-measure` measures the freeze over the whole 2026 season.

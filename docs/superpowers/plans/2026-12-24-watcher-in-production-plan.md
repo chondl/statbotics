@@ -215,11 +215,17 @@ window close in either order").
    reaches a ready watcher; a nightly pass and a past-season run of 2025 run to their end,
    with the run's peak memory; two watchers through a handover, and a watcher, a nightly pass
    and a past-season run at once, start without a refusal; the adoption, run once under
-   `tick`, timed.
+   `tick`, timed. Run Sat 2026-12-26; the fixes they called for (the design's "W2's gates
+   after the observations") shipped in a W1 before W2. The past-season run of 2025 to its end
+   and the three containers at once are left to the next observation run
+   (`make matchday-record-past SEASON=2025` once, then `make matchday-past-request YEAR=2025`
+   before 03:00 Pacific of the plan's watch day); neither gates W2.
 3. The calibration of conditional writes through R2's S3 interface (below, "Outside
    systems"): done Thu 2026-12-24, honoured; run again if the writer changes.
 4. `make failure-check` answers 200; no 2027 event window falls on the day (a day without
    play).
+5. A daily sweep has run since the last ship that changed `backend/src`, and the tick's run
+   line shows `row_store_owed` 0: the ledger the adoption copies owes nothing.
 
 ### W2
 
