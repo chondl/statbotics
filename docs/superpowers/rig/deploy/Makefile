@@ -1330,6 +1330,14 @@ test-watcher: ## The match-day watcher's backend tests and its starter's suite, 
 	$(call timed,test-watcher-starter,$(TEST_WATCHER_STARTER)) || fail=1; \
 	exit $$fail
 
+# The long run of backend/tests/test_watcher_long_run.py: a watcher through CYCLES cycles of the
+# recorded slice, compared byte for byte with the tick's whole-season publish every 10 cycles
+# (the suite runs 40). Contained: every outside system a fake.
+CYCLES ?= 400
+.PHONY: watcher-long-run
+watcher-long-run: ## A watcher through CYCLES (400) cycles of the recorded slice, every file and row compared with the tick's publish every 10 cycles, under both SEASON_WIDE_FIELDS. Usage: make watcher-long-run [CYCLES=400]
+	@$(call timed,watcher-long-run,cd $(MAIN_DIR)/backend && WATCHER_LONG_RUN_CYCLES=$(CYCLES) uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.24.1 python -m pytest -q tests/test_watcher_long_run.py)
+
 # The season-file build's own tests (its plan's Verification), each part's time: its backend
 # test files, its frontend unit tests, and its two page suite files over a test export.
 TEST_SEASON_FILE_BACKEND = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt \

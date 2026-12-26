@@ -95,8 +95,11 @@ def test_return_copies_records_tables_and_epochs(stores, capsys):
     for key in ("state/row_store/main/2027/matches.json", "state/row_store/main/teams.json"):
         assert gcs.objects[key] == site_store.PRIVATE_FAKE.objects[key]
     assert gcs.metadata["state/row_store/main/2027/matches.json"]["cache_control"] == "no-store"
-    # The ledger is never copied back as it was: below, what a watcher cycle proved paid.
-    assert "state/row_store/main/owed.json" not in gcs.objects
+    # The ledger is never copied back as it was (below, what a watcher cycle proved paid); the
+    # season whose tables are returned is owed (below, at each step of an install).
+    from src.row_store import record
+
+    assert list(record.read_owed("main")) == [str(PAST)]
     manifest = storage.read_manifest()
     body = site_store.PRIVATE_FAKE.objects[adopt.table_key(PAST, "team_years")]
     logical = parquet.parquet_logical(PAST, "team_years")
@@ -148,6 +151,7 @@ def test_a_put_back_before_any_watcher_cycle_leaves_the_tick_its_own_ledger(stor
     review of pull request 207, M2)."""
     gcs, _ = stores
     body = _plant(gcs, "2026-12-26T10:00:00Z", None)
+    _install_stopped_at(gcs, "nothing")  # no table to return (that case: below)
     writer_fakes.seed_record("returning", "starter-removed")
     code, lines = run_return(capsys)
     assert code == 0
@@ -168,6 +172,7 @@ def test_after_a_watcher_cycle_the_ledger_keeps_only_what_no_watcher_pays(stores
 
     gcs, _ = stores
     _plant(gcs, "2026-12-26T10:00:00Z", "2026-12-26T10:05:00Z")
+    _install_stopped_at(gcs, "nothing")  # no table to return (that case: below)
     monkeypatch.setattr(send, "_now", lambda: 5_000_000.0)
     writer_fakes.seed_record("returning", "starter-removed")
     code, lines = run_return(capsys)
@@ -177,6 +182,91 @@ def test_after_a_watcher_cycle_the_ledger_keeps_only_what_no_watcher_pays(stores
     with failures.run("tick") as run:
         send.judge_owed(record.read_owed("main"), run, 5_000_100.0)
     assert not [f for f in failures_seen if f[2] == "row-store-owed"]
+
+
+# Where a watcher can stop in the install of a past-season result (`Watcher._install`, then
+# `_hand_over_past`), as the private bucket shows it to the return job: nothing written yet;
+# the season's tables written, the index header not (its epoch is the commit of the private
+# writes); everything in the private bucket, no row sent; the rows sent (the records hold
+# them), the index write not made; the install finished.
+INSTALL_STEPS = ("nothing", "tables", "header", "rows", "finished")
+
+
+def _install_stopped_at(gcs, step):
+    """The `stores` fixture's private bucket as an install stopped at `step` left it."""
+    manifest = storage.read_manifest()
+    private = site_store.PRIVATE_FAKE
+    if step == "nothing":
+        raw = gcs.objects[manifest.blobs[parquet.parquet_logical(PAST, "team_years")]]
+        private.put(adopt.table_key(PAST, "team_years"), raw, "no-store", "application/octet-stream")
+    if step in ("nothing", "tables"):
+        header = {"hist_epoch": manifest.hist_epoch, "hist_epochs": {}}
+        private.put(seed_copy.INDEX_HEADER_KEY, json.dumps(header).encode(), "no-store", "application/json")
+    if step in ("rows", "finished"):
+        private.put(f"state/row_store/main/{PAST}/team_years.json", b'{"schema":1,"publish":41,"rows":{"x":"y"}}',
+                    "no-store", "application/json")
+
+
+@pytest.mark.parametrize("cycled", [False, True], ids=["no-cycle-since-adoption", "cycled"])
+@pytest.mark.parametrize("step", INSTALL_STEPS)
+def test_a_return_at_any_step_of_an_install_leaves_the_season_s_rows_sent_or_owed(stores, capsys, monkeypatch,
+                                                                                  failures_seen, step, cycled):
+    """The way back taken while a past-season result is part installed: the watcher keeps no
+    ledger, so rows an install had not sent were owed nowhere. Whatever step the install
+    reached, the tick resumes either with the tables its row store's rows were built from (no
+    table returned) or with the returned tables and the season owed in its ledger, which the
+    daily sweep pays from those tables (`send.pay_owed`) and the 26 h bound judges, counted
+    from the return. The return cannot tell rows sent from rows not sent, so a season whose
+    tables it returns is owed either way; the sweep's payment of rows the row store already
+    holds sends nothing."""
+    from src import failures
+    from src.row_store import record, send
+
+    gcs, _ = stores
+    _plant(gcs, "2026-12-26T10:00:00Z", "2026-12-26T10:05:00Z" if cycled else None)
+    _install_stopped_at(gcs, step)
+    before = storage.read_manifest().blobs[parquet.parquet_logical(PAST, "team_years")]
+    monkeypatch.setattr(send, "_now", lambda: 5_000_000.0)
+    writer_fakes.seed_record("returning", "starter-removed")
+    code, lines = run_return(capsys)
+    assert code == 0
+    returned = storage.read_manifest().blobs[parquet.parquet_logical(PAST, "team_years")] != before
+    owed = record.read_owed("main")
+    assert returned is (step != "nothing")
+    if returned:
+        assert owed[str(PAST)]["since"] == 5_000_000.0 and owed[str(PAST)]["rows"] > 0
+    else:
+        assert str(PAST) not in owed
+    # The tick's own entries are kept as the ledger rule for its branch keeps them.
+    assert ("2027" in owed) is (not cycled)
+    # The season's debt counts from the return: not judged at once as owed since the switch.
+    with failures.run("job-tba-sweep") as run:
+        send.judge_owed({k: e for k, e in owed.items() if k == str(PAST)}, run, 5_000_100.0)
+    assert not [f for f in failures_seen if f[2] == "row-store-owed"]
+
+
+def test_a_return_that_fails_after_the_ledger_owes_the_season_when_run_again(stores, capsys, monkeypatch):
+    """The ledger is written before the index write that names the returned tables: a return
+    that fails between them owes the season already, and the next run, which finds the tables
+    still to return, owes it again; one that failed before the ledger returned nothing."""
+    from src.row_store import record
+
+    gcs, _ = stores
+    _plant(gcs, "2026-12-26T10:00:00Z", "2026-12-26T10:05:00Z")
+    writer_fakes.seed_record("returning", "starter-removed")
+    real = storage.update_manifest
+
+    def fails(*a, **k):
+        raise RuntimeError("Google's storage refused the write")
+
+    monkeypatch.setattr(storage, "update_manifest", fails)
+    with pytest.raises(RuntimeError):
+        return_to_tick.main()
+    assert str(PAST) in record.read_owed("main")
+    monkeypatch.setattr(storage, "update_manifest", real)
+    code, _ = run_return(capsys)
+    assert code == 0
+    assert str(PAST) in record.read_owed("main")
 
 
 def test_return_leaves_the_pages_index_and_returns_the_record_summaries(stores, capsys):

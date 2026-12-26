@@ -401,7 +401,11 @@ is taken up by the next with a bound of its own. Then the ship runs
 **the return job**, which copies into
 Google what the watcher wrote that the tick reads (the row store's records, the past
 seasons' record summaries, tables and epochs from past-season runs) and writes Google's
-index only, leaving the index pages read as the watcher wrote it; sets the holder to `none`
+index only, leaving the index pages read as the watcher wrote it; each past season whose
+tables it returns is owed in the row store's ledger, written before that index write (an
+install writes a season's tables before it sends their rows, and the watcher keeps no ledger,
+so a way back taken mid-install leaves those rows owed, paid by the daily sweep from the
+returned tables, `row-store-owed` after 26 h); sets the holder to `none`
 only then; rolls the server with the refusal off; runs a full current-season cycle, whose
 index replaces the watcher's, after which the switch record says the tick wrote last; and
 only then resumes the five scheduler jobs, so no tick publishes from Google's state of the
@@ -615,6 +619,50 @@ writerless state behind a healthy check. **Not known:** whether a deleted grant 
 answering renewals at once. One deletion was seen, in which the lingering watcher wrote
 nothing. If that ever fails, the row store refuses the older holder, and the index and
 records are written only over their ETag.
+
+## Choice: the normalised-EPA table's last bits on different machines
+
+**What it is.** The season figures file carries the season's normalised-EPA table: 101
+quantiles of the season teams' EPAs and the normalised EPA at each, as full doubles
+(`unitless.norm_epa_table`: scipy fits an exponentially modified normal distribution to the
+EPAs, evaluates its distribution function at each quantile and inverts a fixed one by root
+finding). The nightly pass recomputes the table from the frozen answers and compares the file's
+bytes with the watcher's, as it compares every file.
+
+**What was seen.** On Sat 2026-12-26 the pass beside a watcher of the rehearsal failed
+`watcher-differs` on `season_figures/2026`: 11 of the 101 normalised values differed in their
+last one or two bits. It is not the watcher's history. Computed from the same frozen answers,
+the table of the watcher that ran about 127 cycles (its file written at cycle 59) and that of a
+watcher that ran 4 cycles (the second session, a day later) are identical in all 101 values, and
+so are all ten versions of the file in the rehearsal's site bucket; a contained watcher through
+400 cycles publishes the tick's bytes at each of 41 comparisons, the table refitted by the tick
+each time (`make watcher-long-run`). What differs is the machine. An aarch64 Linux machine
+computing the same table from the same answers differs from every one of those versions in the
+same 11 values, by 1 or 2 bits; the second session's pass agreed with its watcher, the first
+session's did not. The fit itself is steady (moving one EPA by one bit leaves its parameters
+unchanged), but the inversion is not: moving any one quantile's probability by one bit moves
+23 of the 101 values. So one bit of difference in how a machine evaluates the normal
+distribution's functions or the exponential (scipy's compiled code, numpy's loops, which on
+x86 choose among implementations by the processor's features) reaches the file. The tick has
+the same property: its table is whatever its host computes.
+
+**Today, as built.** The table is computed by scipy and numpy on whatever host runs the
+writer or the pass. A watcher and a pass placed on hosts that evaluate those functions
+differently disagree in the last bits; the pass records `watcher-differs` (one Sentry error,
+the failure check at 503 until a pass agrees). Pages are unaffected: a page rounds each
+normalised EPA to two decimals (`r()`), and the values differ by about 1e-13.
+
+| | (a) Compute the table exactly, the same on every machine | (b) Keep scipy's computation and fix the hosts' arithmetic | (c) As built |
+|---|---|---|---|
+| What changes | The distribution functions and the inversion evaluated in arbitrary precision from pure Python (a new dependency such as `mpmath`, or `decimal`), each value rounded once to a double; the fit kept | Every production process started with the processor-dependent paths turned off (numpy's `NPY_DISABLE_CPU_FEATURES`, glibc's tunables) | nothing |
+| Byte equality with the tick | by construction, given the fit's parameters agree (seen steady, not proven on every host) | only if those settings cover every path that differs, which no machine reachable from here can show (none is x86) | depends on placement |
+| What a visitor sees | nothing (values move by about 1e-13; a stored two-decimal value moves only where it sat on a rounding boundary) | nothing | nothing |
+| Other costs | every table's last bits change once: live seasons' files at their next publish, the shared vectors rewritten (`scripts/make_norm_epa_vectors.py`), past seasons' files kept as the fill wrote them; the table's time, today 0.4 to 0.7 s, to be measured | an environment setting on every process, and a check that it holds | a false `watcher-differs` whenever the pass and the watcher land on unlike hosts |
+
+**Recommendation: (a)**, measured first: it removes the dependence on the host instead of
+pinning hosts nobody controls. **Not known:** which kinds of host Cloudflare places the
+containers on and how often they differ (two sessions, one disagreement); which function
+differs on x86 (no x86 machine was reachable); (a)'s time per table.
 
 ## Cost
 
@@ -930,3 +978,18 @@ Changed before W2, after the observations of Sat 2026-12-26 (the gates above):
 - The arm: a true bound on wall time; the bearer token names the starter; under a settled
   watcher an unanswered arm over a cycling grant does not fail the ship.
 - `make freeze-measure` measures the freeze over the whole 2026 season.
+
+Changed after the second observation run of Sat 2026-12-26:
+
+- The return job owes each past season whose tables it returns (`owed_by_tables`, in the ledger
+  before the index write); a way back taken while a past-season result was part installed left
+  the rows the install had not sent owed nowhere, and the tick, which publishes a past season
+  only at its reprocess, would not have sent them.
+- The contained comparison's tick fits its own normalised-EPA table (`Slice.tick_publish`
+  empties `agg._TABLES` first); it was handed the table the watcher's computation had fitted for
+  the same EPAs. A long run (`tests/test_watcher_long_run.py`, 40 cycles in the suite, `make
+  watcher-long-run` for 400) compares every file and row with the tick's publish under both
+  values of `SEASON_WIDE_FIELDS`.
+- Open until [the choice on the table's last bits](#choice-the-normalised-epa-tables-last-bits-on-different-machines)
+  is made: the nightly pass and the watcher, placed on unlike hosts, disagree in the last bits
+  of the season figures file's normalised-EPA table, a false `watcher-differs`.

@@ -19,9 +19,13 @@ and exit 3, having written nothing. A record that does not parse ends the job
   Google's) from the private bucket to the same keys in Google's storage (``no-store``,
   conditional on the generation read just before), so the tick's next publish sends only what
   differs from what the row store holds; the ledger ``owed.json`` is not copied
-  (`return_ledger`): left as the tick left it when no watcher cycle finished after the
+  (`return_ledger`): kept as the tick left it when no watcher cycle finished after the
   adoption, else written without the entries that cycle proved paid (the live seasons' and the
-  teams'), a past season's kept with its debt counted from the return;
+  teams'), a past season's kept with its debt counted from the return; in both, each past
+  season whose tables the return hands the tick (below) is owed from the return, written
+  before the index write that names them (`owed_by_tables`: an install of a past-season result
+  writes the tables before it sends their rows, and the watcher keeps no ledger, so a way back
+  taken mid-install would otherwise leave those rows owed nowhere);
 - each past season's record summary the watcher holds (``watcher/records/{year}``) to
   ``state/records/{year}``, from which the tick's publishes rebuild the All time pair, so the
   corrections made under the watcher stay in it;
@@ -110,32 +114,76 @@ def watcher_cycled_since_adoption() -> bool:
     return cycled is not None and cycled >= adopted
 
 
-def return_ledger(bucket: Any, index: Manifest) -> None:
+def owed_by_tables(tables: List[Tuple[str, bytes]]) -> Dict[str, int]:
+    """Season -> the rows of its returned tables (``year``, ``events``, ``team_years``,
+    ``team_events``, ``matches``): what the row store may not hold once Google's index names
+    them. A watcher's install of a past-season result writes the season's tables before it
+    sends their rows, and keeps no ledger: a way back taken between the two (or while the rows
+    were being sent) leaves rows owed that only the watcher knew of. The return cannot tell
+    rows sent from rows not sent, so a season whose tables it returns is owed whole; the
+    sweep's payment of rows the row store already holds sends nothing."""
+    import io
+
+    import pyarrow.parquet as pq
+
+    from src.google.year_path import year_from_path
+    from src.row_store.rows import SEASONAL
+
+    owed: Dict[str, int] = {}
+    for logical, body in tables:
+        year = year_from_path(logical)
+        if year is None:
+            raise ValueError(f"{logical}: a returned table names no season")
+        if logical.rsplit("/", 1)[-1][: -len(".parquet")] in SEASONAL:
+            owed[str(year)] = owed.get(str(year), 0) + pq.ParquetFile(io.BytesIO(body)).metadata.num_rows
+    return owed
+
+
+def return_ledger(bucket: Any, index: Manifest, returned: Dict[str, int]) -> None:
     """The row store's ledger the tick resumes with (the review of pull request 207, M2). The
     adoption copied the tick's of the switch, and nothing wrote it since: the watcher keeps no
     ledger. With no watcher cycle finished since the adoption, no watcher sent a row: Google's
-    ledger is left as the tick left it. After one, that cycle sent every row of each season the
+    ledger is kept as the tick left it. After one, that cycle sent every row of each season the
     watcher computes (the current season and the trailing season its index names) and of the
     teams whose bytes differ from the adopted records, which proves those entries paid; the
     records returned beside the ledger hold them. A past season's entry no watcher pays is kept,
     its debt counted from now, so the daily sweep pays it and the 26 h rule still stands behind
-    it, without its being judged at once as owed since the switch."""
+    it, without its being judged at once as owed since the switch. In both, each season whose
+    tables the return hands the tick (``returned``, `owed_by_tables`) is owed from now, its
+    rows whose inputs changed; written before the index write that names those tables, so a
+    return that fails between the two has already owed them."""
     from src import constants
     from src.row_store import send
     from src.row_store.record import SCHEMA, owed_key
 
     key = owed_key("main")
-    if not watcher_cycled_since_adoption():
-        print(f"RETURN {key} unchanged (the tick's own: no watcher cycle finished since the adoption)")
-        return
-    raw = store.read(key)
-    adopted = {} if raw is None else json.loads(raw.body)["owed"]
-    live = {str(constants.CURR_YEAR), "teams"} | ({str(index.trailing_year)} if index.trailing_year else set())
     now = send._now()  # the ledger's own clock
-    kept = {e: dict(v, since=now, changed_since=None if v.get("changed_since") is None else now)
-            for e, v in sorted(adopted.items()) if e not in live}
-    body = json.dumps({"schema": SCHEMA, "owed": kept}, separators=(",", ":")).encode("utf-8")
     got = state_objects.read(bucket, key)
+    if not watcher_cycled_since_adoption():
+        if not returned:
+            print(f"RETURN {key} unchanged (the tick's own: no watcher cycle finished since the adoption)")
+            return
+        kept = {} if got is None else json.loads(got[0])["owed"]
+    else:
+        raw = store.read(key)
+        adopted = {} if raw is None else json.loads(raw.body)["owed"]
+        live = {str(constants.CURR_YEAR), "teams"} | ({str(index.trailing_year)} if index.trailing_year else set())
+        kept = {e: dict(v, since=now, changed_since=None if v.get("changed_since") is None else now)
+                for e, v in sorted(adopted.items()) if e not in live}
+        # What an earlier run of this return owed (Google's ledger owed nothing at the switch,
+        # `writer_switch.ledger_owes_nothing`): a run again after the index write finds those
+        # tables returned already and must not drop their debt.
+        for e, v in ({} if got is None else json.loads(got[0])["owed"]).items():
+            if e not in live:
+                kept.setdefault(e, v)
+    for season, rows in sorted(returned.items()):
+        # A debt the entry already had keeps its age.
+        before = kept.get(season, {"since": now, "rows": 0, "changed": 0, "changed_since": None})
+        kept[season] = {"since": before["since"], "rows": max(before["rows"], rows),
+                        "changed": max(before["changed"], rows),
+                        "changed_since": now if before["changed_since"] is None else before["changed_since"]}
+    kept = dict(sorted(kept.items()))
+    body = json.dumps({"schema": SCHEMA, "owed": kept}, separators=(",", ":")).encode("utf-8")
     if got is not None and got[0] == body:
         line(key, False, len(body))
         return
@@ -183,7 +231,22 @@ def _tables(index: Manifest) -> List[Tuple[str, bytes]]:
     return out
 
 
-def return_tables_and_epochs(bucket: Any, index: Manifest) -> None:
+def tables_to_return(bucket: Any, index: Manifest) -> List[Tuple[str, bytes]]:
+    """Each past season's table the watcher holds that differs from the one ``manifest.json``
+    names (a line for each that does not)."""
+    manifest = storage.read_manifest(bucket)
+    if manifest is None:
+        raise NothingToReturn("Google's storage holds no manifest.json")
+    out: List[Tuple[str, bytes]] = []
+    for logical, body in _tables(index):
+        if manifest.hash_for(logical) == content_hash(body):
+            line(logical, False, len(body))
+        else:
+            out.append((logical, body))
+    return out
+
+
+def return_tables_and_epochs(bucket: Any, index: Manifest, tables: List[Tuple[str, bytes]]) -> None:
     from src.google.storage import IMMUTABLE_CACHE
     from src.google.year_path import year_from_path
 
@@ -195,11 +258,8 @@ def return_tables_and_epochs(bucket: Any, index: Manifest) -> None:
         raise NothingToReturn(f"the private bucket holds no {seed_copy.INDEX_HEADER_KEY}")
     epochs = {str(y): int(e) for y, e in json.loads(raw.body)["hist_epochs"].items()}
     updates: Dict[str, str] = {}
-    for logical, body in _tables(index):
+    for logical, body in tables:
         digest = content_hash(body)
-        if manifest.hash_for(logical) == digest:
-            line(logical, False, len(body))
-            continue
         key = versioned_key(logical, digest)
         blob = bucket.blob(key)
         blob.cache_control = IMMUTABLE_CACHE
@@ -262,9 +322,11 @@ def return_to_tick() -> None:
     bucket = storage._bucket()
     index = watcher_index()
     return_records(bucket)
-    return_ledger(bucket, index)
+    tables = tables_to_return(bucket, index)
+    # The ledger before the index write that names the tables (`return_ledger`).
+    return_ledger(bucket, index, owed_by_tables(tables))
     return_summaries(bucket, index)
-    return_tables_and_epochs(bucket, index)
+    return_tables_and_epochs(bucket, index, tables)
 
 
 def main() -> None:
