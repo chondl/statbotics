@@ -213,6 +213,48 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Sat 2026-12-26 late morning: PR #209 (the same bytes on every machine) shipped, writer switch `tick`
+
+PR #209 (`feature/w2-last-bit`, superseding #208) fixes what the second observation run found
+before W2. The nightly pass's false `watcher-differs` came from the machine, not the watcher's
+history: every exponential, logarithm, power and normal-distribution function on the way to a
+published value now uses `src/models/epa/fixed_math.py` (IEEE-754 basic operations only), and
+the normalised-EPA fit's search is our own Nelder-Mead (scipy's step for step, ties kept in
+order). The same digests on this machine (aarch64), a Google host (EPYC 7B13; an Intel Xeon with
+AVX-512 at the run before) and three Cloudflare container starts (EPYC 7713 twice, EPYC 9684X),
+`make host-check`; the library's own tables differ between the two Cloudflare processor kinds in
+all 23 past seasons. Against the library on production's seasons as they are (23 past, 2026,
+2027): 0 fits and 0 of 180,623 shown `norm_epa` differ. A way back taken mid-install now owes the
+season's rows and rewrites its fixed-name files. The independent review ("ready after fixes", no
+High) was fixed test-first (M1 to M4, L1 to L6); the owner's choice on the fit is in the
+watcher-in-production design. Suites on the head `9386ec5f`: backend 2,734 passed in 235 s,
+frontend 8 s, deploy 772 + 7 + 3 in 61 s, api-worker 426 in 28 s, watcher-starter 95 in 9 s,
+pages 141 in 239 s; 581 s in all; the rehearsal's 367 + 5 + 102. Merged at `5cba9b3a`. Before
+the ship: failure check ok, `make sentry-open` empty, load 0.53, no rehearsal running (the
+orphaned `wrangler tail statbotics-watcher-matchday` of the second observation run, parent init,
+ended by pid), Sentry 94 of 5,000 for the mirror.
+
+**The ship** from release `5cba9b3a6963`, log `20261226T185052Z-5cba9b3a6963.log`, 10:50 to
+11:01 PT: `ship: live in 484 s` (and its finding, over 5 minutes to live),
+`site_static: build TMRd-dTan6jInyTKPXNOf shipped`, `deploy-api-worker: ROW_STORE_HOLDER=none
+(the switch record)`, `writer-switch-prepare` and `writer-switch` printed nothing, revision
+`statbotics-api-00105-ldc`, `commit: 5cba9b3a6963 on the server after 13 s and the pages after
+0 s`, `check-prepared: ok (10550 files)`, `failure-check: ok`, last line `ship: ok`.
+
+**After it**: `make failure-check` ok, `/info` names the release (trailing 2026, window open),
+`make smoke` 10 of 10, `make verify-web` as wanted, `make site-route-show` `-> statbotics-site`.
+Eight API paths (a 404 among them) byte-equal at both API addresses and the server's own
+address. A sample of 2,000 shown `norm_epa` (team years and team events of 2026 and 2027) from
+the API before and after: none changed. A browser load of `/event/2026cmptx` drew its team table
+with no status line, its 24 normalised EPAs equal to the API's; `/team/254` and
+`/team/254/2026` drew with no status line (this build's team pages show no normalised EPA). The
+live seasons' season figures files (`season_figures/2026.d8d21645ae94`,
+`season_figures/2027.8e007e46eb8b`) were still the earlier maths' at 11:03 PT, as expected until
+their seasons' next publish; no cycle published in the watch (12 ticks from 10:05 to 11:05 PT,
+each ok, none scheduling a cycle), so the rewrite with the new table waits for the next change
+at TBA or the daily sweep. Watched to 11:22 PT: `make failure-check` ok, `make check-prepared` ok
+(10,550 files), `make sentry-open` empty, no warning or error log line, no alert.
+
 ## Sat 2026-12-26 early morning: PR #207 (W2 ready) shipped, writer switch `tick`
 
 PR #207 (`feature/w2-ready`) joins #205 and #206 (both closed in its favour) and fixes what the
