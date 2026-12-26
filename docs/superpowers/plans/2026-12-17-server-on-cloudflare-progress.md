@@ -213,6 +213,75 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Fri 2026-12-25 evening: the publish condition follows the cache's bound; the cutover not made, the publish part not judged
+
+Release `79384c70` in production, `API_ADDRESSES_SERVED_BY=statbotics-proxy`. Nothing
+shipped, nothing merged, `ship.env` unchanged.
+
+**The cache's bound, decided.** The approved design said "a cached answer can outlast a
+publish by up to 5 seconds and no longer"; the plan's Differences item 13 (a) recorded the
+code's 30 s, and the match-day architecture the owner answered on Thu 12-24 counts the API
+Worker's cache at 30 s inside the five-minute bound and offered "from 30 s to 5 s" as an
+option not taken. The coordinator ruled for 30 s (5 s brings back the burst fault B). Branch
+`soc/cutover-30s` (worktree `.worktrees/cutover-30s`, pushed, no pull request yet):
+
+- the design's sentence states 30 s, with the change and its reason in its "Differences from
+  the code as built"; the plan's verification row and item 5 say 30 s, item 13 (a) is
+  marked as now stated in the design;
+- `IN_FORCE_MAX_AGE_MS` moved to `api-worker/src/cache_bound.ts` (imports nothing), which
+  `cache.ts` and the synthetic test's runner both read;
+- the publish part asks the previous publish's answer when a publish opens (once the
+  previous one has been in force for the whole bound), asks again 6 s after the commit
+  (the new or the previous publish's answer equal by design, `unstable` with the evidence
+  of the publish; any other a Worker defect) and once the bound has passed (only the new
+  publish's; a stale answer a Worker defect); `judgeAfterCommit` in
+  `src/synthetic/classify.ts`; the synthetic test document's item 6 and DEPLOY.md say so;
+- found on the way and fixed: the publish part read the meta every 2 s, and the cycle's
+  publish at 15:44 PT (`send_s` 0.9 s) opened and committed between two reads, so the run
+  never saw it. While the run only waits in the publish part it now reads every 0.25 s;
+- the document patch naming the cutover applied on the same branch, and a backlog entry
+  for error reports from outside the site's code.
+
+Tests first: `classify.test.ts` and `runner.test.ts` (the run of Fri 12-25's
+`publish/25@98` as stand-ins: previous answer at 6 s passes, at the bound fails, an older
+answer fails, a half-second publish seen). `make test-api-worker` 423 passed; `make
+test-deploy` Ran 633 tests OK; `test_documents.py` with `test_allowed_fallbacks.py` 21 passed.
+
+**The publish part, not judged.** `make synthetic-test PART=publish WINDOW_OVERRIDE=…` from
+the branch's worktree at 15:42 PT (run `20261225T234216Z-79384c707bc4.jsonl`), then `make
+pause-cron HOURS=1`, `make reprocess-curr-year` 15:42:51 to 15:44:26 PT, `make
+resume-cron`. The cycle's publish ran (`make runs`: `cycle-current` at 15:44 PT, `send_s`
+max 0.9, `row-store-behind 0`, `row-store-owed 15 min 0, 26 h 0`) and the run saw none (the
+2 s reads above). A smaller publish was looked for: `make refresh-teams` at 15:52 PT answered
+`teams_updated 0`, so it publishes nothing (`refresh_teams` sends rows only for changed
+teams); `update-curr-year` publishes only on a change at TBA. The brief allowed the
+recompute once, so it was not run again; the publish part waits for a publish.
+
+**What the recompute cost real clients.** During it (`make sentry-recent-logs`) the
+server's loop stalled 2.7 s in the five minutes to 15:45 PT and real clients' requests stayed
+under 0.6 s; at 15:47 PT, with no run open, one `GET /v3/team_events` took 18.5 s behind an
+18 s stall (`Server stalled`, the loop thread in an SSL read), most likely the first read
+after the new tables.
+
+**Readings.** `make cutover-report AT=2026-12-26T00:00Z BEFORE_HOURS=72`: every copies
+block of at least 100 `within`, 4xx not above the server's, 5xx 0.0%. `make compare-live`:
+15:54 to 16:17 PT, `compare-live: 2516 requests, 2515 equal, 1 equal under ties, 0
+differ`. `make sentry-open`: STATBOTICS-PAGES-A (an extension's
+`runtime.sendMessage` error: no frames, no file; no site code calls it) and -B (`Script
+error.` of another origin, no file) resolved with comments saying why.
+
+### Before the cutover ship: the conditions on Fri 2026-12-25 evening
+
+| Line | State | Evidence |
+|---|---|---|
+| 1 Phase 1 verified | waived | the owner's decision of Thu 12-24 |
+| 2, 7 to 14, 17 | met | as Fri 12-25 afternoon |
+| 3 Every difference classified | met | `make compare-live` on `79384c70`: `D` = 0 |
+| 4 The synthetic test passed | not met | its publish part not yet judged under the new item 6: no publish seen |
+| 5 The timing verdict, 6 the 5xx share | met | the cutover report above; bursts 7/7 in the afternoon run |
+| 15 The publish step's cost | waived | the owner's decision of Thu 12-24 |
+| 16 The synthetic test after the fixes | not met | as line 4 |
+
 ## Fri 2026-12-25 afternoon: the list order fixed and shipped; the cutover not made, one Worker defect at the publish
 
 Release `79384c70` in production, `API_ADDRESSES_SERVED_BY=statbotics-proxy`. `ship.env`
