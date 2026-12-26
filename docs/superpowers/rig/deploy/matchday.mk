@@ -86,6 +86,16 @@ season-file-volume: ## The season-file design's four write counts on matchday-fe
 	  --production $(MATCHDAY_LOCAL)/$(DAY)/production/ --out $(MATCHDAY_LOCAL)/$(DAY)/season-file-volume \
 	  $(if $(SEASON_WIDE_FIELDS),--value $(SEASON_WIDE_FIELDS))
 
+.PHONY: freeze-measure matchday-past-request
+freeze-measure: ## The freeze before the nightly pass over the whole 2026 season on matchday-fetch's folder: the real watcher rebuilt, cycled, the freeze asked, done and read back; its seconds, parts and bytes, and how long a call held open for it would wait. Usage: make freeze-measure DAY=2026-03-21
+	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
+	$(MATCHDAY_PY) matchday.freeze_measure --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ \
+	  --production $(MATCHDAY_LOCAL)/$(DAY)/production/ --out $(MATCHDAY_LOCAL)/$(DAY)/freeze-measure
+
+matchday-past-request: ## A past-season run asked of the rehearsal's grant (its request list in the rehearsal's private bucket), so a rehearsal can show a watcher, a nightly pass and a past-season run at once. Usage: make matchday-past-request YEAR=2025
+	@test -n "$(YEAR)" || { echo "ERROR: set YEAR=<past season>" >&2; exit 1; }
+	python3 $(RIG_DIR)/matchday_watcher.py past-request --year $(YEAR)
+
 matchday-report: ## Each pass rule's verdict and the reported figure of a run (unit R). Usage: make matchday-report RUN=<run>
 	@test -n "$(RUN)" || { echo "ERROR: set RUN=<run>, e.g. 2026-03-21-20270105T1600Z" >&2; exit 1; }
 	@$(NEED_PROJECT)

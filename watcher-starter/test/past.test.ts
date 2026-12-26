@@ -324,6 +324,33 @@ describe("on a watch day", () => {
   });
 });
 
+describe("three containers at once", () => {
+  it("a watcher kept for a watch day, the night's pass and a past-season run run together: nothing serialises their starts", async () => {
+    // What the observations before W2 could not show (the nightly pass never started beside a
+    // watcher at full size, its freeze given up at the call bound): on a watch day, a
+    // past-season request taken before 03:00 Pacific starts at once beside the watcher, and at
+    // 03:00 the pass starts beside both once the freeze is read back done. The grant holds a
+    // pass back only during a handover or while a window close is queued, running or not yet
+    // installed (`closePending`), and runs one past-season run at a time.
+    tba.set("events/2026", [event("2026casj", "2026-03-20", "2026-03-22")]);
+    for (const p of ["event/2026casj/matches", "event/2026casj/teams/simple"]) tba.set(p, []);
+    await seen(tba, 2026);
+    at("2026-03-21T09:50:00Z"); // 02:50 PDT on a watch day
+    await cycle();
+    const w = (await grant().state()).watcher!.name;
+    for (const p of ["/ready", "/freeze"]) machines.of(w).answers.set(p, 200);
+    await putRequests([request({ year: 2025 })]);
+    advance(30_000);
+    await cycle();
+    expect((await grant().state()).past.running!.name).toBe("past-2025-1");
+    at("2026-03-21T10:00:00Z"); // 03:00 PDT
+    await cycle();
+    const st = await grant().state();
+    expect([st.watcher!.name, st.nightly.name, st.past.running!.name]).toEqual([w, "nightly-2026-03-21", "past-2025-1"]);
+    expect([w, "nightly-2026-03-21", "past-2025-1"].map((n) => machines.of(n).running)).toEqual([true, true, true]);
+  });
+});
+
 describe("the trailing season's window close", () => {
   const settings = { CURRENT_SEASON: "2027" };
   beforeEach(async () => {

@@ -110,6 +110,28 @@ class RehearsalDeployArms(unittest.TestCase):
         self.assertEqual([s for s in steps if s == ("wrangler", "secret")], [("wrangler", "secret")] * len(mw.STARTER_SECRETS))
 
 
+class RehearsalPastRequest(unittest.TestCase):
+    def test_a_past_season_request_goes_on_the_rehearsal_s_request_list_only(self):
+        """`make matchday-past-request YEAR=2025`: what a rehearsal needs to show a watcher, a
+        nightly pass and a past-season run at once (the request added a few minutes before 03:00
+        Pacific of a watch day); it writes the rehearsal's private bucket alone."""
+        import requests_list
+
+        added, opened = [], []
+
+        def bucket(name):
+            opened.append(name)
+            return "the rehearsal's bucket"
+
+        with mock.patch.object(mw.r2_api, "from_environment", bucket), \
+                mock.patch.object(requests_list, "add", lambda api, made: added.append((api, made))):
+            mw.main(["past-request", "--year", "2025"])
+        self.assertEqual(opened, ["statbotics-matchday-private"])
+        ((api, made),) = added
+        self.assertEqual((api, made["kind"], made["year"], made["close"], made["rows_only"], made["by"]),
+                         ("the rehearsal's bucket", "past-season", 2025, False, False, "matchday-past-request"))
+
+
 class ProductionDeployArms(unittest.TestCase):
     def test_the_production_starter_is_armed_after_its_secrets_at_its_workers_dev_address(self):
         steps = []

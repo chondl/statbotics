@@ -40,6 +40,7 @@ import tomllib
 import urllib.error
 import urllib.request
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -506,6 +507,8 @@ def main(argv=None):
     r.add_argument("--bound-s", type=float, required=True)
     sub.add_parser("address")
     sub.add_parser("remove")
+    p = sub.add_parser("past-request")
+    p.add_argument("--year", type=int, required=True)
     args = ap.parse_args(argv)
     s = iso.settings()
     try:
@@ -523,6 +526,17 @@ def main(argv=None):
             cf = Cloudflare.from_environment()
             stand_down(cf, r2_api.from_environment(watcher_name(s["MATCHDAY_R2_PRIVATE_BUCKET"])), s)
             remove(cf, s)
+        elif args.command == "past-request":
+            # A past-season run asked of the rehearsal's grant, as `make reprocess-year` asks
+            # production's under the watcher: a rehearsal shows a watcher, a nightly pass and a
+            # past-season run at once by adding it a few minutes before 03:00 Pacific of a watch
+            # day (DEPLOY.md §12). The stand-in answers the season from its past recordings.
+            import requests_list
+
+            bucket = r2_api.from_environment(watcher_name(s["MATCHDAY_R2_PRIVATE_BUCKET"]))
+            made = requests_list.request("past-season", args.year, "matchday-past-request", datetime.now(timezone.utc))
+            requests_list.add(bucket, made)
+            print(f"matchday-watcher: past-request: {made['id']} for {args.year} on the rehearsal's request list")
         else:
             print(starter_address(Cloudflare.from_environment(), s))
     except Refused as e:
