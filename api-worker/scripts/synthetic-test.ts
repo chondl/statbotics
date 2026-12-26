@@ -29,10 +29,12 @@
 // (for its publish number) and the copy token (for the legacy slice's forward-test headers)
 // are read from Google's secret store into the process and sent in headers only.
 import schemaJson from "../../backend/src/row_store/schema.json";
+import { IN_FORCE_MAX_AGE_MS } from "../src/cache_bound";
 import { orderUndefined, rowKey, SORT_VALUES_MAX_KEYS, type WholeLists } from "../src/compare";
 import {
   classify,
   generate,
+  judgeAfterCommit,
   judgeAgain,
   judgeWalk,
   partCounts,
@@ -128,10 +130,15 @@ const EXPLAINS_5XX: ReadonlySet<string> = new Set(["path-integer-too-large"]);
 // A side that has not answered within this is "no answer".
 export const NO_ANSWER_MS = 60_000;
 // Asked again: three times, 2 s apart; the publish watch reads the row store every 2 s and
-// asks a request again 6 s after a commit; the idle part's two pauses.
+// asks a request again 6 s after a commit, within the cache's bound, and once the bound has
+// passed (IN_FORCE_MAX_AGE_MS, the API Worker's own); the idle part's two pauses.
 const AGAIN_TIMES = 3;
 const AGAIN_GAP_MS = 2_000;
 export const META_EVERY_MS = 2_000;
+// While the run only waits in the publish part, the meta is read every 0.25 s: a publish of
+// few rows is open for under a second (`send_s` 0.9 s on Fri 2026-12-25 15:44 PT) and fell
+// between two reads 2 s apart.
+export const PUBLISH_WAIT_EVERY_MS = 250;
 const AFTER_COMMIT_MS = 6_000;
 export const IDLE_PAUSE_MS = 10 * 60_000;
 const SECOND_CLIENT_EVERY_MS = 100;
@@ -241,6 +248,8 @@ export type RunLine = {
   detail?: string;
   again?: number;
   publish?: number;
+  // A read after a publish's commit: the time from the commit seen to the read's sending.
+  after_commit_ms?: number;
   bulk: boolean;
   // A line of the bursts part: when its burst started (the latest start of a burst holds,
   // so a burst asked again on a resume is judged whole), and when the request was sent, in ms
@@ -336,11 +345,26 @@ class Runner {
   private aTimes = new Map<PartName, { ms: number[]; failed: boolean[]; key: string[] }>();
   private tokens = new Map<string, string>();
   private lastMeta = -Infinity;
-  private watch: { open: number | null; committedAt: number | null; reaskLine: RequestLine | null; seen: number[] } = {
+  // The publish watch: the publish open, when its commit was seen, the request asked again,
+  // the publishes seen; the previous publish's answer to that request (asked when the publish
+  // was seen opening), and whether the read within the cache's bound was asked; the publish
+  // number in force and since when the watch has seen it so.
+  private watch: {
+    open: number | null;
+    committedAt: number | null;
+    reaskLine: RequestLine | null;
+    seen: number[];
+    previous: Observed | null;
+    withinAsked: boolean;
+    inForce: { n: number; since: number } | null;
+  } = {
     open: null,
     committedAt: null,
     reaskLine: null,
     seen: [],
+    previous: null,
+    withinAsked: false,
+    inForce: null,
   };
   sortReads = 0;
 
@@ -477,14 +501,15 @@ class Runner {
   }
 
   // The publish part (the synthetic test document, "The parts"): every 2 s the row store's
-  // meta; while a publish is open, 20 lookups and 5 bulk pages; 6 s after its commit, a
-  // request asked before the publish asked again of both sides.
-  async watchPublish(): Promise<void> {
+  // meta; while a publish is open, 20 lookups and 5 bulk pages, and the previous publish's
+  // answer to a request asked before the publish; 6 s after its commit that request asked
+  // again of both sides (within the cache's bound), and again once the bound has passed.
+  async watchPublish(every: number = META_EVERY_MS): Promise<void> {
     if (this.args.part !== undefined && this.args.part !== "publish") return;
     // The watch asks the server (its later read), whose pause would watch again.
     if (this.watching) return;
     const now = this.io.mono();
-    if (now - this.lastMeta < META_EVERY_MS) return;
+    if (now - this.lastMeta < every) return;
     this.lastMeta = now;
     this.watching = true;
     try {
@@ -503,21 +528,45 @@ class Runner {
       await this.ask(this.args.worker as string, w.reaskLine);
     }
     if (w.committedAt !== null) {
-      if (now - w.committedAt < AFTER_COMMIT_MS) return;
+      const since = now - w.committedAt;
       const n = w.open as number;
-      const line = { ...w.reaskLine, id: `${w.reaskLine.id}@${n}` };
+      if (!w.withinAsked) {
+        // Within the cache's bound: the new publish's answer or the previous publish's.
+        if (since < AFTER_COMMIT_MS) return;
+        const line = { ...w.reaskLine, id: `${w.reaskLine.id}@${n}` };
+        const { a, b } = await this.askBoth(line);
+        const first = await this.withSortValues(line, a, b, classify(line, a, b));
+        const c = judgeAfterCommit(line, { a, b, sinceCommitMs: since, previous: w.previous }, first.sortValueOf);
+        await this.record(line, a, b, c, { publish: n, after_commit_ms: since });
+        if (c.kind === "unstable") this.io.print(`synthetic-test: publish ${n}: ${c.detail ?? ""}`.slice(0, 600));
+        w.withinAsked = true;
+        return;
+      }
+      // Once the bound has passed: only the new publish's answer, judged as every other line.
+      if (since < IN_FORCE_MAX_AGE_MS) return;
+      const line = { ...w.reaskLine, id: `${w.reaskLine.id}@${n}/bound` };
       const publishBefore = await this.publishNumber();
       const { a, b } = await this.askBoth(line);
       const { c, again } = await this.judged(line, a, b, publishBefore);
-      await this.record(line, a, b, c, again > 0 ? { publish: n, again } : { publish: n });
+      await this.record(line, a, b, c, again > 0 ? { publish: n, again, after_commit_ms: since } : { publish: n, after_commit_ms: since });
       w.seen.push(n);
       w.open = null;
       w.committedAt = null;
+      w.previous = null;
+      w.withinAsked = false;
       return;
     }
     const meta = await this.meta();
+    if (w.inForce === null || w.inForce.n !== meta.in_force) w.inForce = { n: meta.in_force, since: now };
     if (w.open === null && meta.writing !== null && !w.seen.includes(meta.writing)) {
       w.open = meta.writing;
+      // The previous publish's answer: only once it has been in force for the whole bound
+      // (as the watch saw it) is every isolate's number that publish's.
+      if (now - w.inForce.since >= IN_FORCE_MAX_AGE_MS) {
+        const line = { ...w.reaskLine, id: `${w.reaskLine.id}@${w.open}/previous` };
+        w.previous = await this.ask(this.args.worker as string, line);
+        await this.recordWorkerOnly(line, w.previous, { publish: w.open });
+      }
       for (const l of this.publishLines.slice(0, PUBLISH_LOOKUPS + PUBLISH_PAGES)) {
         const line = { ...l, id: `${l.id}@${w.open}` };
         const b = await this.ask(this.args.worker as string, line);
@@ -525,6 +574,36 @@ class Runner {
       }
     }
     if (w.open !== null && meta.writing !== w.open && meta.in_force >= w.open) w.committedAt = this.io.mono();
+  }
+
+  // The catalogue checked against production before the run asks anything else: each line of
+  // the publish part, whose stated status no other part compares with the server, asked once
+  // of the server's own address (paced) and of the test address, with no publish. Each must
+  // answer the status its line states at both sides, and the two answers must agree (equal,
+  // or equal under ties by the row store's sort values). Otherwise the catalogue names an
+  // entity production no longer holds as it did (Fri 2026-12-25: its team with no events,
+  // team 0, gone from the teams table), and the run refuses to start, naming every such
+  // line, rather than failing at its end after a publish was spent on it.
+  async checkCatalogue(lines: readonly RequestLine[]): Promise<void> {
+    const stale: string[] = [];
+    const asked = new Set<string>();
+    for (const line of lines) {
+      // A request the part asks twice (a team in two lookups) is checked once.
+      const key = `${line.method} ${line.path}?${line.query}`;
+      if (asked.has(key)) continue;
+      asked.add(key);
+      const a = await this.askServer(this.args.server as string, line);
+      const b = await this.ask(this.args.worker as string, line);
+      const c = (await this.withSortValues(line, a, b, classify(line, a, b))).c;
+      const agree = c.kind === "equal" || c.kind === "ties";
+      if (a.status !== line.status || b.status !== line.status || !agree) {
+        stale.push(`${line.id} ${line.path}${line.query === "" ? "" : `?${line.query}`}: the server ${a.status}, the test address ${b.status}, its line states ${line.status}${agree ? "" : `; the sides differ (${c.detail ?? c.kind})`}`.slice(0, 400));
+      }
+    }
+    if (stale.length > 0) {
+      throw new Error(`synthetic-test: the catalogue is stale; the run does not start:\n  ${stale.join("\n  ")}\nmake the catalogue again (make synthetic-catalogue) and check in what changed`);
+    }
+    this.io.print(`synthetic-test: the catalogue holds: ${lines.length} lines of the publish part answered as stated at both sides`);
   }
 
   publishesSeen(): number {
@@ -861,8 +940,8 @@ class Runner {
   // The publish part alone: watching until one publish has been seen opening and committing.
   async publishPart(): Promise<void> {
     while (this.publishesSeen() === 0) {
-      await this.watchPublish();
-      await this.io.sleep(META_EVERY_MS);
+      await this.watchPublish(PUBLISH_WAIT_EVERY_MS);
+      await this.io.sleep(PUBLISH_WAIT_EVERY_MS);
     }
   }
 }
@@ -1047,8 +1126,11 @@ export function summarise(
       if (status === undefined) throw new Error(`synthetic-test: ${r.id} is no line of the publish part that states its status`);
       return status;
     };
-    if (!during.every((r) => (r.class === "asked" || r.class === "equal" || r.class === "ties") && r.b.status === expected(r) && within(r))) {
-      failures.push("a publish's answer not its expected status within its line, or its later read not a fresh one");
+    // A read after the commit within the cache's bound may give the previous publish's answer
+    // (`unstable` with the evidence of the publish); the read once the bound has passed may not.
+    const withinBound = (r: RunLine) => r.class === "unstable" && r.evidence === "publish" && r.after_commit_ms !== undefined && r.after_commit_ms < IN_FORCE_MAX_AGE_MS;
+    if (!during.every((r) => (r.class === "asked" || r.class === "equal" || r.class === "ties" || withinBound(r)) && r.b.status === expected(r) && within(r))) {
+      failures.push("a publish's answer not its expected status within its line, or its read after the commit not the new publish's by the cache's bound");
     }
   }
   // The second client's lines and the own clients' supplies: those a burst did not need are not asked.
@@ -1158,6 +1240,7 @@ export async function run(argv: string[], io: RunnerIo): Promise<number> {
     if (written.has(l.id)) lastIndex = i;
   });
 
+  if (parts.includes("publish")) await runner.checkCatalogue(publishLines);
   try {
     for (const part of parts) {
       if (part === "publish") continue;

@@ -2,7 +2,8 @@
 // "How results are classified" and "Server defects"): hand-made vectors for each class,
 // each server defect's signature and each kind of unstable evidence.
 import { describe, expect, it } from "vitest";
-import { classify, judgeAgain, judgeWalk, type Observed, type RequestLine } from "../../src/synthetic";
+import { IN_FORCE_MAX_AGE_MS } from "../../src/cache_bound";
+import { classify, judgeAfterCommit, judgeAgain, judgeWalk, type Observed, type RequestLine } from "../../src/synthetic";
 import legacyRedirectsJson from "./night-2026-12-20/legacy-redirects.json";
 
 const encoder = new TextEncoder();
@@ -427,5 +428,50 @@ describe("the synthetic test's classes", () => {
     const l = line("/v3/data/failures", "", "http");
     const b = obs(503, { ok: false, checked: "x", failing: [] }, [["content-type", "application/json"], ["x-other", "1"]]);
     expect(classify(l, obs(503, { ok: false, checked: "y", failing: [] }), b).kind).toBe("worker_defect");
+  });
+});
+
+// The publish part's read after a commit (the synthetic test document, "The pass condition",
+// item 6): within the cache's bound (IN_FORCE_MAX_AGE_MS, the API Worker's own) the new
+// publish's answer and the previous publish's are both equal by design; any other answer is
+// older than the previous publish, a Worker defect. Past the bound only the new publish's.
+describe("the read after a publish's commit", () => {
+  const l = line("/v3/team_years", "year=2027&metric=epa&limit=100", "publish");
+  // publish/25@98 of the run of Fri 2026-12-25: team_count 2988 at the server (publish 98),
+  // 2987 at the API Worker from its cache (publish 97).
+  const row = (count: number) => [{ team: 254, year: 2027, epa: { ranks: { country: { team_count: count } } } }];
+  const fresh = obs(200, row(2988));
+  const previous = obs(200, row(2987));
+  const older = obs(200, row(2986));
+  const values = (k: string) => (k === "254_2027" ? 30 : undefined);
+
+  it("within the bound, the new publish's answer is what it is, equal", () => {
+    expect(judgeAfterCommit(l, { a: fresh, b: obs(200, row(2988)), sinceCommitMs: 6_000, previous }, values).kind).toBe("equal");
+  });
+
+  it("within the bound, the previous publish's answer is equal by design: unstable with the evidence of the publish", () => {
+    const c = judgeAfterCommit(l, { a: fresh, b: obs(200, row(2987)), sinceCommitMs: 9_000, previous }, values);
+    expect(c).toMatchObject({ kind: "unstable", evidence: "publish" });
+    expect(c.detail).toContain("the previous publish's answer");
+    expect(c.detail).toContain(`${IN_FORCE_MAX_AGE_MS / 1000} s`);
+  });
+
+  it("within the bound, an answer older than the previous publish is a Worker defect", () => {
+    const c = judgeAfterCommit(l, { a: fresh, b: older, sinceCommitMs: 9_000, previous }, values);
+    expect(c.kind).toBe("worker_defect");
+    expect(c.detail).toContain("older than the previous publish");
+  });
+
+  it("past the bound, the previous publish's answer is stale: a Worker defect", () => {
+    const c = judgeAfterCommit(l, { a: fresh, b: obs(200, row(2987)), sinceCommitMs: IN_FORCE_MAX_AGE_MS, previous }, values);
+    expect(c.kind).toBe("worker_defect");
+    expect(c.detail).toContain("past the cache's bound");
+    expect(judgeAfterCommit(l, { a: fresh, b: obs(200, row(2988)), sinceCommitMs: IN_FORCE_MAX_AGE_MS, previous }, values).kind).toBe("equal");
+  });
+
+  it("within the bound with no previous answer to judge by (the previous publish not yet in force for the whole bound), a difference is not judged a defect and says so", () => {
+    const c = judgeAfterCommit(l, { a: fresh, b: older, sinceCommitMs: 9_000, previous: null }, values);
+    expect(c).toMatchObject({ kind: "unstable", evidence: "publish" });
+    expect(c.detail).toContain("no previous answer");
   });
 });

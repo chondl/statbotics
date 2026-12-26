@@ -303,9 +303,10 @@ class Ship(MakeCase):
         # The tick keeps the row store's records in Google's storage, as it always has.
         self.assertIn("ROW_STORE_RECORDS=google", value.split(","))
         self.assertIn("ROW_STORE_RECORDS=google", self.printed("JOB_ENV").split("|"))
-        # The send budget is the routing switch's: ship.env's switch names the proxy.
-        self.assertEqual(env["API_ADDRESSES_SERVED_BY"], "statbotics-proxy")
-        self.assertIn(f"ROW_STORE_SEND_BUDGET_S={env['ROW_STORE_SEND_BUDGET_S_PROXY']}", value.split(","))
+        # The send budget is the routing switch's: ship.env's switch names the API Worker
+        # since the cutover ship of Fri 2026-12-25.
+        self.assertEqual(env["API_ADDRESSES_SERVED_BY"], "statbotics-api-worker")
+        self.assertIn(f"ROW_STORE_SEND_BUDGET_S={env['ROW_STORE_SEND_BUDGET_S_API_WORKER']}", value.split(","))
         # BACKEND_URL is the server's own address, read from the service at the roll (phase
         # 3's step 0, interfaces 16.9), never an API address.
         self.assertIn(f"BACKEND_URL={RUN_APP}", value.split(","))
@@ -331,15 +332,19 @@ class Ship(MakeCase):
             bound = f"{2 * budget + read_and_digests_s:g} s"
             self.assertIn(f"about {bound} ({budget:g} + {budget:g} + {read_and_digests_s})", deploy)
             self.assertIn(f"`{name}`, {budget:g} s a send; a tick holds the lock about {bound} at most", deploy)
-        self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S"), "15")
+        # ship.env's switch names the API Worker since the cutover ship of Fri 2026-12-25.
+        self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S"), env["ROW_STORE_SEND_BUDGET_S_API_WORKER"])
+        self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S", "API_ADDRESSES_SERVED_BY=statbotics-proxy"), "15")
         worker = "API_ADDRESSES_SERVED_BY=statbotics-api-worker"
         self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S", worker), env["ROW_STORE_SEND_BUDGET_S_API_WORKER"])
         self.assertIn("ROW_STORE_SEND_BUDGET_S=30", self.printed("JOB_ENV", worker).split("|"))
         self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S", "API_ADDRESSES_SERVED_BY=elsewhere"), "")
-        rc, out, _ = self.make("ship", "ROW_STORE_SEND_BUDGET_S_PROXY=fifteen")
-        self.assertNotEqual(rc, 0)
-        self.assertIn("must be a number of seconds above 0", out)
-        self.assertFalse([c for c in self.calls("gcloud") if "update" in c["args"]])
+        for bad in (("API_ADDRESSES_SERVED_BY=statbotics-proxy", "ROW_STORE_SEND_BUDGET_S_PROXY=fifteen"),
+                    ("ROW_STORE_SEND_BUDGET_S_API_WORKER=thirty",)):
+            rc, out, _ = self.make("ship", *bad)
+            self.assertNotEqual(rc, 0, bad)
+            self.assertIn("must be a number of seconds above 0", out)
+            self.assertFalse([c for c in self.calls("gcloud") if "update" in c["args"]])
 
     def test_the_roll_s_update_secrets_names_equal_list_roll_secrets(self):
         # The row store's token is attached by the roll, so the first ship that needs
@@ -601,10 +606,10 @@ class Ship(MakeCase):
                 words = self.printed(var, f"API_ADDRESSES_SERVED_BY={served}").split()
                 self.assertIn(f"API_ADDRESSES_SERVED_BY={served}", words, var)
                 self.assertEqual(words[-2:], [f"{self.checkout}/docs/superpowers/rig/deploy/deploy.sh", step])
-        # ship.env holds the switch at the proxy until the cutover ship.
+        # ship.env holds the switch at the API Worker since the cutover ship of Fri 2026-12-25.
         with open(os.path.join(HERE, "ship.env")) as f:
             env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
-        self.assertEqual(env["API_ADDRESSES_SERVED_BY"], "statbotics-proxy")
+        self.assertEqual(env["API_ADDRESSES_SERVED_BY"], "statbotics-api-worker")
 
     def test_proxy_secrets_and_legacy_forward_check_are_given_their_names_and_addresses(self):
         words = self.printed("PROXY_SECRETS_CMD").split()
@@ -765,7 +770,7 @@ class Ship(MakeCase):
         self.assertIn("api_worker_check.py", words[2])
         pairs = dict(zip(words[3::2], words[4::2]))
         self.assertEqual(pairs["--address"], "https://api-test-statbotics.popcornpenguins.com")
-        self.assertEqual(pairs["--served-by"], "statbotics-proxy")
+        self.assertEqual(pairs["--served-by"], "statbotics-api-worker")
         self.assertEqual(pairs["--api-host"], "api-statbotics.popcornpenguins.com")
         self.assertEqual(pairs["--legacy-host"], "api-statbotics.iterativerefinement.com")
         self.assertEqual(pairs["--commit"], COMMIT)

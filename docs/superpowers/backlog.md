@@ -74,6 +74,26 @@ the reader goes past row 100.
 Open: which form; which tables get it besides the Teams page's; and whether the page
 still opens from the top-100 file.
 
+### Error reports from outside the site's code kept out of Sentry
+
+Recorded Fri 2026-12-25, after STATBOTICS-PAGES-A and -B (one event each, both resolved
+as not the site's defect). The page collector (`frontend/src/api/errorReports.ts`) sends a
+value that plainly comes from outside the mirror's code as one issue per kind, by design
+([frontend/CLAUDE.md](../../frontend/CLAUDE.md), "Error reports"), and each such issue
+then needs resolving by hand. The outcome wanted: an error a visitor's browser extension
+raised, and a script error of another origin, reach no issue, while every error of the
+site's own scripts still does. The filter the collector would need, in `uncaughtOf`: an
+Error kept from an `error` event with no stack frames and no file, whose message names an
+extension's call (`runtime.sendMessage`, `runtime.connect`), or any error whose stack or
+file names `chrome-extension://`, `moz-extension://` or `safari-web-extension://`; and the
+browser's `Script error.` with no file. Each would become a log line of the pages project
+(as the notes are), so a count that grows stays visible.
+
+Open: whether the owner wants these out of the issues at all (the design sends them on
+purpose, so the count shows whether one grows), and whether a script error of another
+origin should stay an issue while Cloudflare's Web Analytics beacon, which Cloudflare
+writes into every page, is one of the scripts that can raise it.
+
 ## Needs research first
 
 ### Match videos cut from the live stream

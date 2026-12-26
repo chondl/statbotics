@@ -12,8 +12,8 @@
       254,
       1678
     ],
-    "highest": 12609,
-    "no_events": 0,
+    "highest": 12612,
+    "no_events": 10,
     "offseason_only": 70990,
     "lettered": [
       70990,
@@ -149,7 +149,7 @@
     },
     "events": {
       "query": "year=2026",
-      "rows": 341
+      "rows": 340
     },
     "team_events": {
       "query": "year=2026&state=NY",
@@ -180,14 +180,14 @@
   },
   "bulk": {
     "matches": 24341,
-    "team_years": 3835
+    "team_years": 3834
   },
   "table_rows": {
     "year": 25,
-    "teams": 8529,
-    "team_years": 59981,
-    "events": 3091,
-    "team_events": 120659,
+    "teams": 8518,
+    "team_years": 59982,
+    "events": 3090,
+    "team_events": 120641,
     "matches": 241088
   }
 }
