@@ -9,6 +9,7 @@
 // of the API Worker whose pages overlap, drop a row or disagree in length, and a header
 // outside the allowed list).
 import { equalUnderTies, firstDifference, orderUndefined, parseJson, rowKey, type WholeLists } from "../compare";
+import { IN_FORCE_MAX_AGE_MS } from "../cache_bound";
 import type { Answer } from "../types";
 import type { Classification, Observed, RequestLine } from "./index";
 
@@ -299,6 +300,38 @@ export function judgeAgain(
     return { kind: "unstable", evidence: "server_varies", detail: firstClass.detail };
   }
   return defect(`unstable with no evidence: ${cut(firstClass.detail)}`, firstClass.pointer);
+}
+
+/**
+ * The publish part's read after a commit (the synthetic test document, "The pass
+ * condition", item 6), judged against the cache's bound (`IN_FORCE_MAX_AGE_MS`): an answer
+ * cached under the previous publish's number may be given until the bound has passed since
+ * the commit. Within the bound the new publish's answer (side A's now) and the previous
+ * publish's (`previous`, the test address's answer asked when the publish was seen opening,
+ * after the previous publish had been in force for the whole bound) are both equal by
+ * design, the latter `unstable` with the evidence of the publish; any other answer is older
+ * than the previous publish, a Worker defect. With no previous answer (the previous publish
+ * not seen in force for the whole bound) a difference within the bound cannot be judged and
+ * says so. Past the bound only the new publish's answer agrees; the runner judges that read
+ * as every other line (`judged`), and here a difference past the bound is a Worker defect.
+ */
+export function judgeAfterCommit(
+  line: RequestLine,
+  ask: { a: Observed; b: Observed; sinceCommitMs: number; previous: Observed | null },
+  sortValueOf?: (key: string) => unknown,
+): Classification {
+  const c = classify(line, ask.a, ask.b, sortValueOf);
+  if (AGREE.has(c.kind)) return c;
+  const since = `${(ask.sinceCommitMs / 1000).toFixed(1)} s after the commit`;
+  const bound = `the cache's bound of ${IN_FORCE_MAX_AGE_MS / 1000} s`;
+  if (ask.sinceCommitMs >= IN_FORCE_MAX_AGE_MS) return defect(`stale ${since}, past ${bound}: ${cut(c.detail)}`, c.pointer);
+  if (ask.previous === null) {
+    return { kind: "unstable", evidence: "publish", detail: `${since}, within ${bound}, with no previous answer to judge by: ${cut(c.detail)}` };
+  }
+  if (ask.b.status === ask.previous.status && sameBytes(ask.b.body, ask.previous.body)) {
+    return { kind: "unstable", evidence: "publish", detail: `the previous publish's answer ${since}, within ${bound}: ${cut(c.detail)}` };
+  }
+  return defect(`older than the previous publish ${since}, within ${bound}: neither publish's answer: ${cut(c.detail)}`, c.pointer);
 }
 
 type Row = unknown;

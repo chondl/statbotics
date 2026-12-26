@@ -220,7 +220,9 @@ adds" or in its item.
     a cached answer outlasts a publish by at most 5 s; it now outlasts one by at most 30 s,
     because a number 5 to 30 s old is used while it is read again in the background, so a
     cached answer never waits behind other clients' reads (within the owner's rule that
-    identical requests may be cached at least one minute); (b) identical requests in flight
+    identical requests may be cached at least one minute), now stated in the design itself
+    ("The API Worker and the row store", and its "Differences from the code as built"),
+    since Fri 2026-12-25; (b) identical requests in flight
     in one isolate share one read of the row store, and an isolate has at most one in-force
     read in flight; (c) a list page of more than 100 rows lets the calls queued behind it in
     the row store go first; (d) the design's "What is not known" item "The cause of the two
@@ -523,9 +525,10 @@ mirror, each pinned by a test in the owning unit:
    `ROW_STORE_TOKEN` unset or empty every call is 401 and nothing is written".
 5. **An answer made while a publish writes**: it may hold rows of two publishes (accepted by
    the design) but never an error, it is cached under the number in force, and the commit
-   makes the next identical request read the row store again within 5 seconds. W1,
-   `cache.test.ts` "an answer made during a publish is cached under the old number and the
-   first request 5 s after the commit reads the row store".
+   makes the next identical request read the row store again within the cache's bound of
+   30 seconds (Differences item 13 (a)). W1, `cache.test.ts` "an answer made during a
+   publish is cached under the old number; 5 s after the reading the number is read again
+   and the next request reads the row store".
 
 ## How the build runs
 
@@ -1692,7 +1695,7 @@ is D1's or Q4's deliverable (interfaces 11).
 | Both sets sent to the test address and to the server and compared | `compare_live.test.ts` | A | C1 | `make compare-live`, `make compare-live HEADERS=1` |
 | Every route keeps its address, parameters and answers; tied rows in any order | `routes.test.ts`, `queries.test.ts`, `answers.test.ts` (equal under ties) | A | W1, C1 | `make compare-live` |
 | The two page exceptions answered by the API Worker | `test_row_store_boards.py`; `upcoming.test.ts`, `noteworthy.test.ts` | B, A | W2 | `make compare-live` (their lines of the real-request set) |
-| An identical request answered from the cache; a cached answer outlasts a publish by at most 5 s | `cache.test.ts` | A | W1 | — |
+| An identical request answered from the cache; a cached answer outlasts a publish by at most 30 s (`IN_FORCE_MAX_AGE_MS`) | `cache.test.ts`; `classify.test.ts` "the read after a publish's commit" | A | W1, S1 | `make synthetic-test PART=publish` (its read at the cache's bound) |
 | When the row store cannot be reached, a cached request is answered and any other fails with a 5xx, which is a Sentry issue | `cache.test.ts` "when the row store cannot be reached …"; `routes.test.ts` "a request the row store fails is a 500 and one call of `lines.error`"; `lines.test.ts` "`error` sends one Sentry error …" | A | W1, W3 | `make sentry-open` |
 | The row store is in eastern North America | `protocol.test.ts` "every stub is got through `rowStore`, which passes `locationHint: enam`" | A | W1 | the row store's location read once from its `cf` trace at the calibration run |
 | Rows change in place, in small batches with a pause between | `test_row_store_send.py` "batches hold at most …, with a pause …"; `protocol.test.ts` "a batch is one transaction" | B, A | P1, W1 | `make row-store-timing` |

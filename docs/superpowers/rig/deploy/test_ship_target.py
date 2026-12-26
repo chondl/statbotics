@@ -340,9 +340,10 @@ class Ship(MakeCase):
         # The tick keeps the row store's records in Google's storage, as it always has.
         self.assertIn("ROW_STORE_RECORDS=google", value.split(","))
         self.assertIn("ROW_STORE_RECORDS=google", self.printed("JOB_ENV").split("|"))
-        # The send budget is the routing switch's: ship.env's switch names the proxy.
-        self.assertEqual(env["API_ADDRESSES_SERVED_BY"], "statbotics-proxy")
-        self.assertIn(f"ROW_STORE_SEND_BUDGET_S={env['ROW_STORE_SEND_BUDGET_S_PROXY']}", value.split(","))
+        # The send budget is the routing switch's: ship.env's switch names the API Worker
+        # since the cutover ship of Fri 2026-12-25.
+        self.assertEqual(env["API_ADDRESSES_SERVED_BY"], "statbotics-api-worker")
+        self.assertIn(f"ROW_STORE_SEND_BUDGET_S={env['ROW_STORE_SEND_BUDGET_S_API_WORKER']}", value.split(","))
         # BACKEND_URL is the server's own address, read from the service at the roll (phase
         # 3's step 0, interfaces 16.9), never an API address.
         self.assertIn(f"BACKEND_URL={RUN_APP}", value.split(","))
@@ -368,15 +369,19 @@ class Ship(MakeCase):
             bound = f"{2 * budget + read_and_digests_s:g} s"
             self.assertIn(f"about {bound} ({budget:g} + {budget:g} + {read_and_digests_s})", deploy)
             self.assertIn(f"`{name}`, {budget:g} s a send; a tick holds the lock about {bound} at most", deploy)
-        self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S"), "15")
+        # ship.env's switch names the API Worker since the cutover ship of Fri 2026-12-25.
+        self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S"), env["ROW_STORE_SEND_BUDGET_S_API_WORKER"])
+        self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S", "API_ADDRESSES_SERVED_BY=statbotics-proxy"), "15")
         worker = "API_ADDRESSES_SERVED_BY=statbotics-api-worker"
         self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S", worker), env["ROW_STORE_SEND_BUDGET_S_API_WORKER"])
         self.assertIn("ROW_STORE_SEND_BUDGET_S=30", self.printed("JOB_ENV", worker).split("|"))
         self.assertEqual(self.printed("ROW_STORE_SEND_BUDGET_S", "API_ADDRESSES_SERVED_BY=elsewhere"), "")
-        rc, out, _ = self.make("ship", "ROW_STORE_SEND_BUDGET_S_PROXY=fifteen")
-        self.assertNotEqual(rc, 0)
-        self.assertIn("must be a number of seconds above 0", out)
-        self.assertFalse([c for c in self.calls("gcloud") if "update" in c["args"]])
+        for bad in (("API_ADDRESSES_SERVED_BY=statbotics-proxy", "ROW_STORE_SEND_BUDGET_S_PROXY=fifteen"),
+                    ("ROW_STORE_SEND_BUDGET_S_API_WORKER=thirty",)):
+            rc, out, _ = self.make("ship", *bad)
+            self.assertNotEqual(rc, 0, bad)
+            self.assertIn("must be a number of seconds above 0", out)
+            self.assertFalse([c for c in self.calls("gcloud") if "update" in c["args"]])
 
     def test_the_roll_s_update_secrets_names_equal_list_roll_secrets(self):
         # The row store's token is attached by the roll, so the first ship that needs
@@ -688,10 +693,10 @@ class Ship(MakeCase):
                 words = self.printed(var, f"API_ADDRESSES_SERVED_BY={served}").split()
                 self.assertIn(f"API_ADDRESSES_SERVED_BY={served}", words, var)
                 self.assertEqual(words[-2:], [f"{self.checkout}/docs/superpowers/rig/deploy/deploy.sh", step])
-        # ship.env holds the switch at the proxy until the cutover ship.
+        # ship.env holds the switch at the API Worker since the cutover ship of Fri 2026-12-25.
         with open(os.path.join(HERE, "ship.env")) as f:
             env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
-        self.assertEqual(env["API_ADDRESSES_SERVED_BY"], "statbotics-proxy")
+        self.assertEqual(env["API_ADDRESSES_SERVED_BY"], "statbotics-api-worker")
 
     def test_proxy_secrets_and_legacy_forward_check_are_given_their_names_and_addresses(self):
         words = self.printed("PROXY_SECRETS_CMD").split()
@@ -852,7 +857,7 @@ class Ship(MakeCase):
         self.assertIn("api_worker_check.py", words[2])
         pairs = dict(zip(words[3::2], words[4::2]))
         self.assertEqual(pairs["--address"], "https://api-test-statbotics.popcornpenguins.com")
-        self.assertEqual(pairs["--served-by"], "statbotics-proxy")
+        self.assertEqual(pairs["--served-by"], "statbotics-api-worker")
         self.assertEqual(pairs["--api-host"], "api-statbotics.popcornpenguins.com")
         self.assertEqual(pairs["--legacy-host"], "api-statbotics.iterativerefinement.com")
         self.assertEqual(pairs["--commit"], COMMIT)
@@ -1414,6 +1419,26 @@ class Phase3Targets(MakeCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("does not hold", out + err)
         self.assertFalse(self.calls("node"))
+
+    def test_window_override_reads_quiet_hours_and_runs_the_runner_with_the_owner_s_note(self):
+        # The owner's word overrides a refused window: quiet-hours is still read and printed,
+        # and the runner is given the note, which it writes to the run file.
+        fakes.fake_bin(self.bin, "node")
+        self.answer("sentry_setup", ["quiet-hours"], "quiet-hours: the window 11:00 to 17:00 PT does not hold\n", 1)
+        run_file = os.path.join(self.tmp, "run.jsonl")
+        with open(run_file, "w") as f:
+            f.write('{"window": "11-17", "time": "2026-12-22T19:00:00.000Z"}\n')
+        note = "the owner, Fri 2026-12-25 09:50 PT: run now"
+        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup", f"RESUME={run_file}", f"WINDOW_OVERRIDE={note}")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [["quiet-hours", "--days", "7", "--window", "11-17"] + QUIET_LOGS])
+        self.assertIn(f"quiet-hours refused the window 11-17; the owner overrode it: {note}", out)
+        pairs = self.pairs(self.calls("node")[-1]["args"])
+        self.assertEqual((pairs["--window"], pairs["--window-override"]), ("11-17", note))
+        # Without it the same refusal stops the run before the runner.
+        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup", f"RESUME={run_file}")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(len(self.calls("node")), 1)
 
     def test_synthetic_catalogue_runs_the_script_against_the_server_s_own_address(self):
         fakes.fake_bin(self.bin, "node")

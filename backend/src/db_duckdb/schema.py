@@ -25,6 +25,22 @@ SPECS: Dict[str, Tuple[Type[Model], Type[ModelORM]]] = {
     "year": (Year, YearORM),
 }
 
+# The order of every list read, as SQL over a table's columns: the row store's `ord`
+# (`row_store.rows._row`: the season, then the row's key `pk()` as text, compared byte for
+# byte), which the API Worker orders a list by. It is the order DuckDB gives a plain scan
+# (each season's table is written in key order, `parquet.arrow_table`, and the seasons are
+# read in the glob's order), and the order no read is left to DuckDB's plan for: a read
+# through a join (`"event" IN (SELECT …)`) and the ties of a sort come in an order that
+# changes from run to run on several threads (`tests/test_list_order.py`).
+ORDER_KEYS: Dict[str, List[str]] = {
+    "team_years": ['"year"', 'CAST("team" AS VARCHAR) || \'_\' || CAST("year" AS VARCHAR)'],
+    "events": ['"year"', '"key"'],
+    "team_events": ['"year"', 'CAST("team" AS VARCHAR) || \'_\' || "event"'],
+    "matches": ['"year"', '"key"'],
+    "teams": ['CAST("team" AS VARCHAR)'],
+    "year": ['"year"'],
+}
+
 Column = Tuple[str, str, Optional[Type[Enum]]]
 
 

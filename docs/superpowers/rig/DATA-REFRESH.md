@@ -129,17 +129,18 @@ flowchart TB
 `reset_curr_year`) is a request to `BACKEND_URL`, which every ship's roll sets
 to the service's own `run.app` address, with the user agent
 `statbotics-pipeline/<release 12>`. So the calls reach the server whichever
-Worker answers the API addresses: once the API Worker answers them (the server
-on Cloudflare, phase 3; [DEPLOY.md §3, "The routing switch"](deploy/DEPLOY.md#the-routing-switch))
-the pipeline's paths are `404` there, and Cloud Scheduler and the rig's targets
+Worker answers the API addresses: the API Worker answers them since the cutover
+of Fri 2026-12-25 (the server on Cloudflare, phase 3;
+[DEPLOY.md §3, "The routing switch"](deploy/DEPLOY.md#the-routing-switch)), and the pipeline's
+paths are `404` there, and Cloud Scheduler and the rig's targets
 call the same `run.app` address.
 
 **The tick pays the row store's live debts.** After its probe, while it holds
 the pipeline lock, each tick sends the row store the rows whose inputs changed
 that the ledger of owed rows holds for the current season, the trailing season
 while its window is open and the teams table, within one `ROW_STORE_SEND_BUDGET_S`
-(the routing switch's send budget: 15 s while the server answers API clients, 30 s once
-the API Worker does; DEPLOY.md §3, "The send budget"), its read of the tables included,
+(the routing switch's send budget: 30 s while the API Worker answers API clients, as it
+does since the cutover of Fri 2026-12-25, 15 s while the server does; DEPLOY.md §3, "The send budget"), its read of the tables included,
 stopping at the first payment that fails.
 Rows owed only because a release rebuilt them are paid by the season's next
 publishes and the daily sweep, never by a tick; a tick that finds the lock held
@@ -373,7 +374,7 @@ Heavy recomputes are operator-run via the [Makefile](deploy/Makefile), never
 automatic. The targets that call an endpoint of `/v3/data/` or the gate read the
 server's own `run.app` address from the service and call it there, with the user
 agent `statbotics-rig (make <target>)`: the API addresses do not answer those
-paths once the API Worker answers them. `make info` and `make failure-check` read
+paths while the API Worker answers them, as it does since the cutover of Fri 2026-12-25. `make info` and `make failure-check` read
 the API address. `make reprocess-curr-year`, `make update-curr-year`, `make reprocess-year`
 and `make row-store-fill` first read the switch record (§3): under a settled tick they run
 as the table says; under a settled watcher each adds a request to the request list

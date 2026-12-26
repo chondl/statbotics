@@ -11,15 +11,15 @@
 //
 // Identical requests that miss the cache at the same time in one isolate share one read of
 // the row store: the first makes it, the others wait for its answer.
+import { IN_FORCE_MAX_AGE_MS } from "./cache_bound";
 import * as lines from "./lines";
 import { rowStore } from "./row_store";
 import type { Env, StoreTiming } from "./types";
 
 export const IN_FORCE_TTL_MS = 5000;
 // The oldest number used without waiting for a new one: the most a cached answer outlasts a
-// publish's commit. Within the owner's rule that identical requests may be cached at least
-// one minute (the design, "Expected latency: the API").
-export const IN_FORCE_MAX_AGE_MS = 30_000;
+// publish's commit (cache_bound.ts, which the synthetic test's runner reads too).
+export { IN_FORCE_MAX_AGE_MS };
 export const CACHE_ORIGIN = "https://cache.statbotics.invalid";
 export const KEPT_STATUSES: ReadonlySet<number> = new Set([200, 400, 404, 422]);
 // Headers of one answer only: the row store's account of the read that made it.

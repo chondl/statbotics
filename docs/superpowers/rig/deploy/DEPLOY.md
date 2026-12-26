@@ -10,9 +10,9 @@ a static export of the Next.js frontend, hosted by Cloudflare as the
 assets-only Worker `statbotics-site` (no script, so a request for a file runs
 and bills no Worker; §10). Its preview address
 `preview-statbotics.popcornpenguins.com` always serves the latest upload.
-API <https://api-statbotics.popcornpenguins.com> (Worker `statbotics-proxy`
-over the mirror's server, or the API Worker when the routing switch names it; §3,
-"The routing switch"). Prepared files: R2 bucket `statbotics-site` at
+API <https://api-statbotics.popcornpenguins.com> (the API Worker, from the row store, since
+the cutover of Fri 2026-12-25; Worker `statbotics-proxy` over the mirror's server when the
+routing switch names it; §3, "The routing switch"). Prepared files: R2 bucket `statbotics-site` at
 `data-statbotics.popcornpenguins.com`, the only address pages read.
 Cloudflare account "Popcorn Penguins". LEGACY domain (Cloudflare account #1,
 zone iterativerefinement.com, cut over 2026-08-29):
@@ -728,8 +728,8 @@ each scheduled source that is late, failed, not finished or unreadable.
 per failing or standing source.
 
 Sentry's **uptime monitor** asks it between ships: it calls
-`https://api-statbotics.popcornpenguins.com/v3/data/failures` (the server answers it there
-until the routing switch, the API Worker passes it through to the server after) every 5 minutes,
+`https://api-statbotics.popcornpenguins.com/v3/data/failures` (the API Worker passes it
+through to the server since the cutover of Fri 2026-12-25) every 5 minutes,
 waits up to 30 s, alerts after 2 failed calls in a row and recovers after 1,
 and mails the owner on both. A down or stalled server fails the call too. A
 ship's roll does not mail: the new revision answers within a minute, so at most
@@ -987,8 +987,8 @@ file it could not build (a season from 2012 without its location table) is recor
 The API Worker of
 [the server on Cloudflare](../../specs/2026-12-16-server-on-cloudflare-design.md) answers
 from the row store (§6) at the test address `api-test-statbotics.popcornpenguins.com`, and
-at both API addresses once the routing switch names it ("The routing switch", below); until then
-every client is answered by the server.
+at both API addresses while the routing switch names it, as it does since the cutover of
+Fri 2026-12-25 ("The routing switch", below).
 
 **The publish step.** After each publish's snapshot (the partial current-season cycle,
 `publish_curr_year`, the trailing publish, a past season's recompute and the teams
@@ -1180,6 +1180,20 @@ with `norcal` or `socal`, no `metric`) it reads both whole lists page by page an
 page by them. `HEADERS=1` also prints the response headers that differ for the first
 request of each route family.
 
+**The server's list order.** Every list read of the server is ordered, so the server and
+the API Worker give the same rows in the same order for every filter and page, with one
+season or several: with no `metric` by the row store's `ord` (the season, then the row's
+key as text), with one by the metric and its ties by `ord`, and the filtered Upcoming
+answer by its metric, the season's place in `upcoming_seasons`, then the key
+(`backend/src/db_duckdb/schema.py`, `ORDER_KEYS`; `backend/tests/test_list_order.py`, on
+several threads). Before that, a list read through a join (`/v3/team_events` with `norcal`
+or `socal`, `/v3/matches` with a district) and the ties of a sort came in an order that
+changed with DuckDB's threads: on the API fixture the NorCal team events came 2027 first in
+77 of 200 runs on four threads; in production on Fri 2026-12-25 the server gave 2027 first
+on every read and New England's matches with 2014 and 2015 interleaved. The
+comparisons above still allow ties and judge the two join lists by whole lists; with the
+server ordered neither allowance is met.
+
 **The edge check.** `make edge-copy-check` writes `test/edge-copy-check.bin` in the site
 bucket with `cache-control: public, s-maxage=86400, max-age=60`, reads it at the data
 address until the edge answers from its copy, rewrites it and reads the old bytes again,
@@ -1349,8 +1363,9 @@ proxy:
 | `api-worker-check` | each API address's `/v3/` carries no `x-statbotics-release` | each API address's `/v3/` carries the release's header |
 | The send budget (§3, "The row store") | `ROW_STORE_SEND_BUDGET_S_PROXY`, 15 s a send; a tick holds the lock about 42 s at most | `ROW_STORE_SEND_BUDGET_S_API_WORKER`, 30 s a send; a tick holds the lock about 72 s at most |
 
-The proxies are uploaded at every ship whatever the switch, so setting it back and one ship
-is the whole way to the server answering again. The cutover ship is a ship whose one
+The switch is `statbotics-api-worker` since the cutover ship of Fri 2026-12-25. The proxies
+are uploaded at every ship whatever the switch, so setting it back and one ship is the whole
+way to the server answering again. The cutover ship is a ship whose one
 change is the switch set to `statbotics-api-worker`; the roll's send budget follows it. The legacy proxy takes the switch at
 `upload-proxies` and the primary route at `api-routes`, minutes later; meanwhile a forwarded
 request reaches the primary proxy and is answered by the server. The primary proxy drops
@@ -1422,7 +1437,19 @@ call. `make info` and `make failure-check` read the API address.
   first line the window the run started in, which a resume keeps to: with `RESUME=` that
   recorded window is the one checked and given to the runner. `PART=` a part that runs
   at any hour (`http-legacy`, `bursts`, `idle`, which ask no server, and `publish`, which
-  asks it one paced request a publish) checks no window.
+  asks it two paced requests a publish: one 6 s after the commit and one once the cache's bound
+  has passed) checks no window. After a publish's commit the API Worker may give the previous
+  publish's answer until the cache's bound (`IN_FORCE_MAX_AGE_MS` in
+  `api-worker/src/cache_bound.ts`, 30 s) has passed, and only the new publish's after it; an
+  answer older than the previous publish, or the previous one's past the bound, is a Worker
+  defect (the synthetic test, "The pass condition", item 6). A run with the `publish` part
+  first checks the catalogue against production (each of that part's requests once at the
+  server's own address and the test address, as its line states and equal) and refuses to
+  start on a stale one, naming the lines; `make synthetic-catalogue` makes it again. `WINDOW_OVERRIDE='<who said it and
+  when>'` runs one invocation outside the window on the owner's word: `quiet-hours` is still
+  read and printed but its refusal does not stop the run, and the runner writes a line
+  `{"window_overridden", "note", "time"}` to the run file before any request and asks at any
+  hour; the stop rule still holds, and the next invocation without it keeps to the window.
   `make synthetic-catalogue` makes its catalogue once from the server's own address.
 - `make cutover-report AT=<ISO> [BEFORE_HOURS=72] [AFTER_HOURS=24] [MIN_REQUESTS=100]
   [MIN_SAMPLE=100]`: the server's latency, 4xx and 5xx over the hours before `AT` beside the
@@ -1534,13 +1561,15 @@ flowchart TB
   worker --> rowstore
 ```
 
-The API Worker and the row store are phases 1 and 2 of
+The API Worker and the row store are
 [the server on Cloudflare](../../specs/2026-12-16-server-on-cloudflare-design.md): the
-API Worker answers the public API and the two filtered tabs at the test address only,
-from the row store, and no client or page is sent there yet. In phase 2 the proxies in
-front of both API addresses also copy each API request to it in the background when
-`COPY_REQUESTS` is `1`, and the API Worker compares its answer with the server's (§3, "The
-copy and the limits"); the client's answer is still the server's.
+API Worker answers the public API and the two filtered tabs from the row store at the test
+address and, since the cutover of Fri 2026-12-25 (phase 3), at both API addresses, passing
+`/info` and the failure check through to the server (§3, "The routing switch"). With the routing
+switch at `statbotics-proxy` the proxies in front of both API addresses answer from the
+server instead and copy each API request to it in the background when `COPY_REQUESTS` is
+`1`, and the API Worker compares its answer with the server's (§3, "The copy and the
+limits").
 
 There is no relational DB: the blob store is the pipeline's whole datastore
 (2026-07-27 on). The edge blob store holds every file a page reads, written by

@@ -132,5 +132,5 @@ export type Classification = {
 };
 
 export { generate, partCounts } from "./generate";
-export { classify, judgeAgain, judgeWalk, ALLOWED_HEADERS } from "./classify";
+export { classify, judgeAfterCommit, judgeAgain, judgeWalk, ALLOWED_HEADERS } from "./classify";
 export type { Again } from "./classify";

@@ -16,8 +16,8 @@ page exceptions' answers over them, with the clock fixed. The file holds:
 - ``upcoming`` and ``noteworthy``: each request's parsed parameters (as the API Worker
   hands them to ``answerUpcoming`` and ``answerNoteworthy``), the server's status, the
   SHA-256 and length of its bytes, and the match keys it lists, in order; an Upcoming
-  answer (a few rows) also its bytes, since the server's order among matches of equal
-  sort value is DuckDB's and not specified, so the suite compares those runs as sets.
+  answer (a few rows) also its bytes, which the suite compares byte for byte: the server
+  orders the answer wholly, ties included (``get_upcoming_matches``).
 
 The test ``tests/test_row_store_boards.py`` runs the same recorded season through
 ``recorded_season``.

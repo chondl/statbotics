@@ -21,19 +21,21 @@ a static export of `frontend/`, hosted by Cloudflare as the assets-only Worker
 `statbotics-site`; its pages read the prepared files from the R2 bucket
 `statbotics-site` at data-statbotics.popcornpenguins.com. The mirror's server
 is one backend Cloud Run service (`statbotics-api`), which runs the rebuild and
-serves the API behind api-statbotics.popcornpenguins.com until the routing switch
-(below) names the API Worker.
+answers `/info` and the failure check; since the cutover of Fri 2026-12-25 the API Worker
+(below) answers the public API at api-statbotics.popcornpenguins.com.
 The former domain statbotics.iterativerefinement.com 301s there since
 2026-08-29; api-statbotics.iterativerefinement.com stays up as a legacy alias
-of the same backend for API clients that may not follow redirects. The old
+for API clients that may not follow redirects: its proxy forwards every request to the
+primary API address. The old
 frontend service and the two `blobs-statbotics` addresses serve no page; the
 decommissioning (DEPLOY.md §11) deletes them.
 
 The mirror's server is moving to Cloudflare
-([the design](docs/superpowers/specs/2026-12-16-server-on-cloudflare-design.md)). In its
-phases 1 and 2 the API Worker `statbotics-api-worker` (`api-worker/`) answers the public
-API and the two page exceptions at the test address
-api-test-statbotics.popcornpenguins.com only, from the row store: a SQLite Durable
+([the design](docs/superpowers/specs/2026-12-16-server-on-cloudflare-design.md)). The API
+Worker `statbotics-api-worker` (`api-worker/`) answers the public API and the two page
+exceptions at the test address api-test-statbotics.popcornpenguins.com and, since the
+cutover of Fri 2026-12-25 (phase 3, the switch below set to `statbotics-api-worker`), at
+both API addresses, from the row store: a SQLite Durable
 Object (`main`, and `replay` for replayed match days) that the pipeline fills after each
 publish with the rows that changed. In phase 3 the
 routing switch `API_ADDRESSES_SERVED_BY` in `ship.env` says which Worker answers both API

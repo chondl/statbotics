@@ -8,8 +8,9 @@ part").
 Asks the server's own app, over the API fixture's Parquet, every line of the generator's
 fixture profile (``api-worker/scripts/synthetic/fixture-lines.jsonl``, which the API
 Worker's suite holds to the generator), with its method and its headers, the clock fixed as
-``answers.jsonl``'s (Sat 2026-03-07 18:00 UTC), DuckDB on one thread (so tied rows come in
-the same order at every run), and writes one line per request line:
+``answers.jsonl``'s (Sat 2026-03-07 18:00 UTC), DuckDB on several threads as the server
+runs (every list read is ordered, its ties included, so the answers are the same at every
+run), and writes one line per request line:
 ``{"id", "status", "headers", "body"}``, the headers as the app gave them, in order; a body
 equal to an earlier line's is kept once, the later line carrying ``"same_as"`` (the earlier
 line's id) in place of ``body``. The lines are gzipped and kept as base64 text in lines of
@@ -69,7 +70,7 @@ def server() -> Iterator[object]:
 
     if clock.plan_in_force() is not None:
         raise SystemExit("record_synthetic_answers: CLOCK_PLAN is set; the answers are recorded at CLOCK")
-    con = duckdb.connect(config={"threads": 1})
+    con = duckdb.connect(config={"threads": 4})
     base = str(FIXTURE)
     patches = [
         (duck, "_sync", lambda: base),
