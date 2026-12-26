@@ -307,7 +307,7 @@ def test_a_result_handed_to_a_fresh_watcher_is_installed_whole_and_reported(monk
         assert not fresh.done(False)  # a result waits
         fresh.cycle()
         # Installed in the private bucket, its writes not yet all done: no freeze meanwhile.
-        assert server.answer(fresh, server.Calls(), "POST", "/freeze", b"")[0] == 409
+        assert server.answer(fresh, server.Calls(), "POST", "/freeze", b'{"night": "2026-12-28"}')[0] == 409
         fresh.drain()
         assert not fresh.installing()
         assert _season_entries(_index(), SEASON) == [] and _index()["trailing_year"] is None

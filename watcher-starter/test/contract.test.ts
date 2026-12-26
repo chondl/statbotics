@@ -6,6 +6,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contractJson from "../../backend/tests/data/watcher_grant_contract.json";
+import { freezeOf } from "../src/grant";
 import worker from "../src/index";
 import {
   advance,
@@ -58,6 +59,7 @@ const contract = contractJson as unknown as {
   watcher_to_grant: { start: string; events: { key: string; start_date: string; end_date: string }[]; exchanges: Exchange[] };
   nightly_to_grant: { start: string; exchanges: Exchange[] };
   grant_to_container: Call[];
+  freeze: { asked: Call; refused: Call; none: Call };
   calendar: { key: string; at: string; events: { key: string; start_date: string; end_date: string }[]; body: unknown };
   starter_record: { key: string; cloudflare_answer: { status: number; body: unknown }; body: unknown };
   past_runs: {
@@ -161,6 +163,15 @@ describe("the contract with the watcher", () => {
       expect(m.calls, `${call.method} ${call.path}`).toContainEqual({ method: call.method, path: call.path, body: call.body });
     }
     expect(new Set(m.calls.map((x) => `${x.method} ${x.path}`))).toEqual(new Set(contract.grant_to_container.map((x) => `${x.method} ${x.path}`)));
+  });
+
+  it("the grant reads every state of a freeze the watcher answers", () => {
+    const frozen = contract.grant_to_container.find((c) => c.method === "GET" && c.path === "/freeze")!;
+    const read = [contract.freeze.none, contract.freeze.asked, frozen, contract.freeze.refused].map((c) =>
+      freezeOf(JSON.stringify(c.answer)),
+    );
+    expect(read.map((x) => x?.state)).toEqual(["none", "asked", "frozen", "refused"]);
+    expect(freezeOf(JSON.stringify({ night: "2026-03-21", state: "frozen" }))).toBeNull();
   });
 
   it("the conductor's controls on the rehearsal's starter are answered as written", async () => {

@@ -131,8 +131,15 @@ class _Watcher:
     def changed_paths(self, paths):
         self.paths = paths
 
-    def freeze(self):
-        return "watcher/2026/frozen.json.zst"
+    def ask_freeze(self, night):
+        return {"night": night, "state": "asked"}, True
+
+    def freeze_state(self):
+        (frozen,) = [c for c in GRANT["grant_to_container"] if (c["method"], c["path"]) == ("GET", "/freeze")]
+        return frozen["answer"]
+
+    def freeze_for(self, night):
+        pass
 
     def installing(self):
         return False
@@ -178,10 +185,11 @@ def test_no_freeze_while_a_past_season_result_waits_to_be_installed():
     and asks again at its next cycle."""
     p = GRANT["past_runs"]
     w = _PastWatcher()
-    assert server.answer(w, _Calls(), "POST", "/freeze", b"")[0] == 200
+    ask = json.dumps({"night": "2026-03-21"}).encode()
+    assert server.answer(w, _Calls(), "POST", "/freeze", ask)[0] == 200
     call = p["grant_to_container"][0]
     server.answer(w, _Calls(), call["method"], call["path"], json.dumps(call["body"]).encode())
-    status, body = server.answer(w, _Calls(), "POST", "/freeze", b"")
+    status, body = server.answer(w, _Calls(), "POST", "/freeze", ask)
     assert (status, body) == (p["freeze_while_installing"]["status"], {"detail": "a past-season result waits to be installed"})
 
 

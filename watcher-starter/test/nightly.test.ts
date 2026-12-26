@@ -3,6 +3,7 @@
 // what the pass hands back (new answers, a resynchronisation) reaches the watcher, which the
 // grant starts if it is stopped.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FREEZE_CONFIRM_MS } from "../src/grant";
 import { advance, at, cycle, event, FakePurge, FakeTba, fakeOutside, fresh, grant, Machines, seen } from "./fakes";
 
 let machines: Machines;
@@ -68,7 +69,84 @@ describe("on a watch day", () => {
     advance(3 * 3_600_000);
     await cycle();
     expect((await grant().state()).nightly.name).toBeNull();
-    expect(m.calledPaths().filter((p) => p === "/freeze")).toHaveLength(1);
+    expect(m.calls.filter((c) => c.method === "POST" && c.path === "/freeze")).toEqual([
+      { path: "/freeze", method: "POST", body: { night: "2026-03-21" } },
+    ]);
+  });
+
+  it("asks the freeze and starts the pass only at the alarm that reads it done", async () => {
+    at("2026-03-21T09:59:30Z");
+    await cycle();
+    const w = (await grant().state()).watcher!.name;
+    const m = machines.of(w);
+    m.answers.set("/ready", 200);
+    m.answers.set("/freeze", 200);
+    m.bodies.set("GET /freeze", { night: "2026-03-21", state: "asked" });
+    advance(30_000); // 03:00 PDT: asked, answered at once, not yet done
+    await cycle();
+    let st = await grant().state();
+    expect(st.nightly.name).toBeNull();
+    expect(st.nightly.freeze).toEqual({ watcher: w, night: "2026-03-21", asked_ms: Date.parse("2026-03-21T10:00:00Z") });
+    expect(st.record).toEqual({});
+    advance(30_000); // still asked: waited for, not asked again
+    await cycle();
+    expect((await grant().state()).nightly.name).toBeNull();
+    m.bodies.set("GET /freeze", { night: "2026-03-21", state: "frozen", written: ["watcher/2026/frozen.json.zst"], freeze_s: 41.2 });
+    advance(30_000);
+    await cycle();
+    st = await grant().state();
+    expect(st.nightly).toEqual({ date: "2026-03-21", name: "nightly-2026-03-21", frozen: true });
+    expect(m.calls.filter((c) => c.method === "POST" && c.path === "/freeze")).toHaveLength(1);
+    expect(m.calls.filter((c) => c.method === "GET" && c.path === "/freeze")).toHaveLength(3);
+  });
+
+  it("a freeze the watcher refused, or one it does not hold, is noted and asked again", async () => {
+    at("2026-03-21T09:59:30Z");
+    await cycle();
+    const w = (await grant().state()).watcher!.name;
+    const m = machines.of(w);
+    m.answers.set("/ready", 200);
+    m.answers.set("/freeze", 200);
+    m.bodies.set("GET /freeze", { night: "2026-03-21", state: "refused", detail: "this watcher does not hold the write right" });
+    advance(30_000);
+    await cycle();
+    let st = await grant().state();
+    expect(st.nightly.name).toBeNull();
+    expect(st.nightly.freeze).toBeUndefined();
+    expect(Object.values(st.record).map((n) => [n.kind, n.detail])).toEqual([
+      ["freeze-refused", `${w}: this watcher does not hold the write right`],
+    ]);
+    // The watcher restarted meanwhile: it holds no ask for the night.
+    m.bodies.set("GET /freeze", { night: null, state: "none" });
+    advance(30_000);
+    await cycle();
+    st = await grant().state();
+    expect(Object.values(st.record).map((n) => n.detail)).toEqual([`${w}: it holds no freeze asked for 2026-03-21`]);
+    m.bodies.delete("GET /freeze"); // the fake's own: the ask read back done
+    advance(30_000);
+    await cycle();
+    st = await grant().state();
+    expect(st.nightly.name).toBe("nightly-2026-03-21");
+    expect(st.record).toEqual({});
+    expect(m.calls.filter((c) => c.method === "POST" && c.path === "/freeze")).toHaveLength(3);
+  });
+
+  it("a freeze not done after FREEZE_CONFIRM_MS is noted and still waited for", async () => {
+    at("2026-03-21T09:59:30Z");
+    await cycle();
+    const w = (await grant().state()).watcher!.name;
+    const m = machines.of(w);
+    m.answers.set("/ready", 200);
+    m.answers.set("/freeze", 200);
+    m.bodies.set("GET /freeze", { night: "2026-03-21", state: "asked" });
+    advance(30_000);
+    await cycle();
+    advance(FREEZE_CONFIRM_MS + 30_000);
+    await cycle();
+    const st = await grant().state();
+    expect(st.nightly.freeze?.night).toBe("2026-03-21");
+    expect(Object.values(st.record).map((n) => n.kind)).toEqual(["freeze-refused"]);
+    expect(m.calls.filter((c) => c.method === "POST" && c.path === "/freeze")).toHaveLength(1);
   });
 
   it("waits for the freeze: a refusal is recorded and asked again next cycle", async () => {

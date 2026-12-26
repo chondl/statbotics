@@ -76,7 +76,7 @@ def test_own_records_conflict_is_lease_lost(monkeypatch, failures_seen):
     """A part of the watcher's record of seen and written changes, or its freeze, met by
     another writer's version: ``watcher-lease-lost`` (another watcher holds the right),
     and this watcher writes nothing more; a watcher not holding the right freezes nothing
-    (the call answers 409, and the grant asks the holder)."""
+    (the ask's state is refused, and the grant asks the holder)."""
     from src.watcher.server import Calls, answer
 
     clock = wf.Clock(monkeypatch, T0.timestamp())
@@ -89,18 +89,11 @@ def test_own_records_conflict_is_lease_lost(monkeypatch, failures_seen):
         key = next(k for k in w.store.objects if k.endswith("frozen.json.zst"))
         w.store.objects[key] = (b"another watcher's freeze", "elsewhere")
         assert w.freeze() is None and w.lost()
-        # The call is answered 409: the grant asks the watcher that holds the right.
-        from concurrent.futures import Future
-
-        class AtOnce(Calls):
-            """The cycle's thread taking the call at once."""
-
-            def put(self, work):
-                done: Future = Future()
-                done.set_result(work())
-                return done
-
-        assert answer(w, AtOnce(), "POST", "/freeze", b"")[0] == 409
+        # The ask is refused: the grant asks the watcher that holds the right.
+        calls = Calls()
+        assert answer(w, calls, "POST", "/freeze", b'{"night": "2026-03-21"}')[0] == 200
+        calls.run_waiting()
+        assert answer(w, calls, "GET", "/freeze", b"")[1]["state"] == "refused"
     assert ("watcher", "fail", "watcher-lease-lost", "watcher/frozen") in failures_seen
 
     w2, tba2 = wf.world(monkeypatch, wf.two_events())

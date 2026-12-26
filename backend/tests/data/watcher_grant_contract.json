@@ -83,11 +83,18 @@
   },
   "grant_to_container": [
     {"method": "GET", "path": "/ready", "body": null, "status": 200, "answer": {"ready": true, "live_years": [2026, 2027]}},
-    {"method": "POST", "path": "/freeze", "body": null, "status": 200},
+    {"method": "POST", "path": "/freeze", "body": {"night": "2026-03-21"}, "status": 200, "answer": {"night": "2026-03-21", "state": "asked"}},
+    {"method": "GET", "path": "/freeze", "body": null, "status": 200, "answer": {"night": "2026-03-21", "state": "frozen", "written": ["watcher/2026/frozen.json.zst", "watcher/2027/frozen.json.zst"], "freeze_s": 41.2}},
     {"method": "POST", "path": "/changed", "body": {"paths": {"event/2026casj/matches": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}}, "status": 200},
     {"method": "POST", "path": "/resync", "body": null, "status": 200},
     {"method": "POST", "path": "/stop", "body": null, "status": 200}
   ],
+  "freeze": {
+    "why": "The freeze before the nightly pass is asked, then confirmed: POST /freeze names the pass's night (the Pacific date) and is answered at once with the ask's state; the watcher freezes on its cycle's thread after the cycle in progress; GET /freeze answers the last ask's state. The grant starts the pass only once GET /freeze names its night frozen. An ask for the night already asked is the same ask (a refused one is asked anew). Over the whole 2026 season a freeze waits for the cycle in progress and writes every live season's answers, rows and files, longer than the grant's 10 s call bound (CALL_MS), so no request is held open for it.",
+    "asked": {"method": "GET", "path": "/freeze", "status": 200, "answer": {"night": "2026-03-21", "state": "asked"}},
+    "refused": {"method": "GET", "path": "/freeze", "status": 200, "answer": {"night": "2026-03-21", "state": "refused", "detail": "this watcher does not hold the write right"}},
+    "none": {"method": "GET", "path": "/freeze", "status": 200, "answer": {"night": null, "state": "none"}}
+  },
   "calendar": {
     "key": "watcher/calendar.json",
     "at": "2026-03-21T18:00:00Z",
