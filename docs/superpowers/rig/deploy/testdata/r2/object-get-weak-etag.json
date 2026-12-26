@@ -1,0 +1,27 @@
+{
+ "body": {
+  "_body_bytes": 2011
+ },
+ "headers": {
+  "api-version": "2026-10-01.epoch",
+  "cache-control": "no-store",
+  "cf-cache-status": "DYNAMIC",
+  "cf-r2-storage-class": "Standard",
+  "connection": "close",
+  "content-disposition": "attachment; filename=\"observations-weak-probe.json\"",
+  "content-type": "application/json",
+  "date": "Sat, 26 Dec 2026 08:47:32 GMT",
+  "etag": "W/\"3ef2865c23bcc8e8b9ecdcd1a12e6c2a\"",
+  "last-modified": "Sat, 26 Dec 2026 08:47:32 GMT",
+  "ratelimit": "\"rtwo_gw_apigw\";r=1197;t=1",
+  "ratelimit-policy": "\"rtwo_gw_apigw\";q=1200;w=300",
+  "server": "cloudflare",
+  "transfer-encoding": "chunked",
+  "vary": "accept-encoding",
+  "x-content-type-options": "nosniff"
+ },
+ "request": "GET /client/v4/accounts/ACCOUNT_ID/r2/buckets/statbotics-matchday-private/objects/calibration%2Fobservations-weak-probe.json",
+ "seen": "Sat 2026-12-26",
+ "status": 200,
+ "written": "R2's S3 interface PUT, Content-Type application/json, 2011 bytes"
+}

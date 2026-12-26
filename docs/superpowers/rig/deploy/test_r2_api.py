@@ -264,6 +264,22 @@ class ConditionalWrites(unittest.TestCase):
             self.r2.put_conditional("watcher/writer_state.json", b"5", newer)
         self.assertIsNone(self.r2.get("watcher/writer_state.json"))
 
+    def test_a_json_record_is_written_over_the_etag_read_whatever_its_size(self):
+        """Cloudflare's v4 GET answers a JSON object of 51 bytes or more with a weak ETag, W/"…",
+        which R2's S3 interface refuses as If-Match (seen Sat 2026-12-26: every second
+        conditional write of the switch record, the request list and the judging starts would
+        be refused). The ETag a conditional write is made over is read at the S3 interface."""
+        record = json.dumps({"schema": 1, "writer": "tick", "step": "settled", "pad": "x" * 200}).encode()
+        self.r2.put_conditional("watcher/writer_state.json", record, None)
+        body, etag = self.r2.get_tagged("watcher/writer_state.json")
+        self.assertEqual(body, record)
+        self.assertFalse(etag.startswith("W/"), etag)
+        newer = self.r2.put_conditional("watcher/writer_state.json", record + b" ", etag)
+        self.assertEqual(self.r2.get_tagged("watcher/writer_state.json"), (record + b" ", newer))
+        self.assertIsNone(self.r2.get_tagged("watcher/absent.json"))
+        recorded = fakes.recorded("object-get-weak-etag.json")
+        self.assertTrue(recorded[2]["etag"].startswith('W/"'), recorded[2])
+
     def test_the_put_goes_to_r2_s_s3_interface_signed_with_the_derived_key_never_carrying_a_secret(self):
         self.r2.put_conditional("watcher/requests.json", b"{}", None)
         method, url, headers, _, _ = self.log[-1]

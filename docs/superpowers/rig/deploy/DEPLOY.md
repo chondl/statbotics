@@ -689,6 +689,13 @@ while absent (`If-None-Match: *`). The rig makes these writes through R2's S3 in
 (`R2_S3`, `https://<account>.r2.cloudflarestorage.com`), signed with the S3 key `r2_api.py`
 derives from the Cloudflare token in memory (key id: the token's id from token verify; secret:
 the SHA-256 of the token's value; the pair production's server already holds), never printed.
+The ETag such a write is made over is read there too (`r2_api.get_tagged`, a signed GET):
+Cloudflare's v4 GET answers a JSON object of 51 bytes or more with a weak ETag, `W/"<MD5>"`,
+which the S3 interface refuses as `If-Match`: read through the v4 GET, every conditional write
+over an existing switch record, request list or judging starts file is refused (seen on the
+rehearsal's request list and on probes Sat 2026-12-26,
+`testdata/r2/object-get-weak-etag.json`; a JSON object of 29 bytes and every
+`application/octet-stream` object kept the strong ETag).
 Cloudflare's v4 object interface, which the rig uses for every other read and write, ignores
 both conditions (seen Thu 2026-12-24, `testdata/r2/conditional-*.json`); the S3 interface
 refuses a write whose condition does not hold with 412 and writes nothing (seen Thu
