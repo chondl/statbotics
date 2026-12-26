@@ -42,7 +42,9 @@ leaves the process non-zero having sent no result, which the grant records as
 
 Icons: step 4 also writes the season's icon files and sheets from a full fetch of its
 avatars (``nightly.icons``, its state under ``watcher/avatars/`` in the private bucket), as
-the reprocess job does; they are fixed-name files no index names.
+the reprocess job does; they are fixed-name files no index names. Over the rehearsal's
+stand-in (``nightly.recorded_match_day``) they are left out, as the nightly pass leaves them
+out there: no recording holds team media.
 """
 
 import argparse
@@ -237,7 +239,13 @@ def run(year: int, serial: int, close: bool, store: Any, icons_fetch: Any = None
     # nightly pass keeps it; fixed-name files no index names, so they need no install.
     from src.watcher import nightly
 
-    nightly.icons(store, {year: objs}, clock.now().date().isoformat(), fetch=icons_fetch, full=True)
+    if nightly.recorded_match_day():
+        # The rehearsal's stand-in: no recording holds team media (a past season's is made from
+        # the TBA cache archive, which keeps the ingest's paths alone), so the icons are left
+        # out, as the nightly pass leaves them out there; production's TBA always runs them.
+        print(f"PAST RUN {year} left_out=icons (TBA is a recording)")
+    else:
+        nightly.icons(store, {year: objs}, clock.now().date().isoformat(), fetch=icons_fetch, full=True)
 
     from src.data.invariants import run_invariants
 
