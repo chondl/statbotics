@@ -115,7 +115,11 @@ Never add a `/v3/site` route for a page to read.
     batch, `watcher.own_keys`; a failed upload holds the rest back, `files.held_together`).
     The table is `agg.norm_epa_table_of` (the season
     population's EPAs, `unitless.norm_epa_table`), the one every stored `norm_epa` is
-    computed from (`get_epa_to_norm_epa_func` interpolates from it). Written by `write_objs`
+    computed from (`get_epa_to_norm_epa_func` interpolates from it). Its full doubles are the
+    same on every machine: the fit's objective, the distribution function and its inversion
+    use `src/models/epa/fixed_math.py` (IEEE-754 basic operations only), so the tick, the
+    watcher and the nightly pass agree wherever each runs (see "Maths whose bits are the same on
+    every machine" below). Written by `write_objs`
     (the current season), `render_site_blobs` (the trailing season and every past season's
     recompute, so window close and every reprocess write it under the epoch) and the
     watcher's `files.render_current`; a live copy while its season is live (above). Window
@@ -418,6 +422,25 @@ carries **no variance** — there is no per-team `sd`.
 > exists — it is the stdev *across* a field's teams (`src/data/epa/agg.py`), not
 > a team's own uncertainty. Restoring `sd` would mean re-adding model state, not
 > just a serializer change.
+
+### Maths whose bits are the same on every machine (`src/models/epa/fixed_math.py`)
+
+What the tick and the watcher publish is a pure function of their inputs, byte for byte, on
+every machine that runs them (Google's hosts, each kind of Cloudflare container host, an
+aarch64 development machine). The host's maths library, numpy's processor-dependent loops (on
+x86 with AVX-512 numpy has its own `exp` and `log`) and each platform's compiled scipy and
+CPython (the C copy of `NormalDist.inv_cdf` fuses multiply-adds on aarch64) differ in the last
+bit, and the normalised-EPA table's inversion turns one bit into several (seen Sat 2026-12-26:
+a nightly pass's false `watcher-differs`). So every exponential, logarithm, power and normal
+distribution function on the way to a published value is `fixed_math`'s: the rating code's
+sigmoids (`models/epa/math.py`), the win probability's `10 ** x` (`pow10`), Most improved's
+normal inverse (`site/records_teams.py`) and the table's fit objective, distribution function
+and inversion (`unitless.py`; scipy keeps only the fit's arithmetic start, the Nelder-Mead
+search and the exponential tail's closed form). Means, standard deviations and percentiles are
+already exact (`statistics` sums exactly; numpy's pairwise sum and `sqrt` are fixed IEEE
+operations). `tests/test_fixed_math.py` fails on any new transcendental call or float power in
+`backend/src`, and pins the bits of each function and of six planted tables; `make host-check`
+compares them on this machine, an x86 Google host and Cloudflare container starts.
 
 **EPA dimensions** (for 2016+): `[total, auto, teleop, endgame, rp_1, rp_2, rp_3, tiebreaker, comp_0..comp_9]` — indices 0-17 (max). Pre-2016 only uses `total`.
 

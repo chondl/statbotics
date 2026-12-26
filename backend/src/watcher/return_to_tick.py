@@ -26,7 +26,13 @@ and exit 3, having written nothing. A record that does not parse ends the job
   before the index write that names them (`owed_by_tables`: an install of a past-season result
   writes the tables before it sends their rows, and the watcher keeps no ledger, so a way back
   taken mid-install would otherwise leave those rows owed nowhere);
-- each past season's record summary the watcher holds (``watcher/records/{year}``) to
+- each returned season's fixed-name files (its record files and Events order files) from its
+  returned tables, by the tick's builders (`return_fixed_files`), after the index write that
+  names the tables: an install writes them only after its own index write, so a way back taken
+  before it would leave the old files, read by pages and rewritten only at the season's next
+  recompute; the seasons owed are kept in ``state/return_fixed_owed.json`` from before that index
+  write until they are written, so a return run again after a failure writes them all the same;
+- each past season's record summary the watcher holds (``watcher/records/{year}``), last, to
   ``state/records/{year}``, from which the tick's publishes rebuild the All time pair, so the
   corrections made under the watcher stay in it;
 - each past season's tables the watcher holds (``watcher/parquet/{year}/{table}.parquet``,
@@ -318,15 +324,49 @@ def return_summaries(bucket: Any, index: Manifest) -> None:
         line(key, True, len(body))
 
 
+# The seasons whose fixed-name files are owed, kept in Google's storage from before the index
+# write that names their returned tables until the files are written (`return_fixed_files`).
+FIXED_OWED_KEY = "state/return_fixed_owed.json"
+
+
+def return_fixed_files(year: int) -> None:
+    """A season's fixed-name files (its record files and Events order files) from its tables as
+    Google's index now names them, by the tick's own builders, as `make fill-records` and `make
+    fill-events-order` write them (each skipped where its bytes are already there). An install of
+    a past-season result writes them after its index write, so a way back taken before it would
+    leave the old files, which nothing rewrites until the season's next recompute."""
+    from src.data import trailing
+    from src.site import events_order_publish, records_publish
+
+    live = trailing.is_live_year(year)
+    records_publish.publish_records(records_publish.read_season(year), [], live,
+                                    records_publish.read_earlier_seasons(year), all_time=False)
+    events_order_publish.publish_events_order(events_order_publish.read_season(year), live)
+    print(f"RETURN fixed/{year} written (its record files and Events order files, from its tables)")
+
+
 def return_to_tick() -> None:
     bucket = storage._bucket()
     index = watcher_index()
     return_records(bucket)
     tables = tables_to_return(bucket, index)
+    owed = owed_by_tables(tables)
     # The ledger before the index write that names the tables (`return_ledger`).
-    return_ledger(bucket, index, owed_by_tables(tables))
-    return_summaries(bucket, index)
+    return_ledger(bucket, index, owed)
+    got = state_objects.read(bucket, FIXED_OWED_KEY)
+    refill = sorted({int(y) for y in owed} | set([] if got is None else json.loads(got[0])["seasons"]))
+    if refill:
+        body = json.dumps({"seasons": refill}).encode("utf-8")
+        state_objects.upload(bucket, FIXED_OWED_KEY, body, "application/json",
+                             if_generation_match=0 if got is None else got[1])
     return_tables_and_epochs(bucket, index, tables)
+    for year in refill:
+        return_fixed_files(year)
+    # The watcher's record summaries last: the record files' publish writes a season's summary
+    # from its tables, and the one the watcher installed is the one returned.
+    return_summaries(bucket, index)
+    if refill:
+        bucket.blob(FIXED_OWED_KEY).delete()
 
 
 def main() -> None:

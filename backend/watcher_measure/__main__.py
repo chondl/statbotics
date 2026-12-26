@@ -1,7 +1,10 @@
 """The measurement's entry.
 
-  python -m watcher_measure serve [--port 8080]   the container: rebuild at once, then answer
-                                                  GET /status, POST /run (the measurement)
+  python -m watcher_measure serve [--port 8080]   the container: with MEASURE_MODE=measure,
+                                                  rebuild at once, then answer GET /status,
+                                                  POST /run (the measurement); with
+                                                  MEASURE_MODE=hostcheck, no rebuild, and
+                                                  GET /hostcheck (`watcher_measure.hostcheck`)
   python -m watcher_measure run --out FILE        rebuild and measure in one process
   python -m watcher_measure clean                 remove every object under measure/ in the
                                                   rehearsal's site bucket (MEASURE_R2=r2)
@@ -270,6 +273,11 @@ class Background:
 
 
 def serve(port: int) -> None:
+    # `measure`: rebuild at once, then measure on POST /run; `hostcheck`: no rebuild, the host
+    # check's digests on GET /hostcheck (`watcher_measure.hostcheck`).
+    mode = os.environ["MEASURE_MODE"]
+    if mode not in ("measure", "hostcheck"):
+        raise ValueError(f"MEASURE_MODE is {mode!r}, not measure or hostcheck")
     run = Run()
 
     def rebuild() -> None:
@@ -298,6 +306,10 @@ def serve(port: int) -> None:
         def do_GET(self) -> None:  # noqa: N802
             if self.path == "/status":
                 self._answer(200, run.fig.snapshot())
+            elif self.path == "/hostcheck" and mode == "hostcheck":
+                from watcher_measure import hostcheck
+
+                self._answer(200, hostcheck.digests(os.environ["MEASURE_DATA"]))
             else:
                 self._answer(404, {"error": "no such path"})
 
@@ -320,7 +332,8 @@ def serve(port: int) -> None:
 
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     print(f"MEASURE listening on {port} after {time.time() - STARTED:.3f} s", flush=True)
-    threading.Thread(target=rebuild, daemon=True, name="rebuild").start()
+    if mode == "measure":
+        threading.Thread(target=rebuild, daemon=True, name="rebuild").start()
     server.serve_forever()
 
 

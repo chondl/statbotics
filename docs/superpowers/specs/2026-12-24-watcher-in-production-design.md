@@ -405,7 +405,9 @@ index only, leaving the index pages read as the watcher wrote it; each past seas
 tables it returns is owed in the row store's ledger, written before that index write (an
 install writes a season's tables before it sends their rows, and the watcher keeps no ledger,
 so a way back taken mid-install leaves those rows owed, paid by the daily sweep from the
-returned tables, `row-store-owed` after 26 h); sets the holder to `none`
+returned tables, `row-store-owed` after 26 h), and writes that season's fixed-name files (its
+record files and Events order files) from the returned tables with the tick's builders, which
+an install writes only after its index write; sets the holder to `none`
 only then; rolls the server with the refusal off; runs a full current-season cycle, whose
 index replaces the watcher's, after which the switch record says the tick wrote last; and
 only then resumes the five scheduler jobs, so no tick publishes from Google's state of the
@@ -620,49 +622,61 @@ answering renewals at once. One deletion was seen, in which the lingering watche
 nothing. If that ever fails, the row store refuses the older holder, and the index and
 records are written only over their ETag.
 
-## Choice: the normalised-EPA table's last bits on different machines
+## The same bytes on every machine
 
-**What it is.** The season figures file carries the season's normalised-EPA table: 101
-quantiles of the season teams' EPAs and the normalised EPA at each, as full doubles
-(`unitless.norm_epa_table`: scipy fits an exponentially modified normal distribution to the
-EPAs, evaluates its distribution function at each quantile and inverts a fixed one by root
-finding). The nightly pass recomputes the table from the frozen answers and compares the file's
-bytes with the watcher's, as it compares every file.
+What the tick and the watcher publish is a pure function of their inputs, byte for byte, on
+every machine that runs them: Google's hosts, each kind of Cloudflare container host and an
+aarch64 development machine. The nightly pass compares the watcher's files with its own
+computation exactly, with no tolerance, wherever each runs.
 
-**What was seen.** On Sat 2026-12-26 the pass beside a watcher of the rehearsal failed
-`watcher-differs` on `season_figures/2026`: 11 of the 101 normalised values differed in their
-last one or two bits. It is not the watcher's history. Computed from the same frozen answers,
-the table of the watcher that ran about 127 cycles (its file written at cycle 59) and that of a
-watcher that ran 4 cycles (the second session, a day later) are identical in all 101 values, and
-so are all ten versions of the file in the rehearsal's site bucket; a contained watcher through
-400 cycles publishes the tick's bytes at each of 41 comparisons, the table refitted by the tick
-each time (`make watcher-long-run`). What differs is the machine. An aarch64 Linux machine
-computing the same table from the same answers differs from every one of those versions in the
-same 11 values, by 1 or 2 bits; the second session's pass agreed with its watcher, the first
-session's did not. The fit itself is steady (moving one EPA by one bit leaves its parameters
-unchanged), but the inversion is not: moving any one quantile's probability by one bit moves
-23 of the 101 values. So one bit of difference in how a machine evaluates the normal
-distribution's functions or the exponential (scipy's compiled code, numpy's loops, which on
-x86 choose among implementations by the processor's features) reaches the file. The tick has
-the same property: its table is whatever its host computes.
+**Why it needs code.** The season figures file carries the normalised-EPA table as full
+doubles: 101 quantiles of the season teams' EPAs and the normalised EPA at each, from a fit of
+an exponentially modified normal distribution, its distribution function at each quantile and
+the inversion of a fixed one. The host's maths library, numpy's processor-dependent loops and
+each platform's compiled scipy and CPython round some results differently in the last bit, and
+the inversion turns one bit of the distribution function into several bits of the table (one
+bit in one quantile's probability moves 23 of the 101 values). On Sat 2026-12-26 a nightly pass
+and a watcher of the rehearsal, placed on unlike hosts, disagreed in 11 values: a false
+`watcher-differs`.
 
-**Today, as built.** The table is computed by scipy and numpy on whatever host runs the
-writer or the pass. A watcher and a pass placed on hosts that evaluate those functions
-differently disagree in the last bits; the pass records `watcher-differs` (one Sentry error,
-the failure check at 503 until a pass agrees). Pages are unaffected: a page rounds each
-normalised EPA to two decimals (`r()`), and the values differ by about 1e-13.
+**How.** Every exponential, logarithm, power and normal-distribution function on the way to a
+published value is computed by `src/models/epa/fixed_math.py`, which uses only IEEE-754 basic
+operations (`+ - * /`, square root) and exact ones (`frexp`, `ldexp`, rounding to an integer,
+selection), each one operation, with sums of many terms correctly rounded (`math.fsum`). Each
+of those operations has one correct result, so each function gives the same bits on every
+machine whatever its processor features, maths library or thread count. The table's fit is
+scipy's (its starting point, a mean, a variance and a square root; its Nelder-Mead search, which
+only compares and does arithmetic on the objective's values) over an objective in fixed maths,
+so its parameters are a function of the EPAs alone; the distribution functions are fixed
+maths; the inversion is a bisection to adjacent doubles. The rating code's sigmoids, the win
+probability's `10 ** x` and Most improved's normal inverse use the same module. Means,
+standard deviations and percentiles were already exact. A test fails on any new transcendental
+call or float power in `backend/src` and pins the bits of each function and of six planted
+tables.
 
-| | (a) Compute the table exactly, the same on every machine | (b) Keep scipy's computation and fix the hosts' arithmetic | (c) As built |
-|---|---|---|---|
-| What changes | The distribution functions and the inversion evaluated in arbitrary precision from pure Python (a new dependency such as `mpmath`, or `decimal`), each value rounded once to a double; the fit kept | Every production process started with the processor-dependent paths turned off (numpy's `NPY_DISABLE_CPU_FEATURES`, glibc's tunables) | nothing |
-| Byte equality with the tick | by construction, given the fit's parameters agree (seen steady, not proven on every host) | only if those settings cover every path that differs, which no machine reachable from here can show (none is x86) | depends on placement |
-| What a visitor sees | nothing (values move by about 1e-13; a stored two-decimal value moves only where it sat on a rounding boundary) | nothing | nothing |
-| Other costs | every table's last bits change once: live seasons' files at their next publish, the shared vectors rewritten (`scripts/make_norm_epa_vectors.py`), past seasons' files kept as the fill wrote them; the table's time, today 0.4 to 0.7 s, to be measured | an environment setting on every process, and a check that it holds | a false `watcher-differs` whenever the pass and the watcher land on unlike hosts |
+**Shown on real hosts** (`make host-check`, Sat 2026-12-26): the same digests (each function
+over a grid of 10,001 arguments, six planted tables, the tables of production's 24 past seasons)
+on an aarch64 Linux machine, an x86 Google host (Intel Xeon with AVX-512, the rehearsal's fill
+job) and three Cloudflare container starts on two kinds of processor (AMD EPYC 7713 without
+AVX-512, twice; AMD EPYC 9965 with it).
 
-**Recommendation: (a)**, measured first: it removes the dependence on the host instead of
-pinning hosts nobody controls. **Not known:** which kinds of host Cloudflare places the
-containers on and how often they differ (two sessions, one disagreement); which function
-differs on x86 (no x86 machine was reachable); (a)'s time per table.
+**What it moved.** Against scipy's table on the aarch64 machine, over production's 24 past
+seasons' stored EPAs and the whole 2026 season as the rehearsal froze it: the fit's parameters
+bit for bit in every season; quantiles 0 to 99 within 4 units in the last place; the top
+quantile, the season's highest EPA, where the inversion is least well conditioned, within 78
+units (3.5e-11, 2017); no normalised EPA a page or the API shows (rounded to two decimals)
+moved, of 186,000 team years and team events. On the recorded slice every file but the season
+figures file, and every row, is byte-equal before and after. The table takes 0.10 to 0.22 s
+on that machine (scipy's: 0.05 s), once for each computation of a season whose EPAs changed.
+
+**What a ship of it does.** Each live season's season figures file is rewritten at its
+season's next publish (its live copy with it, a purge of that copy under the watcher); no event,
+team or other file and no row changes bytes (rows whose input digests moved are rebuilt and,
+their bytes the same, not sent). Past seasons' season figures files stay as the fill wrote them
+until a season is recomputed; a recomputed season then differs from its stored file in these
+bits, so its year epoch advances, as for any change (no page is affected). `make
+fill-season-figures` writes only absent files and checks rounded values, which hold. Nothing
+mails the owner.
 
 ## Cost
 
@@ -990,6 +1004,20 @@ Changed after the second observation run of Sat 2026-12-26:
   the same EPAs. A long run (`tests/test_watcher_long_run.py`, 40 cycles in the suite, `make
   watcher-long-run` for 400) compares every file and row with the tick's publish under both
   values of `SEASON_WIDE_FIELDS`.
-- Open until [the choice on the table's last bits](#choice-the-normalised-epa-tables-last-bits-on-different-machines)
-  is made: the nightly pass and the watcher, placed on unlike hosts, disagree in the last bits
-  of the season figures file's normalised-EPA table, a false `watcher-differs`.
+- [The same bytes on every machine](#the-same-bytes-on-every-machine): the normalised-EPA
+  table's objective, distribution functions and inversion, the rating code's sigmoids, the win
+  probability's power and Most improved's normal inverse are computed by `fixed_math`; they were
+  scipy's, numpy's, the maths library's and CPython's C `NormalDist`, whose last bits depend on
+  the host. Every table's last bits move once (above); the shared vectors and the page suite's
+  recorded season figures file are written again (`scripts/make_norm_epa_vectors.py`, whose
+  seed step had stopped running since `seed_copy` took the index). `make host-check` and its
+  rehearsal-only parts are new: the measurement Worker's `mode=hostcheck` and `GET /hostcheck`,
+  `measure_watcher.py hostcheck` and `hostcheck-google`; the measuring Worker's address is
+  taken as answering after five answers in a row (a secret set just before reaches its copies
+  one by one).
+- The return job writes each returned season's fixed-name files (its record files and Events
+  order files) from its returned tables with the tick's builders, keeping the seasons owed in
+  `state/return_fixed_owed.json` from before the index write until they are written, and
+  returns the watcher's record summaries after them; an install writes those files after its
+  index write, and a way back taken before it left the old ones, rewritten only at the season's
+  next recompute.

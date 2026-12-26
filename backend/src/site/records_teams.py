@@ -18,12 +18,12 @@ matches in the season (All time Best records: ``ALL_TIME_BEST_MIN``).
 
 import bisect
 from collections import defaultdict
-from statistics import NormalDist
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import src.constants as constants
 from src.data.match_order import placement
 from src.db.models import Event, Match, TeamYear
+from src.models.epa import fixed_math
 from src.models.epa.init import earlier_team_years, starts_from_earlier_season
 from src.site.records import PLACEHOLDERS, has_breakdown, is_offseason
 from src.types.enums import MatchStatus
@@ -40,7 +40,9 @@ IMPROVED_UPPER_WEIGHT = 1.5
 IMPROVED_CLIP = (0.0005, 0.9995)
 
 Run = Dict[str, Any]
-_quantile = NormalDist().inv_cdf
+# The standard normal inverse, the same bits on every machine (`fixed_math`): CPython's own
+# is compiled per platform and calls the platform's logarithm.
+_quantile = fixed_math.normal_inv_cdf
 
 
 def _r(x: Optional[float], n: int) -> Optional[float]:

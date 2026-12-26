@@ -238,8 +238,10 @@ class Pipeline:
             self.set_clock(ms.TBA_A)
             STATE["tba_at"] = ms.TBA_A
             with redirect_stdout(sys.stderr), failures.run("job-reprocess", long=True):
-                seed_copy.copy_past_seasons()
-                seed_copy.copy_past_inputs()
+                # Which seasons are past has one source, the index (`seed_copy.past_seasons`).
+                index = seed_copy.pipeline_index()
+                seed_copy.copy_past_seasons(index)
+                seed_copy.copy_past_inputs(index)
             t = time.perf_counter()
             self.past = Past.read(store)
             self.past_by_team = self.past.by_team([ms.SEASON])

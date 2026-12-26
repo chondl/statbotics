@@ -48,17 +48,39 @@ def changed_table(raw: bytes) -> bytes:
 
 
 @pytest.fixture
-def stores(monkeypatch):
+def stores(monkeypatch, tmp_path):
     """Google's side as the tick left it at the switch (one past season's tables, the row
     store's records), and the private bucket as a watcher left it: newer records, and the
     past season recomputed by a past-season run whose result the watcher installed (its
-    tables and its epoch in the index header)."""
+    tables and its epoch in the index header). The tables are read as the server reads them,
+    from a table directory made afresh from what Google's index names at each read."""
+    from src.db_duckdb import main as duck
+
     gcs = FakeBucket()
     monkeypatch.setattr(storage, "_bucket", lambda: gcs)
     monkeypatch.setattr(parquet, "_bucket", lambda: gcs)
+    reads = [0]
+
+    def tables_dir() -> str:
+        reads[0] += 1
+        base = tmp_path / f"tables{reads[0]}"
+        manifest = storage.read_manifest()
+        for logical, key in ({} if manifest is None else manifest.blobs).items():
+            if logical.startswith("parquet/"):
+                path = base / logical
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(gcs.blob(key).download_as_bytes())
+        base.mkdir(parents=True, exist_ok=True)
+        return str(base)
+
+    monkeypatch.setattr(duck, "_sync", tables_dir)
     teams = [Team(team=254, name="Cheesy Poofs"), Team(team=1678, name="Citrus Circuits")]
     team_years = {f"{t.team}_{PAST}": TeamYear(team=t.team, year=PAST, name=t.name, count=1, norm_epa=1500.0)
                   for t in teams}
+    # The season before, which the season's records read as its EPA seed.
+    parquet.write_parquet(PAST - 1, (Year(year=PAST - 1), {
+        f"{t.team}_{PAST - 1}": TeamYear(team=t.team, year=PAST - 1, name=t.name, count=1, norm_epa=1490.0)
+        for t in teams}, {}, {}, {}, {}), teams)
     parquet.write_parquet(PAST, (Year(year=PAST), team_years, {}, {}, {}, {}), teams)
     gcs.put("state/row_store/main/2027/matches.json", b'{"schema":1,"publish":3,"rows":{}}')
     gcs.put("state/row_store/main/teams.json", b'{"schema":1,"publish":9,"rows":{"254":"cd"}}')
@@ -245,6 +267,71 @@ def test_a_return_at_any_step_of_an_install_leaves_the_season_s_rows_sent_or_owe
     assert not [f for f in failures_seen if f[2] == "row-store-owed"]
 
 
+def _fixed_files(year):
+    from src.site import events_order_publish, records_files
+
+    return {p: site_store.FAKE.get(site_store.r2_key(p)) for p in records_files.paths(year) + events_order_publish.paths(year)}
+
+
+@pytest.mark.parametrize("step", INSTALL_STEPS)
+def test_a_return_at_any_step_of_an_install_makes_the_season_s_fixed_name_files_current(stores, capsys, step):
+    """The fixed-name files an install writes after its index write (the season's record files
+    and Events order files) were left as they were by a way back taken before it, read by pages
+    and rewritten by nothing until the season's next recompute. Whatever step the install
+    reached, after the return each is what the season's returned tables make (the tick's own
+    builders, as the fills write them), and a return with no table to return writes none."""
+    from src.site import events_order_publish, records_publish
+
+    gcs, _ = stores
+    _plant(gcs, "2026-12-26T10:00:00Z", "2026-12-26T10:05:00Z")
+    _install_stopped_at(gcs, step)
+    before = _fixed_files(PAST)
+    writer_fakes.seed_record("returning", "starter-removed")
+    code, lines = run_return(capsys)
+    assert code == 0
+    after = _fixed_files(PAST)
+    if step == "nothing":
+        assert after == before
+        return
+    assert all(v is not None for v in after.values()), after
+    # What the tick's builders make of the returned tables is what is there: built again, each
+    # file's bytes are the ones held (a write would change none).
+    from src import failures
+
+    with failures.run("job-reprocess", long=True):
+        records_publish.publish_records(records_publish.read_season(PAST), [], False,
+                                        records_publish.read_earlier_seasons(PAST), all_time=False)
+        events_order_publish.publish_events_order(events_order_publish.read_season(PAST), False)
+    assert _fixed_files(PAST) == after
+    assert f"RETURN fixed/{PAST} written (its record files and Events order files, from its tables)" in lines
+
+
+def test_a_return_that_fails_before_the_fixed_name_files_writes_them_when_run_again(stores, capsys, monkeypatch):
+    """The seasons owed their fixed-name files are kept in `state/return_fixed_owed.json` from
+    before the index write that names the tables until the files are written: a return that
+    fails between them, run again, finds the tables returned and writes the files all the
+    same; the record is gone after."""
+    from src.site import records_publish
+
+    gcs, _ = stores
+    _plant(gcs, "2026-12-26T10:00:00Z", "2026-12-26T10:05:00Z")
+    writer_fakes.seed_record("returning", "starter-removed")
+    real = records_publish.publish_records
+
+    def fails(*a, **k):
+        raise RuntimeError("R2 refused the write")
+
+    monkeypatch.setattr(records_publish, "publish_records", fails)
+    with pytest.raises(RuntimeError):
+        return_to_tick.main()
+    assert return_to_tick.FIXED_OWED_KEY in gcs.objects
+    monkeypatch.setattr(records_publish, "publish_records", real)
+    code, lines = run_return(capsys)
+    assert code == 0
+    assert all(v is not None for v in _fixed_files(PAST).values())
+    assert return_to_tick.FIXED_OWED_KEY not in gcs.objects
+
+
 def test_a_return_that_fails_after_the_ledger_owes_the_season_when_run_again(stores, capsys, monkeypatch):
     """The ledger is written before the index write that names the returned tables: a return
     that fails between them owes the season already, and the next run, which finds the tables
@@ -285,7 +372,10 @@ def test_return_leaves_the_pages_index_and_returns_the_record_summaries(stores, 
     writer_fakes.seed_record("returning", "starter-removed")
     code, lines = run_return(capsys)
     assert code == 0
-    assert dict(site_store.FAKE.objects) == site_before
+    # Only the returned season's fixed-name files are written (below); the index and every
+    # versioned file stay the watcher's.
+    fixed = {site_store.r2_key(p) for p in _fixed_files(PAST)}
+    assert {k: v for k, v in site_store.FAKE.objects.items() if k not in fixed} == site_before
     assert gcs.objects[f"state/records/{PAST}"] == summary
     assert f"RETURN state/records/{PAST} written bytes={len(summary)}" in lines
     code, lines = run_return(capsys)
