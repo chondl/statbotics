@@ -176,7 +176,14 @@ export type Classification = { kind: "equal" | "ties" | "order_undefined" | "ser
 ## The catalogue
 
 Made by `make synthetic-catalogue` from the server's own address, read-only, and checked in;
-made again only when the season turns or an entity it names is gone. It holds:
+made again only when the season turns or an entity it names is gone. Every invocation that
+runs the `publish` part first asks each distinct request of that part once of the server's
+own address (paced) and of the test address, with no publish: each must answer the status
+its line states at both sides, and the two answers must agree. Otherwise the run refuses to
+start, naming each such line, and the catalogue is made again (on Fri 2026-12-25 its team
+with no events, team 0, had left the teams table, and a run failed at its end on it after a
+recompute had been spent). The other parts need no such check: their lines are compared with
+the server, so a gone entity shows as equal answers. It holds:
 
 - **Seasons**: 2002 (the first), 2020 (shortened), 2021 (absent from the tables), 2026, 2027
   (current, no match played: no ranks yet), 2028 (one past the bound).

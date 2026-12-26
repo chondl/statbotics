@@ -576,6 +576,36 @@ class Runner {
     if (w.open !== null && meta.writing !== w.open && meta.in_force >= w.open) w.committedAt = this.io.mono();
   }
 
+  // The catalogue checked against production before the run asks anything else: each line of
+  // the publish part, whose stated status no other part compares with the server, asked once
+  // of the server's own address (paced) and of the test address, with no publish. Each must
+  // answer the status its line states at both sides, and the two answers must agree (equal,
+  // or equal under ties by the row store's sort values). Otherwise the catalogue names an
+  // entity production no longer holds as it did (Fri 2026-12-25: its team with no events,
+  // team 0, gone from the teams table), and the run refuses to start, naming every such
+  // line, rather than failing at its end after a publish was spent on it.
+  async checkCatalogue(lines: readonly RequestLine[]): Promise<void> {
+    const stale: string[] = [];
+    const asked = new Set<string>();
+    for (const line of lines) {
+      // A request the part asks twice (a team in two lookups) is checked once.
+      const key = `${line.method} ${line.path}?${line.query}`;
+      if (asked.has(key)) continue;
+      asked.add(key);
+      const a = await this.askServer(this.args.server as string, line);
+      const b = await this.ask(this.args.worker as string, line);
+      const c = (await this.withSortValues(line, a, b, classify(line, a, b))).c;
+      const agree = c.kind === "equal" || c.kind === "ties";
+      if (a.status !== line.status || b.status !== line.status || !agree) {
+        stale.push(`${line.id} ${line.path}${line.query === "" ? "" : `?${line.query}`}: the server ${a.status}, the test address ${b.status}, its line states ${line.status}${agree ? "" : `; the sides differ (${c.detail ?? c.kind})`}`.slice(0, 400));
+      }
+    }
+    if (stale.length > 0) {
+      throw new Error(`synthetic-test: the catalogue is stale; the run does not start:\n  ${stale.join("\n  ")}\nmake the catalogue again (make synthetic-catalogue) and check in what changed`);
+    }
+    this.io.print(`synthetic-test: the catalogue holds: ${lines.length} lines of the publish part answered as stated at both sides`);
+  }
+
   publishesSeen(): number {
     return this.watch.seen.length;
   }
@@ -1210,6 +1240,7 @@ export async function run(argv: string[], io: RunnerIo): Promise<number> {
     if (written.has(l.id)) lastIndex = i;
   });
 
+  if (parts.includes("publish")) await runner.checkCatalogue(publishLines);
   try {
     for (const part of parts) {
       if (part === "publish") continue;

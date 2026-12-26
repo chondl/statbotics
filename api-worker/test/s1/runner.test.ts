@@ -745,18 +745,22 @@ describe("the synthetic test's runner", () => {
     expect(records[25].after_commit_ms).toBeGreaterThanOrEqual(6_000);
     expect(records[25].after_commit_ms).toBeLessThan(IN_FORCE_MAX_AGE_MS);
     expect(records[26].after_commit_ms).toBeGreaterThanOrEqual(IN_FORCE_MAX_AGE_MS);
-    expect(s.calls.filter((c) => c.side === "server").length).toBe(2);
+    // The check at the start asks each distinct request of the part's 26 lines once (14 over
+    // the sample catalogue: its teams repeat in the 20 lookups); then the two reads.
+    expect(s.calls.filter((c) => c.side === "server").length).toBe(16);
     expect(s.out.at(-1)).toContain("publishes 1 seen");
     expect(s.out.at(-1)).toContain("verdict pass");
   });
 
   describe("the read after a commit, against the cache's bound (the run of Fri 2026-12-25, publish/25@98)", () => {
     const row = (count: number) => JSON.stringify([{ team: 254, year: 2027, epa: { ranks: { country: { team_count: count } } } }]);
-    // The test address's answers to the request, call by call: the first before any publish,
-    // the second when 98 opens (the previous publish's answer), then as `later` says.
+    // The answers to the request, call by call. Both sides answer publish 97's at the check
+    // that starts the run; the server then answers publish 98's. The test address: the check,
+    // the ask before any publish and the previous publish's answer when 98 opens (calls 1 to
+    // 3), then as `later` says (call 4 is the read 6 s after the commit).
     const handler = (later: (n: number) => string): Handler => (side, path, query, n) => {
       if (path === "/_compare/sort-values") return { body: JSON.stringify({ values: { "254_2027": 30 } }) };
-      if (path === "/v3/team_years") return { body: side === "server" ? row(2988) : n <= 2 ? row(2987) : later(n) };
+      if (path === "/v3/team_years") return { body: side === "server" ? (n === 1 ? row(2987) : row(2988)) : n <= 3 ? row(2987) : later(n) };
       return notFound(side, path, query, n);
     };
     // Publish 97 in force from the run's start; publish 98 opens 40.7 s in and stays open for
@@ -774,7 +778,7 @@ describe("the synthetic test's runner", () => {
     };
 
     it("the previous publish's answer 6 s after the commit is equal by design; the new publish's at the bound passes", async () => {
-      const s = publishRun((n) => (n === 3 ? row(2987) : row(2988)));
+      const s = publishRun((n) => (n === 4 ? row(2987) : row(2988)));
       expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(0);
       const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined);
       expect(records.find((r) => r.id === "publish/25@98/previous")).toMatchObject({ class: "asked", a: null });
@@ -796,13 +800,13 @@ describe("the synthetic test's runner", () => {
     it("a publish open for half a second, between two of the 2 s reads, is seen while the run waits in the publish part", async () => {
       // The publish of the current-season cycle of Fri 2026-12-25 15:44 PT: `send_s` 0.9 s,
       // open between two of the watch's reads 2 s apart, so the run never saw it.
-      const s = publishRun((n) => (n === 3 ? row(2987) : row(2988)), 500);
+      const s = publishRun((n) => (n === 4 ? row(2987) : row(2988)), 500);
       expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(0);
       expect(s.out.at(-1)).toContain("publishes 1 seen");
     });
 
     it("an answer older than the previous publish's within the bound is a Worker defect", async () => {
-      const s = publishRun((n) => (n === 3 ? row(2986) : row(2988)));
+      const s = publishRun((n) => (n === 4 ? row(2986) : row(2988)));
       expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(1);
       const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined);
       expect(records.find((r) => r.id === "publish/25@98")).toMatchObject({ class: "worker_defect" });
@@ -837,15 +841,16 @@ describe("the synthetic test's runner", () => {
 
     // A difference at the bound that does not go away is asked again three times, as in every
     // other part.
-    const t = standIns({ meta: onePublish, handler: (side, path, query, n) => (path === "/v3/team_years" && side === "worker" ? { body: '{"x":1}' } : notFound(side, path, query, n)) });
+    const t = standIns({ meta: onePublish, handler: (side, path, query, n) => (path === "/v3/team_years" && side === "worker" && n > 1 ? { body: '{"x":1}' } : notFound(side, path, query, n)) });
     expect(await run([...ARGS, "--part", "publish"], t.io)).toBe(1);
     const again = recordsOf(t.files[runFileOf(t.files)]).filter((r) => r.class !== undefined).at(-1);
     expect(again).toMatchObject({ id: "publish/25@4/bound", class: "worker_defect", again: 3, publish: 4 });
-    // The read 6 s after the commit, then the read at the bound and its three asks again.
-    expect(t.calls.filter((c) => c.side === "server" && c.path === "/v3/team_years").length).toBe(5);
+    // The check at the start, the read 6 s after the commit, then the read at the bound and its
+    // three asks again.
+    expect(t.calls.filter((c) => c.side === "server" && c.path === "/v3/team_years").length).toBe(6);
   });
 
-  it("the publish part's lookups of the catalogue's lettered teams answer 404, as the catalogue was made; any other status fails the verdict", async () => {
+  it("the publish part's lookups of the catalogue's lettered teams answer 404, as the catalogue was made; any other status during a publish fails the verdict", async () => {
     // /v3/team/70990 and /69473 in the run of Sun 2026-12-20, each 404 at both sides in the
     // lookups part (lookups/47 and /48).
     const s = standIns({ meta: onePublish, handler: notFound });
@@ -853,12 +858,36 @@ describe("the synthetic test's runner", () => {
     const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.class !== undefined);
     expect(records.filter((r) => r.b.status === 404).length).toBeGreaterThan(0);
     expect(s.out.at(-1)).toContain("verdict pass");
-    // A lettered team answering 200, or another team answering 404, fails it.
-    const found = standIns({ meta: onePublish });
-    expect(await run([...ARGS, "--part", "publish"], found.io)).toBe(1);
-    expect(found.out.join("\n")).toContain("a publish's answer not its expected status within its line");
-    const famous = standIns({ meta: onePublish, handler: (side, path) => (path === "/v3/team/254" || lettered.includes(path) ? { status: 404 } : undefined) });
+    // A team answering 404 during the publish, though it answered 200 when the run began,
+    // fails it (the check at the start asks each line once, so the second ask is the publish's).
+    const famous = standIns({ meta: onePublish, handler: (side, path, query, n) => (path === "/v3/team/254" && side === "worker" && n > 1 ? { status: 404 } : notFound(side, path, query, n)) });
     expect(await run([...ARGS, "--part", "publish"], famous.io)).toBe(1);
+    expect(famous.out.join("\n")).toContain("a publish's answer not its expected status within its line");
+  });
+
+  describe("the catalogue checked against production before a run asks anything else", () => {
+    // Fri 2026-12-25 16:21 PT: the catalogue's team with no events was team 0, gone from the
+    // teams table since it was made; /v3/team/0 answered 404 at both sides where the publish
+    // part's lines stated 200, and the run failed at its end after a recompute had been spent.
+    it("a line whose answer at both sides is not the status it states: the run refuses to start, naming it", async () => {
+      const stale = standIns({ meta: onePublish, handler: (side, path, query, n) => (path === "/v3/team/254" ? { status: 404 } : notFound(side, path, query, n)) });
+      await expect(run([...ARGS, "--part", "publish"], stale.io)).rejects.toThrow(/the catalogue is stale.*\/v3\/team\/254.*make synthetic-catalogue/s);
+      expect(stale.metaReads()).toBe(0);
+    });
+
+    it("a line the two sides answer differently: the run refuses to start", async () => {
+      const differ = standIns({ meta: onePublish, handler: (side, path, query, n) => (path === "/v3/team_years" && side === "worker" ? { body: '{"x":1}' } : notFound(side, path, query, n)) });
+      await expect(run([...ARGS, "--part", "publish"], differ.io)).rejects.toThrow(/the catalogue is stale.*\/v3\/team_years/s);
+    });
+
+    it("every line of the publish part is asked once of the server's own address and the test address, the server paced", async () => {
+      const s = standIns({ meta: onePublish, handler: notFound });
+      expect(await run([...ARGS, "--part", "publish"], s.io)).toBe(0);
+      const lines = generate("production", sampleCatalogue as unknown as Catalogue, schemaJson as unknown as Schema).filter((l) => l.part === "publish");
+      const server = s.calls.filter((c) => c.side === "server");
+      for (const l of lines) expect(server.some((c) => c.path === l.path && c.query === l.query), `${l.path}?${l.query}`).toBe(true);
+      expect(s.maxInFlight()).toBe(1);
+    });
   });
 
   it("the verdict over the publish part of the run of Sun 2026-12-20: its lookups of lettered teams' 404s are their expected status", async () => {

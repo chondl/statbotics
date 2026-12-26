@@ -1262,7 +1262,10 @@ call. `make info` and `make failure-check` read the API address.
   publish's answer until the cache's bound (`IN_FORCE_MAX_AGE_MS` in
   `api-worker/src/cache_bound.ts`, 30 s) has passed, and only the new publish's after it; an
   answer older than the previous publish, or the previous one's past the bound, is a Worker
-  defect (the synthetic test, "The pass condition", item 6). `WINDOW_OVERRIDE='<who said it and
+  defect (the synthetic test, "The pass condition", item 6). A run with the `publish` part
+  first checks the catalogue against production (each of that part's requests once at the
+  server's own address and the test address, as its line states and equal) and refuses to
+  start on a stale one, naming the lines; `make synthetic-catalogue` makes it again. `WINDOW_OVERRIDE='<who said it and
   when>'` runs one invocation outside the window on the owner's word: `quiet-hours` is still
   read and printed but its refusal does not stop the run, and the runner writes a line
   `{"window_overridden", "note", "time"}` to the run file before any request and asks at any
