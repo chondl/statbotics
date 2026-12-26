@@ -765,7 +765,9 @@ class CommandTest(unittest.TestCase):
 # --------------------------------------------------------------------------- Google's project
 # The targets that run the rehearsal's code but reach nothing of Google, and why.
 LOCAL_ONLY = {"matchday-local": "reads matchday-fetch's local folder",
-              "season-file-volume": "reads matchday-fetch's local folder"}
+              "season-file-volume": "reads matchday-fetch's local folder",
+              "freeze-measure": "reads matchday-fetch's local folder",
+              "matchday-past-request": "writes the rehearsal's request list at R2 alone"}
 # Each target's required variables, set so that its first check passes.
 TARGET_VARS = ["DAY=2026-03-21", "RUN=r", "SEASON=2026", "FIRST=2026-03-21", "LAST=2026-03-21", "COMMIT=" + "c" * 40]
 

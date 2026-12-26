@@ -2460,7 +2460,7 @@ recording, the deployment, the read-back, the starting data, the day, the row st
 comparison and the report. The comparison writes its lines to the run's
 `comparison.txt`; a table not equal goes on to the report, which fails rule 4 naming it.
 Once deployed, the stand-in is scaled to zero whatever the outcome. `make matchday-report RUN=<run>` prints a finished run's verdicts again.
-Every rehearsal target that reaches Google (each but `matchday-local` and `season-file-volume`), and each backend module
+Every rehearsal target that reaches Google (each but `matchday-local`, `season-file-volume`, `freeze-measure` and `matchday-past-request`, which reaches R2 alone), and each backend module
 `make matchday` runs on the rig's machine (the plan, the report), is given the rig's
 `PROJECT_ID` as `--project` and stops naming `PROJECT_ID` when it is empty; none leaves Google's
 client to find a project in the machine's environment (`test_matchday_rig.py`,

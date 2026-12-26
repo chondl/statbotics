@@ -3,6 +3,7 @@
 address once its secrets are set, so the grant's first alarm does not wait for the Worker's cron
 (seen 8.0 and 9.5 minutes after a deploy). Against a fake opener; the starter's side is
 watcher-starter/test/arm.test.ts, held to the same vectors."""
+import contextlib
 import io
 import json
 import os
@@ -123,9 +124,12 @@ class RehearsalPastRequest(unittest.TestCase):
             opened.append(name)
             return "the rehearsal's bucket"
 
+        printed = io.StringIO()
         with mock.patch.object(mw.r2_api, "from_environment", bucket), \
-                mock.patch.object(requests_list, "add", lambda api, made: added.append((api, made))):
+                mock.patch.object(requests_list, "add", lambda api, made: added.append((api, made))), \
+                contextlib.redirect_stdout(printed):
             mw.main(["past-request", "--year", "2025"])
+        self.assertIn("for 2025 on the rehearsal's request list", printed.getvalue())
         self.assertEqual(opened, ["statbotics-matchday-private"])
         ((api, made),) = added
         self.assertEqual((api, made["kind"], made["year"], made["close"], made["rows_only"], made["by"]),
