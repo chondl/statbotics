@@ -2425,7 +2425,11 @@ taken as before. What a watcher run adds:
   `WATCHER_ROW_PAUSE_S`). `WATCHER_PASSED`, both lists and `SEASON_WIDE_FIELDS`, is what the
   grant passes at each start: `--list watcher` prints it, and the rig reads the same tuple
   (`matchday_watcher.watcher_settings`) and refuses a watcher's settings lacking any of it. The rehearsal server's `WATCHER_RUNS` is set by its pipeline (`none`, `plain`,
-  `starter`; `matchday_command.WATCHER_RUNS`); production's is derived from `DATA_WRITER`.
+  `starter`; `matchday_command.WATCHER_RUNS`) from the step `start` to `watcher stop`, and is
+  `none` before and after, while the tick writes the starting data and the reference: under
+  `starter` every writing route and job entry refuses (409 `watcher-writes`), which stopped
+  the morning's ticks of a `watcher-cloudflare` run on Fri 2026-12-25; `watcher stop` deploys
+  the jobs again with `none` before the reference. Production's is derived from `DATA_WRITER`.
 - **`PIPELINE=watcher`**: the job runs from the live image (`python -m src.watcher --instance
   statbotics-matchday-watcher`, `WATCHER_GRANT=none`) from the step `start`; the conductor cancels and runs it through the
   stretch without play and once for the restart. With no starter nothing is purged, and the

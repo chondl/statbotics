@@ -236,8 +236,12 @@ def pipeline_settings(revision, s, cfg):
         # production's roll sets (the watcher's job keeps them in R2: `watcher_settings`).
         "ROW_STORE_RECORDS": "google",
         # Where the rehearsal's watcher runs, so its failure check judges the watcher's
-        # sources there and nowhere else (backend/src/settings.py, WATCHER_RUNS).
-        "WATCHER_RUNS": WATCHER_RUNS[pipeline_of(cfg)],
+        # sources there and nowhere else (backend/src/settings.py, WATCHER_RUNS), from the
+        # start to the watcher's stop (`watcher_writes`); `none` before and after, while the
+        # tick writes the starting data and the reference: under `starter` every writing route
+        # and job entry refuses (409 watcher-writes), as production's server does under the
+        # watcher, which stopped the morning's ticks of Fri 2026-12-25.
+        "WATCHER_RUNS": WATCHER_RUNS[pipeline_of(cfg)] if cfg["watcher_writes"] else "none",
         # The rehearsal's value (matchday.env), the watcher's too (matchday_watcher's
         # `watcher_settings`): the fill job, which runs the reference publish, writes the files
         # the watcher's are compared with as the watcher writes them.
@@ -425,7 +429,10 @@ class Command:
         self.environ = environ
         self.cfg = {"project": args.project, "region": args.region, "day": args.day,
                     "season": int(args.day[:4]), "production_bucket": args.production_bucket,
-                    "pipeline": args.pipeline}
+                    "pipeline": args.pipeline,
+                    # True from the step `start` to `watcher stop`: the parts then carry the
+                    # pipeline's WATCHER_RUNS (`pipeline_settings`), else `none`.
+                    "watcher_writes": False}
         self.revision = None
         self.deployed = False
         # Set before a watcher (its job, or the starter) is first started: from then on the
@@ -757,7 +764,7 @@ def step_start(cmd):
     and their settings read back."""
     start = (cmd.now() + START_AHEAD).replace(second=0, microsecond=0)
     cmd.cfg.update(run=run_name(cmd.args.day, start), start_wall=z(start),
-                   plan_text=with_start(cmd.cfg["plan_text"], start))
+                   plan_text=with_start(cmd.cfg["plan_text"], start), watcher_writes=True)
     deploy_parts(cmd)
     step_read_back(cmd)
     if cmd.args.pipeline in WATCHER_PIPELINES:
@@ -896,9 +903,14 @@ def stop_watcher(cmd):
 
 def step_watcher_stop(cmd):
     """After the day, the watcher stopped before the reference is made: what it published is
-    then what the comparison and the report judge."""
+    then what the comparison and the report judge. The jobs then take WATCHER_RUNS=none again
+    (`watcher_writes`), so the reference publish, the tick's, is not refused; a short
+    measurement makes no reference and deploys nothing."""
     if cmd.args.pipeline in WATCHER_PIPELINES:
         stop_watcher(cmd)
+        cmd.cfg["watcher_writes"] = False
+        if not cmd.args.short:
+            cmd.deploy_sh("matchday-jobs", jobs_spec(cmd.revision, cmd.s, cmd.cfg))
         cmd.say("watcher stop: the watcher stopped")
 
 

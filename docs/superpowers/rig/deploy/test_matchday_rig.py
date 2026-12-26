@@ -118,7 +118,7 @@ def config(**extra):
            "recording": "gs://statbotics-matchday-inputs/recordings/2026/",
            "production_bucket": "statbotics-staging-site",
            "stand_in_url": "https://statbotics-matchday-tba-x-uc.a.run.app",
-           "pipeline_url": "https://statbotics-matchday-x-uc.a.run.app"}
+           "pipeline_url": "https://statbotics-matchday-x-uc.a.run.app", "watcher_writes": False}
     cfg.update(extra)
     return cfg
 
@@ -209,9 +209,17 @@ class ServicesTest(unittest.TestCase):
             "BACKEND_URL": "https://statbotics-matchday-x-uc.a.run.app", "SENTRY_DSN": MATCHDAY_DSN,
             "CURRENT_SEASON": "2026", "CLOCK_PLAN": config()["plan_text"], "ROW_STORE_SEND_BUDGET_S": "30",
             "ROW_STORE_RECORDS": "google", "WATCHER_RUNS": "none", "SEASON_WIDE_FIELDS": "left_out"})
-        # A watcher pipeline's server judges the watcher's sources where that watcher runs.
+        # A watcher pipeline's server judges the watcher's sources where that watcher runs, from
+        # the start to the watcher's stop; before (the starting data) and after (the reference)
+        # the tick writes the rehearsal's data, and under `starter` every writing route and job
+        # entry refuses (409 watcher-writes: the morning's ticks, Fri 2026-12-25).
         for pipeline_name, runs in (("watcher", "plain"), ("watcher-cloudflare", "starter")):
-            self.assertEqual(mc.pipeline_settings(revision(), s, {**config(), "pipeline": pipeline_name})[0]["WATCHER_RUNS"], runs)
+            writing = {**config(), "pipeline": pipeline_name, "watcher_writes": True}
+            self.assertEqual(mc.pipeline_settings(revision(), s, writing)[0]["WATCHER_RUNS"], runs)
+            tick = {**config(), "pipeline": pipeline_name}
+            self.assertEqual(mc.pipeline_settings(revision(), s, tick)[0]["WATCHER_RUNS"], "none")
+            fill = [j for j in mc.jobs_spec(revision(), s, tick)["jobs"] if j["name"] == "statbotics-matchday-fill"][0]
+            self.assertEqual(fill["env"]["WATCHER_RUNS"], "none")
         self.assertEqual(secrets, {
             "TBA_AUTH_KEY": "matchday-tba-key:latest", "R2_ACCESS_KEY_ID": "matchday-r2-access-key-id:latest",
             "R2_SECRET_ACCESS_KEY": "matchday-r2-secret-access-key:latest",
@@ -1372,6 +1380,35 @@ class HolderTest(unittest.TestCase):
             seeded = [x for x in seen if x[0] == "job" and "src.watcher.seed_copy" in x[2]]
             self.assertEqual(len(seeded), 0 if pipeline == "google" else 1, pipeline)
             self.assertIn("--pipeline," + pipeline, [x[2] for x in seen if x[0] == "job"][0])
+
+    def test_the_watcher_s_writing_phase_runs_from_the_start_to_the_watcher_s_stop(self):
+        """The parts are deployed with WATCHER_RUNS=none until `start` (the starting data is the
+        tick's: under `starter` the morning's ticks answered 409 watcher-writes, Fri 2026-12-25),
+        with the pipeline's value from `start`, and the jobs again with `none` once the watcher
+        has stopped, so the reference publish (the fill job) is not refused."""
+        cmd = CommandTest.command(None, [])
+        self.assertIs(cmd.cfg["watcher_writes"], False)
+        seen, real = [], (mc.deploy_parts, mc.step_read_back, mc.deploy_starter)
+        mc.deploy_parts = lambda c: seen.append(("parts", c.cfg["watcher_writes"]))
+        mc.step_read_back = lambda c: seen.append(("read-back", c.cfg["watcher_writes"]))
+        mc.deploy_starter = lambda c, release: seen.append(("starter", c.cfg["watcher_writes"]))
+        try:
+            cmd.args.pipeline = "watcher-cloudflare"
+            cmd.cfg.update(watcher_config("watcher-cloudflare"))
+            mc.step_start(cmd)
+        finally:
+            mc.deploy_parts, mc.step_read_back, mc.deploy_starter = real
+        self.assertEqual(seen, [("parts", True), ("read-back", True), ("starter", True)])
+        cmd.revision = revision()
+        for short, redeployed in ((None, True), ("busy", False)):
+            calls = []
+            cmd.call = lambda argv, env: calls.append((argv, env)) or (0, "", "")
+            cmd.args.short = short
+            cmd.cfg["watcher_writes"] = True
+            mc.step_watcher_stop(cmd)
+            steps = [a[2] for a, _ in calls if a[0] == "bash"]
+            self.assertIs(cmd.cfg["watcher_writes"], False)
+            self.assertEqual(steps, ["watcher-remove", "matchday-jobs"] if redeployed else ["watcher-remove"], short)
 
     def test_the_row_store_is_emptied_after_the_setup_and_before_the_morning(self):
         """The setup empties the row store's records, not the row store: the previous run's rows
