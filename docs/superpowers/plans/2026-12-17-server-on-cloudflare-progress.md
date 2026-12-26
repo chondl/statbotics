@@ -86,7 +86,7 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 | Design | approved | Thu 2026-12-17 | | the design document as approved |
 | 1 The row store, filled from Google | in progress | Thu 2026-12-17 | #117 | first ship done: merged into `cph-staging` at `cf1bc878` and shipped with sending off (`ROW_STORE_SEND=0`): ship log `20261217T110826Z-cf1bc8781863.log`, `ship: live in 335 s`, last line `ship: ok`; the fill equal, every line `equal=yes`; `make compare-live` `2356 equal, 25 equal under ties, 70 differ`, the differences' causes classified in [the live differences](2026-12-17-server-on-cloudflare-live-differences.md) (none a wrong answer); the changed-rows publish and the comparison fix built. Next ship sends (`ROW_STORE_SEND=1`) |
 | 2 Real requests compared | shipped, copying on | Thu 2026-12-17 | #121, #123 | merged at `f0f58b8d` and shipped with `COPY_REQUESTS=0`, `LIMITS_ACT=0`: ship log `20261217T142835Z-f0f58b8d1655.log`, `upload-proxies: the legacy account's proxy uploaded and its log export set`, the same for the primary account's, last line `ship: failed (failure-check)` (a TBA read that timed out at 06:35 PT, below). Both proxies hold `COPY_TOKEN` and the compatibility date 2026-12-01 after the upload. **Copying on since Thu 2026-12-17 08:49 PT** (the bake counts from it): #123 merged at `5ab62b93` (`COPY_REQUESTS=1`, `LIMITS_ACT=0`, `ROW_STORE_SEND=1`, and the gate's TBA time-out as a note), shipped 08:38 to 09:42 PT, ship log `20261217T163829Z-5ab62b930e70.log`: `upload-proxies: the primary account's proxy uploaded and its log export set` at 08:49 PT; `ship: live in 1310 s`; `api-worker-check` served the release after 0 s; `commit: 5ab62b930e70 on the server after 2 s and the pages after 0 s`; `check-prepared: ok (10512 files)`; `standing: job-team-refresh failed run-failed …`, `failure-check: ok`; last line `ship: failed (ship-check)`: `/team/254/2025` and `/event/2019casj` not drawn within the check's 20 s (`content start: bound`) while the machine running the check was at load 19 to 21 on 8 CPUs; both pages drew (`data-collector-start` `drawn`) when loaded again at 09:45 PT, and no page code changed. Through both public API addresses the six request kinds answered the same status, every header (`Content-Length` included) and body bytes as the server's own address but for `server` and `cf-cache-status`, as before. The 1,000-row page, five reads each, median time to first byte and total: direct 0.31 and 0.60 s, primary 0.50 and 0.90 s, legacy 0.38 and 0.66 s with copying on; direct 0.32 and 0.56 s, primary 0.91 and 1.19 s, legacy 0.61 and 0.84 s with it off just before. `make copy-differences HOURS=1` at 09:50 PT: legacy 401 copies, 401 equal; primary 757 copies, 748 equal, 9 equal under ties; 0 differ, 0 changed, 0 failed, 0 unordered, 0 not compared; 4 `copy-difference` lines, all `/info` (the server's status page, read by the rig through the primary address, which the API Worker answers 404). `make limits-table HOURS=1`: 24 clients, 2,429 requests, none would have waited or been refused. `make api-latency HOURS=1` (copying on): public API at the server median 0.10 s, 99th percentile 0.92 s, 5xx 0.0%; `HOURS=3`: median 0.20 s, 99th percentile 8.5 s. No proxy exception and no `observe_failed` line in Sentry |
-| 3 The API answered by the API Worker | preparatory ship and the fixes after it shipped (routing switch `statbotics-proxy`); cutover not made | Sun 2026-12-20 | #126, #127, #132 | #132 merged at `e001f18d`, ship log `20261220T113203Z-e001f18dfab9.log`, last line `ship: ok` (see "The ship of PR #132 on Sun 2026-12-20"). Preparatory ship: ship log `20261217T205849Z-9c15847bee0b.log`, last line `ship: ok`; the conditions as of Sat 2026-12-19 in "Before the cutover ship: the conditions on Sat 2026-12-19". Before the ship: the six units built and joined on `soc/phase3-plan` with `origin/cph-staging` (below, "Phase 3 units"); every suite passes; not pushed. **The build pauses here until the owner's go-ahead**; after phase 3 is shipped and verified it pauses again until the owner says to go on (owner, Thu 2026-12-17); phase 4 is not started, its first part included |
+| 3 The API answered by the API Worker | shipped: the cutover made (routing switch `statbotics-api-worker`), observed for 1 hour; 24 and 72 hours left | Fri 2026-12-25 | #126, #127, #132, #201 | the cutover: #201 merged at `975acac8`, ship log `20261226T005530Z-975acac87bfb.log`, last line `ship: ok`, both API addresses answered by the API Worker from about 17:03 PT (see "Fri 2026-12-25 evening: the cutover made"). #132 merged at `e001f18d`, ship log `20261220T113203Z-e001f18dfab9.log`, last line `ship: ok` (see "The ship of PR #132 on Sun 2026-12-20"). Preparatory ship: ship log `20261217T205849Z-9c15847bee0b.log`, last line `ship: ok`; the conditions as of Sat 2026-12-19 in "Before the cutover ship: the conditions on Sat 2026-12-19". Before the ship: the six units built and joined on `soc/phase3-plan` with `origin/cph-staging` (below, "Phase 3 units"); every suite passes; not pushed. **The build pauses here until the owner's go-ahead**; after phase 3 is shipped and verified it pauses again until the owner says to go on (owner, Thu 2026-12-17); phase 4 is not started, its first part included |
 | 4 The pipeline moves to Cloudflare | not started | | | |
 | 5 The watcher's calendar, the purge and the clean-up | not started | | | |
 | 6 Google removed | not started | | | the owner's yes: not asked |
@@ -208,10 +208,94 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 3 The preparatory ship (routing switch `statbotics-proxy`); `make sentry-setup`; `make legacy-forward-check`; `make route-flip-check` | in progress: shipped, `legacy-forward-check` passed; `sentry-setup` and `route-flip-check` not done | Thu 2026-12-17 | PR #126 merged, first `make ship` 12:43 PT: last line `ship: failed (legacy-forward-check)` (log `20261217T204345Z-23fc48099fac.log`, before the roll); PR #127 merged, second `make ship` 12:58 PT: `legacy-forward-check: ok`, `api-routes: … names statbotics-proxy (unchanged)`, `ship: live in 646 s`, `api-worker-check: ok`, `SHIP CHECK PASSED`, `check-prepared: ok (10512 files)`, `failure-check: ok`, last line `ship: ok`. The uptime monitor still calls `…run.app/v3/data/failures` (Sentry STATBOTICS-SERVER-A's title), so `make sentry-setup` has not run. PR #127 judged in "Production and the bake on Sat 2026-12-19" |
 | 4 The catalogue; `make synthetic-test` passed | in progress: the catalogue made and its maker fixed (PR #129, joined on `soc/after-prep`); a paced run in progress Sun 2026-12-20, outcome not recorded | Sun 2026-12-20 | PR #129: the catalogue made from the server's own address Sat 2026-12-19 23:15 PT, 756 requests. On Sat: `make quiet-hours` 22:28 PT: `quiet-hours: 21:00 to 03:00 PT`. `make synthetic-catalogue` 22:45 PT: `Error: synthetic-catalogue: no offseason event of 2026 with matches and no playoffs found`; the synthetic test reads the catalogue in every mode, so no part can run. Cause in "Production and the bake on Sat 2026-12-19" |
 | 5 Before the cutover ship, lines 2 to 7 (the bake or the owner's shortened period; differences classified; timing verdict; 5xx share; outside callers) | in progress: read on Sat 2026-12-19, before the bake's end | Sat 2026-12-19 | "Before the cutover ship: the conditions on Sat 2026-12-19" |
-| 6 The cutover ship (routing switch `statbotics-api-worker`) | not started | | |
-| 7 Observing the cutover at 1, 24 and 72 hours | not started | | |
+| 6 The cutover ship (routing switch `statbotics-api-worker`) | done | Fri 2026-12-25 | PR #201, ship log `20261226T005530Z-975acac87bfb.log`: `api-routes: … names statbotics-api-worker (changed)`, `api-worker-check: ok`, `ship: ok` |
+| 7 Observing the cutover at 1, 24 and 72 hours | in progress: 1 hour done | Fri 2026-12-25 | 17:03 to 18:05 PT: ordinary 99% 1.2 s, bulk 99% 0.58 s, 5xx 0.0%, 0 refused, 1 client queued for 0.10 s in all |
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
+
+## Fri 2026-12-25 evening: the cutover made, both API addresses answered by the API Worker
+
+**The catalogue checked before a run.** Why it went stale unseen: nothing compared the
+catalogue with production before a run, and only the publish part's stated statuses can show
+a gone entity (every other part compares its answers with the server's, so a gone team is two
+equal 404s). A run with the publish part now first asks each distinct request of that part
+once at the server's own address (paced) and the test address and refuses to start, naming
+the lines, unless each answers the status its line states, equal at both sides
+(`checkCatalogue` in `api-worker/scripts/synthetic-test.ts`; three tests in `runner.test.ts`;
+the synthetic test document's "The catalogue" and DEPLOY.md). At 16:45 PT it printed
+`the catalogue holds: 26 lines of the publish part answered as stated at both sides`.
+
+**The publish part passed**, run `20261226T004547Z-79384c707bc4.jsonl`, `PART=publish` with
+`WINDOW_OVERRIDE`, `pause-cron`, `make reprocess-curr-year` 16:47:38 to 16:49:16 PT,
+`resume-cron`: publish 105 seen, the previous answer asked at its opening, the read 6.1 s
+after the commit `equal`, the read at 30.1 s `equal`; `2 lines, 2 equal, … 0 Worker defect; …
+publishes 1 seen; stops 0; verdict pass`. Stalls: 7.1 s of server loop stall in the five
+minutes to 16:50 PT, real clients at most 1.6 s (`GET /v3/team_years`), 3.4 s to 16:55 PT.
+
+**The 18 s stall of 15:47 PT, found.** Its stall line's stack: `get_team_events` →
+`db_duckdb/main.py:116 _sync` → `blob.download_to_filename` (Google's storage) → an SSL read,
+on the event loop's thread. It is the server's first read of a table after the recompute wrote
+new Parquet: the table sync downloads the new file inside the request, on the loop, so every
+request waits for Google's download. It did not repeat after the recomputes of 16:19 and 16:47
+PT (the downloads were fast then). Since the cutover no API client reaches the server; `/info`
+and the failure check can still meet it.
+
+### Before the cutover ship: the conditions at the ship
+
+| Line | State | Evidence |
+|---|---|---|
+| 1 Phase 1 verified | waived | the owner's decision of Thu 12-24 |
+| 2, 7 to 14, 17 | met | as Fri 12-25 afternoon; `legacy-forward-check: ok` at the cutover ship |
+| 3 Every difference classified | met | `make compare-live` on `79384c70`: 2,516 requests, 0 differ |
+| 4 The synthetic test passed | met | the whole run of Fri 12-25 13:03 PT (its one Worker defect the read 9 s after a commit, inside the cache's bound under the condition as now stated) and the publish part of 16:45 PT, verdict pass, on `79384c70` |
+| 5 The timing verdict, 6 the 5xx share | met | `make cutover-report AT=2026-12-26T00:00Z BEFORE_HOURS=72`; bursts 7/7 |
+| 15 The publish step's cost | waived | the owner's decision of Thu 12-24 |
+| 16 The synthetic test after the fixes | met | as line 4 |
+
+**The cutover ship.** PR #201 merged at `975acac8` (the test change, the documents, the
+catalogue, the backlog entry, the deploy tests that hold `ship.env`'s switch, and
+`API_ADDRESSES_SERVED_BY=statbotics-api-worker`; the API Worker's code differs only by its
+cache bound's module). Suites: `make test-api-worker` 426 passed; `make test-deploy` Ran 633
+tests OK; `test_documents.py` with `test_allowed_fallbacks.py` 21 passed. `make ship` from the
+primary checkout, Fri 12-25 16:55:30 to about 17:08 PT, ship log
+`20261226T005530Z-975acac87bfb.log`: `legacy-forward-check: ok` (six forms through the
+legacy address equal to the primary's, one client counted), `api-routes:
+api-statbotics.popcornpenguins.com/* names statbotics-api-worker (changed)` at about 17:03 PT,
+`ship: live in 473 s` (finding: over 5 minutes), `api-worker-check: ok` (both API addresses
+and the test address serve `975acac87bfb`), `commit: 975acac87bfb on the server after 3 s and
+the pages after 0 s`, `SHIP CHECK PASSED`, `check-prepared: ok (10548 files)`, `failure-check:
+ok`, last line `ship: ok`.
+
+**Verified in production**, 17:05 to 17:11 PT: `make smoke` `OK: 10/10`; `make verify-web`
+200, 200, 200 and the 301; `make site-route-show` names `statbotics-site`; 12 routes (lookups,
+lists, a 404) byte-equal at the server's own address, the primary and the legacy API
+addresses, each answer of the primary carrying `x-statbotics-release: 975acac87bfb`; `/info`
+200 and `/v3/data/failures` 200 through the API Worker (`make info` names `975acac8…`), a
+pipeline path 404; the Records page with `week=2` drew 30 rows from
+`/v3/site/noteworthy_matches/2026?week=2` (200, the API Worker's release header) and the
+Matches page's Upcoming with Quals Only asked `/v3/site/upcoming_matches?…&elim=qual` (200,
+the release header; "No matches fit these filters.", the offseason), in a real browser, no
+status line; `make runs`: `row-store-behind 0`, `row-store-owed 15 min 0, 26 h 0`; `make
+failure-check` ok; `make sentry-open` nothing open.
+
+**The first hour, Fri 12-25 17:03 to 18:05 PT** ("Observing the cutover" at 1 hour). `make
+cutover-report AT=2026-12-26T01:03Z BEFORE_HOURS=72 AFTER_HOURS=1`, the complete
+client-limits lines: ordinary 1,371 answered, median 0.06 s, 99% 1.2 s, max 4.8 s, within
+2 s; bulk 395 answered, median 0.08 s, 99% 0.58 s, max 0.90 s, within 5 s; every family's
+5xx 0.0%, 4xx not above the server's like hours (team years 0.6% against 1.9%, team events
+1.3% against 4.0%); no user agent fell to none but the synthetic test's own; refused request
+forms not seen in the bake: none. `make limits-table HOURS=1`: 0 refused, 1 client queued
+(AllianceScope, 2 waits, 0.10 s in all, the longest 0.07 s), 0 tickets dropped. `make
+slow-requests HOURS=1`: 16 real requests of 1 s or more, 5 past their line; the worst 4.8 s
+(`/v3/site/noteworthy_matches/2026?week=2` at 17:09 PT, the verification's own browser load,
+the first answer of that filter) and 3.7 s (`/v3/team_years?team=1119&year=2026` at 17:09 PT,
+waiting for the publish number), both in the first minutes after the ship's upload. `make
+failure-check` ok, `make sentry-open` nothing open at 18:05 PT. Nothing harmed real clients;
+the switch stays. Left of "Observing the cutover": the readings at 24 and 72 hours, and
+`make compare-live` once a day for 72 hours.
+
+The worktree `.worktrees/cutover-30s` and its merged branch removed after the merge; its
+run files went with it (the runs named here).
 
 ## Fri 2026-12-25 evening: the publish condition follows the cache's bound; the cutover not made, the publish part not judged
 
