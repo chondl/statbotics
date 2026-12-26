@@ -6,7 +6,9 @@ Each cycle sends one line of its own, source ``watcher``, event ``cycle``, with
 ``files_written``, ``class_a``, ``behind_s``, and the upload process's figures:
 ``slowest_put_s`` (its slowest put since the line before) and ``upload_queue`` (the files
 waiting for the files writer or in its batch in flight), and ``row_code``, the code the
-process builds rows with (`row_code`). The lines have their own daily ceiling,
+process builds rows with (`row_code`). For the measurement in a container it also carries
+each step's seconds, the rows writer's send seconds, the rebuild's seconds and the memory of
+the watcher and, when it runs apart, of the upload process (`FIELDS`, `UPLOAD_FIELDS`). The lines have their own daily ceiling,
 ``WATCHER_CYCLE_LINES_PER_DAY`` (a day of 30 s cycles), outside the run lines' ceiling;
 a line past it is printed and counted, not sent.
 """
@@ -29,7 +31,42 @@ FIELDS = (
     "behind_s",
     "slowest_put_s",
     "upload_queue",
+    # The cycle's steps in seconds (wall), in the order the cycle takes them: asking TBA,
+    # computing the seasons, finding the changed rows (`Rows.plan`), building them
+    # (`Rows.build`), rendering the files, and handing batches to the writers.
+    "ask_s",
+    "compute_s",
+    "plan_s",
+    "build_s",
+    "render_s",
+    "handover_s",
+    # Seconds the rows writer spent sending since the line before (`Rows.send_s`).
+    "rows_send_s",
+    # The process's rebuild, in seconds, the same on each of its lines: it tells the
+    # process's lines apart from another start's and shows the host's speed.
+    "rebuild_s",
+    # The watcher process's resident memory now and its peak (`/proc`, VmRSS and VmHWM).
+    "watcher_rss_mb",
+    "watcher_peak_mb",
 )
+# The upload process's memory, on the line whenever the uploads run in a process of their
+# own (`Uploads.pid`): its resident memory now and its peak.
+UPLOAD_FIELDS = ("upload_rss_mb", "upload_peak_mb")
+
+
+def process_memory_mb(pid: str) -> Dict[str, float]:
+    """A process's resident memory now (``rss``) and its peak (``peak``), in MB, from Linux's
+    ``/proc/{pid}/status`` (``self`` for this process)."""
+    found: Dict[str, float] = {}
+    with open(f"/proc/{pid}/status", encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("VmRSS:"):
+                found["rss"] = round(int(line.split()[1]) / 1024, 1)
+            elif line.startswith("VmHWM:"):
+                found["peak"] = round(int(line.split()[1]) / 1024, 1)
+    if set(found) != {"rss", "peak"}:
+        raise RuntimeError(f"/proc/{pid}/status holds no VmRSS or VmHWM")
+    return found
 
 
 def row_code() -> str:
@@ -77,6 +114,7 @@ class CycleLines:
             "event": "cycle",
             "cycle": cycle,
             **{f: attrs[f] for f in FIELDS},
+            **{f: attrs[f] for f in UPLOAD_FIELDS if f in attrs},
             "row_code": row_code(),
             "release": settings.required("RELEASE_COMMIT"),
         }

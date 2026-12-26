@@ -1214,6 +1214,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     report = judge(inputs, budget, pipeline)
     for line in report.lines:
         print(line)
+    if inputs.run.pipeline == "watcher-cloudflare":
+        # The containers' watcher's own figures, from its cycle lines (the short measurement).
+        from matchday import cycle_lines
+
+        plan = parse_plan(json.dumps(inputs.run.plan))
+        period = (plan.start_wall - timedelta(hours=1),
+                  min(plan.end_wall + timedelta(minutes=30), datetime.now(timezone.utc)))
+        for line in cycle_lines.summary(cycle_lines.read(args.sentry_project, period, token, settings["SENTRY_HOST"],
+                                                         settings["SENTRY_ORG"], requests.get)):
+            print(line)
     return report.exit_status
 
 

@@ -976,6 +976,11 @@ class Files:
         """Stop the upload process (with the watcher, its writes drained)."""
         self.uploads.close()
 
+    def upload_pid(self) -> Optional[int]:
+        """The upload process's id (its memory is on the cycle line), None when the puts run
+        in the writer's thread."""
+        return self.uploads.pid()
+
     def allow_until(self, ms: float) -> None:
         """Until when the upload process may start a put (wall ms; 0: no right)."""
         self.uploads.allow_until(0.0 if self.lost else ms)

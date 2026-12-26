@@ -281,6 +281,48 @@ def test_the_run_s_season_figures_line_and_its_season_file_figures():
         cr.cycle_table(cycles)
 
 
+def test_the_steps_are_timed_at_the_calls_the_cycle_makes():
+    """Finding the changed rows (`Rows.plan`) and building them (`Rows.build`) are the calls
+    the cycle makes since the priority hand-over; each is timed into its own figure, so the
+    timer for building rows no longer reads zero."""
+    from types import SimpleNamespace
+
+    from matchday import contained_real as cr
+
+    f = cr.Figures()
+    rows = SimpleNamespace(plan=lambda *a: "plan", build=lambda *a: {"k": 1})
+    w = SimpleNamespace(_compute_year=lambda y: None, _publish_teams=lambda: None,
+                        files=SimpleNamespace(render=lambda *a: {}), rows=rows,
+                        rows_writer=SimpleNamespace(_write=lambda b: b), files_writer=SimpleNamespace(_write=lambda b: b))
+    clock = iter([0.0, 2.0, 2.0, 5.0])
+    monotonic = cr.time.monotonic
+    cr.time.monotonic = lambda: next(clock)
+    try:
+        cr.time_steps(w, f)
+        f.current = f.key(1)
+        assert w.rows.plan(2026, None, None) == "plan"
+        assert w.rows.build("plan", set()) == {"k": 1}
+    finally:
+        cr.time.monotonic = monotonic
+    entry = f.cycles[f.key(1)]
+    assert entry["rows_plan_s"] == 2.0 and entry["rows_build_s"] == 3.0
+
+
+def test_the_volume_line_and_the_purge_bound():
+    from matchday import contained_real as cr
+
+    f = cr.Figures()
+    quiet, busy, over = dict(f._at(1)), dict(f._at(2)), dict(f._at(3))
+    busy.update(changes=3, rows_sent=900, files_written=61, purge_addresses=60, purge_requests=1, asks=40)
+    over.update(changes=5, rows_sent=17000, files_written=432, purge_addresses=cr.PURGE_BOUND + 1, purge_requests=2,
+                asks=50)
+    line, past = cr.volume_line([quiet, busy, over])
+    assert line.startswith("volume: cycles=2; rows_sent p50=17000 p90=17000 max=17000; files_written p50=432")
+    assert line.endswith(f"; purge bound {cr.PURGE_BOUND}")
+    assert past == [f"process 0 cycle 3: {cr.PURGE_BOUND + 1} addresses"]
+    assert cr.PURGE_BOUND == 100  # one Cloudflare purge request (the starter's MOST_URLS)
+
+
 def test_every_figure_the_lines_read_starts_with_the_cycle():
     """The figures a cycle's entry starts with (`Figures._at`) and the ones its cycle sets
     hold every figure the season-file line and the table read."""

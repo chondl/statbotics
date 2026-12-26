@@ -183,6 +183,15 @@ class Uploads:
     def alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
+    def pid(self) -> Optional[int]:
+        """The upload process's id while it runs; None when the puts run in the caller's
+        thread (``separate`` off), so it has no memory of its own to report."""
+        if not self.separate:
+            return None
+        if self._proc is None:
+            raise RuntimeError("the upload process was not started")
+        return self._proc.pid
+
     def close(self) -> None:
         """Stop the process (with the watcher, after its writes are drained)."""
         if self._proc is None or self._conn is None:

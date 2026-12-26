@@ -258,7 +258,8 @@ class Figures:
 
     def _at(self, key: int) -> Dict[str, Any]:
         return self.cycles.setdefault(key, {
-            "cycle": key % PROCESS_STRIDE, "process": key // PROCESS_STRIDE, "compute_s": 0.0, "render_s": 0.0, "rows_build_s": 0.0, "rows_write_s": 0.0,
+            "cycle": key % PROCESS_STRIDE, "process": key // PROCESS_STRIDE, "compute_s": 0.0, "render_s": 0.0, "rows_plan_s": 0.0,
+            "rows_build_s": 0.0, "rows_write_s": 0.0, "rows_plan_cpu_s": 0.0,
             "files_write_s": 0.0, "compute_cpu_s": 0.0, "render_cpu_s": 0.0, "rows_build_cpu_s": 0.0,
             "rows_write_cpu_s": 0.0, "files_write_cpu_s": 0.0, "rows_sent": 0, "files_written": 0, "fixed_files": 0, "purge_addresses": 0,
             "purge_requests": 0, "asks": 0})
@@ -306,8 +307,33 @@ class Figures:
 
 
 TABLE_FIGURES = ("rows_sent", "files_written", "fixed_files", "purge_addresses", "purge_requests", "asks",
-                 "cycle_s", "compute_s", "render_s", "rows_build_s", "rows_write_s", "files_write_s",
-                 "compute_cpu_s", "render_cpu_s", "rows_build_cpu_s", "rows_write_cpu_s", "files_write_cpu_s")
+                 "cycle_s", "compute_s", "render_s", "rows_plan_s", "rows_build_s", "rows_write_s", "files_write_s",
+                 "compute_cpu_s", "render_cpu_s", "rows_plan_cpu_s", "rows_build_cpu_s", "rows_write_cpu_s",
+                 "files_write_cpu_s")
+
+# The purge bound: the addresses one cycle may ask purged. Cloudflare takes at most 100
+# addresses in one purge-by-URL request on every plan below Enterprise, and 800 addresses a
+# second on the free plan (1,500 on the paid ones; its purge page, read Fri 2026-12-25); the
+# starter sends a longer list as requests of 100 in order (`watcher-starter/src/purge.ts`,
+# `MOST_URLS`), each refused or taken whole. One request a cycle is the bound: a longer list
+# is not refused, but makes a second purge call a cycle, which the cost and lateness figures
+# do not assume. The whole-day local run's busiest cycle asked 60.
+PURGE_BOUND = PURGE_ADDRESSES
+
+
+def volume_line(cycles: List[Dict[str, Any]]) -> Tuple[str, List[str]]:
+    """The volume figures a cycle that saw a change writes (rows, files, purge addresses and
+    requests, the stand-in's asks), each as median, 90th percentile and largest, and the
+    cycles past the purge bound (process and cycle), which fail the volume hold."""
+    working = [c for c in cycles if c.get("changes")]
+    parts = []
+    for name in ("rows_sent", "files_written", "purge_addresses", "purge_requests", "asks"):
+        values = [float(c[name]) for c in working]
+        parts.append(f"{name} " + (f"p50={_percentile(values, 50):g} p90={_percentile(values, 90):g} max={max(values):g}"
+                                   if values else "none"))
+    over = [f"process {c['process']} cycle {c['cycle']}: {c['purge_addresses']} addresses"
+            for c in working if c["purge_addresses"] > PURGE_BOUND]
+    return f"volume: cycles={len(working)}; " + "; ".join(parts) + f"; purge bound {PURGE_BOUND}", over
 
 
 def _percentile(values: List[float], p: float) -> float:
@@ -359,6 +385,19 @@ def season_file_line(cycles: List[Dict[str, Any]]) -> str:
 # --- the watcher ---------------------------------------------------------------------------------
 
 
+def time_steps(w: Any, f: Figures) -> None:
+    """The watcher's steps timed into `f`, each the call its cycle makes (`Watcher.cycle`,
+    `_hand_over`): computing the seasons, finding the changed rows (`Rows.plan`), building them
+    (`Rows.build`), rendering, and each writer's writes."""
+    w._compute_year = f.timed("compute_s", w._compute_year)
+    w._publish_teams = f.timed("compute_s", w._publish_teams)
+    w.files.render = f.timed("render_s", w.files.render)
+    w.rows.plan = f.timed("rows_plan_s", w.rows.plan)
+    w.rows.build = f.timed("rows_build_s", w.rows.build)
+    w.rows_writer._write = f.writer("rows", w.rows_writer._write)
+    w.files_writer._write = f.writer("files", w.files_writer._write)
+
+
 class RealWatcher:
     """The watcher as the conductor's controls and the stepped clock drive it: `cycle(now)`
     every `WATCHER_CYCLE_S` of the harness's wall clock, `stop` and `start` (a new process,
@@ -386,12 +425,7 @@ class RealWatcher:
         contained._fresh_process()  # a new process: none of the last one's module state
         w = self.make()
         f = self.figures
-        w._compute_year = f.timed("compute_s", w._compute_year)
-        w._publish_teams = f.timed("compute_s", w._publish_teams)
-        w.files.render = f.timed("render_s", w.files.render)
-        w.rows.changed = f.timed("rows_build_s", w.rows.changed)
-        w.rows_writer._write = f.writer("rows", w.rows_writer._write)
-        w.files_writer._write = f.writer("files", w.files_writer._write)
+        time_steps(w, f)
         w.start()  # the right's renewal and the upload process, as `src.watcher.__main__.loop`
         self.stack = ExitStack()
         w.run = self.stack.enter_context(failures.run("watcher", long=True))
@@ -445,7 +479,8 @@ class RealWatcher:
             c = f.cycles[n]
             self.log(f"cycle {c['cycle']} of process {c['process']} at {datetime.fromtimestamp(now, timezone.utc).isoformat()} cycle_s={c['cycle_s']}"
                      f" changes={c['changes']} scores={c['scores_seen']} compute_s={c['compute_s']:.1f}"
-                     f" render_s={c['render_s']:.1f} rows_build_s={c['rows_build_s']:.1f} asks={c['asks']}"
+                     f" render_s={c['render_s']:.1f} rows_plan_s={c['rows_plan_s']:.1f}"
+                     f" rows_build_s={c['rows_build_s']:.1f} asks={c['asks']}"
                      f" rss_mb={f.rss[-1]:.0f}")
         self.compare(self.w, now)
 

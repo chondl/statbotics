@@ -8,6 +8,7 @@ purge list) is tested on the slice (`tests/watcher_harness.py`), since only the 
 row store protocol, renderers and index show it.
 """
 
+import os
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -355,6 +356,12 @@ def test_uploads_in_own_process(monkeypatch, tmp_path, failures_seen):
             key = site_store.r2_key(f.manifest.blobs["event/2026aaa"])
             assert out.written == {"event/2026aaa"} and out.failed == {"home/live"}
             assert bucket.keys() == [key] and at_index == [[key]]
+            # The cycle line reads the process's own memory by its id.
+            from src.watcher.lines import process_memory_mb
+
+            pid = f.upload_pid()
+            assert pid is not None and pid != os.getpid()
+            assert process_memory_mb(str(pid))["peak"] > 0
             f.write_until = lambda: 0.0  # the right ends: the process starts no put
             out = f.write(Batch("own", 2, hand_over({"event/2026aaa": 2})))
             assert out.written == set() and bucket.keys() == [key] and "event/2026aaa" in f.unwritten
@@ -407,10 +414,11 @@ def test_writes_only_changed_rows(monkeypatch, tmp_path, row_store):
         w.drain()
         held = row_store.stores["main"].rows
         before = {(t, k): r["h"] for t, rows in held.items() for k, r in rows.items()}
-        upserted = w.rows.upserted
+        upserted, send_s = w.rows.upserted, w.rows.send_s
+        assert send_s > 0  # the first cycle's publish was timed
         w.cycle()  # the same moment: nothing new
         w.drain()
-        assert w.rows.upserted == upserted
+        assert w.rows.upserted == upserted and w.rows.send_s == send_s  # no publish, no seconds
         sl.move(900)
         figures = w.cycle()
         w.drain()

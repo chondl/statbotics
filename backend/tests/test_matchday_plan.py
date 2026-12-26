@@ -78,3 +78,44 @@ def test_a_watcher_run_s_postings_stopped_stretch_and_restart(rec):
     assert plan_mod.make_plan(rec, DAY, wall, watcher=True)[1] == dist
     assert timeline.parse_disturbances(timeline.dump_disturbances(dist)) == dist
     assert [a.stopped for a in timeline.posting_appearances(dist)] == [True, True]
+
+
+def test_the_short_plans(rec):
+    """A short plan: the day's window at rate 6 but for 48 real-pace minutes whose first 12
+    the watcher is stopped and at whose 42nd it restarts, so its 30 running minutes are the
+    densest 30 of the day (`busy`) or start at the time given; the conductor's own readings
+    (every appearance on the wall clock, the real-pace stretch, the stopped stretch, the
+    restart) read it unchanged."""
+    wall = datetime(2027, 1, 5, 16, tzinfo=timezone.utc)
+    start, end = timeline.day_window(rec, DAY)
+    times = [t for _, t in timeline.day_matches(rec, DAY)]
+    plan, dist = plan_mod.make_plan(rec, DAY, wall, watcher=True, short="busy")
+    lead, real, tail = plan.segments
+    assert (lead.rate, real.rate, tail.rate) == (6, 1, 6)
+    assert (lead.start, lead.end, tail.start, tail.end) == (start, real.start, real.end, end)
+    assert real.end - real.start == timedelta(minutes=48)
+    for a in timeline.appearances(rec, DAY, dist):
+        clock.wall_time(plan, a.at)  # the conductor places each; none is outside the plan
+    (stop_from, stop_to), restart = plan_mod.watcher_stretches(plan_mod.real_pace_hours(plan))
+    assert (stop_from, stop_to - stop_from, restart) == (real.start, timedelta(minutes=12), stop_to + 30 * timedelta(minutes=1))
+
+    def count(t):
+        return sum(1 for x in times if t <= x < t + timedelta(minutes=30))
+
+    assert stop_to.second == 0 and count(stop_to) > 0
+    t = start.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    while t + timedelta(minutes=30) <= end:
+        assert count(t) <= count(stop_to)
+        t += timedelta(minutes=1)
+    assert dist.postings is not None and (dist.postings.stopped_from, dist.postings.stopped_to) == (stop_from, stop_to)
+    assert clock.parse_plan(plan_mod.plan_json(plan)) == plan
+
+    at = (start + 2 * HOUR).replace(second=0, microsecond=0)
+    placed, _ = plan_mod.make_plan(rec, DAY, wall, watcher=True, short=at.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    assert plan_mod.watcher_stretches(plan_mod.real_pace_hours(placed))[0][1] == at
+    import pytest
+
+    with pytest.raises(ValueError, match="leaves the day's window"):
+        plan_mod.make_plan(rec, DAY, wall, watcher=True, short=(start + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    with pytest.raises(ValueError, match="neither busy nor a UTC time"):
+        plan_mod.make_plan(rec, DAY, wall, watcher=True, short="soon")

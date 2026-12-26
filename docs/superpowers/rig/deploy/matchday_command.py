@@ -73,6 +73,7 @@ import os
 import signal
 import sys
 import tempfile
+import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -408,7 +409,9 @@ class Command:
     """The command's state and its calls out. `call(argv)` runs a command and answers
     (exit status, stdout, stderr); tests give a fake."""
 
-    def __init__(self, args, s, call, now, say=print, opener=urllib.request.urlopen, environ=os.environ):
+    def __init__(self, args, s, call, now, say=print, opener=urllib.request.urlopen, environ=os.environ,
+                 sleep=time.sleep):
+        self.sleep = sleep
         self.args = args
         self.s = s
         self.call = call
@@ -579,11 +582,49 @@ def step_checks(cmd):
     if cmd.args.pipeline == "google" and not os.path.exists(held):
         raise Stop(f"make matchday-local DAY={cmd.args.day} has not held for the release live in production"
                    f" ({release[:12]}): no {held}; run it from a checkout of that commit first")
+    if cmd.args.short:
+        short_checks(cmd)
     plain_vars, _ = iso.worker_bindings(iso.Context.from_command(cmd).cloudflare(), cmd.s["MATCHDAY_WORKER"])
     worker_release = plain_vars["RELEASE_COMMIT"] if "RELEASE_COMMIT" in plain_vars else "none"
     if worker_release != release:
         raise Stop(f"the rehearsal Worker is at release {worker_release}, production at {release}")
     cmd.say(f"checks: ok (release {release[:12]}, image {cmd.cfg['image'].rsplit('@', 1)[1][:19]})")
+
+
+def short_held_path(cmd):
+    """The short plan's held volume figures for the watcher's code at the image's commit: the
+    file `python -m matchday.contained_watcher --short` writes (`held_name`), named by the git
+    tree of `backend/src` at that commit."""
+    code, tree, err = cmd.call(["git", "-C", MAIN_DIR, "rev-parse", f"{cmd.args.watcher_commit}:backend/src"], None)
+    if code != 0:
+        raise Stop(f"no backend/src at the commit {cmd.args.watcher_commit}: {err.strip()[-200:]}")
+    name = f"held-short-{cmd.args.short.replace(':', '')}-{tree.strip()}.json"
+    return os.path.join(LOCAL_ROOT, cmd.args.day, name)
+
+
+def short_checks(cmd):
+    """A short plan (the short measurement in a container) runs only the containers' watcher, at
+    a commit the operator names, once the same short plan's contained run held its volume
+    figures for that commit's watcher; the expected figures are kept for the run's stop rule."""
+    if cmd.args.pipeline != "watcher-cloudflare":
+        raise Stop("a short plan (SHORT=) measures the watcher in its containers: PIPELINE=watcher-cloudflare")
+    if not cmd.args.watcher_commit:
+        raise Stop("a short plan needs WATCHER_COMMIT=<full commit>, the commit the watcher's image is built at")
+    held = short_held_path(cmd)
+    if not os.path.exists(held):
+        raise Stop(f"the short plan {cmd.args.short} has not held its volume figures for the watcher at"
+                   f" {cmd.args.watcher_commit[:12]}: no {held}; run python -m matchday.contained_watcher --day"
+                   f" {cmd.args.day} --short {cmd.args.short} --production … first")
+    with open(held, encoding="utf-8") as f:
+        cmd.cfg["expected_volume"] = json.load(f)["expected"]
+    cmd.say(f"checks: the short plan {cmd.args.short} held for the watcher at {cmd.args.watcher_commit[:12]}"
+            f" ({os.path.basename(held)})")
+
+
+def image_commit(cmd):
+    """The commit the containers' watcher image is built at and the starter names: the one the
+    operator gave (`--watcher-commit`), else the release live in production."""
+    return cmd.args.watcher_commit if cmd.args.watcher_commit else cmd.cfg["release"]
 
 
 def step_isolation(cmd):
@@ -612,8 +653,9 @@ def step_plan(cmd):
     (design, "The starting data and the empty state"). The step `start` sets the real start."""
     held = (cmd.now() + HELD_FOR).replace(second=0, microsecond=0)
     watcher = ["--watcher"] if cmd.args.pipeline in WATCHER_PIPELINES else []
+    short = ["--short", cmd.args.short] if cmd.args.short else []
     out = cmd.backend("-m", "matchday.plan", "--recording", cmd.cfg["recording"], "--day", cmd.args.day,
-                      "--start", z(held), *watcher, what="the plan from the recording")
+                      "--start", z(held), *watcher, *short, what="the plan from the recording")
     computed = json.loads(out)
     cmd.cfg.update(
         plan_text=json.dumps(computed["plan"], separators=(",", ":")),
@@ -651,7 +693,7 @@ def step_deploy(cmd):
     cmd.deployed = True
     deploy_parts(cmd)
     if cmd.args.pipeline == "watcher-cloudflare":
-        prepare_cloudflare(cmd, cmd.cfg["release"])
+        prepare_cloudflare(cmd, image_commit(cmd))
 
 
 def prepare_cloudflare(cmd, commit):
@@ -722,7 +764,7 @@ def step_start(cmd):
         cmd.gcloud("run", "jobs", "execute", cmd.s["MATCHDAY_WATCHER_JOB"], f"--region={cmd.args.region}",
                    "--async", what=f"the job {cmd.s['MATCHDAY_WATCHER_JOB']}")
     elif cmd.args.pipeline == "watcher-cloudflare":
-        deploy_starter(cmd, cmd.cfg["release"])
+        deploy_starter(cmd, image_commit(cmd))
     cmd.say(f"start: run {cmd.cfg['run']}, the rehearsal clock moves from {z(start)},"
             f" plan {plan_hash(cmd.cfg['plan_text'])}")
 
@@ -733,7 +775,64 @@ def step_day(cmd):
     start = datetime.fromisoformat(cmd.cfg["start_wall"].replace("Z", "+00:00"))
     if cmd.now() >= start:
         raise Stop(f"the run's start {cmd.cfg['start_wall']} has passed before the day began; start again")
+    if cmd.args.short:
+        short_day(cmd)
+        return
     cmd.execute(cmd.s["MATCHDAY_CONDUCTOR_JOB"], *conductor_day_args(cmd.s, cmd.cfg))
+
+
+# A short measurement ends this long after its real pace (backend `matchday.plan.SHORT_AFTER`).
+SHORT_AFTER = timedelta(minutes=3)
+
+
+def wall_at(plan_text, rehearsal):
+    """The wall time at which the plan's rehearsal clock reads `rehearsal` (as `src.clock.wall_time`;
+    the rig runs on the standard library alone)."""
+    plan = json.loads(plan_text)
+    wall = datetime.fromisoformat(plan["start_wall"].replace("Z", "+00:00"))
+    for seg in plan["segments"]:
+        lo, hi = (datetime.fromisoformat(seg[k].replace("Z", "+00:00")) for k in ("from", "to"))
+        if lo <= rehearsal <= hi:
+            return wall + (rehearsal - lo) / seg["rate"]
+        wall += (hi - lo) / seg["rate"]
+    raise Stop(f"{z(rehearsal)} is outside the plan")
+
+
+def short_end(cmd):
+    """The short measurement's end on the wall clock: `SHORT_AFTER` past the real pace."""
+    real_end = datetime.fromisoformat(cmd.cfg["real_pace_hours"][1].replace("Z", "+00:00"))
+    return wall_at(cmd.cfg["plan_text"], real_end) + SHORT_AFTER
+
+
+def short_day(cmd):
+    """A short measurement's day: the conductor run as for a day, then its execution cancelled at
+    the measurement's end (`short_end`), so neither the conductor nor the plan's fast tail runs
+    longer than the measurement needs. The command's end cancels it too when the run stops
+    before (`run_steps`)."""
+    job = cmd.s["MATCHDAY_CONDUCTOR_JOB"]
+    cmd.gcloud("run", "jobs", "execute", job, f"--region={cmd.args.region}", "--async",
+               f"--args={','.join(conductor_day_args(cmd.s, cmd.cfg))}", what=f"the job {job}")
+    name = cmd.gcloud("run", "jobs", "executions", "list", f"--job={job}", f"--region={cmd.args.region}",
+                      "--sort-by=~metadata.creationTimestamp", "--limit=1", "--format=value(metadata.name)",
+                      what=f"the job {job}'s newest execution").strip()
+    if not name.startswith(job + "-"):
+        raise Stop(f"no execution of {job} read: {name!r}")
+    cmd.cfg["conductor_execution"] = name
+    end = short_end(cmd)
+    cmd.say(f"day: the conductor's execution {name} runs until the short measurement's end, {z(end)}")
+    while cmd.now() < end:
+        cmd.sleep(min(60.0, (end - cmd.now()).total_seconds()))
+    cancel_conductor(cmd)
+
+
+def cancel_conductor(cmd):
+    """The short measurement's conductor execution cancelled, once."""
+    if "conductor_execution" not in cmd.cfg:
+        return
+    name = cmd.cfg.pop("conductor_execution")
+    cmd.gcloud("run", "jobs", "executions", "cancel", name, f"--region={cmd.args.region}", "--quiet",
+               what=f"the cancel of the execution {name}")
+    cmd.say(f"day: the conductor's execution {name} cancelled at the short measurement's end")
 
 
 def stand_in_health(cmd):
@@ -808,6 +907,10 @@ def step_reference(cmd):
     Files that differ do not stop the command: the report fails rule 4 naming them."""
     if cmd.args.pipeline not in WATCHER_PIPELINES:
         return
+    if cmd.args.short:
+        cmd.say("reference: not made; a short measurement ends before its plan's end, where the reference publish"
+                " is computed (rule 4 has no verdict)")
+        return
     cmd.execute(cmd.s["MATCHDAY_SETUP_JOB"], *setup_args(cmd.s, cmd.cfg), "--google-only")
     job = cmd.s["MATCHDAY_FILL_JOB"]
     args = reference_args(cmd.s, cmd.cfg)
@@ -825,6 +928,10 @@ def step_comparison(cmd):
     (rule 4). A table not equal ends the job with exit 1; the command goes on to the report,
     which fails rule 4 naming the table, and a comparison that wrote nothing is too little
     evidence there."""
+    if cmd.args.short:
+        cmd.say("comparison: not made; it holds the row store to the reference publish, which a short measurement"
+                " does not make")
+        return
     job = cmd.s["MATCHDAY_FILL_JOB"]
     args = comparison_args(cmd.s, cmd.cfg)
     code, _, err = cmd.call(["gcloud", f"--project={cmd.args.project}", "run", "jobs", "execute", job,
@@ -914,8 +1021,12 @@ def run_steps(cmd, steps=STEPS):
         # stand-in scaled to zero, and what a watcher run started stopped, each tried even when
         # the other fails.
         try:
-            if cmd.deployed:
-                scale_down(cmd)
+            try:
+                # A short measurement stopped before its end: its conductor's execution too.
+                cancel_conductor(cmd)
+            finally:
+                if cmd.deployed:
+                    scale_down(cmd)
         finally:
             if cmd.watcher_started:
                 stop_watcher(cmd)
@@ -952,7 +1063,10 @@ def main(argv=None):
     ap.add_argument("--production-bucket", default="statbotics-staging-site")
     ap.add_argument("--watcher-only", action="store_true",
                     help="deploy the rehearsal's watcher in its containers alone and wait for it to be ready; no run")
-    ap.add_argument("--watcher-commit", help="with --watcher-only: the full commit the watcher's image is built from")
+    ap.add_argument("--watcher-commit", help="the full commit the containers' watcher image is built from (with"
+                                             " --watcher-only, or a watcher-cloudflare run; else the release)")
+    ap.add_argument("--short", help="a short plan (matchday.plan.short_segments: busy, or a UTC time) for the short"
+                                    " measurement in a container")
     args = ap.parse_args(argv)
     cmd = Command(args, iso.settings(), iso.subprocess_call, lambda: datetime.now(timezone.utc))
     if args.watcher_only:

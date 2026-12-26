@@ -89,7 +89,8 @@ matchday: ## The match-day rehearsal on the real infrastructure: checks, isolati
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
 	@$(NEED_PROJECT)
 	python3 $(RIG_DIR)/matchday_command.py --day $(DAY) --pipeline $(or $(PIPELINE),google) --project $(PROJECT_ID) \
-	  --region $(REGION) --production-service $(API_SERVICE)
+	  --region $(REGION) --production-service $(API_SERVICE) \
+	  $(if $(SHORT),--short $(SHORT)) $(if $(WATCHER_COMMIT),--watcher-commit $(WATCHER_COMMIT))
 
 matchday-watcher: ## The rehearsal's watcher in its containers deployed alone (image at COMMIT, data address, starter) and waited for until ready; no run (watcher plan, unit 7). Usage: make matchday-watcher DAY=<day> COMMIT=<full commit>
 	@test -n "$(DAY)" -a -n "$(COMMIT)" || { echo "ERROR: set DAY=<YYYY-MM-DD> COMMIT=<full commit>" >&2; exit 1; }

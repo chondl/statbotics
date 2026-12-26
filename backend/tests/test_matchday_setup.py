@@ -187,6 +187,39 @@ def test_empty_deletes_the_google_buckets_objects_in_parallel():
     assert sorted(deleted) == [f"v2/events/2026.{i:012d}" for i in range(4)]
 
 
+def test_empty_deletes_the_r2_buckets_objects_in_small_batches_in_parallel():
+    """R2 answered a 1,000-key delete in over 20 s, the client's read time-out, five tries
+    running, so the setup failed twice on Fri 2026-12-25, while 100-key deletes took about
+    4 s each and 16 in parallel emptied 62,433 keys in 24 s. Each delete here waits at a
+    barrier for a second in flight, and none names more than `R2_DELETE_BATCH` keys."""
+    import threading
+
+    barrier = threading.Barrier(2, timeout=10)
+    batches = []
+    site = r2(SITE)
+    for i in range(setup.R2_DELETE_BATCH * 2 + 1):
+        site.put(f"v2/team/{i}.bin", b"x", "no-store")
+    original = site.delete
+
+    def delete(keys):
+        assert len(keys) <= setup.R2_DELETE_BATCH
+        if len(keys) == setup.R2_DELETE_BATCH:
+            barrier.wait()
+        batches.append(len(keys))
+        original(keys)
+
+    site.delete = delete
+
+    class Bucket:
+        name = REHEARSAL
+
+        def list_blobs(self):
+            return []
+
+    setup.empty(setup.Buckets(rehearsal=Bucket(), site=site, private=r2(PRIVATE)), [])
+    assert sorted(batches) == [1, setup.R2_DELETE_BATCH, setup.R2_DELETE_BATCH] and site.objects == {}
+
+
 def test_a_watcher_run_keeps_every_key_of_the_past_seasons_copy():
     """Everything the reprocess job's copy writes for the watcher (`src.watcher.seed_copy`:
     the team years, the past events, the teams with a team event, the record summaries, the

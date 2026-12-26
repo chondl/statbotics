@@ -170,6 +170,7 @@ class _Sink:
 class FakeRows(_Sink):
     upserted = 0
     rows_written = 0
+    send_s = 0.0
 
     def plan(self, year: int, objs: Any, teams: Any) -> SimpleNamespace:
         """The keys whose value differs from what was last handed over (`Rows.plan`)."""
@@ -221,6 +222,10 @@ class FakeFiles(_Sink):
 
     def take_slowest_put(self) -> float:
         return 0.0
+
+    def upload_pid(self) -> Optional[int]:
+        """The fake's puts run in the writer's thread: no upload process of its own."""
+        return None
 
     def start(self) -> None:
         self.started = True

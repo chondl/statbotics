@@ -2464,6 +2464,44 @@ from The Blue Alliance again and compares each, byte for byte, with what the sta
 serves after the day. It is done when the stand-in is extended or evidence disagrees
 with it; nothing runs it on a schedule.
 
+### The short measurement
+
+`make matchday DAY=<day> PIPELINE=watcher-cloudflare SHORT=<plan> WATCHER_COMMIT=<full commit>`
+runs the containers' watcher, its image built at `WATCHER_COMMIT`, through a short plan
+(`matchday.plan.short_segments`): the day's window at rate 6 but for 48 real-pace minutes. The
+conductor stops the watcher through their first 12 and restarts it at their 42nd, so the
+watcher runs about 30 minutes of the chosen stretch at real pace and starts three times (the
+starter's deploy, after the stopped stretch, the restart). `SHORT=busy` places the running
+stretch on the day's densest 30 minutes of appearances; `SHORT=<UTC time>`
+(`2026-03-07T14:03:00Z`) starts it there. The plan spans the whole window because the
+conductor places every appearance of the day on the wall clock.
+
+- **The volume hold first.** `checks` refuses a short plan until `python -m
+  matchday.contained_watcher --day <day> --short <plan> --production … --season-wide-fields
+  left_out` held the same plan for the watcher's code at `WATCHER_COMMIT`: it writes
+  `held-short-<plan>-<tree>.json` beside `make matchday-fetch`'s folder, named by the git tree
+  of `backend/src`, with each cycle's rows, files, purge addresses and requests and the
+  stand-in's asks (median, 90th percentile, largest). A cycle past the purge bound fails the
+  hold: 100 addresses, one purge request (Cloudflare takes at most 100 addresses a request
+  below Enterprise, 800 a second on the free plan; the starter sends a longer list as several
+  requests).
+- **The day.** The conductor's execution runs asynchronously and is cancelled 3 minutes after
+  the real pace, also when the command stops earlier. The reference and the comparison are not
+  made (they compare at the plan's end), so rule 4 has no verdict; the watcher's lines are
+  copied and the report runs.
+- **What the first runs met** (Fri 2026-12-25). An instance went on running and billing 10.5
+  and 15 minutes after `watcher-remove` deleted its application, so "nothing keeps running" is
+  confirmed from Cloudflare's container analytics a quarter of an hour after a run, not from the
+  removal's answer. A plan that covers 03:00 Pacific of the rehearsal calendar starts the
+  nightly pass, whose icons ask `/event/{key}/team_media`, which the recording lacks: the
+  conductor stops ("asked a path it has not recorded"); week 1's first Saturday covers it, the
+  recorded busy Saturday does not.
+- **The report's cycle lines.** For a `watcher-cloudflare` run the report adds the watcher's
+  cycle lines from Sentry (`matchday.cycle_lines`), per start (a start is told by its cycle
+  numbers and its rebuild's seconds): each step's seconds (asking, computing, finding changed
+  rows, building them, rendering, handing over), rows and files, the rows writer's rows a
+  second, and the peaks of the watcher's and the upload process's memory.
+
 ### The watcher's measurement in Cloudflare containers
 
 `make watcher-measure` (needs `crane` on the path, `gcloud`,
