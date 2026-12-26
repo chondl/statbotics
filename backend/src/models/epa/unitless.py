@@ -66,10 +66,6 @@ def penalized_nnlf(theta: np.ndarray, data: np.ndarray) -> float:
     return (-total + n_bad * _LOGXMAX * 100) + len(data) * fm.log_scalar(scale)
 
 
-class _OutOfCalls(Exception):
-    pass
-
-
 def nelder_mead(f: Callable[[List[float]], float], x0: List[float], xatol: float = 1e-4, fatol: float = 1e-4) -> List[float]:
     """scipy 1.13's `optimize.fmin` (`_minimize_neldermead` with its defaults: no bounds, not
     adaptive, at most 200 iterations and 200 calls a parameter), step for step, over Python
@@ -77,14 +73,18 @@ def nelder_mead(f: Callable[[List[float]], float], x0: List[float], xatol: float
     with the same operations in the same order, the same tests to stop. One rule is stated
     where scipy's is not: the vertices are ordered by value, ties by their place before the
     sort (a stable sort; numpy's `argsort` promises no order for ties and has a separate
-    AVX-512 path). A value that is not a number stops the search loudly."""
+    AVX-512 path). A value that is not a number stops the search loudly. As in scipy, a step
+    that meets the last allowed call ends where it is (no later update of that step), the
+    vertices are sorted, and the search stops."""
     n = len(x0)
     max_calls = max_iter = n * 200
     calls = [0]
+    iterations = [1]
 
-    def call(x: List[float]) -> float:
+    def call(x: List[float]) -> "float | None":
+        """The objective at x; None once every allowed call is made."""
         if calls[0] >= max_calls:
-            raise _OutOfCalls()
+            return None
         calls[0] += 1
         v = float(f(list(x)))
         if v != v:
@@ -103,58 +103,72 @@ def nelder_mead(f: Callable[[List[float]], float], x0: List[float], xatol: float
         sim[:] = [sim[i] for i in ranked]
         fsim[:] = [fsim[i] for i in ranked]
 
-    try:
-        for k in range(n + 1):
-            fsim[k] = call(sim[k])
-    except _OutOfCalls:
-        pass
+    for k in range(n + 1):
+        v = call(sim[k])
+        if v is None:
+            break
+        fsim[k] = v
     order()
-    iterations = 1
-    while calls[0] < max_calls and iterations < max_iter:
-        try:
-            if (max(abs(sim[j][i] - sim[0][i]) for j in range(1, n + 1) for i in range(n)) <= xatol
-                    and max(abs(fsim[0] - fsim[j]) for j in range(1, n + 1)) <= fatol):
-                break
-            # numpy's add.reduce over the first axis: the rows added in turn.
-            xbar = list(sim[0])
-            for j in range(1, n):
-                xbar = [a + b for a, b in zip(xbar, sim[j])]
-            xbar = [a / n for a in xbar]
-            worst = sim[-1]
-            xr = [2 * b - w for b, w in zip(xbar, worst)]
-            fxr = call(xr)
-            shrink = False
-            if fxr < fsim[0]:
-                xe = [3 * b - 2 * w for b, w in zip(xbar, worst)]
-                fxe = call(xe)
-                if fxe < fxr:
-                    sim[-1], fsim[-1] = xe, fxe
-                else:
-                    sim[-1], fsim[-1] = xr, fxr
-            elif fxr < fsim[-2]:
-                sim[-1], fsim[-1] = xr, fxr
+
+    def step() -> bool:
+        """One iteration; True when the simplex has met both tolerances."""
+        if (max(abs(sim[j][i] - sim[0][i]) for j in range(1, n + 1) for i in range(n)) <= xatol
+                and max(abs(fsim[0] - fsim[j]) for j in range(1, n + 1)) <= fatol):
+            return True
+        # numpy's add.reduce over the first axis: the rows added in turn.
+        xbar = list(sim[0])
+        for j in range(1, n):
+            xbar = [a + b for a, b in zip(xbar, sim[j])]
+        xbar = [a / n for a in xbar]
+        worst = sim[-1]
+        xr = [2 * b - w for b, w in zip(xbar, worst)]
+        fxr = call(xr)
+        if fxr is None:
+            return False
+        shrink = False
+        if fxr < fsim[0]:
+            xe = [3 * b - 2 * w for b, w in zip(xbar, worst)]
+            fxe = call(xe)
+            if fxe is None:
+                return False
+            if fxe < fxr:
+                sim[-1], fsim[-1] = xe, fxe
             else:
-                if fxr < fsim[-1]:
-                    xc = [1.5 * b - 0.5 * w for b, w in zip(xbar, worst)]
-                    fxc = call(xc)
-                    if fxc <= fxr:
-                        sim[-1], fsim[-1] = xc, fxc
-                    else:
-                        shrink = True
+                sim[-1], fsim[-1] = xr, fxr
+        elif fxr < fsim[-2]:
+            sim[-1], fsim[-1] = xr, fxr
+        else:
+            if fxr < fsim[-1]:
+                xc = [1.5 * b - 0.5 * w for b, w in zip(xbar, worst)]
+                fxc = call(xc)
+                if fxc is None:
+                    return False
+                if fxc <= fxr:
+                    sim[-1], fsim[-1] = xc, fxc
                 else:
-                    xcc = [0.5 * b + 0.5 * w for b, w in zip(xbar, worst)]
-                    fxcc = call(xcc)
-                    if fxcc < fsim[-1]:
-                        sim[-1], fsim[-1] = xcc, fxcc
-                    else:
-                        shrink = True
-                if shrink:
-                    for j in range(1, n + 1):
-                        sim[j] = [s0 + 0.5 * (sj - s0) for s0, sj in zip(sim[0], sim[j])]
-                        fsim[j] = call(sim[j])
-            iterations += 1
-        except _OutOfCalls:
-            pass
+                    shrink = True
+            else:
+                xcc = [0.5 * b + 0.5 * w for b, w in zip(xbar, worst)]
+                fxcc = call(xcc)
+                if fxcc is None:
+                    return False
+                if fxcc < fsim[-1]:
+                    sim[-1], fsim[-1] = xcc, fxcc
+                else:
+                    shrink = True
+            if shrink:
+                for j in range(1, n + 1):
+                    sim[j] = [s0 + 0.5 * (sj - s0) for s0, sj in zip(sim[0], sim[j])]
+                    v = call(sim[j])
+                    if v is None:
+                        return False
+                    fsim[j] = v
+        iterations[0] += 1
+        return False
+
+    while calls[0] < max_calls and iterations[0] < max_iter:
+        if step():
+            break
         order()
     return sim[0]
 
