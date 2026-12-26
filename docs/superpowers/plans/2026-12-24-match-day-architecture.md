@@ -25,8 +25,9 @@ This page judges the architecture after the writer switch.
   Across a restart of the match-day watcher it took up to 361 s to the API and 436 s to a
   page inside an open visit. Week 1 was not measured end to end; derived from its parts, the
   slowest of 13 scores reaches a page inside an open visit after 290 s.
-- **Postings are at the bound.** Team lists and schedules reached a loaded page after 301 s
-  at the slowest, within the measurement's 15 s resolution of 300 s.
+- **Postings are at the bound for a loaded page.** Team lists and schedules reached a loaded
+  page after 301 s at the slowest, within the measurement's 15 s resolution of 300 s; inside
+  an open visit the page's own copies would take them past it.
 - **Cost: $27 to $40 a month, $32 at the middle** (estimated), under $50 at every point. The
   watcher's memory peaked at 1.73 GB in the container, well inside its 6 GiB.
 - **One choice is the owner's:** how long the API Worker may serve an answer cached before a
@@ -37,7 +38,7 @@ This page judges the architecture after the writer switch.
 
 | Requirement | Evidence | Mark | Standing |
 |---|---|---|---|
-| **API latency** | First hour after the API cutover: ordinary 1.2 s (1,371 requests), 1,000-row pages 0.58 s (395), no 5xx, no 429, one client queued for 0.10 s in all. While the match-day watcher sent rows in the container: 0.24 s and 0.40 s. Before the API cutover 2,516 compared requests gave no difference | measured on the real service; measured in a container | **Met** in the first hour. The readings at 24 and 72 hours are not yet made |
+| **API latency** | First hour after the API cutover: ordinary 1.2 s (1,371 requests), 1,000-row pages 0.58 s (395), no 5xx, no 429, one client queued for 0.10 s in all. While the match-day watcher sent rows in the container: 0.24 s and 0.40 s. The last comparison before the API cutover, 2,516 requests asked of both the server and the API Worker after the list order was fixed, found no difference | measured on the real service; measured in a container | **Met** in the first hour. The readings at 24 and 72 hours are not yet made |
 | **Pages read static files only**, and get no slower | Pages read only prepared files. Until season-file ship 3 the new pages differ from the old by −4 to +10 ms at the median on a phone; after it event pages +11 to +20 ms and the move from a match page to its event page +22 ms ([5b](#b-page-speed)) | measured locally | **Met by construction**; the differences after season-file ship 3 are small and have a cause |
 | **At most 5 minutes behind TBA**, API and pages | Scores of weeks 2 to 8: at most 211 s to the API and a page loaded, 271 s to a page inside an open visit. Across a restart: up to 361, 376 and 436 s. Week 1: at most 290 s, derived ([5a](#a-lateness)) | measured in a container; week 1 derived | **Met in steady running. Not met across a restart.** Week 1 not shown end to end |
 | **About $50 a month or less** | $27 to $40 a month, $32 at the middle ([4](#4-likely-cost)) | estimated | **Met** at every point |
@@ -48,7 +49,7 @@ This page judges the architecture after the writer switch.
 
 ```mermaid
 flowchart TB
-  T["The Blue Alliance"] -->|"asked every 30 s"| W["Match-day watcher"]
+  T["The Blue Alliance"] -->|"asked each cycle"| W["Match-day watcher"]
   S["Starter"] -->|"starts it,<br/>grants the write right"| W
   W -->|"rows, score first"| R[("Row store")]
   W -->|"changed files"| B[("Prepared files in R2")]
@@ -70,25 +71,27 @@ what follows is the gist that the figures below rest on.
   6 GiB. Every 30 s it asks TBA and computes each live season whole with the tick's rating
   code, so its results equal the tick's by construction. It sends a score's own rows to the
   row store first, then the season's other changed rows, then writes only the prepared files
-  whose inputs changed. The next cycle starts on time even while a send runs.
+  whose inputs changed. A cycle starts every 30 s, or at once when the last took longer, and
+  does not wait for a send still running.
 - **The starter** starts and stops the watcher's container, lets one watcher write at a
   time, and tells Cloudflare's copies near visitors to drop what changed (the purge).
 - **Season-wide figures** (ranks, percentiles, normalised EPA; EPA is the project's rating of
-  a team in points) live in files of their own. After season-file ship 3 one score rewrites
-  45 files, not about 2,200 as today (measured locally). A page draws an event only from an
+  a team in points) live in files of their own. After season-file ship 3 one score of weeks 2
+  to 8 rewrites 45 files, not about 2,200 as today (measured locally). A page draws an event only from an
   event file and a season figures file of the same publish; each wait for a matching pair is
   one counted log line.
 
 ## 4. Likely cost
 
 A year on 2026's calendar: 12,296 publishes, and 4,066 hours in which some event is within
-its window, on 196 days (estimated). Prices are Cloudflare's published ones. The working of
+its window (from 14 hours before its first day to 12 hours after its last), on 196 days
+(estimated). Prices are Cloudflare's published ones. The working of
 every line is in [the details](2026-12-24-match-day-architecture-details.md#4-likely-cost).
 
 | Part | Low | Middle | High | What drives it |
 |---|---|---|---|---|
 | Workers Paid plan | $60 | $60 | $60 | $5 a month, already paid |
-| The watcher's container, 2 processors and 6 GiB | $251 | $255 | $276 | Memory $220 a year at every point; processor time by host speed |
+| The watcher's container, 2 processors and 6 GiB | $251 | $255 | $276 | Memory $220 a year at every point; processor time by host speed ([section 8](#8-what-the-figures-do-not-show)) |
 | Starts on days without play | $2 | $5 | $8 | A few starts a day of about 12 minutes on 169 days |
 | The nightly pass | $8 | $9 | $10 | 365 nights of about 10 minutes |
 | File writes | $0 | $0 | $1 | About 1.34 million a year, inside R2's free million a month |
@@ -104,10 +107,11 @@ every line is in [the details](2026-12-24-match-day-architecture-details.md#4-li
   per-client queues are busy, which Cloudflare bills by the second. Since the API cutover
   the account's usage figures show both reads and writes; they have not yet been read for a
   cost.
-- **Memory is now measured.** The watcher peaked at 1.73 GB and its upload process at
-  0.17 GB, about 1.9 GB together, against 3.0 GB measured locally and up to 2.5 GB allowed
+- **Memory is now measured.** The watcher peaked at 1.73 GB and its upload process (the
+  child process that uploads files) at 0.17 GB, about 1.9 GB together, against 3.0 GB measured locally and up to 2.5 GB allowed
   for the upload process alone (measured in a container). 6 GiB is generous: 4 GiB would
-  save $73 a year. The size of 2 processors and 6 GiB is not on Cloudflare's published
+  save $73 a year, but the owner chose 6 GiB on Thu 12-24 until better data, and nothing
+  here asks to change it. The size of 2 processors and 6 GiB is not on Cloudflare's published
   list; the short container measurement's usage figures match billing at 6 GiB, not at the
   listed 8 GiB (derived). Billing at 8 GiB would add $73 a year.
 - **The processor part is still estimated** from local seconds, $18 to $42 a year.
@@ -125,9 +129,9 @@ Lateness is counted from the moment TBA's own API would give a change to the mom
 client or a visitor can see it, for a page loaded and a page inside an open visit (terms in
 the overview).
 
-Much of the lateness is fixed waiting that no speed removes: TBA's own cache, 61 s (seen);
+Much of the lateness is fixed waiting that no speed removes: TBA's own cache, 61 s;
 up to one cycle until the watcher asks again; for the API, the API Worker's cache, up to
-30 s; for a page, the purge reaching the edge; inside a visit, the page's copies, up to
+30 s; for a page, the purge reaching Cloudflare's copies near visitors; inside a visit, the page's copies, up to
 60 s. **Cycles are longer than 30 s**: a busy cycle took 39 s at the median and 48 s at the
 slowest (measured in a container), so the wait for the next ask is up to 48 s.
 
@@ -161,10 +165,6 @@ visitor sees them is derived from the delays the faster-paced stretch before it 
 | Page loaded | 171 s | 230 s |
 | Page reached inside an open visit | 231 s | 290 s |
 
-**Row sends are fast for large sends**: week 1's sends of about 20,000 rows reached the row
-store at 478 to 824 rows a second (measured in a container), so a faster send would save
-little in week 1 ([details](2026-12-24-match-day-architecture-details.md#a-lateness)).
-
 ### b. Page speed
 
 Season-file ship 2 moved the pages to the season figures files on Thu 12-24 15:27 PT. The
@@ -186,7 +186,7 @@ failed (measured in a container).
 
 **What drives it.** In the first week of a season every score moves the season's
 averages, so every team's starting rating moves, and with it about 17,600 rows and 388
-files (measured locally). The match-day watcher sends a score's own rows first, so a score
+files a score (measured locally). The match-day watcher sends a score's own rows first, so a score
 reaches the API before the other rows.
 
 **What is shown.** Week 1's figures are derived: the slowest of 13 scores reaches a page
@@ -217,7 +217,7 @@ it is older than the cache bound. The cache bound counts inside the 5-minute req
 
 **What the code does today: 30 s.** The server design, approved Thu 2026-12-17, said 5 s.
 At 5 s, a burst of identical requests after a publish waited for the new number behind
-other clients' reads in the row store, which broke the 2 s line for ordinary requests. The
+other clients' reads in the row store, which broke the 2 s line for ordinary requests ([the burst findings](2026-12-17-server-on-cloudflare-burst-findings.md), fault B). The
 code holds 30 s since Sun 2026-12-20, so a cached answer never waits, and the design as
 shipped on Fri 12-25 states 30 s. On Fri 12-25 the synthetic test met one answer from before
 a publish 9 s after the publish's commit: within 30 s, as designed. Every lateness figure in
@@ -278,5 +278,6 @@ Three more limit the figures on this page:
   counted. The year was $248 to $477 and is $321 to $484.
 - **Pages keeping their copies 30 s** is no longer part of the writer switch; it is in the
   backlog, and the figures count today's 60 s.
-- **A faster row send** left the week-1 options: large sends were measured near the
-  estimate that option rested on.
+- **A faster row send** left the week-1 options: week 1's large sends reached the row
+  store at 478 to 824 rows a second (measured in a container), near the 800 that option
+  would have brought.

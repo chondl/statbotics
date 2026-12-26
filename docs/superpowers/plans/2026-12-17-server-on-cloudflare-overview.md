@@ -14,26 +14,8 @@ The owner's six requirements for the mirror, against which every figure here is 
 3. **Data at most 5 minutes behind The Blue Alliance**, in the API and in pages.
 4. **About $50 a month or less**, averaged over a year.
 5. **On Cloudflare**, with Google dropped.
-6. **Upcoming events' team lists and schedules appear promptly.**
-
-## In short
-
-- **The public API is answered at Cloudflare.** Since the API cutover, Fri 2026-12-25 about
-  17:03 PT, the API Worker answers both API addresses from the row store. In its first hour
-  real clients got ordinary answers within 1.2 s and 1,000-row pages within 0.58 s at the
-  99th percentile, with no server error and nobody refused.
-- **The data is still written at Google**, by the tick. Everything for the writer switch is
-  in production, switched off, since the preparation ship of Fri 12-25 18:46 PT.
-- **Scores stay within 5 minutes in steady running and not across a restart** of the
-  match-day watcher, as the short container measurement showed. Postings of team lists and
-  schedules reached a loaded page after 301 s at the slowest, at the bound. Week 1 is
-  derived to hold, not measured end to end.
-- **Cost: $27 to $40 a month, $32 at the middle** (estimated), under $50.
-- **Next**: the writer switch, on a day without play after Fri 2027-01-01 20:14 PT at the
-  earliest; then the whole-day real rehearsal before the first events; Google deleted only
-  after two real weeks of 2027 and the owner's yes.
-- **For the owner**: one choice, the API Worker's cache bound after a publish; rotating the
-  legacy account's Cloudflare token; later, the yes to delete the Google project.
+6. **Upcoming events' team lists and schedules appear promptly**, judged here against the
+   same 5 minutes.
 
 ## Terms
 
@@ -43,13 +25,20 @@ The owner's six requirements for the mirror, against which every figure here is 
 - **The tick**: the pipeline that runs on the server every five minutes, asks TBA what
   changed, computes, and writes the data. **A publish** is one round of writing new data;
   each publish has a number, which the API Worker reads to know which answers are current.
+  **The cache bound** is how long after a publish the API Worker may still serve an answer
+  cached before it; **its burst fault** is a slowdown of bursts of requests that a shorter
+  cache bound brought on.
 - **Prepared files**: the static files the site's pages read, in Cloudflare's R2 storage.
 - **The row store**: the database at Cloudflare that holds every row the API can answer.
 - **The API Worker**: the Cloudflare program that answers the public API from the row store.
 - **The routing switch**: the setting that says whether the server or the API Worker
   answers the API addresses. **The API cutover** moved it to the API Worker.
-- **The match-day watcher**: the process built to replace the tick. In a Cloudflare
-  container it asks TBA every 30 s, computes, and writes only what changed. **The starter**
+- **The daily sweep**: the server's nightly job that rechecks one past season against TBA.
+- **Week 1** is the first week of a season's events, when every
+  score moves every team's rating; **weeks 2 to 8** are the rest of the season.
+- **The match-day watcher** (**the watcher** for short): the process built to replace the
+  tick. In a Cloudflare container it runs a cycle every 30 s, or at once when a cycle took
+  longer: it asks TBA, computes, and writes only what changed. **The starter**
   is the small Cloudflare program that starts it and lets one watcher write at a time.
   **The nightly pass** recomputes each live season every night in a separate container and
   compares it with what was published. **A past-season run** is a one-off container that
@@ -81,11 +70,31 @@ The owner's six requirements for the mirror, against which every figure here is 
 - **The failure check**: the mirror's own record of what is failing now, read by the uptime
   monitor.
 
+## In short
+
+- **The public API is answered at Cloudflare.** Since the API cutover, Fri 2026-12-25 about
+  17:03 PT, the API Worker answers both API addresses from the row store. In its first hour
+  real clients got ordinary answers within 1.2 s and 1,000-row pages within 0.58 s at the
+  99th percentile, with no server error and nobody refused.
+- **The data is still written at Google**, by the tick. Everything for the writer switch is
+  in production, switched off, since the preparation ship of Fri 12-25 18:46 PT.
+- **Scores stay within 5 minutes in steady running and not across a restart** of the
+  match-day watcher, as the short container measurement showed. Postings of team lists and
+  schedules reached a loaded page after 301 s at the slowest, at the bound, and would pass
+  it inside an open visit. Week 1 is
+  derived to hold, not measured end to end.
+- **Cost: $27 to $40 a month, $32 at the middle** (estimated), under $50.
+- **Next**: the writer switch, on a day without play after Fri 2027-01-01 20:14 PT at the
+  earliest; then the whole-day real rehearsal before the first events; Google deleted only
+  after two real weeks of 2027 and the owner's yes.
+- **For the owner**: one choice, the API Worker's cache bound after a publish; rotating the
+  legacy account's Cloudflare token; later, the yes to delete the Google project.
+
 ## Where production is now
 
 ```mermaid
 flowchart TB
-  T["TBA"] --> K["Tick at Google"]
+  T["TBA"] --> K["Server at Google,<br/>running the tick"]
   K -->|"changed files"| F[("Prepared files in R2")]
   K -->|"changed rows"| R[("Row store")]
   R --> A["API Worker"]
@@ -141,22 +150,23 @@ about $5.00 at list prices and left production untouched.
    a page inside an open visit after 290 s, 10 s inside the bound. Risky because the margin
    is small, the first real week 1 is in production, and the next measurement first needs
    the match-day rehearsal's recording of TBA's team media, whose absence stopped this one.
-3. **Three of the four observations the writer switch's design requires are not made**
-   (the fourth, that the production image starts and reaches a ready watcher, was seen):
-   how long a container may run (the nightly pass failed after 165 s on the missing
-   recording, and a past-season run of 2025 was not asked); several containers at once,
-   two watchers through a hand-over among them; and how long the copy of production's state
-   from Google's storage takes at the writer switch, which is how long production has no
-   writer. Risky because the writer switch depends on each and no test inside the container
-   reaches them. A fourth unknown sits beside them: the starter's guarded write of its list
-   of requests, which keeps two writers from overwriting each other, has never been
-   exercised.
+3. **Three of the four observations the writer switch's design requires are not made in
+   full** (the fourth, that the production image starts and reaches a ready watcher, was
+   seen): how long a container may run (the nightly pass failed after 165 s on the missing
+   recording, and a past-season run of 2025 was not asked); several containers at once
+   (a watcher and a nightly pass ran together, but no hand-over between two watchers and no
+   past-season run); and how long the copy of production's state from Google's storage
+   takes at the writer switch, which is how long production has no writer. Risky because
+   the writer switch depends on each and no test inside the container reaches them. Beside
+   them, the starter's conditional write of its list of requests (a write that succeeds only
+   if nobody wrote since it read) has never been exercised. Each outcome is tabled in
+   [the architecture page's details](2026-12-24-match-day-architecture-details.md#8-what-the-figures-do-not-show).
 4. **A deleted container kept running** for 10.5 and 15 minutes after its starter and
    application were deleted, cycling and billed. Risky because the way back assumes that a
    deleted container stops; why it did not is not known.
 5. **Two API Worker faults have no known cause**: one request answered 500 after the row
-   store's connection was lost (once in about 26,000 requests, Thu 12-24), and three
-   1,000-row pages of 7.7 s while reaching a client's queue (Wed 12-23). Risky because a
+   store's connection was lost (once in about 26,000 copies of real requests that day, Thu
+   12-24), and three 1,000-row pages of 7.7 to 7.8 s while reaching a client's queue (Wed 12-23). Risky because a
    real client can now meet either; neither recurred in the first hour.
 6. **The writer switch itself.** Its steps (the copy from Google's storage, the server
    refusing writes, the starter started) have never run against production. A failed step
@@ -188,7 +198,7 @@ a day; the whole test suite takes 13 to 14 minutes, against a target of a few.
 
 | When (Pacific) | Gate | What it allows |
 |---|---|---|
-| Sat 2026-12-26 about 17:03 | The API cutover in force 24 hours, through one daily sweep (the server's nightly recheck of a past season), latency within bounds, no rows left unsent | The writer switch (one of its gates) |
+| Sat 2026-12-26 about 17:03 | The API cutover in force 24 hours, through one daily sweep, latency within bounds, no rows left unsent | The writer switch (one of its gates) |
 | Mon 2026-12-28, first tick after 00:00 | The trailing season's window close | The writer switch (one of its gates) |
 | Mon 2026-12-28 about 17:03 | The API cutover's 72-hour reading | The API cutover's observation ends |
 | Fri 2027-01-01 20:14, at the earliest | Season-file ship 3: 7 days after season-file ship 2 and the matching-files ship | The writer switch, which refuses to start before it |
