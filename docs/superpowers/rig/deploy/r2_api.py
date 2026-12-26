@@ -384,7 +384,7 @@ CONDITIONAL_KEY = "calibration/conditional-probe.json"
 CONDITIONAL_CASES = {
     "absent-none-match": 200,     # If-None-Match: * while the object does not exist: written
     "existing-none-match": 412,   # If-None-Match: * over an object that exists: refused, unchanged
-    "match-current": 200,         # If-Match with the ETag the v4 GET answered: written
+    "match-current": 200,         # If-Match with the ETag `get_tagged` read (R2's S3 GET): written
     "match-stale": 412,           # If-Match with an ETag the object no longer has: refused, unchanged
     "match-absent": 412,          # If-Match while the object does not exist: refused, still absent
 }
@@ -418,7 +418,7 @@ def _keep(api, out_dir, name, key, status, headers, body):
 def calibrate_conditional(api, out_dir, out=print):
     """The calibration of conditional writes through R2's S3 interface (the watcher-in-production
     plan, "Outside systems"): on a probe object in `api`'s bucket, a PUT with If-None-Match: *
-    while absent, the same over the object, one with If-Match and the ETag the v4 GET answered
+    while absent, the same over the object, one with If-Match and the ETag R2's S3 GET answered
     (`get_tagged`, as every writer reads), one with that ETag once stale, and one with If-Match
     after the probe is deleted; after each refusal the object is read back unchanged. Each answer
     is kept in `out_dir` (testdata/r2/s3-conditional-<case>.json) and the probe deleted. Answers

@@ -144,7 +144,8 @@ class CloudflareModel:
         the token): If-None-Match: * over an existing object, If-Match with an ETag the object no
         longer has, and If-Match while the object does not exist each answer 412 with an XML
         `PreconditionFailed` and write nothing; a PUT whose condition holds answers 200, an empty
-        body and the new ETag quoted in its header, the same quoted MD5 the v4 GET answers.
+        body and the new ETag quoted in its header, the same quoted MD5 the S3 GET answers (the
+        v4 GET answers a JSON object of 51 bytes or more with it weak, `W/"<MD5>"`).
         SEEN Fri 2026-12-25 (testdata/r2/s3-get-other-key-id.json, a read-only GET): a request
         signed with a key id that is not the account's answers 401 with an XML `Unauthorized`."""
         if not headers.get("authorization", "").startswith("AWS4-HMAC-SHA256 Credential=planted-token-id/"):

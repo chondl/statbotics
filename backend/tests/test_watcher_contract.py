@@ -154,6 +154,31 @@ class _Calls(server.Calls):
         return done
 
 
+def test_every_shape_of_key_a_purge_can_name_is_in_the_contract(monkeypatch):
+    """Every key the watcher's purge lists can name (`files.purge_urls`: the index, each live
+    copy of `site_store.desired_live_copies`, each fixed-name file of `files.fixed_paths`), built
+    by the writers' own path builders for a current and a trailing season, is the contract's
+    `purge_paths`, which the starter's suite holds every one of to its purge rule
+    (watcher-starter/test/purge.test.ts): a new shape of key fails here until both sides take it.
+    The live copies' `=` (the season parts, the top-100 file) once failed every purge naming one
+    (the rehearsal, Sat 2026-12-26)."""
+    import src.constants as constants
+
+    monkeypatch.setattr(constants, "CURR_YEAR", 2027)
+    built = {site_store.INDEX_KEY}
+    live = site_store._season_live_paths(2027) + ["season_figures/2027", "season_figures/2026",
+                                                 "event/2027isde1", "event/2026mnbt2"]
+    built |= {site_store.live_key(p) for p in live}
+    for year in (2027, 2026):
+        built |= {site_store.r2_key(p) for p in files.fixed_paths(year)}
+    want = set(GRANT["purge_paths"]["paths"])
+    assert sorted(built) == sorted(want), sorted(built ^ want)
+    # And the purge list names each at the data address, as the starter's rule reads it.
+    data = f"https://{GRANT['data_address']}"
+    urls = files.purge_urls(data, True, live, [p for y in (2027, 2026) for p in files.fixed_paths(y)])
+    assert sorted(u[len(data) + 1:] for u in urls) == sorted(want)
+
+
 def test_the_watcher_answers_the_grants_calls_as_written():
     for call in GRANT["grant_to_container"]:
         body = b"" if call["body"] is None else json.dumps(call["body"]).encode()

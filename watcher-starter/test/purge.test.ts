@@ -5,6 +5,7 @@
 // the failure `purge-failed` of the source `starter`.
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import contractJson from "../../backend/tests/data/watcher_grant_contract.json";
 import { MOST_URLS, refusal } from "../src/purge";
 import { BadSetting, settingsOf } from "../src/settings";
 import { at, cycle, DATA, event, FakePurge, FakeTba, fakeOutside, fresh, grant, Machines } from "./fakes";
@@ -31,6 +32,12 @@ describe("which addresses may be purged", () => {
     ]) {
       expect(refusal(`https://${OWN}/${path}`, OWN), path).toBeNull();
     }
+  });
+
+  it("allows every shape of key the watcher's purge lists can name (the contract's purge_paths)", () => {
+    const shapes = (contractJson as unknown as { purge_paths: { paths: string[] } }).purge_paths.paths;
+    expect(shapes.length).toBeGreaterThan(30);
+    for (const path of shapes) expect(refusal(`https://${OWN}/${path}`, OWN), path).toBeNull();
   });
 
   it("refuses every other address", () => {
