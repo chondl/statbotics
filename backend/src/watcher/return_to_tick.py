@@ -15,10 +15,12 @@ and exit 3, having written nothing. A record that does not parse ends the job
 
 **What it copies:**
 
-- every object under ``state/row_store/main/`` (the watcher's last-sent records and ledger,
-  newer than Google's) from the private bucket to the same keys in Google's storage
-  (``no-store``, conditional on the generation read just before), so the tick's next publish
-  sends only what differs from what the row store holds;
+- every object under ``state/row_store/main/`` (the watcher's last-sent records, newer than
+  Google's) from the private bucket to the same keys in Google's storage (``no-store``,
+  conditional on the generation read just before), so the tick's next publish sends only what
+  differs from what the row store holds; the ledger ``owed.json`` is written owing nothing
+  (`owing_nothing`: the adoption's copy is the tick's of the switch, and a debt in it would be
+  judged as owed since then);
 - each past season's record summary the watcher holds (``watcher/records/{year}``) to
   ``state/records/{year}``, from which the tick's publishes rebuild the All time pair, so the
   corrections made under the watcher stay in it;
@@ -84,12 +86,28 @@ def _private(key: str) -> bytes:
     return got.body
 
 
+def owing_nothing() -> bytes:
+    """The ledger the tick resumes with: owing nothing (``record.write_owed``'s form). The one
+    the adoption copied is the tick's of the switch, which nothing wrote since: the watcher keeps
+    no ledger (it sends until nothing is pending), and its last-sent records, returned beside it,
+    are what the row store holds. Returned as it was, a debt in it would be judged at the tick's
+    first publish as owed since the switch (`row-store-owed`, 15 minutes or 26 h) for rows the
+    watcher may have sent long since; the full cycle that follows the return owes afresh
+    whatever of the live season it cannot send."""
+    from src.row_store.record import SCHEMA
+
+    return json.dumps({"schema": SCHEMA, "owed": {}}, separators=(",", ":")).encode("utf-8")
+
+
 def return_records(bucket: Any) -> None:
     keys = [k for k, _ in site_store.private().list(adopt.ROW_STORE_PREFIX)]
     if not keys:
         raise NothingToReturn(f"the private bucket holds nothing under {adopt.ROW_STORE_PREFIX}")
-    for key in keys:
-        body = _private(key)
+    from src.row_store.record import owed_key
+
+    ledger = owed_key("main")
+    for key in sorted(set(keys) | {ledger}):
+        body = owing_nothing() if key == ledger else _private(key)
         got = state_objects.read(bucket, key)
         if got is not None and got[0] == body:
             line(key, False, len(body))

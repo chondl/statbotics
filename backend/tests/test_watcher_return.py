@@ -118,6 +118,32 @@ def test_return_copies_records_tables_and_epochs(stores, capsys):
     assert all(line.split()[2] == "unchanged" for line in lines)
 
 
+def test_return_leaves_the_tick_a_ledger_owing_nothing(stores, capsys, failures_seen):
+    """The ledger the adoption copied is the tick's of the switch, which nothing has written
+    since (the watcher keeps no ledger: it sends until nothing is pending, and its last-sent
+    records, returned, are what the row store holds). Returned as it was, a debt in it would be
+    judged at the tick's first publish after the way back as owed since the switch: a
+    `row-store-owed` failure (15 minutes for a live season's changed rows, 26 h otherwise) for
+    rows the watcher may have sent long since. So the return writes the ledger owing nothing;
+    the full cycle that follows plans the live season's rows against the returned records and
+    owes afresh whatever it cannot send."""
+    from src import failures
+    from src.row_store import record, send
+
+    gcs, _ = stores
+    stale = b'{"schema":1,"owed":{"2026":{"since":1,"rows":5,"changed":5,"changed_since":1}}}'
+    site_store.PRIVATE_FAKE.put("state/row_store/main/owed.json", stale, "no-store", "application/json")
+    gcs.put("state/row_store/main/owed.json", stale)
+    writer_fakes.seed_record("returning", "starter-removed")
+    code, lines = run_return(capsys)
+    assert code == 0
+    assert record.read_owed("main") == {}
+    assert "RETURN state/row_store/main/owed.json written bytes=" in "\n".join(lines)
+    with failures.run("tick") as run:
+        send.judge_owed(record.read_owed("main"), run, 10**10)
+    assert not [f for f in failures_seen if f[2] == "row-store-owed"]
+
+
 def test_return_leaves_the_pages_index_and_returns_the_record_summaries(stores, capsys):
     """The return job writes Google's ``manifest.json`` and nothing pages read: the index in the
     site bucket (``manifest.bin``, its team parts, the live copies) stays the watcher's, newer
