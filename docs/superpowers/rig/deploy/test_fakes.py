@@ -103,6 +103,7 @@ class CloudflareModel:
         self.scripts = {}  # Worker name -> its bindings
         self.applications = []  # container applications, {"id", "name"}
         self.zones = [{"id": "zone1", "name": "popcornpenguins.com"}]
+        self.armed = []  # (method, "{script}.{subdomain}/{path}", authorization) at workers.dev
 
     def _workers(self, method, rest, body, headers):
         """/workers/scripts/{name}[/settings] and /containers/applications[/{id}]."""
@@ -123,6 +124,10 @@ class CloudflareModel:
                 self.scripts[name] = [kept[b["name"]] if b["type"] == "inherit" else b
                                       for b in json.loads(part)["bindings"]]
                 return _ok({})
+        if rest == ["workers", "subdomain"] and method == "GET":
+            # SEEN (the rehearsal's starter address, matchday_watcher.starter_address, read in every
+            # watcher-cloudflare run): `result.subdomain`, the account's workers.dev subdomain.
+            return _ok({"subdomain": "planted-sub"})
         if rest[:2] == ["containers", "applications"]:
             if len(rest) == 2 and method == "GET":
                 return _ok(list(self.applications))
@@ -183,6 +188,13 @@ class CloudflareModel:
             if m == method and path.startswith(prefix):
                 return _err(status, 10000, "made to fail by the test")
         parts = path.split("/")
+        if parts[1] == "workers.dev":
+            # A starter's workers.dev address, `/workers.dev/{script}.{subdomain}/{path}`: the
+            # deploy's arm, answered as the starter answers it (watcher-starter/src/index.ts, held
+            # by watcher-starter/test/arm.test.ts to the contract's `resources.starter.arm`): every
+            # request kept in `armed`, 200 {"armed": true}.
+            self.armed.append((method, "/".join(parts[2:]), headers.get("authorization")))
+            return _json(200, {"armed": True})
         if parts[1:3] != ["client", "v4"]:
             return self._s3(method, parts[1], urllib.parse.unquote("/".join(parts[2:])), body, headers)
         if parts[1:4] == ["client", "v4", "zones"]:
@@ -376,6 +388,8 @@ class FakeServices:
                     model = outer.cloudflare
                 elif path.startswith("/s3/"):  # R2's S3 interface, handed on path style
                     model, path = outer.cloudflare, path[len("/s3"):]
+                elif path.startswith("/workers.dev/"):  # a starter's workers.dev address
+                    model = outer.cloudflare
                 elif url.path.startswith("/api/"):
                     model = outer.sentry
                 else:
@@ -403,6 +417,11 @@ class FakeServices:
     def s3(self):
         """R2's S3 interface (make's R2_S3, the scripts' --s3)."""
         return self.url + "/s3"
+
+    @property
+    def workers_dev(self):
+        """A starter's workers.dev address (make's WORKERS_DEV, the scripts' --workers-dev)."""
+        return self.url + "/workers.dev/{starter}.{subdomain}"
 
     def dsn(self, project="1"):
         return f"http://publickey@127.0.0.1:{self.server.server_address[1]}/{project}"

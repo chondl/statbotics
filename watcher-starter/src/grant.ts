@@ -244,10 +244,12 @@ export class Grant extends DurableObject<Env> {
     for (const [key, n] of Object.entries(state.record)) if (now - n.last_ms > NOTE_RETAIN_MS) delete state.record[key];
   }
 
-  // Arms the alarm when none is set: the Worker's cron calls it, a backstop that starts the
-  // grant after a deploy and keeps it going.
-  async ensure(): Promise<void> {
-    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now());
+  // Arms the alarm when none is set; true when it did. A deploy's arm (`POST /arm`, index.ts)
+  // calls it at once, and the Worker's cron every minute, a backstop that keeps the grant going.
+  async ensure(): Promise<boolean> {
+    if ((await this.ctx.storage.getAlarm()) !== null) return false;
+    await this.ctx.storage.setAlarm(Date.now());
+    return true;
   }
 
   async alarm(): Promise<void> {

@@ -155,6 +155,7 @@ class MakeCase(unittest.TestCase):
                 f"SHIP_LOG_DIR={self.logs}", f"SENTRY_DSN_SERVER={self.services.dsn('1')}",
                 f"SENTRY_DSN_PAGES={self.services.dsn('2')}", f"SENTRY_DSN_MATCHDAY={self.services.dsn('3')}",
                 f"CF_API={self.services.cf_api}", f"R2_S3={self.services.s3}",
+                f"WORKERS_DEV={self.services.workers_dev}",
                 f"API_URL={self.services.url}", "WRANGLER=wrangler", "SITE_STATIC=site_static",
                 "SHIP_CHECK_CMD=ship_check", "FILES_CHECK_CMD=files_check", "CHECK_PREPARED_CMD=check_prepared",
                 "PAGES_PRECONDITION_CMD=pages_precondition", "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe",
@@ -1850,6 +1851,7 @@ class WranglerToml(unittest.TestCase):
 
 
 import handover_check  # noqa: E402
+import matchday_watcher as mw  # noqa: E402
 import r2_api  # noqa: E402
 import watcher_deploy  # noqa: E402
 import writer_state  # noqa: E402
@@ -1902,6 +1904,11 @@ class WriterSwitchShip(MakeCase):
         starter = [c["args"] for c in self.calls("yarn") if "--config" in c["args"]]
         self.assertTrue(starter and starter[0][starter[0].index("wrangler") + 1] == "deploy", starter)
         self.assertIn(f"starter-deploy: statbotics-watcher deployed with release {COMMIT[:12]}", out)
+        # Armed once its secrets are set, at its workers.dev address, with the derived bearer
+        # token (never the deploy token itself).
+        self.assertLess(out.index("starter-deploy: secrets set"), out.index("starter-arm: the grant's alarm set at once"))
+        self.assertEqual(cf.armed, [("POST", "statbotics-watcher.planted-sub/arm",
+                                     f"Bearer {mw.arm_token(CF_TOKEN)}")])
         self.assertIn(f"handover-check: {COMMIT[:12]} ready", out)
         roll = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "services", "update"]][0]
         self.assertIn("WATCHER_RUNS=starter", roll[roll.index("--update-env-vars") + 1].split(","))
@@ -2114,7 +2121,8 @@ class ProductionWatcherDeploy(unittest.TestCase):
                  nightly_size="2x6144x8000", sentry_dsn="https://k@o1.ingest.sentry.io/2",
                  row_store_url="https://api-test-statbotics.popcornpenguins.com", send_budget="30", release=COMMIT,
                  image_file="/nonexistent", project="statbotics-staging", backend_dir=BACKEND, wrangler="wrangler",
-                 api="http://127.0.0.1:9/client/v4", tba_secret="tba-auth-key", row_store_secret="row-store-token")
+                 api="http://127.0.0.1:9/client/v4", tba_secret="tba-auth-key", row_store_secret="row-store-token",
+                 workers_dev="http://127.0.0.1:9/workers.dev/{starter}.{subdomain}")
         a.update(over)
         return argparse.Namespace(**a)
 
@@ -2128,7 +2136,8 @@ class ProductionWatcherDeploy(unittest.TestCase):
                 with self.assertRaises(watcher_deploy.Refused):
                     watcher_deploy.Config.from_args(self.args(**over))
         # The configuration wrangler deploys: production's names, the image by digest, the bucket
-        # bound as PRIVATE, no workers.dev address; the starter's own settings never passed on.
+        # bound as PRIVATE, its workers.dev address on (the deploy's arm reaches it there);
+        # the starter's own settings never passed on.
         # A release before season-file ship 3 lists SEASON_WIDE_FIELDS: the container is given
         # neither it nor its name, so the watcher writes as the tick does (its default,
         # `embedded`); after ship 3 the release no longer lists it. Both pass the same names on.
@@ -2141,7 +2150,7 @@ class ProductionWatcherDeploy(unittest.TestCase):
             self.assertNotIn("SEASON_WIDE_FIELDS", variables)
             self.assertEqual(sorted(variables["WATCHER_SETTING_NAMES"].split(",")), sorted(names))
         config = watcher_deploy.starter_config(cfg, WATCHER_IMAGE, "ACCOUNT_ID", variables)
-        self.assertEqual((config["name"], config["workers_dev"]), ("statbotics-watcher", False))
+        self.assertEqual((config["name"], config["workers_dev"]), ("statbotics-watcher", True))
         self.assertEqual(config["r2_buckets"], [{"binding": "PRIVATE", "bucket_name": "statbotics-private"}])
         self.assertEqual(config["containers"][0]["images"]["watcher"]["image"], WATCHER_IMAGE)
         passed = variables["WATCHER_SETTING_NAMES"].split(",")
@@ -2234,11 +2243,14 @@ class ProductionWatcherDeploy(unittest.TestCase):
                     mock.patch.object(watcher_deploy, "listed", lambda cfg: settings_list("watcher")), \
                     mock.patch.object(watcher_deploy, "cloudflare", lambda api: mock.Mock(zone_id=lambda: "zone1")), \
                     mock.patch.object(watcher_deploy, "secret_values", lambda cfg, secrets: {n: "v" for n in secrets}), \
+                    mock.patch.object(watcher_deploy, "arm_starter", lambda cf, cfg, say: configs.append("armed")), \
                     mock.patch.object(watcher_deploy, "wrangler",
                                       lambda cfg, args, input_text=None: configs.append(open(args[-1]).read())
                                       if args[0] == "deploy" else None):
                 watcher_deploy.deploy_starter(cfg, say=lambda line: None)
-            self.assertEqual(len(configs), 1)
+            # Deployed, then (after its secrets) armed.
+            self.assertEqual(len(configs), 2)
+            self.assertEqual(configs[1], "armed")
             self.assertNotIn("SEASON_WIDE_FIELDS", configs[0])
             # A malformed production value is refused by the release's own --check watcher.
             with mock.patch.dict(os.environ, env), \

@@ -131,7 +131,7 @@ class Config:
                    site_bucket=a.site_bucket, watcher_size=a.watcher_size, nightly_size=a.nightly_size,
                    sentry_dsn=a.sentry_dsn, row_store_url=a.row_store_url, send_budget=a.send_budget,
                    release=a.release, image_file=a.image_file, project=a.project, backend_dir=a.backend_dir,
-                   wrangler=shlex.split(a.wrangler or "npx --yes wrangler@4"), api=a.api,
+                   wrangler=shlex.split(a.wrangler or "npx --yes wrangler@4"), api=a.api, workers_dev=a.workers_dev,
                    tba_secret=a.tba_secret, row_store_secret=a.row_store_secret)
 
 
@@ -218,7 +218,9 @@ def starter_config(cfg, image_ref, account, variables):
     buckets = [dict(b, bucket_name=cfg.private_bucket) for b in base["r2_buckets"]]
     if [b["binding"] for b in buckets] != ["PRIVATE"]:
         raise Refused("watcher-starter/wrangler.toml must bind one bucket, PRIVATE")
-    out = {"name": cfg.starter, "main": str(STARTER_DIR / base["main"]), "account_id": account, "workers_dev": False,
+    # The workers.dev address on: the deploy's arm reaches the starter there (`arm_starter`); the
+    # starter answers it nothing but the arm, with its bearer token, and 404.
+    out = {"name": cfg.starter, "main": str(STARTER_DIR / base["main"]), "account_id": account, "workers_dev": True,
            "vars": dict(variables), "r2_buckets": buckets}
     out.update({k: base[k] for k in kept})
     out["containers"] = [{"name": cfg.starter, "class_name": "WatcherInstance", "scheduling_policy": "durable_object",
@@ -366,6 +368,17 @@ def deploy_starter(cfg, say=print):
         for name in sorted(values):
             wrangler(cfg, ["secret", "put", name, "--config", str(path)], input_text=values[name])
         say(f"starter-deploy: secrets set: {', '.join(sorted(values))}")
+    arm_starter(cf, cfg, say)
+
+
+def arm_starter(cf, cfg, say=print):
+    """The grant's alarm set at once after the deploy (`matchday_watcher.arm`, the contract's
+    `resources.starter.arm`), at the starter's workers.dev address (`--workers-dev`, the account's
+    subdomain read from Cloudflare), so the first alarm does not wait for the cron; a starter
+    that does not answer within the bound fails the step."""
+    starter = production_name("starter", cfg.starter)
+    sub = cf.call("GET", "/workers/subdomain")["subdomain"]
+    mw.arm(cfg.workers_dev.format(starter=starter, subdomain=sub), need(TOKEN_VAR), say=say)
 
 
 def deploy(cfg, api, say=print):
@@ -396,6 +409,9 @@ def add_arguments(ap, common=True):
     ap.add_argument("--send-budget")
     ap.add_argument("--image-file")
     ap.add_argument("--wrangler")
+    # The starter's workers.dev address, where the deploy's arm is asked (`arm_starter`); tests
+    # point it at a local fake.
+    ap.add_argument("--workers-dev", default="https://{starter}.{subdomain}.workers.dev", help=argparse.SUPPRESS)
     ap.add_argument("--tba-secret", default="tba-auth-key")
     ap.add_argument("--row-store-secret", default="row-store-token")
     if common:

@@ -9,7 +9,12 @@
   "resources": {
     "starter": {"script": "WATCHER_STARTER", "container_application": "WATCHER_STARTER", "image_repository": "WATCHER_STARTER",
                 "durable_objects": ["GRANT", "INSTANCE"], "private_bucket_binding": {"PRIVATE": "R2_PRIVATE_BUCKET"},
-                "data_address": "data-statbotics.popcornpenguins.com"},
+                "data_address": "data-statbotics.popcornpenguins.com",
+                "arm": {"why": "Every starter deploy (production's and the rehearsal's) arms the grant's alarm at once, after its secrets are set, so its first alarm does not wait for the Worker's cron (seen 8.0 and 9.5 minutes after a deploy, Sat 2026-12-26); the cron stays the backstop that keeps the alarm going. The deploy turns the starter's workers.dev address on and asks POST /arm there with the bearer token below, the hex SHA-256 of the prefix and the deploy token, which the starter holds as PURGE_TOKEN: no new credential, and the token itself is never sent. 200 {\"armed\": true} when no alarm was set and one is set to now, {\"armed\": false} when one was already set; 401 without the bearer token; every other request 404 as before.",
+                        "path": "/arm", "method": "POST", "token_prefix": "statbotics-starter-arm:",
+                        "vectors": [{"deploy_token": "planted-token", "bearer": "c111855db6d75481ca8e538e443de3ca93eebc075a6a2ca8f915be8a32a24284"},
+                                    {"deploy_token": "purge-token-for-tests", "bearer": "36a2fdf4ed36294ed27c54a09a83948736f216494943eb91c1efaa0515405e05"}],
+                        "bound_s": 120}},
     "adoption_job": {"name": "statbotics-adopt", "command": "python -m src.watcher.adopt", "settings": "JOB_ENV, JOB_SECRETS and RELEASE_COMMIT, as reprocess-year's", "task_timeout": "WRITER_SWITCH_ADOPT_S", "max_retries": 0},
     "return_job": {"name": "statbotics-return", "command": "python -m src.watcher.return_to_tick", "settings": "JOB_ENV, JOB_SECRETS and RELEASE_COMMIT", "task_timeout": "WRITER_SWITCH_RETURN_S", "max_retries": 0},
     "scheduler_jobs": "the five jobs of sources.json with a `job` (tick and the four daily jobs), paused and resumed by name"
