@@ -611,9 +611,15 @@ export class Grant extends DurableObject<Env> {
       return;
     }
     const date = nightlyDue(cal, state.nightly.date);
-    if (date === null || state.nightly.name !== null || state.old !== null) return;
-    // A window close not yet installed: the pass waits for it (past.ts `closePending`).
-    if (closePending(state.past)) return;
+    if (date === null || state.nightly.name !== null) return;
+    // A handover, a window close not yet installed (past.ts `closePending`) or a result handed
+    // and not yet reported installed: the pass waits, and a freeze asked before it is dropped,
+    // since it was made before what the pass would compare (the review of pull request 207,
+    // M1); the next freeze is asked once nothing is pending.
+    if (state.old !== null || closePending(state.past) || state.past.results.some((x) => x.handed !== undefined)) {
+      delete state.nightly.freeze;
+      return;
+    }
     const w = state.watcher;
     if (w !== null) {
       if (!w.ready) return;

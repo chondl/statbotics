@@ -392,6 +392,10 @@ class Watcher:
             held = [(r["year"], r["serial"]) for r in self.past_waiting] + [i.key for i in self.installs]
             if key not in held:
                 self.past_waiting.append(dict(result))
+                # A freeze made before this install is no freeze of what the pass would
+                # compare: the ask goes back to none, and the grant asks again once the install
+                # is done (the review of pull request 207, M1).
+                self._freeze_ask = {"night": None, "state": "none"}
         return None
 
     def _uninstallable(self, result: Dict[str, Any]) -> Optional[str]:

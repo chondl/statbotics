@@ -91,6 +91,25 @@ def test_a_watcher_without_the_right_answers_the_ask_refused(monkeypatch):
         assert _frozen_keys(w) == []
 
 
+def test_a_past_season_result_taken_drops_the_freeze_made_before_it(monkeypatch):
+    """A result taken (``POST /past``) after a freeze: the freeze was made before the install,
+    so the ask goes back to `none` and the grant asks again, meeting 409 until the install is
+    done (the review of pull request 207, M1)."""
+    wf.Clock(monkeypatch, T0.timestamp())
+    w, _ = wf.world(monkeypatch, wf.two_events())
+    calls = server.Calls()
+    with wf.running(w):
+        w.rebuild()
+        w.cycle()
+        w.drain()
+        _ask(w, calls)
+        calls.run_waiting()
+        assert _state(w, calls)[1]["state"] == "frozen"
+        monkeypatch.setattr(w, "_uninstallable", lambda result: None)
+        assert w.past_result({"year": 2025, "serial": 1, "epoch": 3, "close": False, "rows": True}) is None
+        assert _state(w, calls) == (200, CONTRACT["freeze"]["none"]["answer"])
+
+
 def test_an_ask_names_its_night():
     class Ready:
         ready = True
