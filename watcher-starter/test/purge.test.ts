@@ -17,6 +17,11 @@ describe("which addresses may be purged", () => {
       "manifest.bin",
       "live/event/2026casj.bin",
       "live/home/live.bin",
+      // The current season's top-100 file and its season parts, live copies whose names carry
+      // `=` (site_store.desired_live_copies): refused, they failed the rehearsal's purges whole
+      // as purge-failed (seen Sat 2026-12-26).
+      "live/team_years/2026.limit=100.metric=epa.bin",
+      "live/team_years/2026.part=0.bin",
       "home/live.bin",
       "home/listing.bin",
       "records/2026/holders.bin",

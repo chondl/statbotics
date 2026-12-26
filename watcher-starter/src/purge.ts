@@ -17,7 +17,10 @@ import type { Settings } from "./settings";
 export const MOST_URLS = 100;
 export const PURGE_API = "https://api.cloudflare.com/client/v4/zones";
 
-const SEGMENTS = "[A-Za-z0-9_\\-.]+(?:/[A-Za-z0-9_\\-.]+)*";
+// A logical path's segments: the live copies' names carry `=` (`team_years/2026.part=0`, the
+// top-100 file `team_years/2026.limit=100.metric=epa`); without it every purge naming one was
+// refused whole, `purge-failed` (seen in the rehearsal Sat 2026-12-26).
+const SEGMENTS = "[A-Za-z0-9_\\-.=]+(?:/[A-Za-z0-9_\\-.=]+)*";
 const FIXED_PATH = new RegExp(`^/(?:manifest\\.bin|(?:live|home|records)/${SEGMENTS}\\.bin|(?:team_to_events|event_places)/\\d{4}\\.bin)$`);
 
 // Why `url` may not be purged, or null when it may.
