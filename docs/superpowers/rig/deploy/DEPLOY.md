@@ -2475,7 +2475,8 @@ taken as before. What a watcher run adds:
 - **Nothing keeps running.** From the step `start` on, the command's end stops what it started,
   whether the run ends, fails or is interrupted (SIGINT, SIGTERM): the plain process's running
   executions cancelled (`deploy.sh matchday-watcher-stop`), or the starter and its container
-  application deleted (`deploy.sh watcher-remove`; the image stays in the registry), after the
+  application deleted once it has retired (`deploy.sh watcher-remove`; the image stays in the
+  registry), after the
   stand-in is scaled to zero and even when that fails. Every run's starting data also begins
   by stopping whatever watcher an earlier run may have left, whatever its own pipeline.
 
@@ -2519,8 +2520,16 @@ conductor places every appearance of the day on the wall clock.
 - **What the first runs met** (Fri 2026-12-25). An instance went on running and billing 10.5
   and 15 minutes after `watcher-remove` deleted its application, so "nothing keeps running" is
   confirmed from Cloudflare's container analytics a quarter of an hour after a run, not from the
-  removal's answer (the rehearsal's `watcher-remove` deletes without retiring; production's way
-  back retires first, §1, "The writer switch"). A plan that covers 03:00 Pacific of the
+  removal's answer. `watcher-remove` now retires the starter first, as production's way back
+  does (§1, "The writer switch"): a `retire` request on the rehearsal's request list, then the
+  deletion only once the grant's calendar, written after it, says `retired`; a starter that
+  does not retire within 300 s is not removed and the step fails. The same runs met four
+  `row-store-differs` 500s in the morning: the setup empties the row store's records but not
+  the row store, which held the previous run's rows. The starting data now runs
+  `matchday.row_store_empty` (as the fill job) right after the setup: every row of the seasons
+  without tables and the teams deleted, each table checked empty, so the morning's first calls
+  meet a row store that agrees with its records; the fill, which reconciles only seasons with
+  tables, could not do it before the morning, when the current season has none. A plan that covers 03:00 Pacific of the
   rehearsal calendar starts the nightly pass. Its icons asked `/event/{key}/team_media`, which
   the recording lacks, and the conductor stopped ("asked a path it has not recorded"); week 1's
   first Saturday covers it, the recorded busy Saturday does not. The pass now leaves out its

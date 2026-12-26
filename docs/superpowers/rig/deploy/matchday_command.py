@@ -389,6 +389,10 @@ def conductor_watcher_args(s, cfg):
 
 
 FILL_ARGS = ["-m", "src.row_store.fill"]
+# The rehearsal's row store emptied of the seasons without tables and the teams, after the
+# setup and before the morning (`matchday.row_store_empty`), run as the fill job, which holds
+# the rehearsal's row store token.
+EMPTY_ARGS = ["-m", "matchday.row_store_empty"]
 # The watcher's copy of the past seasons into the private bucket (unit 3's), from the
 # rehearsal's tables the setup copied: run as the fill job, which holds Google's identity and
 # the R2 key, as production's reprocess job does.
@@ -865,6 +869,11 @@ def step_starting_data(cmd):
     cmd.deploy_sh("watcher-remove")
     cmd.deploy_sh("matchday-holder", HOLDER="none")
     cmd.execute(cmd.s["MATCHDAY_SETUP_JOB"], *setup_args(cmd.s, cmd.cfg))
+    # The setup emptied the row store's records but not the row store: its seasons without
+    # tables and its teams are emptied too before the morning's first call, so the morning's
+    # checks meet a row store that agrees with its records (the fill could not: before the
+    # morning the current season has no tables for it to reconcile).
+    cmd.execute(cmd.s["MATCHDAY_FILL_JOB"], *EMPTY_ARGS)
     cmd.execute(cmd.s["MATCHDAY_CONDUCTOR_JOB"], *conductor_morning_args(cmd.cfg))
     cmd.execute(cmd.s["MATCHDAY_FILL_JOB"], *FILL_ARGS)
     if cmd.args.pipeline in WATCHER_PIPELINES:

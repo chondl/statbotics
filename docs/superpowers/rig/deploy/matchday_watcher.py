@@ -55,6 +55,9 @@ USER_AGENT = "statbotics-rig/1 (matchday_watcher)"
 ZONE = "popcornpenguins.com"
 CALENDAR_KEY = "watcher/calendar.json"
 POLL_S = 10.0
+# The retirement's bound: the watcher's cycle in progress and its writes, its freeze and exit,
+# and the grant's next alarm (30 s) to write the calendar; the way back's step has the same.
+RETIRE_BOUND_S = 300.0
 
 # The two names outside the statbotics-matchday… rule the design gives the rehearsal's watcher
 # ("Running beside production until the writer switch").
@@ -301,6 +304,47 @@ def set_holder(cf, worker, value, say=print):
     say(f"holder: {worker} ROW_STORE_HOLDER={value} (was {current}; {len(after)} bindings kept)")
 
 
+def present(cf, s):
+    """Whether the rehearsal's starter script or its container application exists."""
+    name = watcher_name(s["MATCHDAY_STARTER"])
+    try:
+        cf.call("GET", f"/workers/scripts/{name}/settings")
+        return True
+    except Refused as e:
+        if '"code": 10007' not in str(e):
+            raise
+    return any(a.get("name") == name for a in cf.call("GET", "/containers/applications"))
+
+
+def retire(cf, bucket_api, s, bound_s=RETIRE_BOUND_S, clock=time.monotonic, sleep=time.sleep,
+           wall_ms=lambda: int(time.time() * 1000), say=print):
+    """Before `remove`: deleting the starter does not stop its containers (a watcher went on
+    cycling and billing 10.5 and 15 minutes after, the short measurement of Fri 2026-12-25).
+    So a `retire` request goes on the rehearsal's request list; the grant stops its watcher (it
+    finishes its writes and exits) and any nightly pass, gives no right, starts nothing, and
+    its calendar says `retired` once none runs. Waits for a calendar written at or after the
+    request that says so; Refused past `bound_s`, and the starter is then not removed. A
+    starter that is absent has nothing to retire."""
+    if not present(cf, s):
+        say("watcher-remove: no starter to retire")
+        return
+    import requests_list
+    from datetime import datetime, timezone
+
+    asked_ms = wall_ms()
+    asked = datetime.fromtimestamp(asked_ms / 1000, tz=timezone.utc)
+    requests_list.add(bucket_api, requests_list.request("retire", None, "watcher-remove", asked))
+    t0, last = clock(), None
+    while clock() - t0 < bound_s:
+        last = calendar(bucket_api)
+        if last is not None and last.get("retired") is True and last.get("written_ms", 0) >= asked_ms:
+            say(f"watcher-remove: the starter retired (calendar written_ms {last.get('written_ms')})")
+            return
+        sleep(POLL_S)
+    raise Refused(f"the starter did not retire within {bound_s:g} s (last calendar: retired="
+                  f"{(last or {}).get('retired')}, watcher={json.dumps((last or {}).get('watcher'))}); it was not removed")
+
+
 def remove(cf, s, say=print):
     """The starter and its container application removed (`deploy.sh watcher-remove`): the
     script with its Durable Objects, so no instance is started again, then the application,
@@ -422,7 +466,9 @@ def main(argv=None):
             bucket = r2_api.from_environment(watcher_name(s["MATCHDAY_R2_PRIVATE_BUCKET"]))
             wait_ready(bucket, args.bound_s)
         elif args.command == "remove":
-            remove(Cloudflare.from_environment(), s)
+            cf = Cloudflare.from_environment()
+            retire(cf, r2_api.from_environment(watcher_name(s["MATCHDAY_R2_PRIVATE_BUCKET"])), s)
+            remove(cf, s)
         else:
             print(starter_address(Cloudflare.from_environment(), s))
     except Refused as e:

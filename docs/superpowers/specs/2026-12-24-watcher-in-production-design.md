@@ -404,8 +404,8 @@ A deleted starter's container keeps running, and billing, for 10.5 to 15 minutes
 and 6 GiB that is about $0.01 of memory and at most $0.04 of processor time a removal, under
 $0.05, derived from the list prices. Production removes its starter only on a put-back or a
 way back, and only after the grant has retired, when the watcher has already exited, so it
-bills no lingering container. The rehearsal's removal at each run's end deletes without
-retiring, so each run bills one lingering container, about $0.05.
+bills no lingering container. The rehearsal's removal (`watcher-remove`) retires its starter
+the same way first, so a rehearsal run bills none either.
 
 ## Risks
 
@@ -609,10 +609,12 @@ Changed before W2, after the short measurement (Fri 2026-12-25):
   without the right takes it before its hand-over if it came free (`watcher.cycle`).
 - The nightly pass over a recorded match day leaves out the icons and the recheck
   (`nightly.recorded_match_day`).
-- Not changed: the rehearsal's removal of its starter (`matchday_watcher.py` `remove`)
-  deletes without retiring; each rehearsal run bills one lingering container, about $0.05,
-  and the lingering watcher writes only its own record into the rehearsal's private bucket,
-  which the next setup empties.
+- The rehearsal's removal of its starter retires it first (`matchday_watcher.py` `retire`,
+  before `remove`; a starter that does not retire within 300 s is not removed).
+- The rehearsal's starting data empties the row store's seasons without tables and its teams
+  after the setup and before the morning (`matchday.row_store_empty`, run as the fill job):
+  the setup empties the row store's records but not the row store, so the morning's checks
+  answered `row-store-differs` against the previous run's rows (the measurement's four 500s).
 - Still to correct in other documents: the match-day watcher's details and backend
   CLAUDE.md, "The match-day watcher", to say that a watcher freezes at its stop, that the
   trailing season stays live until the past copy holds it, and that a watcher started for a
