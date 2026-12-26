@@ -349,6 +349,61 @@ test("a stored event file without the old fields and no stored season figures fi
   }
 });
 
+// Choice 3 (decided Thu 2026-12-24): a page joins only matching files. The fake data address
+// serves two publishes at once: version B, with one live copy still A's at the edge. The
+// page reads the index once more at a fresh address and the current publish's files it
+// names in one stage, draws B's values, never A's beside B's, and sends one note (a log
+// line, no issue) with the wait. Only the real reader, store, head script and browser show
+// the digest taken from the bytes, the requests in their stages and what is drawn.
+test("a pair of two publishes is read once more through the index and drawn matching, with one note", async () => {
+  for (const [name, reread, rereadPaths] of [
+    ["figuresBehind", "season-figures", ["season_figures/2027"]],
+    ["eventBehind", "both", ["event/2027aaa", "season_figures/2027"]],
+  ]) {
+    const state = stateName(name, "left_out");
+    S.data.use(state);
+    const pg = await S.open();
+    try {
+      const mark = S.sentry.mark();
+      const cold = await pg.load("/event/2027aaa", { clock: T0 });
+      assert.deepEqual(
+        listed(cold.before),
+        ["live/event/2027aaa", SF, "manifest", "manifest?fresh", ...rereadPaths.map((p) => S.fx.keyOf(state, p))].sort(),
+        `${name}: the live copies, the index at a fresh address, the current publish's files`
+      );
+      const body = await pg.page.innerText("body");
+      assert.match(body, /Marker B/, `${name}: the current publish is drawn`);
+      assert.doesNotMatch(body, /Marker A|Could not load/, `${name}: the older publish or the status line drawn`);
+      const { event } = await S.sentry.received((e) => e.tags?.kind === "season-figures-mismatch", LIMIT_MS, mark);
+      assert.equal(event.type, "log");
+      assert.equal(event.level, "warn");
+      assert.equal(event.message, "Page read a matching season figures file again: event/2027aaa");
+      assert.equal(event.tags.reread, reread);
+      assert.equal(event.tags.outcome, "data");
+      assert.equal(event.tags.read, "page");
+      assert.equal(event.tags.mismatches, "1");
+      assert.match(event.tags.waited_ms, /^\d+$/);
+      // Inside the minute the matching pair is drawn from the store: no request.
+      const inside = await pg.load("/event/2027aaa", { clock: T0 + 30_000, how: "reload" });
+      assert.deepEqual(listed(inside.before), [], `${name}: inside the minute`);
+      assert.match(await lastText(pg), /Marker B/);
+    } finally {
+      await pg.close();
+    }
+  }
+  // Files with the old fields (written under `embedded`) are drawn from their own fields:
+  // the same two publishes cost no read.
+  S.data.use(stateName("figuresBehind", "embedded"));
+  const embedded = await S.open();
+  try {
+    const cold = await embedded.load("/event/2027aaa", { clock: T0 });
+    assert.deepEqual(listed(cold.before), ["live/event/2027aaa", SF, "manifest"].sort());
+    assert.match(await lastText(embedded), /Marker B/);
+  } finally {
+    await embedded.close();
+  }
+});
+
 test("offline, a stored event file with the old fields and no stored season figures file still draws", async () => {
   S.data.use(stateName("A", "embedded"));
   const pg = await S.open();

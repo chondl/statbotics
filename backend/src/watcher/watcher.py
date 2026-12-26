@@ -822,14 +822,19 @@ def own_keys(year: int, objs: objs_type, own_events: Set[str]) -> Tuple[Set[Any]
     same batch, and so the same index write, as the event file. Left in the season-wide
     batch, it would wait behind every other event and team file a score rewrites under
     ``embedded`` (about 2,000), and the score's event page would join its new event file with
-    an older season figures file for that long."""
+    an older season figures file for that long.
+
+    Every event file of the season the cycle changed goes in that batch too: the season
+    figures file names the digest of each (Choice 3, a page joins only matching files), so
+    an index naming it must name them at those digests. Under ``left_out`` they are the
+    forced set's few (the score's event and its teams' other events)."""
     teams = {te.team for te in objs[3].values() if te.event in own_events}
     rows: Set[Any] = set()
     rows |= {(year, "events", e) for e in own_events if e in objs[2]}
     rows |= {(year, "matches", m.key) for m in objs[4].values() if m.event in own_events}
     rows |= {(year, "team_events", te.pk()) for te in objs[3].values() if te.event in own_events}
     rows |= {(year, "team_years", ty.pk()) for ty in objs[1].values() if ty.team in teams}
-    paths: Set[str] = {f"event/{e}" for e in own_events}
+    paths: Set[str] = {f"event/{e}" for e in set(own_events) | set(objs[2])}
     paths |= {f"team/{n}" for n in teams}
     paths.add(season_figures_path(year))
     if year == constants.CURR_YEAR:

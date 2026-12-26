@@ -1,6 +1,7 @@
 // The fresh-or-settled read function (contract 4.4) against fakes: an in-memory store,
 // a fake localStorage, a fake reader that records its calls in order, and a clock.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { deflateSync, inflateSync } from "node:zlib";
@@ -10,7 +11,10 @@ import { resolvePath } from "../src/api/core/resolve.ts";
 import { eventWindow, isFresh } from "../src/api/core/freshness.ts";
 import { readTeamPage } from "../src/api/core/pageReads.ts";
 import { readEventFile } from "../src/api/core/seasonFigures.ts";
-import { seasonFiguresCompanions } from "../src/api/core/seasonFiguresReads.ts";
+import {
+  carriesSeasonFigures,
+  seasonFiguresCompanions,
+} from "../src/api/core/seasonFiguresReads.ts";
 import {
   LIVE_LIST,
   OWN_WINDOWS,
@@ -45,6 +49,9 @@ const PART0 = "team_years/2027.part=0";
 const SF = "season_figures/2027";
 const figuresFile = (n = 1) => ({ year: { year: 2027, n }, norm_epa: null });
 const HINT = "statbotics.current.v1:";
+// The reader's digest (the backend's content_hash): the first 12 hex digits of the SHA-256.
+const digest12 = async (bytes) =>
+  createHash("sha256").update(Buffer.from(bytes)).digest("hex").slice(0, 12);
 
 const eventFile = (key, start, end, n = 1) => ({
   event: { key, start_date: start, end_date: end },
@@ -146,7 +153,21 @@ function world({
     prefetch: async (p) => {
       calls.push(`prefetch ${p}`);
     },
+    // The index read now (the real reader's is in fetchers.test.mjs): `current` holds each
+    // file as it names it, with its digest; a file named by the digest in hand is not read.
+    readCurrent: async (files) => {
+      calls.push(`current ${files.map((f) => f.path).join(" ")}`);
+      return files.map(({ path, unless }) => {
+        const c = current.get(path);
+        if (c === undefined) return { result: { status: "missing", path }, address: null };
+        if (unless && c.digest === unless) return null;
+        const result = { status: "ok", data: structuredClone(c.data) };
+        if (c.digest !== undefined) result.digest = c.digest;
+        return { result, address: `${path}@current` };
+      });
+    },
   };
+  const current = new Map(); // logical path -> { data, digest }, as the index read now names it
   const sets = [];
   const dels = [];
   // A store slow to answer (holdStore): every read waits until the test releases it, then
@@ -256,7 +277,7 @@ function world({
       release();
     };
   };
-  return { clock, calls, index, live, idb, local, store: make(), make, flushIdle, idleQueue, hold, sets, dels, gates, resolved, gets, addressOf, logs, timers, pending, advance, runTimers, holdStore, silent, threw };
+  return { clock, calls, index, live, current, idb, local, store: make(), make, flushIdle, idleQueue, hold, sets, dels, gates, resolved, gets, addressOf, logs, timers, pending, advance, runTimers, holdStore, silent, threw };
 }
 
 const rec = (data, at, address) =>
@@ -1458,7 +1479,7 @@ test("team 10500 reads season part 10000", async () => {
 });
 
 // The real reader over a fake data address, with the handover storage.tsx gives it.
-function realReaderWorld(early, idb = new Map(), offline = false) {
+function realReaderWorld(early, idb = new Map(), offline = false, event = aaa(1)) {
   const B = "https://data.test";
   const zip = (o) => {
     const b = deflateSync(Buffer.from(JSON.stringify(o)));
@@ -1466,8 +1487,8 @@ function realReaderWorld(early, idb = new Map(), offline = false) {
   };
   const objects = new Map([
     ["manifest.bin", zip({ schema: 2, blobs: { [AAA]: "v2/event/2027aaa.ab" } })],
-    ["live/event/2027aaa.bin", zip(aaa(1))],
-    ["v2/event/2027aaa.ab.bin", zip(aaa(1))],
+    ["live/event/2027aaa.bin", zip(event)],
+    ["v2/event/2027aaa.ab.bin", zip(event)],
   ]);
   const sent = [];
   const send = async (url) => {
@@ -1486,6 +1507,7 @@ function realReaderWorld(early, idb = new Map(), offline = false) {
     yearFromPath,
     now: () => T0,
     resolvePath,
+    digest: digest12,
   });
   const store = makeStore({
     reader,
@@ -1516,6 +1538,7 @@ test("each early read is taken once by the reader's fetch", async () => {
   early[`${w.B}/manifest.bin`] = w.send(`${w.B}/manifest.bin`);
   assert.equal(w.sent.length, 2);
   const r = await w.store.readFreshOrSettled(AAA, eventFresh);
+  // A file with the old fields (`year`) is drawn from them and needs no digest.
   assert.deepEqual(r, { status: "ok", data: aaa(1) });
   // Both early reads were taken; the reader sent nothing of its own.
   assert.deepEqual(Object.keys(early), []);
@@ -1529,6 +1552,7 @@ test("each early read is taken once by the reader's fetch", async () => {
     yearFromPath,
     now: () => T0,
     resolvePath,
+    digest: digest12,
   }).readLive(AAA);
   assert.equal(again.status, "ok");
   assert.equal(w.sent.length, 3);
@@ -1554,8 +1578,28 @@ test("a rejected early read through the real reader serves the stored copy", asy
 // --- companions: an event file and its season's season figures file (season-file design,
 // "Pages"; details, "Freshness" and "Co-reading") ---
 
+// These tests are about which requests the companion reads make; every pair read is of one
+// publish (Choice 3's matching, whose own tests are in tests/seasonFigures.test.mjs and
+// below), so each event answer carries the digest its season figures answer names.
+const ONE_PUBLISH = "000000000001";
+const asOnePublish = (key, path, r) => {
+  if (r.status !== "ok") return r;
+  if (path.startsWith("event/"))
+    return carriesSeasonFigures(r.data) ? r : { ...r, digest: ONE_PUBLISH };
+  return { ...r, data: { ...r.data, event_digests: { [key]: ONE_PUBLISH } } };
+};
+const noRejoin = {
+  read: "page",
+  now: () => 0,
+  mismatched: (m) => assert.fail(`a pair of one publish did not match: ${JSON.stringify(m)}`),
+  readCurrent: async () => assert.fail("a pair of one publish was read again"),
+};
 const readEvent = (store, key, intent) =>
-  readEventFile(key, (p, f) => store.readFreshOrSettled(p, f, intent ? { intent: true } : undefined));
+  readEventFile(
+    key,
+    (p, f) => store.readFreshOrSettled(p, f, intent ? { intent: true } : undefined).then((r) => asOnePublish(key, p, r)),
+    noRejoin
+  );
 // The two requests of one stage are made in one tick, one after the other.
 const adjacent = (calls, a, b) => calls.indexOf(b) === calls.indexOf(a) + 1;
 const SF26 = "season_figures/2026";
@@ -1918,4 +1962,78 @@ test("a page read sharing an intent read's season figures read of another event 
   assert.equal(r.status, "ok", JSON.stringify(r));
   assert.deepEqual(r.data.year, figuresFile(1).year);
   assert.equal(w.calls.filter((c) => c.endsWith(SF)).length, 2, w.calls.join());
+});
+
+// --- Choice 3: a page joins only matching files ------------------------------------------
+
+test("an event file's digest is kept with its stored copy and drawn with it", async () => {
+  // An event file without the old fields (no `year`), as a live season's after ship 3.
+  const { year, ...leftOut } = aaa(1);
+  void year;
+  const idb = new Map();
+  const w = realReaderWorld({}, idb, false, leftOut);
+  const first = await w.store.readFreshOrSettled(AAA, eventFresh);
+  assert.match(first.digest, /^[0-9a-f]{12}$/);
+  await tick();
+  assert.equal(idb.get(`v7_${AAA}`).digest, first.digest);
+  // A later load inside the minute draws the stored copy, with its digest, and asks nothing.
+  const sent = w.sent.length;
+  const again = await realReaderWorld({}, idb, false, leftOut).store.readFreshOrSettled(AAA, eventFresh);
+  assert.deepEqual(again, first);
+  assert.equal(w.sent.length, sent);
+});
+
+test("readCurrent keeps each file it read and makes it the memo's copy", async () => {
+  const w = world();
+  w.current.set(AAA, { data: aaa(3), digest: "dddddddddddd" });
+  w.current.set(SF, { data: figuresFile(3) });
+  const [event, figures] = await w.store.readCurrent([
+    { path: AAA, freshness: eventFresh },
+    { path: SF, freshness: { kind: "given", windows: null } },
+  ]);
+  assert.deepEqual(event, { status: "ok", data: aaa(3), digest: "dddddddddddd" });
+  assert.deepEqual(figures, { status: "ok", data: figuresFile(3) });
+  await tick();
+  assert.deepEqual(w.idb.get(`v7_${AAA}`), {
+    ...rec(aaa(3), T0, `${AAA}@current`),
+    digest: "dddddddddddd",
+  });
+  const calls = w.calls.length;
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), event);
+  assert.deepEqual(w.calls.length, calls);
+});
+
+test("a pair of two publishes is read once more through the index read now, then drawn matching from memory", async () => {
+  const w = world();
+  // The live copies at the edge: an event file the season figures file does not name.
+  w.live.set(AAA, aaa(1));
+  w.live.set(SF, { ...figuresFile(1), event_digests: { "2027aaa": "aaaaaaaaaaaa" } });
+  w.current.set(AAA, { data: aaa(2), digest: "bbbbbbbbbbbb" });
+  w.current.set(SF, { data: { ...figuresFile(2), event_digests: { "2027aaa": "bbbbbbbbbbbb" } } });
+  const notes = [];
+  const rejoin = {
+    read: "page",
+    now: () => w.clock.t,
+    mismatched: (m) => notes.push(m),
+    readCurrent: w.store.readCurrent,
+  };
+  const read = (p, f) => w.store.readFreshOrSettled(p, f);
+  const r = await readEventFile("2027aaa", read, rejoin);
+  assert.equal(r.status, "ok");
+  assert.equal(r.data.n, 2);
+  assert.deepEqual(r.data.year, figuresFile(2).year);
+  assert.deepEqual(
+    w.calls.filter((c) => c.startsWith("current")),
+    [`current ${AAA} ${SF}`]
+  );
+  assert.deepEqual(
+    notes.map((n) => [n.reread, n.outcome]),
+    [["both", "data"]]
+  );
+  // The page's next read of the event inside the minute draws the matching pair: no request.
+  const calls = w.calls.length;
+  const again = await readEventFile("2027aaa", read, rejoin);
+  assert.deepEqual(again.data.year, figuresFile(2).year);
+  assert.equal(w.calls.length, calls, w.calls.slice(calls).join());
+  assert.equal(notes.length, 1);
 });

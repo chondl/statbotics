@@ -79,7 +79,14 @@ def test_computed_right_never_written_is_found(monkeypatch, tmp_path, row_store,
         w.freeze()
     with failures.run("watcher-nightly", long=True):
         result, _, _, _ = nightly.check(w.store, [SEASON], SEASON)
-    assert result.differs == ["event/2026arli"]
+    # The failed event file held back its season's season figures file and event files from
+    # the index (Choice 3: they are named together or not at all), so all of them differ.
+    held = sorted(
+        p for p in w.files.planned
+        if (p.startswith("event/2026") or p == "season_figures/2026") and p != "event/2026gone"
+    )
+    assert "event/2026arli" in held and len(held) > 2
+    assert result.differs == held
 
 
 def test_team_list_change_found_at_night_reaches_the_cycle(monkeypatch, tmp_path, row_store, failures_seen):

@@ -105,7 +105,15 @@ Never add a `/v3/site` route for a page to read.
     `{"year": Year.to_dict(), "norm_epa": {"epa": [101], "norm": [101]} | null}`, the
     season object exactly as event files embed it and **the normalised-EPA table**, the
     101 quantiles of the season teams' EPAs and the normalised EPA at each (`null` for a
-    season with no season team). The table is `agg.norm_epa_table_of` (the season
+    season with no season team). A live season's file also names `event_digests`, each
+    event file of the season by the digest the same publish's index names it by
+    (`season_figures.event_digests`: the bytes built in that publish, else the version the
+    writer publishes over), so it is built after the event files; a page joins an event
+    file only with the season figures file naming its digest (the design's Choice 3). A past
+    season's file names none (its bytes stay the fill's). The watcher's index names a
+    season's new season figures file and event files together or none of them (they share a
+    batch, `watcher.own_keys`; a failed upload holds the rest back, `files.held_together`).
+    The table is `agg.norm_epa_table_of` (the season
     population's EPAs, `unitless.norm_epa_table`), the one every stored `norm_epa` is
     computed from (`get_epa_to_norm_epa_func` interpolates from it). Written by `write_objs`
     (the current season), `render_site_blobs` (the trailing season and every past season's

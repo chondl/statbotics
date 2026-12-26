@@ -35,13 +35,32 @@ import {
 import { readRecordsView } from "../src/api/core/records.ts";
 import { maxRequests } from "../src/api/core/paths.ts";
 import { readEventFile } from "../src/api/core/seasonFigures.ts";
-import { seasonFiguresCompanions } from "../src/api/core/seasonFiguresReads.ts";
+import { carriesSeasonFigures, seasonFiguresCompanions } from "../src/api/core/seasonFiguresReads.ts";
 import { makeStore } from "../src/api/core/store.ts";
 
 const CURR = 2027;
 const H = 3_600_000;
 const T0 = Date.UTC(2027, 2, 6, 12);
 const tick = () => new Promise((r) => setImmediate(r));
+
+// These tests are about which requests intent reads make; every pair read is of one publish
+// (Choice 3's matching has its own tests in seasonFigures.test.mjs and store.test.mjs), so
+// each event file carries the digest its season figures file names.
+const ONE_PUBLISH = "000000000001";
+function readOnePublish(key, read) {
+  const marked = (p, f) =>
+    read(p, f).then((r) => {
+      if (r.status !== "ok" || carriesSeasonFigures(r.data)) return r;
+      if (p.startsWith("event/")) return { ...r, digest: ONE_PUBLISH };
+      return { ...r, data: { ...r.data, event_digests: { [key]: ONE_PUBLISH } } };
+    });
+  return readEventFile(key, marked, {
+    read: "intent",
+    now: () => 0,
+    mismatched: (m) => assert.fail(`a pair of one publish did not match: ${JSON.stringify(m)}`),
+    readCurrent: async () => assert.fail("a pair of one publish was read again"),
+  });
+}
 
 // --- intent detection ---------------------------------------------------------------
 
@@ -241,7 +260,6 @@ test("an intent read weighs a companion read beside its file", async () => {
   fill(w);
   const deps = {
     ...w.intentDeps,
-    readEventFile,
     // The browser's gate (storage.tsx's startIntentRead) passes a companion's file.
     read: (p, f) => {
       weights.push([p, maxRequests(p, CURR, T0, f.kind === "of" ? f.path : undefined)]);
@@ -523,7 +541,7 @@ function world() {
     read: (p, f) => store.readFreshOrSettled(p, f),
     peek: (p) => store.peekStored(p),
     rehint: (p, f) => store.rehint(p, f),
-    readEventFile,
+    readEventFile: readOnePublish,
   };
   const intentDeps = { ...deps, read: (p, f) => store.readFreshOrSettled(p, f, { intent: true }) };
   const hold = (key) => {
@@ -602,7 +620,7 @@ test("an intent read and then the page's own read make each request once", async
     const page =
       dest.kind === "team"
         ? await teamPageSteps(w, dest.team, dest.year)
-        : await readEventFile(dest.kind === "match" ? dest.event : dest.key, w.deps.read);
+        : await readOnePublish(dest.kind === "match" ? dest.event : dest.key, w.deps.read);
     assert.equal(page.status, "ok", address);
     assert.deepEqual([...w.calls].sort(), [...expected].sort(), `${address}: page read`);
   }
@@ -685,7 +703,7 @@ test("a page read sharing an intent read that fails makes its own request at onc
   const v = world();
   fill(v);
   v.failOnce.add("read event/2024casj");
-  const [a, b] = await Promise.all([readEventFile("2024casj", v.deps.read), readEventFile("2024casj", v.deps.read)]);
+  const [a, b] = await Promise.all([readOnePublish("2024casj", v.deps.read), readOnePublish("2024casj", v.deps.read)]);
   assert.deepEqual([a.status, b.status], ["missing", "missing"]);
   assert.deepEqual(v.calls, ["read event/2024casj", "read season_figures/2024"]);
 });
@@ -760,10 +778,13 @@ test("the page's fetchers and intent reads use the one function per page kind", 
   assert.deepEqual(callers(/\bfunction readEventFile\(/), ["api/core/seasonFigures.ts"]);
   assert.match(
     text("api/storage.tsx"),
-    /export function startIntentRead[\s\S]*?freshness\.kind === "of" \? freshness\.path : undefined[\s\S]*?prepareIntentReads\(\)[\s\S]*?installSeasonFigures\(\);[\s\S]*?readEventFile: m\.readEventFile/
+    /export function startIntentRead[\s\S]*?freshness\.kind === "of" \? freshness\.path : undefined[\s\S]*?prepareIntentReads\(\)[\s\S]*?installSeasonFigures\(\);[\s\S]*?readEventFile: m\.readIntentEventFile/
   );
   assert.match(text("api/storage.tsx"), /export function prepareIntentReads\(\) \{\s*return import\("\.\/intentPageReads"\);/);
   assert.match(text("api/intentReads.ts"), /prepare: prepareIntentReads/);
   assert.match(text("api/intentReads.ts"), /whenContentDrawn\(\(start\) => \{\s*if \(start === "drawn"\) whenQuiet\(\(\) => intent\.prepare\(\)\);/);
-  assert.match(text("api/intentPageReads.ts"), /export \{ readEventFile \} from "\.\/core\/seasonFigures";/);
+  assert.match(
+    text("api/intentPageReads.ts"),
+    /export function readIntentEventFile[\s\S]*?installSeasonFigures\(\);\s*return readEventFile\(key, read, rejoin\("intent"\)\);/
+  );
 });

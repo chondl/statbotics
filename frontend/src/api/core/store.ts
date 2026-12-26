@@ -96,13 +96,23 @@ export const LIVE_LIST: { kind: "given"; windows: null } = { kind: "given", wind
 
 // The record kept in the store at `v7_${path}`. `address`: the URL the data was read from
 // through the index (a versioned or epoch key, so it names the content); absent or null
-// for a live copy or a fixed address.
+// for a live copy or a fixed address. `digest`: an event file's (Fetched), absent for a
+// copy an earlier build stored.
 export type StoreRecord<T> = {
   data: T;
   fetchedAt: number;
   checkedAt: number;
   address?: string | null;
+  digest?: string;
 };
+
+// A copy's data as a read's ok result, with its digest when it has one.
+function okResult<T>(data: T, digest: string | undefined, storedAt?: number): Fetched<T> {
+  const out: Fetched<T> = { status: "ok", data };
+  if (storedAt !== undefined) out.storedAt = storedAt;
+  if (digest !== undefined) out.digest = digest;
+  return out;
+}
 
 export type KeyValueStore = {
   get(key: string): Promise<unknown>;
@@ -118,7 +128,13 @@ export type HintStorage = {
 export type StoreDeps = {
   reader: Pick<
     Reader,
-    "readWithAddress" | "resolve" | "readLive" | "readProbe" | "manifest" | "prefetch"
+    | "readWithAddress"
+    | "resolve"
+    | "readLive"
+    | "readProbe"
+    | "manifest"
+    | "prefetch"
+    | "readCurrent"
   >;
   store: KeyValueStore;
   // null when localStorage cannot be used; hints are then not written.
@@ -506,7 +522,9 @@ export function makeStore(deps: StoreDeps) {
       const data = await recordPast(path, freshness, result.data);
       if (windowsOf(freshness, data) === LACKS_WINDOWS) return;
       const at = deps.now();
-      keep(path, { data, fetchedAt: at, checkedAt: at, address }, freshness);
+      const checked: StoreRecord<T> = { data, fetchedAt: at, checkedAt: at, address };
+      if (result.digest !== undefined) checked.digest = result.digest;
+      keep(path, checked, freshness);
     };
     deps.idle(() => deps.idle(check));
   }
@@ -537,7 +555,7 @@ export function makeStore(deps: StoreDeps) {
     }
     learn(path, rec.data);
     if (co) companions().drawn(co, path, freshness, rec.data);
-    return { result: { status: "ok", data: rec.data }, fetchedAt: rec.checkedAt };
+    return { result: okResult(rec.data, rec.digest), fetchedAt: rec.checkedAt };
   }
 
   // The network read of a page read. A usable answer is learned from and kept (the store
@@ -552,14 +570,16 @@ export function makeStore(deps: StoreDeps) {
     const read = await network<T>(path, heldFresh, how);
     const answer: Fetched<T> =
       read.result.status === "ok"
-        ? { status: "ok", data: await recordPast(path, freshness, read.result.data) }
+        ? okResult(await recordPast(path, freshness, read.result.data), read.result.digest)
         : read.result;
     const lacking = answer.status === "ok" && windowsOf(freshness, answer.data) === LACKS_WINDOWS;
     // The file answered 200 without its windows: the status line reports that answer.
     const result: Fetched<T> = lacking ? { status: "missing", path, httpStatus: 200 } : answer;
     if (result.status === "ok") {
       learn(path, result.data);
-      keep(path, { data: result.data, fetchedAt: t, checkedAt: t, address: read.address }, freshness);
+      const rec: StoreRecord<T> = { data: result.data, fetchedAt: t, checkedAt: t, address: read.address };
+      if (result.digest !== undefined) rec.digest = result.digest;
+      keep(path, rec, freshness);
       lastCheck.set(path, t);
     }
     return { result, lacking, fetchedAt: t };
@@ -571,10 +591,7 @@ export function makeStore(deps: StoreDeps) {
   function settle<T>(path: string, net: NetAnswer<T>, rec: StoreRecord<T> | null): Answer {
     if (net.result.status !== "ok" && rec && !net.lacking) {
       log(`Served a stored copy after a failed read: ${path}`);
-      return {
-        result: { status: "ok", data: rec.data, storedAt: rec.fetchedAt },
-        fetchedAt: rec.checkedAt,
-      };
+      return { result: okResult(rec.data, rec.digest, rec.fetchedAt), fetchedAt: rec.checkedAt };
     }
     return { result: net.result, fetchedAt: net.fetchedAt };
   }
@@ -748,13 +765,49 @@ export function makeStore(deps: StoreDeps) {
     return (await network<T>(path, null, {})).result;
   }
 
+  // Files as the index read now at an address no cache can hold names them
+  // (reader.readCurrent; `unless` as there, null for a file not read): the page joins an
+  // event file only with the season figures file naming its digest, and reads a matching
+  // pair this way when the two it holds do not match (the season-file design's Choice 3).
+  // Each file read is kept (the store record and the hint) and made the memo's copy, so the
+  // page's later reads draw the matching pair. Not raced with the store: a stored copy is
+  // what did not match.
+  async function readCurrent(
+    files: { path: string; freshness: Freshness<unknown>; unless?: string | null }[]
+  ): Promise<(Fetched<unknown> | null)[]> {
+    const t = deps.now();
+    const reads = await deps.reader.readCurrent(
+      files.map(({ path, unless }) => ({ path, unless }))
+    );
+    return reads.map((read, i) => {
+      if (read === null) return null;
+      const { path, freshness } = files[i];
+      const result = read.result;
+      if (result.status === "ok") {
+        learn(path, result.data);
+        const rec: StoreRecord<unknown> = {
+          data: result.data,
+          fetchedAt: t,
+          checkedAt: t,
+          address: read.address,
+        };
+        if (result.digest !== undefined) rec.digest = result.digest;
+        keep(path, rec, freshness);
+        lastCheck.set(path, t);
+        const answer: Answer = { result, fetchedAt: t };
+        memo.set(path, { promise: Promise.resolve(answer), done: answer, intent: false });
+      }
+      return result;
+    });
+  }
+
   // Installs the companion reads (core/companions.ts) once; `make` builds them over the
   // store's own functions.
   function installCompanions(make: (core: StoreCore) => Companions) {
     ext ??= make({ memo, begin, memoValid, lookStore, readWith, rehint, now: deps.now, currYear: deps.currYear });
   }
 
-  return { readFreshOrSettled, peekStored, prefetchFile, headStart, rehint, readNow, installCompanions };
+  return { readFreshOrSettled, peekStored, prefetchFile, headStart, rehint, readNow, readCurrent, installCompanions };
 }
 
 export type Store = ReturnType<typeof makeStore>;

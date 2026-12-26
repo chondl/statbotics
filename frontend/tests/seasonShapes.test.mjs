@@ -100,7 +100,7 @@ function typeMembers() {
   return out;
 }
 
-test("the types name exactly the shapes' keys, none optional, null where the shape allows it", () => {
+test("the types name exactly the shapes' keys, optional only where the shape does not require it, null where the shape allows it", () => {
   const members = typeMembers();
   const pairs = {
     SeasonFiguresFile: "season_figures_file",
@@ -111,9 +111,16 @@ test("the types name exactly the shapes' keys, none optional, null where the sha
   for (const [type, def] of Object.entries(pairs)) {
     const schema = SHAPES.$defs[def];
     assert.deepEqual(Object.keys(members[type]).sort(), Object.keys(schema.properties).sort(), type);
-    assert.deepEqual([...schema.required].sort(), Object.keys(schema.properties).sort(), def);
+    // The one key a shape does not require: a live season's season figures file's
+    // event_digests (Choice 3), which a past season's file does not name.
+    const optional = def === "season_figures_file" ? ["event_digests"] : [];
+    assert.deepEqual(
+      [...schema.required].sort(),
+      Object.keys(schema.properties).filter((k) => !optional.includes(k)).sort(),
+      def
+    );
     for (const [key, m] of Object.entries(members[type])) {
-      assert.equal(m.optional, false, `${type}.${key}`);
+      assert.equal(m.optional, optional.includes(key), `${type}.${key}`);
       const prop = schema.properties[key];
       const target = prop.$ref ? SHAPES.$defs[prop.$ref.replace("#/$defs/", "")] : prop;
       const nullable = [].concat(target.type ?? []).includes("null");
@@ -211,8 +218,23 @@ test("under left_out, live seasons' files differ from embedded by exactly the ol
         r.year === 2027 ? Object.fromEntries(team.current_season_row_keeps.map((k) => [k, r[k]])) : r
       )
     );
+    // The season figures files differ only by the event digests a live season's names, each
+    // its own state's event files' (Choice 3); a past season's names none.
+    const noDigests = (f) => {
+      const { event_digests, ...rest } = f;
+      void event_digests;
+      return rest;
+    };
     for (const path of ["season_figures/2027", "season_figures/2024", "team_figures/2027.part=0"]) {
-      assert.deepEqual(read(l, path), read(e, path), `${name} ${path}`);
+      assert.deepEqual(noDigests(read(l, path)), noDigests(read(e, path)), `${name} ${path}`);
+    }
+    assert.equal("event_digests" in read(e, "season_figures/2024"), false, `${name} season_figures/2024`);
+    for (const st of [e, l]) {
+      const digests = read(st, "season_figures/2027").event_digests;
+      assert.deepEqual(Object.keys(digests), ["2027aaa", "2027bbb"], `${st} season_figures/2027`);
+      for (const [key, d] of Object.entries(digests)) {
+        assert.equal(fx.keyOf(st, `event/${key}`).split(".").pop(), d, `${st} ${key}`);
+      }
     }
   }
 });

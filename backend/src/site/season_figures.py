@@ -10,11 +10,12 @@ A team figures part holds, for each team year of its season in its team-number r
 row ``team/{n}`` carries for that season (``team_year_row``, which ``_read_team`` uses too).
 """
 
-from typing import Any, Dict, Iterable, Optional
+from typing import Any, Callable, Dict, Iterable, Mapping, Optional
 
 from src.data.epa.agg import norm_epa_table_of
 from src.data.utils import objs_type
 from src.db.models import TeamYear
+from src.google.publish import content_hash
 from src.google.team_parts import TEAM_PART_STARTS, team_part_start
 
 
@@ -26,9 +27,37 @@ def team_figures_path(year: int, start: int) -> str:
     return f"team_figures/{year}.part={start}"
 
 
-def season_figures(objs: objs_type) -> Dict[str, Any]:
-    """``season_figures/{year}``: ``{"year": Year.to_dict(), "norm_epa": table or None}``."""
-    return {"year": objs[0].to_dict(), "norm_epa": norm_epa_table_of(objs)}
+def season_figures(objs: objs_type, event_digests: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """``season_figures/{year}``: ``{"year": Year.to_dict(), "norm_epa": table or None}``,
+    and for a live season ``event_digests`` (``event_digests`` below), by which a page
+    joins an event file only with the season figures file of the same publish (the
+    design's Choice 3). A past season's file names none: its event files carry the old
+    fields and are never joined, and its bytes stay those the fill wrote, so no epoch
+    moves."""
+    out: Dict[str, Any] = {"year": objs[0].to_dict(), "norm_epa": norm_epa_table_of(objs)}
+    if event_digests is not None:
+        out["event_digests"] = {k: event_digests[k] for k in sorted(event_digests)}
+    return out
+
+
+def event_digests(
+    event_keys: Iterable[str], built: Mapping[str, bytes], digest_of: Callable[[str], Optional[str]]
+) -> Dict[str, str]:
+    """Each event file of a season by event key, as the index of the publish being written
+    names it: its digest (``publish.content_hash``, the first 12 hex digits of the SHA-256
+    of its compressed bytes, the end of its versioned key), of the bytes built now when the
+    publish built it, else ``digest_of(path)``, the digest of the version the writer
+    publishes over (the tick: the index it read, ``Manifest.hash_for``; the watcher: the
+    version last handed over, which its index names once written). An event with neither
+    has no file and is not named. Built after the season's event files, in the same
+    publish, so the season figures file and the event files one index names agree."""
+    out: Dict[str, str] = {}
+    for key in event_keys:
+        path = f"event/{key}"
+        digest = content_hash(built[path]) if path in built else digest_of(path)
+        if digest:
+            out[key] = digest
+    return out
 
 
 def team_year_row(ty: TeamYear) -> Dict[str, Any]:

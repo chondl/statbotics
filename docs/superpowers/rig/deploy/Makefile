@@ -803,6 +803,13 @@ limits-table: ## The limits' lines of the last HOURS (default 24) as a table of 
 copy-differences: ## The copy comparison's differences of the last HOURS (default 24), grouped by route family and pointer
 	$(SENTRY_SETUP) copy-differences --hours $(or $(HOURS),24)
 
+# The pages' note season-figures-mismatch (the season-file design's Choice 3): how often a
+# page met an event file and a season figures file of two publishes, and how long it waited
+# for the matching pair, by Pacific day.
+.PHONY: figures-mismatch
+figures-mismatch: ## How often pages read a matching season figures file again, and the wait, by Pacific day, the last DAYS (default 7)
+	$(SENTRY_SETUP) figures-mismatch --days $(or $(DAYS),7)
+
 # The API Worker's slow lines (1 s or more) of real clients, grouped by cause.
 .PHONY: slow-requests
 slow-requests: ## Real clients' slow requests at the API Worker of the last HOURS (default 24), grouped by cause
