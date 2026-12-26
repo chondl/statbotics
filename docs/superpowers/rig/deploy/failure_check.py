@@ -3,7 +3,8 @@
 
     failure_check.py --url URL [--since ISO]               # ask the failure check
     failure_check.py --url URL --ran-since ISO [--sources a,b,…]
-    failure_check.py --init --bucket BUCKET                # write failures/_started.json if absent
+    failure_check.py --init --bucket BUCKET                # _started.json, and the judged group's missing starts
+    failure_check.py --judged-since tick|watcher --bucket BUCKET
     failure_check.py --pause HOURS --by NAME --bucket BUCKET
     failure_check.py --unpause --bucket BUCKET
 
@@ -17,8 +18,24 @@ source already late before it, is standing and does not fail.
 `--ran-since` reads `/info`'s `FAILURES` and exits 0 only when every named source (by default
 every source with a scheduled job in sources.json) has its `last_finished` after that time.
 
-`--init`, `--pause` and `--unpause` write the private bucket through r2_api.py with the
-Cloudflare token (`POPCORNPENGUINS_CLOUDFLARE_API_TOKEN`, `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID`).
+Judging starts (the watcher-in-production plan, interface 3): `_started.json` holds
+`"sources": {"<name>": "<iso>"}`, the moment each source began to be judged. In production the
+failure check judges the group of sources the switch record (`watcher/writer_state.json`) names,
+each rule counting from the later of the source's own time and its start, and a judged source
+with no start is the failing item `no-start`. `--judged-since GROUP` writes every source of the
+group (`tick` or `watcher`) as now, keeping every other entry: writer_switch.py calls it (or
+`judged_since`) just before the record moves to that writer. `--init` (the ship's step
+failure-init) writes `_started.json` when absent and adds, as the file's own `started`, the
+start of each source of the group the switch record judges that has none (so the first ship
+neither hides a source already going late nor restarts its clock); under `switching` and `returning` the judged
+source is `writer-switch`, which is judged from the record alone and needs no start. Both write
+over the ETag read (`r2_api.put_conditional`, through R2's S3 interface, which refuses a write
+whose condition does not hold), reading again after another writer, three tries.
+
+`--init`, `--judged-since`, `--pause` and `--unpause` write the private bucket through
+r2_api.py with the Cloudflare token (`POPCORNPENGUINS_CLOUDFLARE_API_TOKEN`,
+`POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID`), the conditional writes signed with the S3 key derived
+from it.
 """
 import argparse
 import json
@@ -31,6 +48,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 import r2_api
+import writer_state
 
 USER_AGENT = "statbotics-rig/1 (failure_check)"
 TRIES = 3
@@ -40,6 +58,19 @@ SOURCES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".
                             "backend", "src", "failures", "sources.json")
 STARTED_KEY = "failures/_started.json"
 PAUSE_KEY = "failures/pause.json"
+# The group of sources the production failure check judges under each value of the switch
+# record's `writer`, and the groups (backend/src/writer_state.py BY_WRITER and GROUPS; both held
+# to backend/tests/data/writer_state_contract.json's `judged`).
+BY_WRITER = {"tick": "tick", "watcher": "watcher", "switching": "writer-switch", "returning": "writer-switch"}
+GROUPS = {
+    "tick": ("tick", "cycle-current", "cycle-trailing", "job-blob-collection", "job-tba-sweep", "job-team-refresh",
+             "job-icon-update", "job-reprocess", "job-row-store-fill", "job-replay", "job-season-figures-fill", "api"),
+    "watcher": ("watcher", "watcher-nightly", "starter", "past-season-run", "api"),
+    "writer-switch": ("writer-switch",),
+}
+# The sources judged from the switch record alone, with no judging start.
+NO_START = ("writer-switch",)
+WRITE_TRIES = 3
 
 
 class NoAnswer(Exception):
@@ -134,13 +165,73 @@ def ran_since(url, since, names, opener, timeout_s, wait):
     return 1 if behind else 0
 
 
+def _update_started(r2, now, change):
+    """Read `_started.json` (a new one started now when absent), apply `change(body)` to it, and
+    write it over the ETag read if `change` answered True; another writer between the read and
+    the write is read again, WRITE_TRIES tries, then `r2_api.Conflict` is raised. Answers
+    (body as written or left, whether it was written, whether it was absent)."""
+    for attempt in range(WRITE_TRIES):
+        got = r2.get_tagged(STARTED_KEY)
+        if got is None:
+            body, etag = {"schema": 1, "started": iso(now)}, None
+        else:
+            body, etag = json.loads(got[0]), got[1]
+            if not (isinstance(body, dict) and body.get("schema") == 1 and isinstance(body.get("started"), str)
+                    and isinstance(body.get("sources", {}), dict)):
+                raise ValueError(f"{STARTED_KEY} is not a schema 1 start file; nothing written")
+        body.setdefault("sources", {})
+        if not change(body) and got is not None:
+            return body, False, False
+        try:
+            r2.put_conditional(STARTED_KEY, json.dumps(body, sort_keys=True).encode(), etag)
+            return body, True, got is None
+        except r2_api.Conflict:
+            print(f"failure-check: {STARTED_KEY} changed since it was read (try {attempt + 1} of {WRITE_TRIES})")
+    raise r2_api.Conflict(f"{STARTED_KEY}: changed by another writer at each of {WRITE_TRIES} tries")
+
+
 def init(r2, now):
-    existing = r2.get(STARTED_KEY)
-    if existing is not None:
-        print(f"failure-check: {STARTED_KEY} already present (started {json.loads(existing)['started']})")
-        return 0
-    r2.put(STARTED_KEY, json.dumps({"schema": 1, "started": iso(now)}).encode())
-    print(f"failure-check: {STARTED_KEY} written (started {iso(now)})")
+    """The ship's failure-init: `_started.json` when absent, and the judging start, as the file's own `started`, of
+    each source of the group the switch record judges that has none. A switch record that does
+    not parse raises (`writer_state.BadRecord`), writing nothing."""
+    record, _ = writer_state.read(r2)
+    group = BY_WRITER[record["writer"]]
+    wanted = [n for n in GROUPS[group] if n not in NO_START]
+    added = []
+
+    def change(body):
+        # The file's own start, the moment the check began judging every source: a source already
+        # going late keeps its clock (a start written as now would restart it and hide it again).
+        added[:] = [n for n in wanted if n not in body["sources"]]
+        for name in added:
+            body["sources"][name] = body["started"]
+        return bool(added)
+
+    body, written, was_absent = _update_started(r2, now, change)
+    if was_absent:
+        print(f"failure-check: {STARTED_KEY} written (started {iso(now)}, {len(added)} judging starts of {group})")
+    elif written:
+        print(f"failure-check: {STARTED_KEY}: judging starts added for {', '.join(added)} ({group}, "
+              f"{body['started']}, the file's start)")
+    else:
+        print(f"failure-check: {STARTED_KEY} already present (started {body['started']}, every source of {group} "
+              f"has its judging start)")
+    return 0
+
+
+def judged_since(r2, group, now):
+    """Every source of `group` (`tick` or `watcher`) judged from `now`: its judging start
+    written as now, every other entry kept. writer_switch.py runs it just before the switch
+    record moves to that writer."""
+    names = list(GROUPS[group])
+
+    def change(body):
+        for name in names:
+            body["sources"][name] = iso(now)
+        return True
+
+    _update_started(r2, now, change)
+    print(f"failure-check: judging starts of {group} written ({len(names)} sources, {iso(now)})")
     return 0
 
 
@@ -165,6 +256,7 @@ def main(argv=None, opener=urllib.request.urlopen, r2=None, now=lambda: datetime
     ap.add_argument("--ran-since")
     ap.add_argument("--sources")
     ap.add_argument("--init", action="store_true")
+    ap.add_argument("--judged-since", choices=["tick", "watcher"], metavar="GROUP")
     ap.add_argument("--pause", type=float, metavar="HOURS")
     ap.add_argument("--by", choices=["pause-cron", "reprocess-year", "row-store-fill"])
     ap.add_argument("--unpause", action="store_true")
@@ -172,14 +264,17 @@ def main(argv=None, opener=urllib.request.urlopen, r2=None, now=lambda: datetime
     ap.add_argument("--try-timeout", type=float, default=TRY_TIMEOUT_S)
     ap.add_argument("--sources-file", default=SOURCES_FILE, help=argparse.SUPPRESS)
     ap.add_argument("--api", default=r2_api.API, help=argparse.SUPPRESS)  # tests point it at a local fake
+    ap.add_argument("--s3", help=argparse.SUPPRESS)  # R2's S3 interface; tests point it at a local fake
     a = ap.parse_args(argv)
 
-    if a.init or a.pause is not None or a.unpause:
+    if a.init or a.judged_since or a.pause is not None or a.unpause:
         if not a.bucket:
-            ap.error("--init, --pause and --unpause need --bucket")
-        bucket = r2 or r2_api.from_environment(a.bucket, a.api)
+            ap.error("--init, --judged-since, --pause and --unpause need --bucket")
+        bucket = r2 or r2_api.from_environment(a.bucket, a.api, a.s3)
         if a.init:
             return init(bucket, now())
+        if a.judged_since:
+            return judged_since(bucket, a.judged_since, now())
         if a.unpause:
             return unpause(bucket)
         if not a.by:

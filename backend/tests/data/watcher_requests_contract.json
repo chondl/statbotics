@@ -1,0 +1,54 @@
+{
+  "about": "The request list (the watcher-in-production plan, interface 7; the design details, 'The request list'). One object in the private bucket through which a make target, writer-switch or the nightly pass asks the production grant for a past-season run or a resynchronisation. The rig adds an entry (docs/superpowers/rig/deploy/requests_list.py: read, append, write over the ETag read, If-None-Match: * while absent, through R2's S3 interface as the switch record is, since Cloudflare's v4 object interface ignores conditions; a lost write is read again and applied again, five tries, then refused). The grant takes every entry at an alarm into its own storage and writes the list back without them over the ETag it read (watcher-starter/src/requests.ts parses; unit 4b takes). A list or an entry that breaks these rules is refused whole by both sides, never read in part. Held by docs/superpowers/rig/deploy/test_requests_list.py and watcher-starter/test/requests_contract.test.ts.",
+  "key": "watcher/requests.json",
+  "schema": 1,
+  "empty": {"schema": 1, "requests": []},
+  "entry": {
+    "id": "a UUID (8-4-4-4-12 lowercase hex) the adder makes",
+    "kind": "past-season | resync",
+    "year": "for past-season a season from 2002, an integer; for resync null",
+    "close": "boolean; true only for past-season (the trailing season's window close)",
+    "rows_only": "boolean; true only for past-season, never with close (the row store's fill of a past season)",
+    "by": "who asked: `make <target>`, `writer-switch` or `watcher-nightly` (the nightly pass's recheck of a past season, backend/src/watcher/sweep.py)",
+    "at": "when it was asked, ISO 8601 UTC to the second with Z"
+  },
+  "makers": {
+    "make reprocess-year YEAR=Y": {"kind": "past-season", "year": "Y", "close": false, "rows_only": false},
+    "make reprocess-curr-year": {"kind": "resync", "year": null, "close": false, "rows_only": false},
+    "make update-curr-year": {"kind": "resync", "year": null, "close": false, "rows_only": false},
+    "make row-store-fill YEAR=<live season>": {"kind": "resync", "year": null, "close": false, "rows_only": false},
+    "make row-store-fill YEAR=<past season>": {"kind": "past-season", "year": "Y", "close": false, "rows_only": true},
+    "writer-switch (step starter)": {"kind": "resync", "year": null, "close": false, "rows_only": false},
+    "the nightly pass (a past season whose recheck found a change)": {"kind": "past-season", "year": "Y", "close": false, "rows_only": false, "by": "watcher-nightly"},
+    "the grant at Dec 28 00:00 PT": {"kind": "past-season", "year": "the trailing season", "close": true, "rows_only": false, "note": "queued in the grant's own storage, not through the list"}
+  },
+  "valid": [
+    {"schema": 1, "requests": []},
+    {"schema": 1, "requests": [
+      {"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "resync", "year": null, "close": false, "rows_only": false, "by": "writer-switch", "at": "2026-12-31T18:00:00Z"},
+      {"id": "6fa459ea-ee8a-4ca4-894e-db77e160355e", "kind": "past-season", "year": 2025, "close": false, "rows_only": false, "by": "make reprocess-year", "at": "2026-12-31T18:01:00Z"},
+      {"id": "16fd2706-8baf-433b-82eb-8c7fada847da", "kind": "past-season", "year": 2019, "close": false, "rows_only": true, "by": "make row-store-fill", "at": "2026-12-31T18:02:00Z"},
+      {"id": "886313e1-3b8a-4372-9b90-0c9aee199e5d", "kind": "past-season", "year": 2027, "close": true, "rows_only": false, "by": "make reprocess-year", "at": "2027-12-28T08:00:00Z"}
+    ]}
+  ],
+  "invalid": [
+    {"why": "not JSON", "raw": "{\"schema\": 1, \"requests\": ["},
+    {"why": "schema", "list": {"schema": 2, "requests": []}},
+    {"why": "no requests", "list": {"schema": 1}},
+    {"why": "extra field on the list", "list": {"schema": 1, "requests": [], "more": 1}},
+    {"why": "kind", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "reprocess", "year": 2025, "close": false, "rows_only": false, "by": "make reprocess-year", "at": "2026-12-31T18:00:00Z"}]}},
+    {"why": "a resync with a year", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "resync", "year": 2026, "close": false, "rows_only": false, "by": "make reprocess-curr-year", "at": "2026-12-31T18:00:00Z"}]}},
+    {"why": "a resync with close", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "resync", "year": null, "close": true, "rows_only": false, "by": "make reprocess-curr-year", "at": "2026-12-31T18:00:00Z"}]}},
+    {"why": "a past season without a year", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "past-season", "year": null, "close": false, "rows_only": false, "by": "make reprocess-year", "at": "2026-12-31T18:00:00Z"}]}},
+    {"why": "a year before 2002", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "past-season", "year": 2001, "close": false, "rows_only": false, "by": "make reprocess-year", "at": "2026-12-31T18:00:00Z"}]}},
+    {"why": "a year as text", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "past-season", "year": "2025", "close": false, "rows_only": false, "by": "make reprocess-year", "at": "2026-12-31T18:00:00Z"}]}},
+    {"why": "close and rows_only together", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "past-season", "year": 2025, "close": true, "rows_only": true, "by": "make reprocess-year", "at": "2026-12-31T18:00:00Z"}]}},
+    {"why": "id not a UUID", "list": {"schema": 1, "requests": [{"id": "request-1", "kind": "resync", "year": null, "close": false, "rows_only": false, "by": "writer-switch", "at": "2026-12-31T18:00:00Z"}]}},
+    {"why": "the same id twice", "list": {"schema": 1, "requests": [
+      {"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "resync", "year": null, "close": false, "rows_only": false, "by": "writer-switch", "at": "2026-12-31T18:00:00Z"},
+      {"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "resync", "year": null, "close": false, "rows_only": false, "by": "writer-switch", "at": "2026-12-31T18:00:00Z"}]}},
+    {"why": "empty by", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "resync", "year": null, "close": false, "rows_only": false, "by": "", "at": "2026-12-31T18:00:00Z"}]}},
+    {"why": "at not UTC", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "resync", "year": null, "close": false, "rows_only": false, "by": "writer-switch", "at": "2026-12-31T10:00:00-08:00"}]}},
+    {"why": "missing field", "list": {"schema": 1, "requests": [{"id": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "kind": "resync", "year": null, "close": false, "by": "writer-switch", "at": "2026-12-31T18:00:00Z"}]}}
+  ]
+}

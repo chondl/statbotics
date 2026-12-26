@@ -1,6 +1,7 @@
 """The calls the grant makes to the watcher's container, on port 8080 (the interface of
 units 4 and 6): ``GET /ready`` (200 once rebuilt), ``POST /stop``, ``POST /freeze``,
-``POST /resync`` and ``POST /changed`` (``{"paths": {path: sha256}}``).
+``POST /resync``, ``POST /changed`` (``{"paths": {path: sha256}}``) and ``POST /past`` (a
+past-season run's result, ``{"year", "serial", "epoch", "close", "rows"}``).
 
 A call that changes the watcher's state is handed to the cycle's thread (`Calls`) and
 done between two cycles, so it never meets a cycle half done; the answer waits for it.
@@ -40,6 +41,20 @@ class Calls:
         return n
 
 
+PAST_FIELDS = ("close", "epoch", "rows", "serial", "year")
+
+
+def is_past_result(body: Any) -> bool:
+    """Whether ``body`` is a past-season result as the grant's contract writes it
+    (``tests/data/watcher_grant_contract.json``, ``past_runs``): exactly its five fields,
+    whole numbers for the season, serial and epoch, ``close`` true or false, ``rows`` true or
+    ``"whole"``."""
+    if not isinstance(body, dict) or sorted(body) != list(PAST_FIELDS):
+        return False
+    numbers = all(type(body[k]) is int for k in ("year", "serial", "epoch"))
+    return numbers and type(body["close"]) is bool and (body["rows"] is True or body["rows"] == "whole")
+
+
 def answer(watcher: Any, calls: Calls, method: str, path: str, body: bytes, wait_s: float = CALL_WAIT_S) -> Tuple[int, Dict[str, Any]]:
     """One call's status and JSON answer."""
     if method == "GET" and path == "/ready":
@@ -60,9 +75,23 @@ def answer(watcher: Any, calls: Calls, method: str, path: str, body: bytes, wait
             return 400, {"detail": "paths must map each path to its sha256"}
         watcher.changed_paths(paths)
         return 200, {"following": len(paths)}
+    if path == "/past":
+        # A past-season run's result, which the grant hands over once the nightly pass's
+        # check has ended (the watcher-in-production plan, interface 6): taken now,
+        # installed at the next cycle holding the right.
+        parsed = json.loads(body or b"{}")
+        if not is_past_result(parsed):
+            return 400, {"detail": "a past-season result is {year, serial, epoch, close, rows: true | \"whole\"}"}
+        watcher.past_result(parsed)
+        return 200, {"taken": True}
     if path == "/freeze":
         if not watcher.ready:
             return 503, {"ready": False}
+        if watcher.installing():
+            # A past-season result taken and not yet installed: the pass would compare the
+            # copy before it with a watcher that holds the season as last computed (a false
+            # watcher-differs between a window close and its install). The grant asks again.
+            return 409, {"detail": "a past-season result waits to be installed"}
         written = calls.put(watcher.freeze).result(timeout=wait_s)
         if written is None:
             # Not the holder of the write right, or it was found lost: the grant asks the

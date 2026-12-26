@@ -39,6 +39,9 @@ Standard library only: the image's start command runs
   ``WATCHER_TUNABLES`` (``watcher_setting``), and ``REQUIRED_WATCHER``, which
   ``--check watcher`` checks (with ``ROW_STORE_RECORDS=r2``); ``WATCHER_PASSED``,
   which ``--list watcher`` prints and the rig gives: what the grant passes at each start.
+- The refusal (the watcher-in-production plan, interface 2): ``refuse_when_watcher_writes(entry)``
+  raises ``WatcherWrites`` under ``WATCHER_RUNS=starter``, which the Makefile derives from
+  ``DATA_WRITER=watcher`` and gives the roll (``ROLL_TUNABLES``) and every job (``JOB_TUNABLES``).
 - ``SEASON_WIDE_FIELDS`` (``season_wide_left_out``): ``embedded`` by default, ``left_out``
   only in a rehearsal process (``rehearsal_problems`` refuses it elsewhere), from ship 1 of
   the season-file design to ship 3.
@@ -155,9 +158,11 @@ TUNABLE_DEFAULTS: Dict[str, str] = {
     "WATCHER_RENEW_S": "10",
     "WATCHER_BLIND_S": "145",
     # Where the match-day watcher is configured to run, for the failure check and /info
-    # (watcher_runs): `none` (production until the cutover: no watcher source is judged
+    # (watcher_runs): `none` (production while the tick writes: no watcher source is judged
     # or shown), `plain` (the plain process: the source watcher), `starter` (the watcher
-    # in Cloudflare's containers: the sources watcher, watcher-nightly and starter).
+    # in Cloudflare's containers: the sources watcher, watcher-nightly and starter; in
+    # production every writing entry point then refuses, refuse_when_watcher_writes). In
+    # production the roll and every job are given it, derived by the Makefile from DATA_WRITER.
     "WATCHER_RUNS": "none",
     # The cycle lines one watcher process sends in a UTC day at most (a day of 30 s
     # cycles), apart from RUN_LINES_PER_DAY.
@@ -236,7 +241,13 @@ ROLL_TUNABLES: Tuple[str, ...] = (
     # change them, by ship.env and a ship.
     "ROW_STORE_BATCH_ROWS",
     "ROW_STORE_PAUSE_S",
+    # Where a watcher runs, derived by the Makefile from DATA_WRITER (the watcher-in-production
+    # plan, interface 1): none under tick, starter under watcher, which turns the refusal on.
+    "WATCHER_RUNS",
 )
+# The tunables every Cloud Run job of the server is given beside REQUIRED_JOB (`--list job`):
+# WATCHER_RUNS, so a job refuses to write under DATA_WRITER=watcher as the server does.
+JOB_TUNABLES: Tuple[str, ...] = ("WATCHER_RUNS",)
 
 LOCAL_DEFAULTS: Dict[str, str] = {
     "GCS_BUCKET": "site_dev_v1",
@@ -578,6 +589,27 @@ def watcher_runs() -> str:
     return tunable("WATCHER_RUNS")
 
 
+class WatcherWrites(Exception):
+    """A writing entry point of the server refused because the watcher writes production's
+    data (the watcher-in-production plan, interface 2; ``tests/data/watcher_writes_contract.json``).
+    ``str(e)`` is the job's line ``WATCHER WRITES: <entry> refused``; a route answers 409
+    (``main.refuse_watcher_writes``)."""
+
+    def __init__(self, entry: str) -> None:
+        super().__init__(f"WATCHER WRITES: {entry} refused")
+        self.entry = entry
+
+
+def refuse_when_watcher_writes(entry: str) -> None:
+    """Called first by every writing entry point of the server (each route that writes, the
+    reprocess job and the fills' entry functions), before any lock or store call: raises
+    ``WatcherWrites(entry)`` when ``watcher_runs()`` is ``starter``, the value the Makefile
+    derives from ``DATA_WRITER=watcher``. Under ``none`` (the tick writes) and ``plain`` it
+    does nothing; a malformed ``WATCHER_RUNS`` raises ``BadSetting``."""
+    if watcher_runs() == "starter":
+        raise WatcherWrites(entry)
+
+
 def watcher_setting(name: str) -> float:
     """One of ``WATCHER_TUNABLES``: seconds above 0, or a whole number above 0 for
     ``WATCHER_WHOLE``. A malformed value raises ``BadSetting`` naming it."""
@@ -642,7 +674,7 @@ def main(argv: Tuple[str, ...]) -> int:
             by_roll = SET_BY_ROLL + SET_BY_ROLL_SECRETS
             names = tuple(n for n in REQUIRED_SERVICE if n not in by_roll)
         elif argv[1] == "job":
-            names = REQUIRED_JOB
+            names = REQUIRED_JOB + JOB_TUNABLES
         elif argv[1] == "roll":
             names = SET_BY_ROLL + ROLL_TUNABLES
         elif argv[1] == "watcher":

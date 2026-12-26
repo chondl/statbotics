@@ -23,7 +23,8 @@ the files writer. A batch's versioned files are uploaded through `site_store.mir
 by the upload process (`uploads.py`, ``WATCHER_UPLOAD_WORKERS`` at a time; the writer waits
 for its answer), then the index is written (`site_store.publish_index`: the team parts,
 ``manifest.bin`` over the version this watcher last wrote or read, then the live copies),
-then the manifest object is kept in the private bucket (``watcher/{year}/manifest.json``),
+then the manifest object is kept in the private bucket (``watcher/manifest.json``, one key
+whatever the season),
 conditional on the ETag last written, then the fixed-name files. A conflict at the index
 or the manifest object is ``watcher-lease-lost``, never re-read and re-applied. The write
 right is asked before the batch, before the index and before the fixed-name files, so a
@@ -54,6 +55,7 @@ from src.db.models import Team, TeamYear
 from src.google import site_store, storage
 from src.google.publish import Manifest, content_hash, plan_uploads
 from src.google.store_calls import record, subject_of
+from src.google.year_path import year_from_path
 from src.site.event import _read_event, _read_events, _read_team_to_events
 from src.site.home import _places
 from src.site.noteworthy import render_noteworthy, render_upcoming, upcoming_events
@@ -69,8 +71,17 @@ from src.watcher.writers import Batch, Outcome
 INDEX_KEY = site_store.INDEX_KEY
 
 
-def manifest_key(year: int) -> str:
-    return f"watcher/{year}/manifest.json"
+def manifest_key() -> str:
+    """The watcher's manifest object: one key whatever the season, so a season prep (a new
+    ``CURR_YEAR``) finds the index the watcher last wrote, and the adoption copies
+    production's index to it (the watcher-in-production plan, interface 9)."""
+    return "watcher/manifest.json"
+
+
+# An item of a files batch that asks for an index write even when the batch holds no file:
+# after a past-season result is installed, the index carries the new epoch (and, with a
+# season retired, no entry of it) though no file changed. Never a prepared file's path.
+INDEX_ONLY = INDEX_KEY
 
 
 class R2Read:
@@ -703,6 +714,13 @@ class Files:
         self._lock = threading.Lock()
         self.manifest = Manifest()
         self.manifest_etag: Optional[str] = None
+        # The index as last written or read, the one pages read: a cycle's sync of the live
+        # copies follows it (`sync_live`). It is ahead of the manifest object while an index
+        # write's live copies failed (the batch is handed over again, the object not kept).
+        self.indexed = Manifest()
+        # Held by the files writer from its index write to the manifest object kept, and by a
+        # cycle's sync for its whole run: the two never sync the live copies at once.
+        self._publishing = threading.Lock()
         # logical path -> the content digest last handed over (planned) and published
         self.planned: Dict[str, str] = {}
         # fixed-name path -> the content digest at its address (the published state)
@@ -739,6 +757,90 @@ class Files:
         # The index header the tick stamps (`stamp`), set by the watcher at each hand-over:
         # the pipeline's hist_epoch and hist_epochs, the trailing season and its windows.
         self.header: Dict[str, Any] = {"hist_epoch": 1, "hist_epochs": {}, "trailing_year": None, "trailing_windows": {}}
+        # Past seasons whose entries leave the index at its next write (an installed
+        # past-season result: its pages resolve under its year epoch, as
+        # `year_epoch.publish_past_year` removes them; with window close, the season the
+        # watcher stopped computing, an event TBA dropped from it among them).
+        self.drop_years: Set[int] = set()
+        # The items index batches handed over (`index_batch`), which no render makes.
+        self.index_items: Set[str] = set()
+
+    def index_batch(self, fixed: Dict[str, bytes]) -> Dict[str, bytes]:
+        """A batch's items that write the index though no file changed, then ``fixed`` after
+        it. No render makes these items, so a write that fails is handed over again by
+        `unwritten_index` at every next cycle until it is written, whether or not the cycle
+        renders anything."""
+        with self._lock:
+            self.planned[INDEX_ONLY] = content_hash(b"")
+            for path, data in fixed.items():
+                self.planned[path] = content_hash(data)
+            self.index_items |= {INDEX_ONLY, *fixed}
+        return {INDEX_ONLY: b"", **fixed}
+
+    def unwritten_index(self) -> Dict[str, bytes]:
+        """The items of an index batch whose write failed, taken to be handed over again: a
+        write that fails again keeps them (`_settle`), one that succeeds is done with them."""
+        with self._lock:
+            taken = {p: d for p, d in self.unwritten.items() if p in self.index_items}
+            for p in taken:
+                del self.unwritten[p]
+        return taken
+
+    def drop_season(self, year: int) -> None:
+        """The season's entries (all but its tables, which the index never names here) leave
+        the index at its next write."""
+        with self._lock:
+            self.drop_years.add(year)
+
+    def sync_live(self, now_ms: int) -> List[str]:
+        """The live copies brought in line with the index this watcher last wrote or read, at
+        ``now_ms`` (the details, "Live copies every cycle"): the live set follows the clock,
+        so an event entering its window gets its copy at the next cycle, written or not. The
+        copy record is read first and written over the ETag read, as the tick's gate does
+        (`site_store.sync_live_copies_at_gate`). The addresses to purge: each live copy made
+        or deleted, at the data address (none without one, the plain process). A copy that
+        fails is logged and is ``live-copy-behind`` once the copies have differed 15 minutes,
+        as at the tick; the next cycle repairs it.
+
+        It syncs to the index as published (`indexed`), read after the copy record. While the
+        files writer is between its index write and keeping the manifest object
+        (`_publishing` held), this cycle syncs nothing: that index write syncs the live copies
+        itself, and the next cycle syncs to it. The events lists the live set reads are read
+        once."""
+        if self.lost or not self.may_write():
+            return []
+        if not self._publishing.acquire(blocking=False):
+            return []
+        try:
+            return self._sync_live(now_ms)
+        finally:
+            self._publishing.release()
+
+    def _sync_live(self, now_ms: int) -> List[str]:
+        backend = site_store._backend()
+        record = site_store._read_record(backend)
+        with self._lock:
+            manifest = self.indexed
+        if not manifest.blobs:
+            return []  # nothing published yet: the first index write syncs them
+        held = dict(record[0].copies) if record[0] is not None else {}
+        bucket = R2Read()
+        desired = site_store.desired_live_copies(
+            manifest.blobs, site_store._live_events(manifest, now_ms, bucket), constants.CURR_YEAR, now_ms
+        )
+        try:
+            result = site_store.sync_live_copies(manifest, now_ms=now_ms, bucket=bucket, record=record, desired=desired)
+        except site_store.MirrorWriteError as e:
+            # Recorded as the tick records it (live-copy-behind after 15 minutes, at once when
+            # the copy record cannot be written); the next cycle syncs again (kept,
+            # allowed_fallbacks.json).
+            site_store.live_copies_failed(e)
+            return []
+        site_store.live_copies_synced(result)
+        changed = sorted({p for p, key in desired.items() if held.get(p) != key} | (set(held) - set(desired)))
+        if self.data_url is None or not changed:
+            return []
+        return purge_urls(self.data_url, False, changed, [])
 
     def stamp(self, manifest: Manifest) -> None:
         """The index header as the tick's publish writes it on the same state: the global
@@ -756,7 +858,7 @@ class Files:
     def load(self, years: Optional[List[int]] = None) -> None:
         """The private manifest object, the index's ETag and the fixed-name files of the
         live seasons (``years``), read at the start and again at a handover."""
-        got = self.store.read(manifest_key(constants.CURR_YEAR))
+        got = self.store.read(manifest_key())
         index_etag = site_store.index_etag()
         fixed: Dict[str, bytes] = {}
         for year in years or [constants.CURR_YEAR]:
@@ -769,6 +871,8 @@ class Files:
                 self.manifest, self.manifest_etag = Manifest(), None
             else:
                 self.manifest, self.manifest_etag = Manifest.from_json(got.body), got.etag
+            # The manifest object is the record of the index this writer published last.
+            self.indexed = self.manifest
             self.index_etag = index_etag
             self.unwritten = {}
             self.planned = {p: self.manifest.hash_for(p) or "" for p in self.manifest.blobs}
@@ -822,6 +926,8 @@ class Files:
                     changed[path] = data
                     self.planned[path] = digest
             for path, data in self.unwritten.items():
+                if path in self.index_items:
+                    continue  # handed over again by `unwritten_index`, every cycle
                 if path not in changed and self.planned.get(path) == content_hash(data):
                     changed[path] = data
         return changed
@@ -882,7 +988,9 @@ class Files:
         if self.lost or not self.may_write():
             return self._settle(batch, set(), set(batch.items), {"purged": False, "class_a": 0})
         fixed = {p: d for p, d in batch.items.items() if is_fixed(p)}
-        files: Dict[str, bytes] = {p: d for p, d in batch.items.items() if not is_fixed(p)}
+        files: Dict[str, bytes] = {p: d for p, d in batch.items.items() if not is_fixed(p) and p != INDEX_ONLY}
+        with self._lock:
+            dropping = set(self.drop_years)
         with self._lock:
             prev = deepcopy(self.manifest)
         plan = plan_uploads(files, prev, clock.now().isoformat())
@@ -896,10 +1004,12 @@ class Files:
         written_keys = [k for k in jobs if logical_of[k] not in failed]
         uploaded = len(written_keys)
         live_written: List[str] = []
-        indexed = bool(files)
+        indexed = bool(files) or INDEX_ONLY in batch.items or bool(dropping)
         if indexed:
             new = deepcopy(prev)
             plan.apply(new)
+            for path in [p for p in new.blobs if year_from_path(p) in dropping and not p.startswith("parquet/")]:
+                del new.blobs[path]
             self.stamp(new)
             new.cycle = clock.now().isoformat()
             now_ms = clock.now_ms()
@@ -907,13 +1017,18 @@ class Files:
             before_live = site_store.desired_live_copies(
                 prev.blobs, site_store._live_events(prev, now_ms, bucket), constants.CURR_YEAR, now_ms
             ) if prev.blobs else {}
-            if not self.may_write() or not self._index(new, bucket):
-                return self._settle(batch, set(), set(batch.items), {"purged": False, "class_a": uploaded})
-            after_live = site_store.desired_live_copies(
-                new.blobs, site_store._live_events(new, now_ms, bucket), constants.CURR_YEAR, now_ms
-            )
-            if not self._keep_manifest(new):
-                return self._settle(batch, set(), set(batch.items), {"purged": False, "class_a": uploaded})
+            # From the index write to the manifest object kept, no cycle syncs the live copies
+            # (`sync_live`): the index write syncs them itself.
+            with self._publishing:
+                if not self.may_write() or not self._index(new, bucket):
+                    return self._settle(batch, set(), set(batch.items), {"purged": False, "class_a": uploaded})
+                after_live = site_store.desired_live_copies(
+                    new.blobs, site_store._live_events(new, now_ms, bucket), constants.CURR_YEAR, now_ms
+                )
+                if not self._keep_manifest(new):
+                    return self._settle(batch, set(), set(batch.items), {"purged": False, "class_a": uploaded})
+            with self._lock:
+                self.drop_years -= dropping
             live_written = sorted(
                 {p for p, key in after_live.items() if before_live.get(p) != key} | (set(before_live) - set(after_live))
             )
@@ -965,13 +1080,15 @@ class Files:
             if isinstance(e, site_store.LiveCopiesAfterIndexFailed):
                 with self._lock:
                     self.index_etag = e.index_etag
+                    self.indexed = manifest
             return False
         with self._lock:
             self.index_etag = etag
+            self.indexed = manifest
         return True
 
     def _keep_manifest(self, manifest: Manifest) -> bool:
-        key = manifest_key(constants.CURR_YEAR)
+        key = manifest_key()
         try:
             etag = self.store.write(key, manifest.to_json().encode("utf-8"), self.manifest_etag)
         except self.store.StoreConflict:

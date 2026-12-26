@@ -92,6 +92,9 @@ def test_the_sources_table_is_loaded_from_sources_json():
         "watcher",
         "watcher-nightly",
         "starter",
+        "writer-switch",
+        "past-season-run",
+        "writer-switch-jobs",
     ]
     # The API's leading indicator's source: no run, no schedule, never late or counted.
     api = failures.SOURCES["api"]
@@ -110,6 +113,7 @@ def test_the_sources_table_is_loaded_from_sources_json():
         deadline_s=1800,
         late={"rule": "no-finish", "minutes": 15},
         visible={"minutes": 15},
+        open_s=3600,
     )
     assert failures.SOURCES["cycle-current"].job is None
     assert failures.SOURCES["job-reprocess"].late == {"rule": "never"}
@@ -1070,3 +1074,238 @@ def test_outside_tests_the_hook_is_off_and_a_run_keeps_nothing_in_memory(private
         with failures.run("tick"):
             raise KeyError("boom")
     assert failures.OBSERVED is None
+
+
+# --- judging by the switch record (the watcher-in-production plan, unit 1) ----------------
+#
+# In production (not a rehearsal process) the group of sources judged follows the switch record
+# ``watcher/writer_state.json``; each source's lateness counts from the later of its last finish
+# (the calendar's time for ``calendar-age``) and its own judging start in ``_started.json``'s
+# ``sources``; a judged source without one is the item ``no-start``. The suite runs in local
+# mode, so these tests turn production's judging on through ``failures.judged_by_record``.
+
+import writer_fakes  # noqa: E402
+from src import writer_state  # noqa: E402
+
+CONTRACT = json.loads((Path(__file__).parent / "data" / "writer_state_contract.json").read_text())
+GROUPS = CONTRACT["judged"]["groups"]
+
+
+@pytest.fixture
+def by_record(monkeypatch):
+    monkeypatch.setattr(failures, "judged_by_record", lambda: True)
+
+
+def entries(at: datetime, group: str) -> dict:
+    return {name: iso(at) for name in GROUPS[group]}
+
+
+def calendar(private, written: datetime, windows=()) -> None:
+    put(private, failures.CALENDAR_KEY,
+        {"schema": 1, "watch_windows": [list(w) for w in windows], "written_ms": int(written.timestamp() * 1000)})
+
+
+def ms(t: datetime) -> int:
+    return int(t.timestamp() * 1000)
+
+
+def test_production_judges_by_the_record_and_a_rehearsal_or_local_process_by_where(monkeypatch):
+    """Production is the server and its jobs given PROD=True and none of the rehearsal's
+    settings; a rehearsal process and a local run judge by ``sources.json``'s ``where``."""
+    for name in ("CLOCK_PLAN", "CURRENT_SEASON", "TBA_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PROD", "True")
+    assert failures.judged_by_record() is True
+    monkeypatch.setenv("CURRENT_SEASON", "2026")
+    assert failures.judged_by_record() is False
+    monkeypatch.delenv("CURRENT_SEASON")
+    monkeypatch.setenv("PROD", "False")
+    assert failures.judged_by_record() is False
+
+
+def test_the_two_new_sources_are_the_contract_s():
+    table = {s["name"]: s for s in json.loads(SOURCES_FILE.read_text())["sources"]}
+    for name, entry in CONTRACT["judged"]["new_sources"].items():
+        assert table[name] == entry
+    assert set(writer_state.GROUPS) == set(writer_state.BY_WRITER.values())
+    for group in writer_state.GROUPS.values():
+        assert set(group) <= set(failures.SOURCES)
+
+
+def test_judged_group_follows_switch_record(private, clock, by_record):
+    """With no source's record at all, every judging start at T0 and 30 hours gone, what is late
+    is exactly the late-capable sources of the group the record names: an absent record is a
+    settled tick."""
+    writer_fakes.seed_started(iso(T0 - timedelta(days=30)), {n: iso(T0) for n in failures.SOURCES})
+    at = T0 + timedelta(hours=30)
+
+    def late():
+        return sorted(i.source for i in failures.verdict(at).failing if i.reason == "late")
+
+    tick_late = ["job-blob-collection", "job-icon-update", "job-tba-sweep", "job-team-refresh", "tick"]
+    assert late() == tick_late  # absent
+    writer_fakes.seed_record("tick")
+    assert late() == tick_late
+    writer_fakes.seed_record("watcher")
+    # No calendar: no watch day for the watcher, and the starter late from its judging start.
+    assert late() == ["starter", "watcher-nightly"]
+    writer_fakes.seed_record("switching", "drained", bound_at=iso(at - timedelta(seconds=1)))
+    assert late() == ["writer-switch"]
+    writer_fakes.seed_record("returning", "begun", bound_at=iso(at - timedelta(seconds=1)))
+    assert late() == ["writer-switch"]
+    # /info shows the judged group's records only.
+    with failures.run("tick"):
+        pass
+    assert "tick" not in failures.public_record()
+    writer_fakes.seed_record("tick")
+    assert "tick" in failures.public_record()
+
+
+def test_switching_past_bound_is_late(private, clock, by_record):
+    """Under ``switching`` (and ``returning``) the source ``writer-switch`` alone is judged: late
+    once the record's ``bound_at`` passes, so a ship that died mid-switch makes the check 503; a
+    record moved past its step clears it. A pause window does not hold it."""
+    writer_fakes.seed_started(iso(T0))
+    bound = T0 + timedelta(minutes=10)
+    writer_fakes.seed_record("switching", "paused", bound_at=iso(bound))
+    put(private, failures.PAUSE_KEY, {"schema": 1, "until": iso(T0 + timedelta(hours=6))})
+    assert failures.verdict(bound).ok
+    v = failures.verdict(bound + timedelta(seconds=1))
+    assert reasons(v.failing) == [("writer-switch", "late", None, None)]
+    assert v.failing[0].at == iso(bound)
+    assert failures.check_title(v.failing[0]) == (
+        "Writer switch late: the switch record has not moved past its step by its bound"
+    )
+    writer_fakes.seed_record("switching", "drained", bound_at=iso(bound + timedelta(hours=1)))
+    assert failures.verdict(bound + timedelta(seconds=1)).ok
+
+
+def test_no_record_value_judges_nothing(private, clock, by_record):
+    """Every value of the record judges a group with a source that can be late, so no state of
+    the switch leaves the check answering 200 while no writer runs; a record that does not parse
+    is ``record-unreadable`` and judges nothing else."""
+    for writer in writer_state.STEPS:
+        group = writer_state.GROUPS[writer_state.judged_group({"writer": writer})]
+        assert any(
+            failures.SOURCES[n].late["rule"] != "never" and failures.SOURCES[n].visible.get("counted") is not False
+            for n in group
+        ), writer
+    writer_fakes.seed_started(iso(T0), {n: iso(T0) for n in failures.SOURCES})
+    put(private, writer_state.KEY, b'{"schema": 1,')
+    v = failures.verdict(T0 + timedelta(minutes=1))
+    assert reasons(v.failing) == [("writer_state", "record-unreadable", None, None)]
+    assert failures.check_title(v.failing[0]) == f"Failure record unreadable: {writer_state.KEY}"
+    assert failures.public_record() == {"writer_state": {"unreadable": True}}
+
+
+def test_source_late_from_own_start(private, clock, by_record):
+    """A source that has never finished is late from its own judging start, not the global
+    one: a new source is not late at birth."""
+    writer_fakes.seed_started(iso(T0 - timedelta(days=30)), entries(T0, "tick"))
+    assert failures.verdict(T0 + timedelta(minutes=15)).ok
+    v = failures.verdict(T0 + timedelta(minutes=15, seconds=1))
+    assert reasons(v.failing) == [("tick", "late", None, None)]
+    assert v.failing[0].at == iso(T0 + timedelta(minutes=15))
+
+
+def test_way_back_with_old_finishes_not_late(private, clock, by_record):
+    """The tick judged again after weeks (the way back): finishes a week old, judging starts
+    now. Nothing is late at once; the tick is late 15 minutes after its start and a daily job
+    26 h after."""
+    clock.at = T0 - timedelta(days=7)
+    finish_all(clock)
+    clock.at = T0
+    writer_fakes.seed_started(iso(T0 - timedelta(days=30)), entries(T0, "tick"))
+    assert failures.verdict(T0).ok
+    assert failures.verdict(T0 + timedelta(minutes=15)).ok
+    assert reasons(failures.verdict(T0 + timedelta(minutes=15, seconds=1)).failing) == [("tick", "late", None, None)]
+    v = failures.verdict(T0 + timedelta(hours=26, seconds=1))
+    assert {i.source for i in v.failing if i.reason == "late"} >= {"job-blob-collection", "job-icon-update"}
+
+
+def test_first_ship_keeps_a_source_already_going_late_on_its_clock(private, clock, by_record):
+    """The first ship of the judging starts (failure-init writes each missing start as the
+    file's own ``started``, 30 days old): every source last finished 25 h before the ship, so a
+    daily job is late 1 h after the ship, as before the ship, not 26 h after it."""
+    ship = T0
+    clock.at = ship - timedelta(hours=25)
+    finish_all(clock)
+    clock.at = ship
+    started_at = iso(ship - timedelta(days=30))
+    writer_fakes.seed_started(started_at, {n: started_at for n in GROUPS["tick"]})
+    late = {i.source for i in failures.verdict(ship + timedelta(hours=1, seconds=1)).failing if i.reason == "late"}
+    assert {"job-icon-update", "job-blob-collection", "tick"} <= late
+
+
+def test_a_run_left_open_counts_from_the_later_of_its_start_and_the_judging_start(private, clock, by_record):
+    put(private, "failures/cycle-current.json", {
+        "schema": 1, "source": "cycle-current", "last_started": iso(T0 - timedelta(days=7)),
+        "last_finished": iso(T0 - timedelta(days=8)), "failures": [], "notes": [],
+    })
+    writer_fakes.seed_started(iso(T0 - timedelta(days=30)), entries(T0, "tick"))
+    for name in ("tick", "job-blob-collection", "job-tba-sweep", "job-team-refresh", "job-icon-update"):
+        with failures.run(name, long=name != "tick"):
+            pass
+    assert failures.verdict(T0 + timedelta(minutes=14)).ok
+    v = failures.verdict(T0 + timedelta(minutes=20, seconds=1))
+    open_ = [i for i in v.failing if i.source == "cycle-current"]
+    assert reasons(open_) == [("cycle-current", "not-finished", None, None)]
+    assert open_[0].at == iso(T0 + timedelta(minutes=20))
+
+
+def test_calendar_age_from_judging_start(private, clock, by_record):
+    """The starter's calendar age counts from the later of the calendar's time and the
+    starter's judging start: a calendar a week old is not late at once after a switch, and with
+    no calendar at all the starter is late 150 s after its start (no starter running)."""
+    writer_fakes.seed_record("watcher")
+    writer_fakes.seed_started(iso(T0), entries(T0, "watcher"))
+
+    def starter_late(at):
+        return [i.at for i in failures.verdict(at).failing if i.source == "starter"]
+
+    assert starter_late(T0 + timedelta(seconds=150)) == []
+    assert starter_late(T0 + timedelta(seconds=151)) == [iso(T0 + timedelta(seconds=150))]
+    calendar(private, T0 - timedelta(days=7))
+    assert starter_late(T0 + timedelta(seconds=150)) == []
+    assert starter_late(T0 + timedelta(seconds=151)) == [iso(T0 + timedelta(seconds=150))]
+    calendar(private, T0 + timedelta(seconds=100))
+    assert starter_late(T0 + timedelta(seconds=250)) == []
+    assert starter_late(T0 + timedelta(seconds=251)) == [iso(T0 + timedelta(seconds=250))]
+
+
+def test_judged_source_without_start_fails(private, clock, by_record):
+    """A judged source with no judging start is the failing item ``no-start``, whatever its
+    record; a source outside the judged group needs none, and neither does ``writer-switch``."""
+    writer_fakes.seed_started(iso(T0), {n: iso(T0) for n in GROUPS["tick"] if n != "job-icon-update"})
+    finish_all(clock)
+    v = failures.verdict(T0 + timedelta(minutes=1))
+    assert reasons(v.failing) == [("job-icon-update", "no-start", None, None)]
+    assert failures.check_title(v.failing[0]) == (
+        "Judging not started: job-icon-update has no judging start in failures/_started.json"
+    )
+    writer_fakes.seed_record("switching", "prepared", bound_at=iso(T0 + timedelta(hours=1)))
+    assert failures.verdict(T0 + timedelta(minutes=1)).ok
+    writer_fakes.seed_started(iso(T0))
+    writer_fakes.seed_record("tick")
+    assert {i.reason for i in failures.verdict(T0 + timedelta(minutes=1)).failing} == {"no-start"}
+
+
+def test_watcher_late_without_any_cycle(private, clock, by_record):
+    """On a watch day a watcher that has never finished a cycle is late 145 s after its judging
+    start (as built, the rule needed a finish)."""
+    writer_fakes.seed_record("watcher")
+    writer_fakes.seed_started(iso(T0), entries(T0, "watcher"))
+    calendar(private, T0 + timedelta(seconds=120), [(ms(T0 - timedelta(hours=1)), ms(T0 + timedelta(hours=1)))])
+
+    def watcher_late(at):
+        return [i.at for i in failures.verdict(at).failing if i.source == "watcher"]
+
+    assert watcher_late(T0 + timedelta(seconds=145)) == []
+    assert watcher_late(T0 + timedelta(seconds=146)) == [iso(T0 + timedelta(seconds=145))]
+
+
+def test_the_started_file_s_sources_are_read_and_a_malformed_one_is_unreadable(private, clock, by_record):
+    put(private, failures.STARTED_KEY, {"schema": 1, "started": iso(T0), "sources": {"tick": "yesterday"}})
+    assert ("_started", "record-unreadable", None, None) in reasons(failures.verdict(T0).failing)
+    put(private, failures.STARTED_KEY, {"schema": 1, "started": iso(T0), "sources": []})
+    assert ("_started", "record-unreadable", None, None) in reasons(failures.verdict(T0).failing)

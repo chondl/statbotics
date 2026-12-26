@@ -147,6 +147,15 @@ Recorded Wed 2026-12-23, left open by the build of the match-day watcher
 [the plan](plans/2026-12-23-match-day-watcher-plan.md)). Each is small and has its own test
 when built; none changes production before the cutover.
 
+### Pages keep the index and files 30 s instead of 60 s
+
+Left out of [the watcher in production](specs/2026-12-24-watcher-in-production-design.md)
+on Thu 2026-12-24, which meets its 5-minute bound with today's 60 s. Wanted: once the
+watcher writes every 30 s, a page sees a change up to 30 s sooner
+(`frontend/src/api/core/reader.ts`, `freshness.ts`). Open: whether the gain is worth the
+added index reads, and the blob collection's grace (`BLOB_GRACE`), which is derived from
+the index's lifetime and must still cover it.
+
 ### Retention of the journal's parts
 
 Each cycle with lines writes a part of its own under `watcher/{year}/seen/` and

@@ -1,6 +1,6 @@
 """The copy of the past seasons' team years into the private bucket, for the watcher, which
 holds no Google credential (the match-day watcher's design details, "Running beside
-production until the cutover" and "Credentials").
+production until the writer switch" and "Credentials").
 
 The watcher reads two things from it:
 
@@ -24,14 +24,19 @@ conditional on the copy read just before it (``src/watcher/store.py``); a write 
 another copy is ``write-failed`` naming the key and stops the copy, and the next copy writes
 it again.
 
-Run by the reprocess job, which holds both Google's identity and the R2 key:
-``python -m src.watcher.seed_copy`` (source ``job-reprocess``). Every past-season reprocess
-calls ``copy_past_seasons`` from the cutover on.
+Made in production by the adoption (``python -m src.watcher.adopt``, ``src/watcher/adopt.py``)
+at the writer switch, from the same table directory as the rest of what it copies, each object
+on its own ``ADOPT`` line; from then on the watcher installs each past-season run's result
+into the copy and the index header (the watcher-in-production design, "Where Google's jobs
+go": the past seasons' copy). ``python -m src.watcher.seed_copy`` (source ``job-reprocess``,
+a job holding both Google's identity and the R2 key) makes it alone, for the rehearsal and
+the measurements. Not refused under ``WATCHER_RUNS=starter``: it writes only the private
+bucket's ``watcher/`` keys, which nothing in production reads before the adoption.
 """
 
 import io
 import os
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -95,12 +100,18 @@ def combined(tables: List[pa.Table]) -> bytes:
     return buf.getvalue()
 
 
-def copy_past_seasons() -> Dict[str, int]:
+Write = Callable[[str, bytes], bool]
+
+
+def copy_past_seasons(base: Optional[str] = None, write: Write = _put) -> Dict[str, int]:
     """Copy each past season's team years table, then the combined table; returns the
-    counts ``written`` and ``unchanged`` (objects)."""
+    counts ``written`` and ``unchanged`` (objects). ``base``: the table directory to read
+    (one taken now when None); ``write``: how each object is written (``_put``; the
+    adoption's prints its own line per object)."""
     from src.db_duckdb import main as db_duckdb
 
-    base, _ = db_duckdb.snapshot()
+    if base is None:
+        base, _ = db_duckdb.snapshot()
     counts = {"written": 0, "unchanged": 0}
     tables: List[pa.Table] = []
     for year in past_seasons():
@@ -110,7 +121,7 @@ def copy_past_seasons() -> Dict[str, int]:
         with open(path, "rb") as f:
             body = f.read()
         tables.append(pq.read_table(io.BytesIO(body)))
-        outcome = "written" if _put(seed_key(year), body) else "unchanged"
+        outcome = "written" if write(seed_key(year), body) else "unchanged"
         counts[outcome] += 1
         print(f"SEED COPY {seed_key(year)} {outcome} bytes={len(body)}")
     if not tables:
@@ -118,7 +129,7 @@ def copy_past_seasons() -> Dict[str, int]:
         store_calls.record("read-failed", f"{PARQUET_PREFIX}/team_years")
         raise SeedTableMissing("the table index holds no past season's team years")
     body = combined(tables)
-    outcome = "written" if _put(PAST_KEY, body) else "unchanged"
+    outcome = "written" if write(PAST_KEY, body) else "unchanged"
     counts[outcome] += 1
     print(f"SEED COPY {PAST_KEY} {outcome} bytes={len(body)} seasons={len(tables)}")
     return counts
@@ -166,8 +177,9 @@ def _table_path(base: str, year: int, table: str) -> Optional[str]:
     return path
 
 
-def copy_past_inputs() -> Dict[str, int]:
-    """Copy the past inputs above; returns the counts ``written`` and ``unchanged``."""
+def copy_past_inputs(base: Optional[str] = None, write: Write = _put) -> Dict[str, int]:
+    """Copy the past inputs above; returns the counts ``written`` and ``unchanged``.
+    ``base`` and ``write`` as ``copy_past_seasons``'s."""
     import json
 
     import orjson
@@ -179,11 +191,12 @@ def copy_past_inputs() -> Dict[str, int]:
     from src.site.records_files import summary_key
     from src.site.records_publish import ALL_TIME_STARTED
 
-    base, _ = db_duckdb.snapshot()
+    if base is None:
+        base, _ = db_duckdb.snapshot()
     counts = {"written": 0, "unchanged": 0}
 
     def put(key: str, body: bytes) -> None:
-        counts["written" if _put(key, body) else "unchanged"] += 1
+        counts["written" if write(key, body) else "unchanged"] += 1
 
     events: List[pa.Table] = []
     teams: set = set()

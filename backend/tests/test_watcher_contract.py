@@ -128,6 +128,9 @@ class _Watcher:
     def freeze(self):
         return "watcher/2026/frozen.json.zst"
 
+    def installing(self):
+        return False
+
 
 class _Calls(server.Calls):
     def put(self, work):
@@ -143,6 +146,80 @@ def test_the_watcher_answers_the_grants_calls_as_written():
         body = b"" if call["body"] is None else json.dumps(call["body"]).encode()
         status, _ = server.answer(_Watcher(), _Calls(), call["method"], call["path"], body)
         assert status == call["status"], call
+
+
+class _PastWatcher(_Watcher):
+    def __init__(self):
+        self.results = []
+
+    def past_result(self, result):
+        self.results.append(result)
+
+    def installing(self):
+        return bool(self.results)
+
+
+def test_no_freeze_while_a_past_season_result_waits_to_be_installed():
+    """Between taking a result and installing it the watcher holds a season the past copy
+    does not (a window close's season, still as last computed): it answers ``/freeze`` 409,
+    so the grant starts no nightly pass that would read the two apart as ``watcher-differs``,
+    and asks again at its next cycle."""
+    p = GRANT["past_runs"]
+    w = _PastWatcher()
+    assert server.answer(w, _Calls(), "POST", "/freeze", b"")[0] == 200
+    call = p["grant_to_container"][0]
+    server.answer(w, _Calls(), call["method"], call["path"], json.dumps(call["body"]).encode())
+    status, body = server.answer(w, _Calls(), "POST", "/freeze", b"")
+    assert (status, body) == (p["freeze_while_installing"]["status"], {"detail": "a past-season result waits to be installed"})
+
+
+def test_the_watcher_answers_the_grants_past_calls_as_written():
+    """``POST /past`` with each body the grant hands over is taken (200), to be installed at
+    the watcher's next cycle; a body outside the contract's shape is refused (400) and
+    taken nowhere."""
+    p = GRANT["past_runs"]
+    w = _PastWatcher()
+    for call in p["grant_to_container"]:
+        status, _ = server.answer(w, _Calls(), call["method"], call["path"], json.dumps(call["body"]).encode())
+        assert status == call["status"], call
+    assert w.results == [call["body"] for call in p["grant_to_container"]]
+    for bad in ({"year": 2025}, {**p["grant_to_container"][0]["body"], "rows": False},
+                {**p["grant_to_container"][0]["body"], "epoch": "3"}):
+        status, _ = server.answer(w, _Calls(), "POST", "/past", json.dumps(bad).encode())
+        assert status == 400, bad
+    assert len(w.results) == len(p["grant_to_container"])
+
+
+def test_a_past_season_run_reports_its_result_as_written(monkeypatch):
+    """The run reads its season and serial from the instance name the grant gave it, and
+    ends by ``POST /past-done`` with exactly the contract's body; an answer other than 200
+    is raised, so the run ends without a result (the grant's ``past-run-ended``)."""
+    from src.watcher import past_run
+
+    p = GRANT["past_runs"]
+    for name, value in p["container_env"].items():
+        monkeypatch.setenv(name, value)
+    assert past_run.instance_serial(settings.required("WATCHER_INSTANCE"), int(p["command"][-1])) == 1
+    with pytest.raises(past_run.NotThisRun):
+        past_run.instance_serial(GRANT["watcher_instance"], 2025)
+    with pytest.raises(past_run.NotThisRun):
+        past_run.instance_serial(p["instance"], 2019)
+    for x in p["run_to_grant"]:
+        if x["from"] != p["instance"] and not x["from"].startswith("past-"):
+            continue
+        sent = []
+
+        def post(path, body, x=x):
+            sent.append((path, body))
+            return x["status"], x["answer"]
+
+        b = x["body"]
+        if x["status"] == 200:
+            past_run.report(b["year"], b["serial"], b["epoch"], b["close"], b["rows"], post=post)
+        else:
+            with pytest.raises(past_run.ResultRefused):
+                past_run.report(b["year"], b["serial"], b["epoch"], b["close"], b["rows"], post=post)
+        assert sent == [(x["path"], b)]
 
 
 def test_the_container_settings_are_the_ones_the_watcher_reads(monkeypatch):
@@ -221,6 +298,24 @@ def test_the_starter_record_is_read_as_written(private, monkeypatch):
     monkeypatch.setattr(failures, "now", lambda: at)
     starter = [(i.reason, i.kind, i.subject) for i in failures.verdict(at).failing if i.source == "starter"]
     assert starter == [("failed", "purge-failed", "purge")]
+
+
+def test_every_failure_kind_the_grant_writes_is_a_kind_of_the_failure_check():
+    """The grant writes the records of ``starter`` and ``past-season-run`` itself
+    (``watcher-starter/src/record.ts``): each failure kind it writes is one the failure
+    check knows and titles, so a failing item reaches Sentry with its title."""
+    import re
+
+    text = (Path(__file__).resolve().parents[2] / "watcher-starter" / "src" / "record.ts").read_text()
+    kinds = set()
+    for name in ("FAILURE_KINDS", "PAST_FAILURE_KINDS"):
+        listed = re.search(rf"export const {name} = \[([^\]]*)\]", text)
+        assert listed is not None, name
+        kinds |= set(re.findall(r'"([a-z-]+)"', listed.group(1)))
+    assert {"purge-failed", "past-run-ended", "requests-refused", "request-refused", "past-refused"} <= kinds
+    for kind in kinds:
+        assert kind in failures.KINDS_FAILURE, kind
+        assert failures.title("starter", kind, None), kind
 
 
 class _Answer:

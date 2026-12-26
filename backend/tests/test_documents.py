@@ -175,7 +175,9 @@ def test_the_make_command_pattern_finds_the_wordings_it_must():
 
 
 # The documents the way-back table names (requirements F3.1; details, "The way
-# back: what goes and what stays").
+# back: what goes and what stays"). The bare words "way back" are not in the pattern: since
+# the watcher-in-production design they name its return of production to the tick, a thing
+# the operating documents describe; the old frontend's way back is found by its own wordings.
 OPERATING_DOCUMENTS = (
     "CLAUDE.md",
     "backend/CLAUDE.md",
@@ -187,7 +189,7 @@ OPERATING_DOCUMENTS = (
     "docs/superpowers/rig/RIG.md",
 )
 WAY_BACK = re.compile(
-    r"way back|site-route-back|keeps its last image|read-triggered|"
+    r"site-route-back|keeps its last image|read-triggered|"
     r"frontend deployed before|keeps its layout|readable by the old frontend|"
     r"schema-1 `blobs` map|ping route stays|`yarn start`|next start",
     re.I,
@@ -222,6 +224,9 @@ def test_the_way_back_pattern_finds_the_wordings_it_must():
         assert _way_back_named("x.md", text), text
     kept = "## 11. The decommissioning\n\nThe Cloud Run service `statbotics-web-pp` goes.\n"
     assert _way_back_named("x.md", kept) == []
+    # The watcher-in-production design's way back (production returned to the tick) is
+    # described, by that name.
+    assert _way_back_named("x.md", "**The way back** (`DATA_WRITER=tick` merged and shipped)") == []
 
 
 def test_the_root_claude_md_says_how_to_check_that_the_mirror_runs_well():

@@ -15,9 +15,13 @@
 //    wait for its `/ready`, ask the old one to `/stop`, give the right to the new one once
 //    the old one's has ended (the new one then reads the records again before writing);
 // 4. start the nightly pass at 03:00 Pacific, after the running watcher froze its answers;
-// 5. write the calendar's state to `watcher/calendar.json` in the private bucket, which the
+// 5. take the request list (`watcher/requests.json`, requests.ts): a resynchronisation joins
+//    what is pending for the watcher, a past-season run joins the queue; start the queue's runs
+//    one at a time, and hand each result to the watcher when the nightly check allows (past.ts);
+// 6. write the calendar's state to `watcher/calendar.json` in the private bucket, which the
 //    failure check reads to judge the source `watcher`'s `late`, and the age of which judges
-//    the source `starter`'s (a grant that stopped cycling writes no calendar).
+//    the source `starter`'s (a grant that stopped cycling writes no calendar), and the records
+//    of the sources `starter` and `past-season-run`.
 //
 // An instance is named and saved before its container starts, and started again under the
 // same name until its start is done (`starting`), so a start cut half way neither leaves a
@@ -25,7 +29,8 @@
 //
 // The container reaches the grant through StarterEntrypoint at `starter.internal`:
 // `/lease`, `/lease/renew` and `/purge` (the write right and the purge), and from the
-// nightly pass `/changed` and `/resync`, which the grant hands to the watcher. A purge
+// nightly pass `/changed` and `/resync`, which the grant hands to the watcher, and from a
+// past-season run `/past-done`, its result. A purge
 // that is refused, by the starter or by Cloudflare, is the failure `purge-failed` of the
 // source `starter`, in the record it writes beside the calendar (`failures/starter.json`,
 // record.ts). The settled requests and answers are
@@ -36,8 +41,23 @@ import { dated, liveSeasons, NIGHTLY_HOUR, nightlyDue, pacific, watchDay, watchW
 import { calendarTime, wall } from "./clock";
 import type { Ended, InstanceState, Kind, Reply } from "./instance";
 import { ended, lease, renew, type LeaseState } from "./lease";
+import {
+  closeDue,
+  closePending,
+  freshPast,
+  handable,
+  isPast,
+  pastCommand,
+  pastName,
+  PAST_TRIES,
+  queued,
+  refusal,
+  type PastResult,
+  type PastState,
+} from "./past";
 import { purge } from "./purge";
-import { RECORD_KEY, recordOf, type Note } from "./record";
+import { iso, PAST_RECORD_KEY, RECORD_KEY, recordOf, type Note } from "./record";
+import { BadRequests, readRequests, REQUESTS_KEY, writeBack } from "./requests";
 import { settingsOf, type Env, type Settings } from "./settings";
 
 const DAY_MS = 24 * 3_600_000;
@@ -69,6 +89,8 @@ export type GrantState = {
   pending: { paths: Record<string, string>; resync: boolean };
   nightly: { date: string | null; name: string | null; frozen: boolean; starting?: boolean };
   record: Record<string, Note>;
+  // Past-season runs: the queue, the run in progress, results waiting for the watcher (past.ts).
+  past: PastState;
 };
 
 export type ContainerReply = { status: number; body: unknown };
@@ -89,12 +111,13 @@ const fresh = (): GrantState => ({
   pending: { paths: {}, resync: false },
   nightly: { date: null, name: null, frozen: false },
   record: {},
+  past: freshPast(),
 });
 
 // The role an instance's notes are kept under: a watcher's names change at every start, so a
 // note keyed by the name could never clear.
-function roleOf(name: string): "watcher" | "nightly" {
-  return name.startsWith("nightly-") ? "nightly" : "watcher";
+function roleOf(name: string): Kind {
+  return name.startsWith("nightly-") ? "nightly" : name.startsWith("past-") ? "past" : "watcher";
 }
 
 export function line(fields: Record<string, unknown>): void {
@@ -117,10 +140,14 @@ export class Grant extends DurableObject<Env> {
     return run;
   }
 
-  // The stored state; an empty storage is the grant's first start.
+  // The stored state; an empty storage is the grant's first start. A state stored by a release
+  // before past-season runs (a rehearsal's starter deployed over its own storage) holds no
+  // `past`: it has queued none, so it starts with an empty one.
   private async load(): Promise<GrantState> {
     const stored = await this.ctx.storage.get<GrantState>("state");
-    return stored === undefined ? fresh() : stored;
+    if (stored === undefined) return fresh();
+    if (!("past" in stored)) (stored as GrantState).past = freshPast();
+    return stored;
   }
 
   private async save(state: GrantState): Promise<void> {
@@ -182,9 +209,11 @@ export class Grant extends DurableObject<Env> {
       // The digests kept, the seasons' events and the changes found, in one write.
       const events = Object.fromEntries(live.map((y) => [`events/${y}`, seasons[y]]));
       await this.ctx.storage.put({ state, kept, ...events });
+      await this.takeRequests(state, now);
       await this.refresh(state, now);
       await this.keepWatcher(state, s, watch, now);
       await this.nightly(state, s, cal, now);
+      await this.pastRuns(state, s, cal, now);
       this.prune(state, now);
       await this.save(state);
       return state;
@@ -204,6 +233,11 @@ export class Grant extends DurableObject<Env> {
       const st = await this.instance(state.nightly.name).status();
       if (st === null || st.ended !== null) this.let_go(state, state.nightly.name, st?.ended ?? null, now);
     }
+    const run = state.past.running;
+    if (run !== null && !run.starting) {
+      const st = await this.instance(run.name).status();
+      if (st === null || st.ended !== null) this.let_go(state, run.name, st?.ended ?? null, now);
+    }
   }
 
   private let_go(state: GrantState, name: string, end: Ended | null, now: number): void {
@@ -211,11 +245,35 @@ export class Grant extends DurableObject<Env> {
     if (state.watcher?.name === name) state.watcher = null;
     if (state.old?.name === name) state.old = null;
     if (state.nightly.name === name) state.nightly.name = null;
+    if (state.past.running?.name === name) this.pastEnded(state, end, now);
     if (state.lease.designated === name) state.lease.designated = state.old?.name ?? state.watcher?.name ?? null;
     const role = roleOf(name);
     if (end !== null && !end.clean) this.note(state, "instance-ended", role, `${name}: ${end.detail}`, now);
-    else if (role === "nightly") this.clear(state, "instance-ended", role);
+    else if (role !== "watcher") this.clear(state, "instance-ended", role);
     line({ instance: name, ended: end });
+  }
+
+  // A past-season run's container ended. Without its result it is the failure `past-run-ended`
+  // (subject the season); its request runs once more at the next start, then is dropped.
+  private pastEnded(state: GrantState, end: Ended | null, now: number): void {
+    const run = state.past.running!;
+    state.past.running = null;
+    if (run.done) return;
+    const q = state.past.queue.find((x) => x.id === run.id)!;
+    q.ended += 1;
+    const how = end === null ? "the container was gone" : end.detail;
+    this.pastNote(state, "past-run-ended", String(run.year), `${run.name}: ended without a result (${how}), run ${q.ended} of ${PAST_TRIES}`, now);
+    if (q.ended >= PAST_TRIES) {
+      state.past.queue = state.past.queue.filter((x) => x.id !== q.id);
+      line({ past_request: q.id, year: q.year, dropped: `ended without a result ${q.ended} times` });
+    }
+  }
+
+  private pastNote(state: GrantState, kind: string, subject: string, detail: string, now: number): void {
+    const key = `${kind} ${subject}`;
+    const before = state.past.record[key];
+    state.past.record[key] = { kind, subject, first_ms: before?.first_ms ?? now, last_ms: now, count: (before?.count ?? 0) + 1, detail };
+    line({ source: "past-season-run", failure: kind, subject, detail });
   }
 
   // The asks due, made outside the state's turn. An event list answered updates `seasons` in
@@ -258,11 +316,12 @@ export class Grant extends DurableObject<Env> {
 
   // Starts the container of a named, saved instance; a container of that name already
   // running (a start cut after it began) counts as started.
-  private async launch(s: Settings, kind: Kind, name: string): Promise<void> {
+  // A past-season run starts at the nightly pass's size with a watcher's settings.
+  private async launch(s: Settings, kind: Kind, name: string, entrypoint: string[]): Promise<void> {
     const spec = {
       instance: kind === "watcher" ? s.watcherInstanceType : s.nightlyInstanceType,
       env: containerEnvOf(s, name),
-      entrypoint: kind === "watcher" ? WATCHER_ENTRYPOINT : NIGHTLY_ENTRYPOINT,
+      entrypoint,
     };
     await this.instance(name).launch({ name, kind, release: s.release, spec });
     line({ instance: name, started: kind, release: s.release });
@@ -274,7 +333,8 @@ export class Grant extends DurableObject<Env> {
   }
 
   private async keepWatcher(state: GrantState, s: Settings, watch: boolean, now: number): Promise<void> {
-    const wanted = watch || Object.keys(state.pending.paths).length > 0 || state.pending.resync;
+    const handing = state.past.results.some((w) => handable(w, watch, state.nightly));
+    const wanted = watch || Object.keys(state.pending.paths).length > 0 || state.pending.resync || handing;
     if (state.watcher === null && wanted) {
       const name = this.nextName(state, s);
       state.watcher = { name, release: s.release, ready: false, reason: watch ? "watch" : "change", stop_asked: false, starting: true };
@@ -283,15 +343,16 @@ export class Grant extends DurableObject<Env> {
       await this.save(state);
     }
     // A deploy: the instance in force runs an older release. Its successor starts beside it
-    // (step 1) and the old one keeps the right meanwhile.
-    if (state.watcher !== null && state.watcher.release !== s.release && state.old === null && !state.watcher.stop_asked && wanted) {
+    // (step 1) and the old one keeps the right meanwhile; at once, whatever is pending, so the
+    // ship that deployed the release sees it take over (its step handover-check).
+    if (state.watcher !== null && state.watcher.release !== s.release && state.old === null && !state.watcher.stop_asked) {
       state.old = state.watcher;
       const name = this.nextName(state, s);
       state.watcher = { name, release: s.release, ready: false, reason: state.old.reason, stop_asked: false, starting: true };
       await this.save(state);
     }
     if (state.watcher?.starting) {
-      await this.launch(s, "watcher", state.watcher.name);
+      await this.launch(s, "watcher", state.watcher.name, WATCHER_ENTRYPOINT);
       delete state.watcher.starting;
       await this.save(state);
     }
@@ -314,7 +375,7 @@ export class Grant extends DurableObject<Env> {
       if (!state.old.stop_asked) await this.askStop(state, state.old, now);
       if (state.old?.stop_asked) state.lease.designated = w.name;
     }
-    if (w?.ready && !w.stop_asked && state.old === null) await this.deliver(state, now);
+    if (w?.ready && !w.stop_asked && state.old === null) await this.deliver(state, watch, now);
   }
 
   private async askStop(state: GrantState, r: Running, now: number): Promise<void> {
@@ -326,8 +387,9 @@ export class Grant extends DurableObject<Env> {
     } else this.note(state, "stop-refused", "watcher", `${r.name}: status ${reply.status}: ${reply.body.slice(0, 200)}`, now);
   }
 
-  // Hands the pending changes and resynchronisation to the ready watcher.
-  private async deliver(state: GrantState, now: number): Promise<void> {
+  // Hands the pending changes and resynchronisation, and each past-season result now handable,
+  // to the ready watcher.
+  private async deliver(state: GrantState, watch: boolean, now: number): Promise<void> {
     const w = state.watcher as Running;
     const paths = { ...state.pending.paths };
     if (Object.keys(paths).length > 0) {
@@ -344,6 +406,18 @@ export class Grant extends DurableObject<Env> {
         this.clear(state, "resync-refused", "watcher");
       } else this.note(state, "resync-refused", "watcher", `${w.name}: status ${r.status}: ${r.body.slice(0, 200)}`, now);
     }
+    // In the order the results came; one refused keeps it and those after it for the next cycle.
+    while (state.past.results.length > 0 && handable(state.past.results[0], watch, state.nightly)) {
+      const result = state.past.results[0].result;
+      const r = await this.instance(w.name).call("POST", "/past", result);
+      if (r.status !== 200) {
+        this.note(state, "past-refused", "watcher", `${w.name}: status ${r.status}: ${r.body.slice(0, 200)}`, now);
+        break;
+      }
+      state.past.results.shift();
+      this.clear(state, "past-refused", "watcher");
+      line({ instance: w.name, past_handed: result });
+    }
   }
 
   // The nightly pass at 03:00 Pacific: the running watcher first freezes the answers it
@@ -357,13 +431,15 @@ export class Grant extends DurableObject<Env> {
       return;
     }
     if (state.nightly.name !== null && state.nightly.starting) {
-      await this.launch(s, "nightly", state.nightly.name);
+      await this.launch(s, "nightly", state.nightly.name, NIGHTLY_ENTRYPOINT);
       delete state.nightly.starting;
       await this.save(state);
       return;
     }
     const date = nightlyDue(cal, state.nightly.date);
     if (date === null || state.nightly.name !== null || state.old !== null) return;
+    // A window close not yet installed: the pass waits for it (past.ts `closePending`).
+    if (closePending(state.past)) return;
     const w = state.watcher;
     if (w !== null) {
       if (!w.ready) return;
@@ -377,9 +453,87 @@ export class Grant extends DurableObject<Env> {
     const name = `nightly-${date}`;
     state.nightly = { date, name, frozen: w !== null, starting: true };
     await this.save(state);
-    await this.launch(s, "nightly", name);
+    await this.launch(s, "nightly", name, NIGHTLY_ENTRYPOINT);
     delete state.nightly.starting;
     await this.save(state);
+  }
+
+  // The request list taken: every entry not taken at the last read goes into the grant's
+  // storage (a past-season request onto the queue, a resynchronisation to what is pending), the
+  // state is saved, then the list is written back without them over the ETag read. A list
+  // changed meanwhile keeps them; the next read finds them in `taken` and takes them no more.
+  // A list that breaks the contract is refused whole and left as it is, a note of the source
+  // `starter` naming the fault until it is put right.
+  private async takeRequests(state: GrantState, now: number): Promise<void> {
+    let read;
+    try {
+      read = await readRequests(this.env.PRIVATE);
+    } catch (e) {
+      if (!(e instanceof BadRequests)) throw e;
+      this.note(state, "requests-refused", REQUESTS_KEY, e.message, now);
+      return;
+    }
+    this.clear(state, "requests-refused", REQUESTS_KEY);
+    if (read === null || read.list.requests.length === 0) return;
+    const ids = new Set(read.list.requests.map((r) => r.id));
+    const taken = new Set(state.past.taken.filter((id) => ids.has(id)));
+    for (const r of read.list.requests) {
+      if (taken.has(r.id)) continue;
+      taken.add(r.id);
+      if (r.kind === "resync") state.pending.resync = true;
+      else state.past.queue.push(queued(r));
+      line({ request: r.id, kind: r.kind, year: r.year, close: r.close, rows_only: r.rows_only, by: r.by, at: r.at });
+    }
+    state.past.taken = [...taken];
+    await this.save(state);
+    if (await writeBack(this.env.PRIVATE, read, taken)) state.past.taken = [];
+    else line({ requests: "changed since read; written back at the next alarm" });
+  }
+
+  // Past-season runs, one at a time: the trailing season's window close queued at Dec 28 00:00
+  // Pacific; a run still starting started again under its name; else, with none running, the
+  // queue's first request started. A request for a season that is not past (a live one) is
+  // refused, a note of the source `starter`, and dropped.
+  private async pastRuns(state: GrantState, s: Settings, cal: number, now: number): Promise<void> {
+    const p = state.past;
+    const close = closeDue(p, s.currentSeason, cal);
+    if (close !== null) {
+      const at = iso(now);
+      p.queue.push({ id: crypto.randomUUID(), year: close, close: true, rows_only: false, by: "the grant", at, ended: 0 });
+      p.closed = close;
+      line({ request: "window close", year: close, at });
+    }
+    if (p.running === null) {
+      while (p.queue.length > 0 && !isPast(p.queue[0].year, s.currentSeason, cal)) {
+        const q = p.queue.shift()!;
+        this.note(state, "request-refused", String(q.year), `${q.by} at ${q.at} asked a past-season run of ${q.year}, a live season`, now);
+      }
+      const q = p.queue[0];
+      if (q === undefined) return;
+      p.serial += 1;
+      p.running = { name: pastName(q.year, p.serial), id: q.id, year: q.year, serial: p.serial, done: false, starting: true };
+      await this.save(state);
+    }
+    const run = p.running;
+    if (!run.starting) return;
+    const q = p.queue.find((x) => x.id === run.id)!;
+    await this.launch(s, "past", run.name, pastCommand(q));
+    delete run.starting;
+    await this.save(state);
+  }
+
+  // A past-season run's result (`POST /past-done`), kept for the watcher.
+  private pastDone(state: GrantState, instance: string, body: unknown, s: Settings, now: number): ContainerReply {
+    const refused = refusal(state.past, instance, body, s.currentSeason, calendarTime(s.plan, now));
+    if (refused !== null) return refused;
+    const run = state.past.running!;
+    const result = body as PastResult;
+    run.done = true;
+    state.past.queue = state.past.queue.filter((x) => x.id !== run.id);
+    state.past.results.push({ result, night: state.nightly.date, during_pass: state.nightly.name !== null });
+    delete state.past.record[`past-run-ended ${result.year}`];
+    line({ instance, past_done: result });
+    return { status: 200, body: {} };
   }
 
   private async writeCalendar(
@@ -415,10 +569,16 @@ export class Grant extends DurableObject<Env> {
     await this.env.PRIVATE.put(CALENDAR_KEY, JSON.stringify(body), { httpMetadata: { contentType: "application/json" } });
     // The source `starter`'s record, written when it changed (a note's `last` moves with
     // each occurrence, so a standing failure stays visible to the failure check).
-    const record = JSON.stringify(recordOf(Object.values(state.record)));
+    const record = JSON.stringify(recordOf(Object.values(state.record), "starter"));
     if (record !== (await this.ctx.storage.get<string>("record_written"))) {
       await this.env.PRIVATE.put(RECORD_KEY, record, { httpMetadata: { contentType: "application/json" } });
       await this.ctx.storage.put("record_written", record);
+    }
+    // The source `past-season-run`'s record, the same way.
+    const past = JSON.stringify(recordOf(Object.values(state.past.record), "past-season-run"));
+    if (past !== (await this.ctx.storage.get<string>("past_record_written"))) {
+      await this.env.PRIVATE.put(PAST_RECORD_KEY, past, { httpMetadata: { contentType: "application/json" } });
+      await this.ctx.storage.put("past_record_written", past);
     }
   }
 
@@ -451,6 +611,7 @@ export class Grant extends DurableObject<Env> {
         reply = renew(state.lease, instance, holder, now, s.leaseMs);
       }
       else if (path === "/changed" || path === "/resync") reply = this.handed(state, instance, path, body);
+      else if (path === "/past-done") reply = this.pastDone(state, instance, body, s, now);
       else return { status: 404, body: { detail: "Not Found" } };
       await this.save(state);
       return reply;

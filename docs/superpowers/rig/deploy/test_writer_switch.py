@@ -1,0 +1,736 @@
+"""Tests of writer_switch.py: the writer switch's steps inside `make ship`, the put-back and the
+way back (the watcher-in-production plan, unit 2; interfaces 1, 4, 5, 7, 8, 13 and 14).
+
+The switch record lives in the deploy suite's R2 fake (test_fakes.CloudflareModel, which honours
+If-Match and If-None-Match: * with a 412), read and written through the real r2_api and
+writer_state. Everything the switch does outside the private bucket (the roll, the scheduler,
+the Cloud Run jobs, the API Worker's holder, the production starter, the full cycle, the judging
+starts) goes through an `ops` object; here `World` stands for all of it and records each call in
+order. Time is the test's: writer_switch._now and _sleep are a clock the test moves, so the
+drain's, the first cycle's and every step's bound pass by moving it, never by waiting.
+"""
+import json
+import os
+import re
+import shutil
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest import mock
+
+import r2_api
+import requests_list
+import test_fakes as fakes
+import writer_state
+import writer_switch as ws
+
+RELEASE = "0123456789abcdef0123456789abcdef01234567"
+NEXT_RELEASE = "fedcba9876543210fedcba9876543210fedcba98"
+BUCKET = "statbotics-private"
+T0 = datetime(2026, 12, 31, 20, 0, 0, tzinfo=timezone.utc)
+CLOSED_INDEX = {"trailing_year": None, "blobs": {"parquet/2026/matches.parquet": "v2/1", "team/254": "v2/2"}}
+LISTED = ["PROD", "TBA_AUTH_KEY", "R2_BUCKET", "WATCHER_CYCLE_S"]
+SWITCH_STEPS = ("refusing", "paused", "drained", "adopted", "holder", "starter", "first-cycle")
+
+
+def iso(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Clock:
+    """The switch's clock: `now` moves only by `sleep` or by an operation that takes time;
+    each move runs the world's scheduled changes that have come due."""
+
+    def __init__(self, world):
+        self.t = T0
+        self.world = world
+
+    def now(self):
+        return self.t
+
+    def sleep(self, s):
+        self.advance(s)
+
+    def advance(self, s):
+        self.t += timedelta(seconds=s)
+        self.world.due(self.t)
+
+
+class World:
+    """What the switch acts on outside the private bucket: the server (its WATCHER_RUNS), the
+    five scheduler jobs, the Cloud Run executions, the production API Worker's holder, the
+    production starter and its watcher, Google's index. Each operation is recorded by name; an
+    operation named in `fail` raises, one named in `slow` takes that many seconds."""
+
+    def __init__(self, model):
+        self.model = model
+        self.curr_year = 2027
+        self.clock = Clock(self)
+        self.calls = []
+        self.fail = set()
+        self.slow = {}
+        self.server_runs = "none"
+        self.paused = False
+        self.executions = []
+        self.holder = "none"
+        self.starter = "absent"
+        self.instances_gone_after_s = 0
+        self.watcher_ready_after_s = 40
+        self.watcher_never_ready = False
+        self.google_index = dict(CLOSED_INDEX)
+        self.listed = list(LISTED)
+        # The first cycle's line: the watcher's own row code, here another image's than the
+        # adopted records'.
+        self.figures = {"files_written": 7, "rows_written": 0, "row_code": "cccc44445555/bbbb3333"}
+        self.refused_sends = []
+        self.roll_takes_s = 0
+        self._scheduled = []
+        self._removed_at = None
+
+    # -------------------------------------------------------------- plumbing
+    def due(self, t):
+        for at, fn in [s for s in self._scheduled if s[0] <= t]:
+            self._scheduled.remove((at, fn))
+            fn()
+
+    def later(self, s, fn):
+        self._scheduled.append((self.clock.t + timedelta(seconds=s), fn))
+
+    def _op(self, name):
+        self.calls.append(name)
+        if name in self.fail:
+            raise ws.StepFailed(f"{name} failed (made to fail by the test)")
+        if name in self.slow:
+            self.clock.advance(self.slow[name])
+        self._check_sends()
+
+    def _check_sends(self):
+        # A watcher that runs sends rows with its holder number: refused when the API Worker's
+        # holder is `none` (checkHolder answers 400 to a body carrying a holder).
+        if self.starter == "deployed" and self.holder == "none":
+            self.refused_sends.append(list(self.calls))
+
+    def names(self):
+        return [c for c in self.calls]
+
+    # -------------------------------------------------------------- the ship's own steps
+    def deploy_api_worker(self, api):
+        """make ship's deploy-api-worker: the holder the record names (`writer_switch.py --holder`)."""
+        self.holder = ws.holder(api)
+        self.calls.append(f"deploy-api-worker:{self.holder}")
+        self._check_sends()
+
+    def ship_roll(self, data_writer, api=None):
+        """make ship's roll: WATCHER_RUNS as `writer_switch.py --roll-runs` prints it."""
+        self.server_runs = ws.roll_runs(api, data_writer) if api is not None else writer_state.WATCHER_RUNS[data_writer]
+        self.calls.append(f"roll:{self.server_runs}")
+        self.clock.advance(self.roll_takes_s)
+
+    # -------------------------------------------------------------- ops
+    def google_manifest(self):
+        self._op("google-manifest")
+        return self.google_index
+
+    def list_watcher(self):
+        self._op("list-watcher")
+        return list(self.listed)
+
+    def roll_tick(self):
+        self._op("roll-tick")
+        self.server_runs = "none"
+
+    def pause_jobs(self):
+        self._op("pause")
+        self.paused = True
+
+    def resume_jobs(self):
+        self._op("resume")
+        self.paused = False
+
+    def running_executions(self):
+        self.calls.append("executions")
+        return list(self.executions)
+
+    def run_adoption(self, timeout_s):
+        self._op("adopt")
+        rec = self.model.stored(BUCKET, writer_state.KEY)
+        assert (rec["writer"], rec["step"], rec["index_last_written_by"]) == ("switching", "drained", "tick"), rec
+        self.model.seed(BUCKET, "state/row_store/main/teams.json",
+                        {"schema": 1, "publish": 3, "rows": {}, "inputs": {"1": "d1:aaaa11112222:bbbb3333"}, "tables": 1})
+
+    def run_return(self, timeout_s):
+        self._op("return")
+        rec = self.model.stored(BUCKET, writer_state.KEY)
+        assert (rec["writer"], rec["step"]) == ("returning", "starter-removed"), rec
+
+    def set_holder(self, value):
+        self._op(f"holder:{value}")
+        self.holder = value
+        self._check_sends()
+
+    def deploy_starter(self):
+        self._op("starter-deploy")
+        self.starter = "deployed"
+        if not self.watcher_never_ready:
+            self.later(self.watcher_ready_after_s, self._first_cycle)
+
+    def _first_cycle(self):
+        at = iso(self.clock.t)
+        self.model.seed(BUCKET, ws.CALENDAR_KEY, {"written_ms": 1, "watcher": {
+            "instance": "watcher-0123456789ab-1", "release": RELEASE, "ready": True}, "handing_over_from": None})
+        self.model.seed(BUCKET, "failures/watcher.json", {"source": "watcher", "last_started": at, "last_finished": at,
+                                                         "failures": [], "notes": []})
+
+    def remove_starter(self):
+        self._op("starter-remove")
+        self._removed_at = self.clock.t
+
+    def starter_present(self):
+        self.calls.append("starter-present")
+        if self._removed_at is None:
+            return self.starter == "deployed"
+        gone = self.clock.t >= self._removed_at + timedelta(seconds=self.instances_gone_after_s)
+        if gone:
+            self.starter = "absent"
+        return not gone
+
+    def full_cycle(self, timeout_s):
+        self._op("full-cycle")
+
+    def judged_since(self, group):
+        self._op(f"judged-since:{group}")
+
+    def cycle_figures(self, release, since):
+        self.calls.append("figures")
+        return dict(self.figures)
+
+
+class SwitchCase(unittest.TestCase):
+    def setUp(self):
+        self.model = fakes.CloudflareModel(buckets=[BUCKET])
+        self.api = r2_api.R2Api(BUCKET, "planted-token", "ACCOUNT", opener=fakes.opener(self.model))
+        self.world = World(self.model)
+        self.lines = []
+        patches = [mock.patch.object(ws, "_now", self.world.clock.now),
+                   mock.patch.object(ws, "_sleep", self.world.clock.sleep)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def switch(self, release=RELEASE):
+        return ws.Switch(self.api, self.world, release, say=self.lines.append)
+
+    def record(self):
+        return self.model.stored(BUCKET, writer_state.KEY)
+
+    def plant(self, writer="tick", step="settled", **fields):
+        self.model.seed(BUCKET, writer_state.KEY, fakes.writer_record(writer, step, **fields))
+
+    def ship(self, data_writer, release=RELEASE):
+        """One `make ship`'s part of it: deploy-api-worker, writer-switch-prepare, roll,
+        writer-switch. Answers the exception the first failing step raised, or None."""
+        self.world.deploy_api_worker(self.api)
+        try:
+            self.switch(release).prepare(data_writer)
+        except (ws.Refused, ws.StepFailed) as e:
+            return e
+        self.world.ship_roll(data_writer, self.api)
+        try:
+            self.switch(release).switch(data_writer)
+        except (ws.PutBack, ws.StepFailed) as e:
+            return e
+        return None
+
+    def assert_tick_writes(self):
+        """The end state of a put-back or a way back: the refusal off, the holder none, no
+        starter, the jobs resumed, the record a settled tick."""
+        rec = self.record()
+        self.assertEqual((rec["writer"], rec["step"], rec["holder"], rec["starter"], rec["index_last_written_by"]),
+                         ("tick", "settled", "none", "absent", "tick"))
+        self.assertEqual((self.world.server_runs, self.world.holder, self.world.starter, self.world.paused),
+                         ("none", "none", "absent", False))
+        self.assertEqual(self.world.refused_sends, [])
+
+    def record_lines(self):
+        return [line for line in self.lines if line.startswith("writer-switch: record ")]
+
+
+class Preconditions(SwitchCase):
+    def test_a_ship_under_tick_writes_the_record_tick_if_absent_and_nothing_else(self):
+        self.assertIsNone(self.ship("tick"))
+        rec = self.record()
+        self.assertEqual((rec["writer"], rec["step"], rec["release"], rec["bound_at"]), ("tick", "settled", RELEASE, None))
+        self.assertEqual(self.world.calls, ["deploy-api-worker:none", "roll:none"])
+        # A second ship under tick finds it and writes nothing.
+        before = len(self.model.requests)
+        self.assertIsNone(self.ship("tick", release=NEXT_RELEASE))
+        self.assertEqual(self.record()["release"], RELEASE)
+        self.assertFalse([r for r in self.model.requests[before:] if r[0] == "PUT"])
+
+    def test_refuses_before_window_close(self):
+        for index, why in (({"trailing_year": 2026, "blobs": {}}, "trailing_year 2026"),
+                           ({"trailing_year": None, "blobs": {"event/2026mnbt2": "v2/9", "parquet/2026/x.parquet": "v"}},
+                            "event/2026mnbt2")):
+            with self.subTest(why):
+                self.model.buckets[BUCKET].clear()
+                self.world.google_index = index
+                self.lines.clear()
+                e = self.ship("watcher")
+                self.assertIsInstance(e, ws.Refused)
+                self.assertIn(why, str(e))
+                self.assertTrue(any(line.startswith("writer-switch: refused: ") and why in line for line in self.lines))
+                # Nothing changed: the record a settled tick (written as absent), no roll.
+                self.assertEqual(self.record()["writer"], "tick")
+                self.assertNotIn("roll:starter", self.world.calls)
+
+    def test_refuses_while_season_wide_setting_exists(self):
+        self.world.listed = LISTED + ["SEASON_WIDE_FIELDS"]
+        e = self.ship("watcher")
+        self.assertIsInstance(e, ws.Refused)
+        self.assertIn("SEASON_WIDE_FIELDS", str(e))
+        self.assertEqual(self.record()["writer"], "tick")
+        self.assertNotIn("pause", self.world.calls)
+
+    def test_refuses_unless_tick_wrote_last(self):
+        # A settled tick whose index a watcher wrote last cannot be a contract record; a record
+        # that does not parse, or one a writer of another shape left, is refused before anything.
+        self.model.buckets[BUCKET][writer_state.KEY] = (b'{"schema": 1, "writer": "tick"}', "application/json")
+        with self.assertRaises(writer_state.BadRecord):
+            ws.holder(self.api)  # deploy-api-worker stops the ship first
+        with self.assertRaises(writer_state.BadRecord):
+            self.switch().prepare("watcher")
+        self.assertEqual(self.world.calls, [])
+        self.assertFalse([r for r in self.model.requests if r[0] == "PUT"])
+        # The precondition itself, read from a record that parses.
+        rec = fakes.writer_record("tick", "settled")
+        rec["index_last_written_by"] = "watcher"
+        with self.assertRaises(ws.Refused) as e:
+            ws.preconditions(rec, CLOSED_INDEX, LISTED, 2027)
+        self.assertIn("index last written by watcher", str(e.exception))
+        self.assertIsNone(ws.preconditions(fakes.writer_record(), CLOSED_INDEX, LISTED, 2027))
+
+
+class TickToWatcher(SwitchCase):
+    def test_tick_to_watcher_order(self):
+        self.assertIsNone(self.ship("watcher"))
+        calls = [c for c in self.world.calls if c not in ("executions", "starter-present", "figures")]
+        self.assertEqual(calls, [
+            "deploy-api-worker:none", "google-manifest", "list-watcher", "roll:starter", "pause", "adopt",
+            "holder:required", "starter-deploy", "judged-since:watcher"])
+        steps = [line.split()[3] for line in self.record_lines()]
+        self.assertEqual(steps, ["settled", "prepared", *SWITCH_STEPS, "settled"])
+        rec = self.record()
+        self.assertEqual((rec["writer"], rec["holder"], rec["starter"], rec["index_last_written_by"]),
+                         ("watcher", "required", "deployed", "watcher"))
+        # The resync request on the list, made before the starter is deployed.
+        listed = self.model.stored(BUCKET, requests_list.KEY)["requests"]
+        self.assertEqual([(r["kind"], r["year"], r["by"]) for r in listed], [("resync", None, "writer-switch")])
+        # Each line of the ship log as the contract gives it.
+        with open(ws.CONTRACT) as f:
+            patterns = [x["pattern"] for x in json.load(f)["ship_log_lines"]["lines"]]
+        for line in self.lines:
+            self.assertTrue(any(__import__("re").fullmatch(p, line) for p in patterns), line)
+        first = [line for line in self.lines if line.startswith("writer-switch: first cycle ")]
+        self.assertEqual(first, ["writer-switch: first cycle files_written=7 rows_written=0 "
+                                 "row_code=cccc44445555/bbbb3333 adopted=aaaa11112222/bbbb3333"])
+
+    def test_a_watcher_settled_ship_under_watcher_changes_nothing(self):
+        self.assertIsNone(self.ship("watcher"))
+        self.world.calls.clear()
+        before = len(self.model.requests)
+        self.assertIsNone(self.ship("watcher", release=NEXT_RELEASE))
+        self.assertEqual(self.world.calls, ["deploy-api-worker:required", "roll:starter"])
+        self.assertFalse([r for r in self.model.requests[before:] if r[0] == "PUT"])
+
+    def test_drain_passes_after_failed_run(self):
+        # A tick that failed 20 minutes ago left its record open for good (last_finished is set
+        # only on a normal end): the drain waits until its start plus the source's open window
+        # (3,600 s), then the switch completes.
+        started = T0 - timedelta(minutes=20)
+        self.model.seed(BUCKET, "failures/tick.json", {"source": "tick", "last_started": iso(started),
+                                                      "last_finished": iso(started - timedelta(minutes=5)),
+                                                      "failures": [], "notes": []})
+        self.assertIsNone(self.ship("watcher"))
+        drains = [line for line in self.lines if line.startswith("writer-switch: drain ")]
+        self.assertEqual(drains[0], "writer-switch: drain open=tick executions=0")
+        self.assertEqual(drains[-1], "writer-switch: drain open=none executions=0")
+        self.assertGreaterEqual(self.world.clock.t, started + timedelta(seconds=3600))
+        self.assertEqual(self.record()["writer"], "watcher")
+
+    def test_the_drain_waits_for_running_executions_but_the_adoption_s(self):
+        self.world.executions = ["statbotics-reprocess-2025"]
+        self.world.later(100, lambda: self.world.executions.clear())
+        self.assertIsNone(self.ship("watcher"))
+        self.assertIn("writer-switch: drain open=none executions=1", self.lines)
+        self.assertEqual(self.lines.count("writer-switch: drain open=none executions=0"), 1)
+
+
+class PutBack(SwitchCase):
+    """Any failed step, and every bound passing, puts the tick back in the same step."""
+
+    def run_case(self, configure):
+        configure(self.world)
+        e = self.ship("watcher")
+        self.assertIsInstance(e, ws.PutBack)
+        self.assert_tick_writes()
+        self.assertIn("judged-since:tick", self.world.calls)
+        return e
+
+    def test_every_failed_step_puts_the_tick_back(self):
+        # (what goes wrong, the step the record names when it does, whether the starter is
+        # removed, whether a watcher may have written: the return job and the full cycle)
+        failures = [
+            ("the roll past its bound",
+             lambda w: setattr(w, "roll_takes_s", writer_state.BOUNDS["WRITER_SWITCH_ROLL_S"] + 1), "refusing", False, False),
+            ("pause fails", lambda w: w.fail.add("pause"), "refusing", False, False),
+            ("drain's bound passes", lambda w: w.executions.append("statbotics-row-store-fill"), "paused", False, False),
+            ("adoption fails", lambda w: w.fail.add("adopt"), "drained", False, False),
+            ("holder fails", lambda w: w.fail.add("holder:required"), "adopted", False, False),
+            # A deploy that failed part way may have left a starter, whose watcher may have
+            # written: it is removed, though the record (set only by a completed step) says none
+            # was deployed, and the return job and the full cycle run (the step holder recorded
+            # the index as the watcher's).
+            ("starter deploy fails", lambda w: w.fail.add("starter-deploy"), "holder", True, True),
+            ("first cycle's bound passes", lambda w: setattr(w, "watcher_never_ready", True), "starter", True, True),
+            ("judging starts fail", lambda w: w.fail.add("judged-since:watcher"), "first-cycle", True, True),
+        ]
+        # Each operation runs under the bound of the step it completes (the record's bound_at);
+        # one that completes past it is recorded first, so the put-back undoes what it did (a
+        # holder made required, a starter deployed).
+        bounds = (("pause", "paused", "WRITER_SWITCH_STEP_S"), ("adopt", "adopted", "WRITER_SWITCH_ADOPT_S"),
+                  ("holder:required", "holder", "WRITER_SWITCH_STEP_S"),
+                  ("starter-deploy", "starter", "WRITER_SWITCH_STEP_S"))
+        # From the step holder on, a starter is removed whatever the record names (the deploy,
+        # the step after holder, may have begun in a process that died) and the watcher's writes
+        # are returned.
+        failures += [(f"{op} past its bound", (lambda op, s: lambda w: w.slow.__setitem__(op, s))(
+            op, writer_state.BOUNDS[bound] + 1), step, step in ("holder", "starter"), step in ("holder", "starter"))
+            for op, step, bound in bounds]
+        for name, configure, step, removed, written in failures:
+            with self.subTest(name):
+                self.setUp()
+                self.run_case(configure)
+                put = [line for line in self.lines if line.startswith("writer-switch: put back from switching ")]
+                self.assertEqual(len(put), 1, self.lines)
+                self.assertTrue(put[0].startswith(f"writer-switch: put back from switching {step}: "), put[0])
+                self.assertEqual("starter-remove" in self.world.calls, removed, self.world.calls)
+                # The return job and the full cycle only when a watcher may have written.
+                self.assertEqual("return" in self.world.calls, written, self.world.calls)
+                self.assertEqual("full-cycle" in self.world.calls, written, self.world.calls)
+
+    def test_a_failure_in_the_roll_leaves_prepared_and_the_next_ship_puts_back_first(self):
+        # The ship's own roll fails: writer-switch never runs, the record stays at prepared, the
+        # tick keeps writing (the old revision serves).
+        self.world.deploy_api_worker(self.api)
+        self.switch().prepare("watcher")
+        self.assertEqual(self.record()["step"], "prepared")
+        self.world.clock.advance(3600)
+        self.assertTrue(writer_state.late(writer_state.parse(json.dumps(self.record())), self.world.clock.t))
+        self.assertIsNone(self.ship("watcher"))
+        self.assertEqual(self.record()["writer"], "watcher")
+        steps = [line.split()[2:4] for line in self.record_lines()]
+        self.assertIn(["returning", "begun"], steps)
+        self.assertLess(steps.index(["tick", "settled"]), steps.index(["switching", "refusing"]))
+
+    def test_next_ship_converges_after_put_back(self):
+        self.world.fail.add("adopt")
+        self.assertIsInstance(self.ship("watcher"), ws.PutBack)
+        self.assert_tick_writes()
+        self.world.fail.clear()
+        self.world.calls.clear()
+        self.assertIsNone(self.ship("watcher"))
+        rec = self.record()
+        self.assertEqual((rec["writer"], rec["step"]), ("watcher", "settled"))
+        self.assertIn("adopt", self.world.calls)
+
+    def test_record_left_switching_is_put_back_first(self):
+        # A ship whose process died after the starter step: the record says a watcher may have
+        # written and the starter is deployed. The next ship removes it, runs the return job,
+        # sets the holder none, rolls the refusal off, resumes, runs the full cycle, then starts
+        # the switch again from the beginning.
+        self.plant("switching", "starter", holder="required", starter="deployed", index_last_written_by="watcher")
+        self.world.starter, self.world.holder, self.world.paused, self.world.server_runs = \
+            "deployed", "required", True, "starter"
+        self.world.deploy_api_worker(self.api)
+        self.assertEqual(self.world.holder, "required")
+        self.switch().prepare("tick")
+        self.assert_tick_writes()
+        calls = [c for c in self.world.calls if c not in ("starter-present",)]
+        self.assertEqual(calls, ["deploy-api-worker:required", "starter-remove", "return", "holder:none", "roll-tick",
+                                 "resume", "full-cycle", "judged-since:tick"])
+
+    def test_record_left_at_holder_removes_a_starter_it_does_not_name(self):
+        # A ship whose process died during the starter's deploy (after `wrangler deploy` and its
+        # secrets, before the step starter was recorded): the record is still at the step holder
+        # and names no starter, yet a starter may have run a watcher that wrote production. The
+        # step holder already records the index as the watcher's (a watcher may write from the
+        # moment the deploy begins), so the next ship's put-back removes the starter before the
+        # record moves, runs the return job (which copies nothing when nothing was written) and
+        # the full cycle.
+        record = writer_state.advance(dict(writer_state.ABSENT, writer="switching", step="adopted",
+                                           bound_at="2026-12-26T18:10:00Z"), "holder", self.world.clock.now(),
+                                      RELEASE, writer_state.BOUNDS)
+        self.assertEqual((record["holder"], record["starter"], record["index_last_written_by"]),
+                         ("required", "absent", "watcher"))
+        self.plant("switching", "holder", holder="required", starter="absent", index_last_written_by="watcher")
+        self.world.starter, self.world.holder, self.world.paused, self.world.server_runs = \
+            "deployed", "required", True, "starter"
+        self.world.deploy_api_worker(self.api)
+        self.switch().prepare("tick")
+        self.assert_tick_writes()
+        calls = [c for c in self.world.calls if c not in ("starter-present",)]
+        self.assertEqual(calls, ["deploy-api-worker:required", "starter-remove", "return", "holder:none", "roll-tick",
+                                 "resume", "full-cycle", "judged-since:tick"])
+        steps = [line.split()[2:4] for line in self.record_lines()]
+        self.assertEqual(steps[0], ["returning", "begun"])
+
+    def test_record_left_returning_is_finished_first(self):
+        # A way back that died after the return job: the rest of it, then the declared state.
+        self.plant("returning", "returned", holder="required", starter="absent", index_last_written_by="watcher")
+        self.world.holder, self.world.paused, self.world.server_runs = "required", True, "starter"
+        self.assertIsNone(self.ship("watcher"))
+        steps = [line.split()[2:4] for line in self.record_lines()]
+        self.assertEqual(steps[:5], [["returning", "holder-none"], ["returning", "rolled"], ["returning", "resumed"],
+                                     ["returning", "full-cycle"], ["tick", "settled"]])
+        self.assertEqual(self.record()["writer"], "watcher")
+        self.assertEqual(self.world.calls.count("return"), 0)
+
+    def test_a_put_back_step_that_fails_leaves_returning_and_the_next_ship_finishes_it(self):
+        self.world.fail |= {"adopt", "resume"}
+        e = self.ship("watcher")
+        self.assertIsInstance(e, ws.StepFailed)
+        rec = self.record()
+        self.assertEqual((rec["writer"], rec["step"]), ("returning", "rolled"))
+        self.assertTrue(any(line.startswith("writer-switch: put back from switching drained") for line in self.lines))
+        self.world.fail.clear()
+        self.assertIsNone(self.ship("tick"))
+        self.assert_tick_writes()
+
+
+class Holder(SwitchCase):
+    def test_holder_follows_switch_record(self):
+        cases = [(("tick", "settled", {}), "none"), (("watcher", "settled", {}), "required"),
+                 (("switching", "drained", {}), "none"), (("switching", "adopted", {}), "none"),
+                 (("switching", "holder", {"holder": "required"}), "required"),
+                 (("switching", "first-cycle", {"holder": "required", "starter": "deployed",
+                                                "index_last_written_by": "watcher"}), "required"),
+                 (("returning", "begun", {"holder": "required", "starter": "deployed",
+                                          "index_last_written_by": "watcher"}), "required"),
+                 (("returning", "returned", {"holder": "required", "index_last_written_by": "watcher"}), "required"),
+                 (("returning", "holder-none", {"index_last_written_by": "watcher"}), "none"),
+                 (("returning", "begun", {}), "none")]
+        for (writer, step, fields), want in cases:
+            with self.subTest(f"{writer} {step}"):
+                self.plant(writer, step, **fields)
+                self.assertEqual(ws.holder(self.api), want)
+        self.model.buckets[BUCKET].clear()
+        self.assertEqual(ws.holder(self.api), "none")
+
+    def test_way_back_never_refuses_the_watchers_sends(self):
+        self.assertIsNone(self.ship("watcher"))
+        self.world.instances_gone_after_s = 45
+        self.world.calls.clear()
+        self.assertIsNone(self.ship("tick"))
+        self.assert_tick_writes()
+        self.assertEqual(self.world.refused_sends, [])
+        # The holder stayed required until the starter was gone.
+        calls = self.world.calls
+        self.assertLess(calls.index("starter-remove"), calls.index("holder:none"))
+        gone = max(i for i, c in enumerate(calls) if c == "starter-present")
+        self.assertLess(gone, calls.index("holder:none"))
+
+    def test_put_back_before_holder_keeps_none(self):
+        self.world.fail.add("adopt")
+        self.assertIsInstance(self.ship("watcher"), ws.PutBack)
+        self.assertNotIn("holder:required", self.world.calls)
+        self.assertNotIn("holder:none", self.world.calls)
+        steps = [line.split()[3] for line in self.record_lines()]
+        self.assertNotIn("holder-none", steps)
+        # A ship that died in such a put-back deploys none.
+        self.plant("returning", "begun")
+        self.assertEqual(ws.holder(self.api), "none")
+
+
+class WayBack(SwitchCase):
+    def test_way_back_order(self):
+        self.assertIsNone(self.ship("watcher"))
+        self.world.calls.clear()
+        self.lines.clear()
+        self.assertIsNone(self.ship("tick"))
+        calls = [c for c in self.world.calls if c not in ("starter-present",)]
+        # The ship's own roll keeps the refusal on while the record names a watcher
+        # (`roll_runs`); the refusal goes off at the step `rolled`, its own roll, only after the
+        # starter is removed and its writes returned, so no writing route of the server writes
+        # while a watcher may.
+        self.assertEqual(calls, ["deploy-api-worker:required", "roll:starter", "starter-remove", "return", "holder:none",
+                                 "roll-tick", "resume", "full-cycle", "judged-since:tick"])
+        steps = [line.split()[2:4] for line in self.record_lines()]
+        self.assertEqual(steps, [["returning", "begun"], ["returning", "starter-removed"], ["returning", "returned"],
+                                 ["returning", "holder-none"], ["returning", "rolled"], ["returning", "resumed"],
+                                 ["returning", "full-cycle"], ["tick", "settled"]])
+        self.assert_tick_writes()
+        self.assertFalse([line for line in self.lines if "put back" in line])
+
+    def test_the_starter_s_instances_not_gone_in_their_bound_fail_the_way_back(self):
+        self.assertIsNone(self.ship("watcher"))
+        self.world.instances_gone_after_s = writer_state.BOUNDS["WRITER_SWITCH_STARTER_GONE_S"] + 60
+        e = self.ship("tick")
+        self.assertIsInstance(e, ws.StepFailed)
+        rec = self.record()
+        self.assertEqual((rec["writer"], rec["step"]), ("returning", "begun"))
+        self.assertNotIn("holder:none", self.world.calls)
+
+
+SEEN_EXECUTIONS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "gcloud",
+                               "cloud-run-executions.json")
+
+
+def execution(job, suffix, running):
+    """A Cloud Run execution as `gcloud run jobs executions list --format=json` answers it (SEEN Fri
+    2026-12-25, testdata/gcloud/cloud-run-executions.json): its name the job's, a dash and five
+    characters, its job in the label `run.googleapis.com/job`, `status.completionTime` once done."""
+    return {"metadata": {"name": f"{job}-{suffix}", "labels": {"run.googleapis.com/job": job}},
+            "status": {} if running else {"completionTime": "2026-12-25T00:00:00Z"}}
+
+
+class RollRuns(unittest.TestCase):
+    def test_the_ship_s_roll_refuses_while_the_record_names_a_watcher(self):
+        model = fakes.CloudflareModel(buckets=[BUCKET])
+        api = r2_api.R2Api(BUCKET, "planted-token", "ACCOUNT", opener=fakes.opener(model))
+        self.assertEqual(ws.roll_runs(api, "tick"), "none")  # absent: a settled tick
+        cases = [("tick", ("tick", "settled"), "none"), ("watcher", ("tick", "settled"), "starter"),
+                 ("watcher", ("switching", "prepared"), "starter"), ("tick", ("watcher", "settled"), "starter"),
+                 ("watcher", ("watcher", "settled"), "starter")]
+        for data_writer, (writer, step), runs in cases:
+            with self.subTest((data_writer, writer, step)):
+                model.seed(BUCKET, writer_state.KEY, fakes.writer_record(writer, step))
+                self.assertEqual(ws.roll_runs(api, data_writer), runs)
+
+
+class Mirrors(unittest.TestCase):
+    def test_the_lease_is_the_backend_s_default(self):
+        """WATCHER_LEASE_S copies backend/src/settings.py's TUNABLE_DEFAULTS (read as text: the rig
+        imports nothing of the backend's)."""
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "backend", "src",
+                            "settings.py")
+        with open(path) as f:
+            m = re.search(r'^\s*"WATCHER_LEASE_S": "(\d+)",', f.read(), re.M)
+        self.assertEqual(ws.WATCHER_LEASE_S, int(m.group(1)))
+
+    def test_the_rehearsal_s_jobs_are_matchday_env_s(self):
+        self.assertEqual(ws.rehearsal_jobs(), {"statbotics-matchday-run", "statbotics-matchday-setup",
+                                               "statbotics-matchday-fill", "statbotics-matchday-watcher"})
+
+
+class SeenExecutions(unittest.TestCase):
+    def test_the_execution_shape_is_the_seen_one(self):
+        with open(SEEN_EXECUTIONS) as f:
+            seen = json.load(f)["answer"]
+        for e in seen:
+            job = e["metadata"]["labels"]["run.googleapis.com/job"]
+            self.assertRegex(e["metadata"]["name"], rf"^{re.escape(job)}-[a-z0-9]{{5}}$")
+            self.assertEqual(set(execution(job, "abcde", True)["metadata"]), set(e["metadata"]))
+
+
+class CloudOpsCommands(unittest.TestCase):
+    """Production's operations: the gcloud commands CloudOps builds, against a fake gcloud."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        fakes.fake_bin(self.tmp, "gcloud")
+        self.log = os.path.join(self.tmp, "calls.jsonl")
+        answers = os.path.join(self.tmp, "answers.json")
+        with open(answers, "w") as f:
+            json.dump([["gcloud", ["--format=value(status.url)"], "https://statbotics-api-x.a.run.app\n", 0],
+                       ["gcloud", ["executions", "list"], json.dumps([
+                           execution("statbotics-reprocess-2025", "abcde", running=True),
+                           execution("statbotics-adopt", "fghij", running=True),
+                           execution("statbotics-matchday-run", "pqrst", running=True),
+                           execution("statbotics-matchday-fill", "uvwxy", running=True),
+                           execution("statbotics-gc", "klmno", running=False)]), 0],
+                       ["gcloud", ["jobs", "describe"], "", 1]], f)
+        patch = mock.patch.dict(os.environ, {"PATH": self.tmp + os.pathsep + os.environ["PATH"], "FAKE_LOG": self.log,
+                                             "FAKE_ANSWERS": answers, "FAKE_ENV": ""})
+        patch.start()
+        self.addCleanup(patch.stop)
+        ap = __import__("argparse").ArgumentParser()
+        ws.add_arguments(ap)
+        self.a = ap.parse_args([
+            "--bucket", BUCKET, "--release", RELEASE, "--data-writer", "watcher", "--curr-year", "2027",
+            "--project", "statbotics-staging", "--region", "us-central1", "--service", "statbotics-api",
+            "--image", "us-central1-docker.pkg.dev/p/r/statbotics-api:latest", "--jobs", "statbotics-update statbotics-gc",
+            "--roll-env", "RELEASE_COMMIT=x,BACKEND_URL=$server_url,WATCHER_RUNS=none",
+            "--roll-secrets", "ROW_STORE_TOKEN=row-store-token:latest", "--job-env", "PROD=True|WATCHER_RUNS=starter",
+            "--job-secrets", "TBA_AUTH_KEY=tba-auth-key:latest"])
+        self.ops = ws.CloudOps(self.a, api=None)
+
+    def calls(self):
+        return [c["args"] for c in fakes.read_log(self.log)]
+
+    def test_the_put_back_s_roll_is_the_roll_with_the_tick_s_value(self):
+        self.ops.roll_tick()
+        roll = [c for c in self.calls() if c[1:4] == ["run", "services", "update"]][0]
+        self.assertIn("--update-env-vars=RELEASE_COMMIT=x,BACKEND_URL=https://statbotics-api-x.a.run.app,WATCHER_RUNS=none",
+                      roll)
+        self.assertIn("--update-secrets=ROW_STORE_TOKEN=row-store-token:latest", roll)
+        self.a.roll_env = "RELEASE_COMMIT=x,BACKEND_URL=$server_url,WATCHER_RUNS=starter"
+        with self.assertRaises(ws.StepFailed):
+            self.ops.roll_tick()
+
+    def test_pause_resume_executions_and_the_one_off_jobs(self):
+        self.ops.pause_jobs()
+        self.ops.resume_jobs()
+        verbs = [(c[2], c[3], c[4]) for c in self.calls() if c[1] == "scheduler"]
+        self.assertEqual(verbs, [("jobs", "pause", "statbotics-update"), ("jobs", "pause", "statbotics-gc"),
+                                 ("jobs", "resume", "statbotics-update"), ("jobs", "resume", "statbotics-gc")])
+        # Running executions by job, the adoption's and the rehearsal's (statbotics-matchday-…)
+        # left out, finished ones not counted.
+        self.assertEqual(self.ops.running_executions(), ["statbotics-reprocess-2025"])
+        open(self.log, "w").close()
+        self.ops.run_adoption(1800.0)
+        create = [c for c in self.calls() if c[1:4] == ["run", "jobs", "create"]][0]
+        self.assertEqual(create[4], "statbotics-adopt")
+        for flag in ("--set-env-vars=^|^PROD=True|WATCHER_RUNS=starter", "--set-secrets=TBA_AUTH_KEY=tba-auth-key:latest",
+                     "--args=^@@@^-m@@@src.watcher.adopt", "--task-timeout=1800", "--max-retries=0",
+                     "--image=us-central1-docker.pkg.dev/p/r/statbotics-api:latest"):
+            self.assertIn(flag, create)
+        self.assertEqual([c for c in self.calls() if c[1:4] == ["run", "jobs", "execute"]][0][-1], "--wait")
+        open(self.log, "w").close()
+        self.ops.run_return(1800.0)
+        self.assertIn("--args=^@@@^-m@@@src.watcher.return_to_tick",
+                      [c for c in self.calls() if c[1:4] == ["run", "jobs", "create"]][0])
+
+
+class Requests(SwitchCase):
+    def test_a_make_target_asks_through_the_request_list_only_under_a_watcher(self):
+        self.assertEqual(ws.request(self.api, "past-season", 2019, False, "make reprocess-year", 2027), "tick")
+        self.assertIsNone(self.model.stored(BUCKET, requests_list.KEY))
+        self.plant("watcher", "settled")
+        self.assertEqual(ws.request(self.api, "fill", 2019, False, "make row-store-fill", 2027), "requested")
+        self.assertEqual(ws.request(self.api, "fill", 2027, False, "make row-store-fill", 2027), "requested")
+        self.assertEqual(ws.request(self.api, "past-season", 2018, False, "make reprocess-year", 2027), "requested")
+        got = [(r["kind"], r["year"], r["rows_only"], r["by"]) for r in self.model.stored(BUCKET, requests_list.KEY)["requests"]]
+        self.assertEqual(got, [("past-season", 2019, True, "make row-store-fill"), ("resync", None, False, "make row-store-fill"),
+                               ("past-season", 2018, False, "make reprocess-year")])
+        # Asks the watcher has no request for are refused, naming why.
+        for args in (("past-season", 2027, False, "make reprocess-year", 2027),
+                     ("fill", None, False, "make row-store-fill", 2027)):
+            with self.assertRaises(ws.Refused):
+                ws.request(self.api, *args)
+        with self.assertRaises(ws.Refused):
+            ws.request(self.api, "fill", 2019, False, "make row-store-fill", 2027, check_only=True)
+        self.plant("switching", "paused")
+        with self.assertRaises(ws.Refused):
+            ws.request(self.api, "resync", None, False, "make update-curr-year", 2027)
+
+    def test_a_live_season_is_resynchronised_and_a_past_one_run(self):
+        pacific = timezone(timedelta(hours=-8))
+        self.assertTrue(ws.live_season(2027, 2027, datetime(2027, 3, 1, tzinfo=pacific)))
+        self.assertTrue(ws.live_season(2026, 2027, datetime(2026, 12, 27, 23, 59, tzinfo=pacific)))
+        self.assertFalse(ws.live_season(2026, 2027, datetime(2026, 12, 28, 0, 0, tzinfo=pacific)))
+        self.assertFalse(ws.live_season(2019, 2027, datetime(2026, 12, 1, tzinfo=pacific)))
+
+
+if __name__ == "__main__":
+    unittest.main()

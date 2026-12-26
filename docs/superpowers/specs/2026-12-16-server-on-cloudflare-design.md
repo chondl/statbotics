@@ -56,8 +56,8 @@ $2.22 a month); and the container's awake hours for events outside North America
    cache rules. Read on Wed 12-16, the token already reads the zone's analytics and
    security settings and refuses both of these. Phase 1's test of the edge waits for them,
    and phase 5 needs them.
-3. **Create one token that can only purge the zone's cache**, for the pipeline container,
-   before phase 5.
+3. **No purge-only token**: the starter purges with the deploy token, which it holds as a
+   Worker secret.
 4. **Read the limits' log** when phase 3 has run on real traffic, and say when the limits
    are to be enforced.
 5. **Keep the second Cloudflare account's token available to the build from phase 2 on.**
@@ -246,32 +246,17 @@ apply, in this order:
 - **The pipeline computes what it computes as of Wed 12-16**, in a container of 8 GiB, the
   size a full run needs (it ran out of memory at 2 and at 4 GiB). Its tables stay Parquet
   files read with DuckDB.
-- **The watcher decides when the pipeline runs.** On a schedule it asks TBA whether
-  anything changed, with requests that return nothing when nothing did, and starts a run
-  when something has. This costs nothing beyond the plan.
-
-| When | The watcher asks TBA | A change reaches a reader who reloads |
-|---|---|---|
-| Matches are being played at a live event | every minute | in about 1 min, 4 min at worst, 8 min behind a full run of 261 s |
-| An event is live but no match is being played | every 5 minutes | within about 8 min |
-| No event is live | every 2 hours | within about 2 hours |
-
-- **The three askings overlap.** The two-hour asking always runs and covers every event
-  of the season; the faster ones cover the events that are live.
-- **What counts as a change** is any of: a match scored or corrected; an event's match
-  schedule posted or changed, which is the teams of each match; playoff alliances chosen
-  or changed; rankings; an event's list of teams, so that a team added to an event or
-  moved between events is seen; and an event's dates or details. The two-hour asking
-  covers every event of the season, settled ones too, so that a late correction upstream
-  is seen. The partial run reads an event's teams when the watcher reports them changed.
-- **Matches count as being played** between the first and last match times of an event's
-  schedule for the day, and from 08:00 to 20:00 at the event on a match day whose schedule
-  TBA has not yet posted.
+- **The watcher is [the match-day watcher's](2026-12-23-match-day-watcher-design.md)**:
+  one Python process in a Cloudflare container on watch days, started and stopped by its
+  starter Worker, which asks TBA on other days. It asks TBA every 30 s and computes the live
+  seasons itself; how late a change can be is in that design.
+- **The daily jobs go as
+  [the watcher-in-production design](2026-12-24-watcher-in-production-design.md) tables
+  them** ("Where Google's jobs go"): the team refresh to the watcher, the icons and the
+  recheck of past seasons to the nightly pass (a changed past season queues a past-season
+  run), and the nightly listing for superseded files ends (see below).
 - **Offseason events get the same treatment as competition events**: the same watching,
   the same lateness, the same page and API latency.
-- **The three daily jobs that remain** (the recheck of a past season, the refresh of team
-  details, the icons) are started by the watcher at their times as of Wed 12-16. The
-  fourth, the nightly listing for superseded files, ends: see below.
 - **A publish writes only what changed.** A run still recomputes a whole season, then
   compares each row and each prepared file with what was last published. Writes are exact:
   nothing is rounded or skipped. The pipeline keeps its own record of what it last sent to
@@ -281,10 +266,9 @@ apply, in this order:
   the 4,000 rows of a publish that holds six matches. For those moments one answer may
   hold rows of two publishes: in the test one bulk page held 200 old rows and 800 new. As
   built a client can already cross a publish between two pages of a list.
-- **At a publish the pipeline purges the edge copies of the prepared files of live events
-  that it replaced**, about 16 addresses, so a reader's next request gets the new file.
-  The pipeline container holds a token that can purge the zone's cache and do nothing
-  else.
+- **At a publish the edge copies of the prepared files of live events that it replaced
+  are purged**, about 16 addresses, so a reader's next request gets the new file. The
+  starter purges them with the deploy token.
   Those are the files with a fixed address. The other 930 or so files a match changes are
   written under new addresses that the index names, as built, and need no purge.
   Cloudflare's Free zone plan, which the zone is on, allows 800 purged
@@ -335,16 +319,17 @@ nothing else. The files of live events and of settled events share their prefixe
 team's file holds every season, and a settled event's file is written once and read for
 years, so a rule by age would delete files in use.
 
-- **Superseded files are removed twice a year**: in May, a week after the championship
-  ends, when the competition season's files are all at least 7 days superseded, and in
-  December. They are also removed once at the move. No nightly job runs and no list is
-  kept between.
+- **Superseded files are removed twice a year from G1 on**
+  ([the watcher-in-production design](2026-12-24-watcher-in-production-design.md)'s ships):
+  in May, a week after the championship ends, when the competition season's files are all
+  at least 7 days superseded, and in December. Until G1 they are kept. No nightly job runs
+  and no list is kept between.
 - **The removal lists the store once and deletes every file that was written more than 7
   days before, and that neither the index in force names nor the index as it stood 7 days
   before.** The pipeline keeps a dated copy of the index each day for this. The 7 days are
   the owner's margin; as built the margin is 8 hours. What the removal deletes is gone for
   good.
-- **It runs in the pipeline container**, where it holds up no request.
+- **It runs in the nightly pass's container**, where it holds up no request.
 - A listing of 27 million files costs about $0.12 and the deletes nothing.
 - Kept until removed, a competition season's superseded files are about 130 GB: about
   $2.22 a month at the season's end. The month figures under
@@ -354,12 +339,12 @@ years, so a rule by age would delete files in use.
 
 - **A deploy of the API Worker has no gap**: Cloudflare switches a Worker's code between
   requests.
-- **A deploy of the pipeline container stops a run in progress**, and the watcher starts
-  it again. Nothing is lost, since a run writes only at its publish.
-- **The container's image is built by a GitHub workflow.** Cloudflare runs amd64 images
-  and `make ship` may run on a machine that cannot build one. `make ship` starts the
-  workflow and waits for it; a failed workflow fails the ship and reports to Sentry like
-  every workflow.
+- **A deploy of the watcher hands the write right over**: the new release's watcher
+  rebuilds beside the old, the old finishes its writes and stops, and the new one writes
+  the difference ([the watcher-in-production design](2026-12-24-watcher-in-production-design.md)).
+- **The watcher's image is built inside `make ship`** by `watcher_image.py` (the step
+  `watcher-image`), for linux/amd64 with no Docker daemon, and pushed to the starter's
+  container repository.
 - `make ship` remains the only way to deploy, and every deploy is identical.
 
 ### Pages
@@ -371,9 +356,10 @@ years, so a rule by age would delete files in use.
 
 ### What leaves Google
 
-Everything: the Cloud Run service, the five scheduled jobs (their work moves to the
-watcher), the image build, the three secrets, the storage buckets and the billing export.
-The Google project is deleted in the last phase.
+Everything, by [the watcher-in-production design](2026-12-24-watcher-in-production-design.md)'s
+ships: the five scheduled jobs' work moves at W2 (the writer switch), the failure check and
+`/info` at W3, the image build and roll stop at G1, and the Cloud Run service, the secrets,
+the storage buckets and the billing export go with the Google project at G2.
 
 ### Errors, latency lines and tests
 
@@ -624,9 +610,9 @@ itself. As of Wed 12-16 they go through the public API address.
 flowchart TB
   P1["1 Row store filled<br/>from Google"] --> P2["2 Real requests<br/>compared"]
   P2 --> P3["3 API answered by<br/>the API Worker"]
-  P3 --> P4["4 Pipeline moves<br/>to Cloudflare"]
-  P4 --> P5["5 Watcher calendar,<br/>purge, clean-up"]
-  P5 --> P6["6 Google removed"]
+  P3 --> P4["4 W1, W2: the<br/>writer switch"]
+  P4 --> P5["5 W3: failure check<br/>in the API Worker"]
+  P5 --> P6["6 G1, G2:<br/>Google retired"]
 ```
 
 ### Phase 1: the row store, filled from Google
@@ -691,57 +677,16 @@ flowchart TB
 - **What makes it risky.** It is the first change clients meet. Phase 2 has by then run
   every real request against it.
 
-### Phase 4: the pipeline moves to Cloudflare
+### Phases 4 to 6: the watcher in production, and Google retired
 
-- **What ships, first.** The pipeline container runs beside the one at Google, on the same
-  inputs, writing to a scratch place that nothing reads. Its results are compared with
-  Google's, table by table, and its memory and run times are recorded. This part touches
-  nothing live and can start while phases 1 to 3 run.
-- **What ships, then.** On a day on which no event is live, the scheduled jobs at Google
-  are paused, the pipeline's state is copied to R2, and the watcher starts the pipeline
-  container on the schedule as built: the five-minute tick and the daily jobs at their
-  times. The image is built by the GitHub workflow.
-- **What a client or reader sees.** Nothing; an interruption of the pipeline of up to four
-  hours is allowed for the copy.
-- **How it is verified.** The scratch results equal Google's. After the switch: the run
-  lines, the check after each publish, the failure check, and the first changes at TBA
-  after the switch reaching the prepared files and the row store.
-- **The way back.** For seven days the server stays intact and its scheduled jobs can be
-  resumed, with the state copied back.
-- **What makes it risky.** A full run needs 8 GiB and the state changes its store. The
-  first part measures both before anything depends on them.
-
-### Phase 5: the watcher's calendar, the purge and the clean-up
-
-- **What ships.** The behaviour that is new: the pipeline records when it first saw each
-  score; the watcher asks every minute, every 5 minutes or every 2 hours by the calendar; a change of an event's teams, and a correction
-  to a settled event, start a run; the edge copies of live events' files last until
-  purged at a publish; the nightly listing ends and superseded files are removed once,
-  as they then are twice a year.
-- **What a client or reader sees.** New scores about 2.5 minutes sooner; team changes
-  within 2 hours.
-- **How it is verified.** A change made in a test copy of TBA's data, published to phase
-  4's scratch place and not to readers' pages, reaches the edge within the designed
-  lateness. The lateness from the field is read from the pipeline's
-  own record at the first event of 2027. The removal's
-  count of deleted files is recorded. The protections are reviewed and a crowd from one
-  address is tested.
-- **The way back.** The schedule as built and the 60-second edge lifetime, by one deploy.
-- **What makes it risky.** The removal deletes for good. How Cloudflare's protections
-  treat a venue is stated by no document and shown by no measurement here; the purge and
-  the edge copy's life have by then been tested in phase 1.
-
-### Phase 6: Google removed
-
-- **What ships.** After the seven days of phase 4 and the owner's yes: the Google project
-  is deleted, and the code that served it goes with it (the Python API routes, the DuckDB
-  reads for the API, the storage clients for Google, the Google steps of the deploy guide
-  and its `Makefile`). The billing commands read Cloudflare's figures.
-- **What a client or reader sees.** Nothing.
-- **How it is verified.** The suites, a ship, and every regular check, with nothing left
-  that names Google.
-- **The way back.** None: the deletion cannot be undone.
-- **What makes it risky.** It ends the way back of phase 4. It needs the owner's yes.
+Phases 4 to 6 are [the watcher-in-production design](2026-12-24-watcher-in-production-design.md)'s
+ships, which hold what ships in each, its gates, its checks and its way back: W1 (the
+watcher's image and the switch's code shipped under `DATA_WRITER=tick`, nothing written
+differently), W2 (the writer switch: the watcher writes production and nothing at Google
+writes), W3 (the failure check and `/info` answered by the API Worker), G1 (`make ship`
+stops deploying to Google; the removal of superseded files begins) and G2 (the Google
+project deleted, on the owner's yes, after the rehearsal, weeks 1 and 2 of 2027's events on
+the watcher and seven idle days).
 
 ## Maintenance over time
 

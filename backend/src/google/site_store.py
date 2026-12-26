@@ -205,6 +205,9 @@ class FakeMirror:
                 self.deletes.append(key)
 
     def list(self, prefix: str) -> List[Tuple[str, Optional[datetime]]]:
+        # Every key under the prefix, sorted, in one answer. SEEN of R2Mirror.list on
+        # Thu 2026-12-24: 19,747 keys under v2/team/ in statbotics-site, every page joined,
+        # distinct and sorted.
         return [(k, self.created.get(k)) for k in sorted(self.objects) if k.startswith(prefix)]
 
 
@@ -719,12 +722,15 @@ def sync_live_copies(
     now_ms: Optional[int] = None,
     bucket: Any = None,
     record: Optional[Tuple[Optional[LiveCopies], Optional[str]]] = None,
+    desired: Optional[Dict[str, str]] = None,
 ) -> Dict[str, int]:
     """Bring the live copies in line with ``manifest`` at ``now_ms``: copy
     each live-set file whose version differs from the copy record, delete the
     live copies of files that left the live set, then write the record.
     ``record`` is the copy record and its ETag when the caller read it before
     the index (see sync_live_copies_at_gate); otherwise it is read here.
+    ``desired`` is the live set the caller already computed from ``manifest`` at
+    ``now_ms`` (``desired_live_copies``), so the events lists are not read twice.
 
     A failed copy or delete raises LiveCopiesBehind after the record is
     written for everything that succeeded, with ``behind_since`` (kept from
@@ -737,9 +743,10 @@ def sync_live_copies(
     stored, etag = record if record is not None else _read_record(backend)
     copies = dict(stored.copies) if stored else {}
     was_behind = stored.behind_since if stored else None
-    desired = desired_live_copies(
-        manifest.blobs, _live_events(manifest, now_ms, bucket), constants.CURR_YEAR, now_ms
-    )
+    if desired is None:
+        desired = desired_live_copies(
+            manifest.blobs, _live_events(manifest, now_ms, bucket), constants.CURR_YEAR, now_ms
+        )
 
     to_copy = sorted(p for p, key in desired.items() if copies.get(p) != key)
     to_delete = sorted(p for p in copies if p not in desired)

@@ -1,0 +1,198 @@
+{
+  "about": "The switch record (the watcher-in-production plan, interfaces 1, 3, 8 and 13; the design details, 'The switch record'). One object in the private bucket, written only by the ship's steps writer-switch-prepare and writer-switch (docs/superpowers/rig/deploy/writer_switch.py, through the rig's writer_state.py), each version conditional on the ETag read (If-None-Match: * when absent), one version per step. The conditional write goes through R2's S3 interface signed with the S3 key derived from the Cloudflare token (r2_api.put_conditional), which refuses a condition that does not hold with 412 (seen, testdata/r2/s3-conditional-*.json); Cloudflare's v4 object interface ignores conditions (seen, testdata/r2/conditional-*.json). Read by deploy-api-worker (the holder), the adoption (its permission), the failure check (the judged group) and writer-switch itself. `step` is the last step completed; `bound_at` is `at` plus the bound of the next step that applies, null when settled. `holder` is the holder the production API Worker was last given by a step of the switch, and `starter` whether a step deployed the production starter and no later step removed it: both are recorded because a put-back needs them and nothing reads the live Worker or the starter's presence to learn the state. Absent, the record reads as `absent`. Implemented in backend/src/writer_state.py (reading) and docs/superpowers/rig/deploy/writer_state.py (reading, steps, conditional writes); held by backend/tests/test_writer_state.py and docs/superpowers/rig/deploy/test_writer_state.py; the API Worker's port at W3 reads `holder` and `judged`.",
+  "key": "watcher/writer_state.json",
+  "schema": 1,
+  "fields": {
+    "schema": "1",
+    "writer": "tick | switching | watcher | returning",
+    "step": "a step of `steps[writer]`",
+    "index_last_written_by": "tick | watcher",
+    "holder": "none | required",
+    "starter": "absent | deployed",
+    "release": "the commit of the ship that wrote this version (40 hex)",
+    "at": "when this version was written (ISO 8601 UTC, seconds, Z)",
+    "bound_at": "ISO 8601 UTC or null"
+  },
+  "settled": {
+    "about": "What a settled record holds besides its writer: anything else is not a record writer-switch writes.",
+    "tick": {"index_last_written_by": "tick", "holder": "none", "starter": "absent"},
+    "watcher": {"index_last_written_by": "watcher", "holder": "required", "starter": "deployed"}
+  },
+  "absent": {"schema": 1, "writer": "tick", "step": "settled", "index_last_written_by": "tick", "holder": "none",
+             "starter": "absent", "release": null, "at": null, "bound_at": null},
+  "steps": {
+    "tick": ["settled"],
+    "watcher": ["settled"],
+    "switching": ["prepared", "refusing", "paused", "drained", "adopted", "holder", "starter", "first-cycle"],
+    "returning": ["begun", "starter-removed", "returned", "holder-none", "rolled", "resumed", "full-cycle"]
+  },
+  "step_effects": {
+    "about": "Fields a step sets when it completes, beyond writer, step, release, at and bound_at. `applies` is when a step of the way back is taken at all, read from the record as it stands; a step that does not apply is passed over in order.",
+    "holder": {"holder": "required", "index_last_written_by": "watcher"},
+    "starter": {"starter": "deployed"},
+    "starter-removed": {"starter": "absent", "applies": "starter == deployed or index_last_written_by == watcher"},
+    "returned": {"applies": "index_last_written_by == watcher"},
+    "holder-none": {"holder": "none", "applies": "holder == required"},
+    "full-cycle": {"index_last_written_by": "tick", "applies": "index_last_written_by == watcher"}
+  },
+  "moves": {
+    "about": "Each move of the record; anything else is refused. A step of switching completes only in order; writer-switch-prepare begins a switch or a way back; any record in switching or watcher may begin returning (a put-back or the way back); the last step of switching settles at watcher, the last applicable step of returning at tick.",
+    "begin_switch": {"from": {"writer": "tick", "step": "settled", "index_last_written_by": "tick"}, "to": {"writer": "switching", "step": "prepared"}},
+    "settle_watcher": {"from": {"writer": "switching", "step": "first-cycle"}, "to": {"writer": "watcher", "step": "settled"}},
+    "begin_return": {"from": {"writer": ["switching", "watcher"]}, "to": {"writer": "returning", "step": "begun"}},
+    "settle_tick": {"from": {"writer": "returning", "step": "the last step that applies"}, "to": {"writer": "tick", "step": "settled"}}
+  },
+  "bounds": {
+    "about": "The seconds each step may take, settings of writer_switch.py that a test sets small; `bound_at` is the record's `at` plus the bound of the next step that applies. `seen` values come from a measurement; `believed` ones are bounds chosen with margin and are the first suspects when a ship meets them.",
+    "settings": {
+      "WRITER_SWITCH_READ_S": {"default": 15, "basis": "seen: the drain's read interval of the design"},
+      "WRITER_SWITCH_DRAIN_S": {"default": 3615, "basis": "derived: the longest open window of a source the drain judges by its record (sources.json open_s, 3600: the service's request limit) plus one read"},
+      "WRITER_SWITCH_FIRST_CYCLE_S": {"default": 900, "basis": "the design: 108.5 s measured from start to ready on a slow host, plus TBA's asks, plus margin"},
+      "WRITER_SWITCH_STARTER_GONE_S": {"default": 300, "basis": "the design"},
+      "WRITER_SWITCH_ROLL_S": {"default": 900, "basis": "believed"},
+      "WRITER_SWITCH_STEP_S": {"default": 600, "basis": "believed: a pause, a resume, a holder setting, a starter deploy, a record write"},
+      "WRITER_SWITCH_ADOPT_S": {"default": 1800, "basis": "believed until the fourth observation before W2 times the adoption"},
+      "WRITER_SWITCH_RETURN_S": {"default": 1800, "basis": "believed"},
+      "WRITER_SWITCH_FULL_CYCLE_S": {"default": 1800, "basis": "believed: reprocess-curr-year's full cycle, about 4 to 6 minutes"},
+      "HANDOVER_CHECK_S": {"default": 600, "basis": "the design: each of the handover check's two waits"}
+    },
+    "step": {
+      "prepared": "WRITER_SWITCH_STEP_S", "refusing": "WRITER_SWITCH_ROLL_S", "paused": "WRITER_SWITCH_STEP_S",
+      "drained": "WRITER_SWITCH_DRAIN_S", "adopted": "WRITER_SWITCH_ADOPT_S", "holder": "WRITER_SWITCH_STEP_S",
+      "starter": "WRITER_SWITCH_STEP_S", "first-cycle": "WRITER_SWITCH_FIRST_CYCLE_S",
+      "begun": "WRITER_SWITCH_STEP_S", "starter-removed": "WRITER_SWITCH_STARTER_GONE_S", "returned": "WRITER_SWITCH_RETURN_S",
+      "holder-none": "WRITER_SWITCH_STEP_S", "rolled": "WRITER_SWITCH_ROLL_S", "resumed": "WRITER_SWITCH_STEP_S",
+      "full-cycle": "WRITER_SWITCH_FULL_CYCLE_S", "settled": "WRITER_SWITCH_STEP_S"
+    }
+  },
+  "data_writer": {
+    "about": "DATA_WRITER in ship.env, the declared state; make ship refuses any other value before anything is built. WATCHER_RUNS is derived from it in the Makefile only and given to the roll and every Cloud Run job.",
+    "tick": {"WATCHER_RUNS": "none"},
+    "watcher": {"WATCHER_RUNS": "starter"}
+  },
+  "judged": {
+    "about": "Which sources of sources.json the production failure check judges under each value of `writer` (unit 1). Each source's lateness counts from the later of its last finish and its entry in failures/_started.json's `sources`, which writer-switch writes for the group it starts judging just before the record moves to tick or watcher; a judged source with no entry is the item no-start.",
+    "by_writer": {"tick": "tick", "watcher": "watcher", "switching": "writer-switch", "returning": "writer-switch"},
+    "groups": {
+      "tick": ["tick", "cycle-current", "cycle-trailing", "job-blob-collection", "job-tba-sweep", "job-team-refresh",
+               "job-icon-update", "job-reprocess", "job-row-store-fill", "job-replay", "job-season-figures-fill", "api"],
+      "watcher": ["watcher", "watcher-nightly", "starter", "past-season-run", "api"],
+      "writer-switch": ["writer-switch"]
+    },
+    "new_sources": {
+      "writer-switch": {"name": "writer-switch", "job": null, "late": {"rule": "switch-bound"}, "visible": {"minutes": 60}},
+      "past-season-run": {"name": "past-season-run", "job": null, "late": {"rule": "never"}, "visible": {"until": "season-reprocessed"}}
+    },
+    "started_file": {"schema": 1, "started": "2026-12-20T00:00:00Z", "sources": {"tick": "2026-12-20T00:00:00Z"}}
+  },
+  "vectors": {
+    "valid": [
+      {"schema": 1, "writer": "tick", "step": "settled", "index_last_written_by": "tick", "holder": "none", "starter": "absent",
+       "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90", "at": "2026-12-26T18:00:00Z", "bound_at": null},
+      {"schema": 1, "writer": "switching", "step": "drained", "index_last_written_by": "tick", "holder": "none", "starter": "absent",
+       "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90", "at": "2026-12-26T18:20:00Z", "bound_at": "2026-12-26T18:50:00Z"},
+      {"schema": 1, "writer": "watcher", "step": "settled", "index_last_written_by": "watcher", "holder": "required", "starter": "deployed",
+       "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90", "at": "2026-12-26T18:40:00Z", "bound_at": null}
+    ],
+    "invalid": [
+      {"why": "schema", "record": {"schema": 2, "writer": "tick", "step": "settled", "index_last_written_by": "tick", "holder": "none", "starter": "absent", "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90", "at": "2026-12-26T18:00:00Z", "bound_at": null}},
+      {"why": "writer", "record": {"schema": 1, "writer": "google", "step": "settled", "index_last_written_by": "tick", "holder": "none", "starter": "absent", "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90", "at": "2026-12-26T18:00:00Z", "bound_at": null}},
+      {"why": "step of another writer", "record": {"schema": 1, "writer": "switching", "step": "holder-none", "index_last_written_by": "tick", "holder": "none", "starter": "absent", "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90", "at": "2026-12-26T18:00:00Z", "bound_at": "2026-12-26T18:10:00Z"}},
+      {"why": "settled with a bound", "record": {"schema": 1, "writer": "tick", "step": "settled", "index_last_written_by": "tick", "holder": "none", "starter": "absent", "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90", "at": "2026-12-26T18:00:00Z", "bound_at": "2026-12-26T18:10:00Z"}},
+      {"why": "in progress without a bound", "record": {"schema": 1, "writer": "returning", "step": "begun", "index_last_written_by": "watcher", "holder": "required", "starter": "deployed", "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90", "at": "2026-12-26T18:00:00Z", "bound_at": null}},
+      {"why": "holder", "record": {"schema": 1, "writer": "tick", "step": "settled", "index_last_written_by": "tick", "holder": "optional", "starter": "absent", "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90", "at": "2026-12-26T18:00:00Z", "bound_at": null}},
+      {"why": "release", "record": {"schema": 1, "writer": "tick", "step": "settled", "index_last_written_by": "tick", "holder": "none", "starter": "absent", "release": "e933e6c0", "at": "2026-12-26T18:00:00Z", "bound_at": null}},
+      {"why": "a settled tick with the holder required", "record": {"schema": 1, "writer": "tick", "step": "settled", "index_last_written_by": "tick", "holder": "required", "starter": "absent", "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90", "at": "2026-12-26T18:00:00Z", "bound_at": null}},
+      {"why": "a settled watcher with no starter", "record": {"schema": 1, "writer": "watcher", "step": "settled", "index_last_written_by": "watcher", "holder": "required", "starter": "absent", "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90", "at": "2026-12-26T18:00:00Z", "bound_at": null}},
+      {"why": "missing field", "record": {"schema": 1, "writer": "tick", "step": "settled", "index_last_written_by": "tick", "holder": "none", "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90", "at": "2026-12-26T18:00:00Z", "bound_at": null}},
+      {"why": "not JSON", "raw": "{\"schema\": 1,"}
+    ],
+    "holder": [
+      {"writer": "tick", "step": "settled", "holder": "none", "expect": "none"},
+      {"writer": "switching", "step": "adopted", "holder": "none", "expect": "none"},
+      {"writer": "switching", "step": "holder", "holder": "required", "expect": "required"},
+      {"writer": "watcher", "step": "settled", "holder": "required", "expect": "required"},
+      {"writer": "returning", "step": "returned", "holder": "required", "expect": "required"},
+      {"writer": "returning", "step": "begun", "holder": "none", "expect": "none"},
+      {"writer": "returning", "step": "holder-none", "holder": "none", "expect": "none"}
+    ],
+    "late": [
+      {"writer": "switching", "bound_at": "2026-12-26T18:50:00Z", "now": "2026-12-26T18:49:59Z", "expect": false},
+      {"writer": "switching", "bound_at": "2026-12-26T18:50:00Z", "now": "2026-12-26T18:50:01Z", "expect": true},
+      {"writer": "returning", "bound_at": "2026-12-26T18:50:00Z", "now": "2026-12-26T19:50:00Z", "expect": true},
+      {"writer": "tick", "bound_at": null, "now": "2026-12-26T19:50:00Z", "expect": false}
+    ],
+    "moves": [
+      {"case": "a switch begins only from a settled tick that wrote the index last",
+       "from": {"writer": "tick", "step": "settled", "index_last_written_by": "tick", "holder": "none", "starter": "absent"},
+       "step": "prepared", "expect": {"writer": "switching", "step": "prepared", "bound": "WRITER_SWITCH_ROLL_S"}},
+      {"case": "the steps of a switch complete in order",
+       "from": {"writer": "switching", "step": "paused", "index_last_written_by": "tick", "holder": "none", "starter": "absent"},
+       "step": "adopted", "expect": "refused"},
+      {"case": "the drain's step bounds the adoption",
+       "from": {"writer": "switching", "step": "paused", "index_last_written_by": "tick", "holder": "none", "starter": "absent"},
+       "step": "drained", "expect": {"writer": "switching", "step": "drained", "bound": "WRITER_SWITCH_ADOPT_S"}},
+      {"case": "the holder step records the holder",
+       "from": {"writer": "switching", "step": "adopted", "index_last_written_by": "tick", "holder": "none", "starter": "absent"},
+       "step": "holder", "expect": {"writer": "switching", "step": "holder", "holder": "required", "index_last_written_by": "watcher", "bound": "WRITER_SWITCH_STEP_S"}},
+      {"case": "the starter step records the starter",
+       "from": {"writer": "switching", "step": "holder", "index_last_written_by": "watcher", "holder": "required", "starter": "absent"},
+       "step": "starter", "expect": {"writer": "switching", "step": "starter", "starter": "deployed", "index_last_written_by": "watcher", "bound": "WRITER_SWITCH_FIRST_CYCLE_S"}},
+      {"case": "a put-back begun after the holder step removes a starter the record does not name before the return job",
+       "from": {"writer": "returning", "step": "begun", "index_last_written_by": "watcher", "holder": "required", "starter": "absent"},
+       "step": "returned", "expect": "refused"},
+      {"case": "a put-back begun after the holder step records the starter's removal",
+       "from": {"writer": "returning", "step": "begun", "index_last_written_by": "watcher", "holder": "required", "starter": "absent"},
+       "step": "starter-removed", "expect": {"writer": "returning", "step": "starter-removed", "starter": "absent", "bound": "WRITER_SWITCH_RETURN_S"}},
+      {"case": "the last step of a switch settles at watcher",
+       "from": {"writer": "switching", "step": "first-cycle", "index_last_written_by": "watcher", "holder": "required", "starter": "deployed"},
+       "step": "settled", "expect": {"writer": "watcher", "step": "settled", "bound": null}},
+      {"case": "a switch never begins from a tick whose index a watcher wrote last",
+       "from": {"writer": "tick", "step": "settled", "index_last_written_by": "watcher", "holder": "none", "starter": "absent"},
+       "step": "prepared", "expect": "refused"},
+      {"case": "a put-back begun before the holder passes over the steps that do not apply",
+       "from": {"writer": "returning", "step": "begun", "index_last_written_by": "tick", "holder": "none", "starter": "absent"},
+       "step": "rolled", "expect": {"writer": "returning", "step": "rolled", "bound": "WRITER_SWITCH_STEP_S"}},
+      {"case": "a step of the way back that applies is never passed over",
+       "from": {"writer": "returning", "step": "begun", "index_last_written_by": "watcher", "holder": "required", "starter": "deployed"},
+       "step": "returned", "expect": "refused"},
+      {"case": "the starter's removal is recorded",
+       "from": {"writer": "returning", "step": "begun", "index_last_written_by": "watcher", "holder": "required", "starter": "deployed"},
+       "step": "starter-removed", "expect": {"writer": "returning", "step": "starter-removed", "starter": "absent", "bound": "WRITER_SWITCH_RETURN_S"}},
+      {"case": "the holder becomes none only at its step",
+       "from": {"writer": "returning", "step": "returned", "index_last_written_by": "watcher", "holder": "required", "starter": "absent"},
+       "step": "holder-none", "expect": {"writer": "returning", "step": "holder-none", "holder": "none", "bound": "WRITER_SWITCH_ROLL_S"}},
+      {"case": "the full cycle records that the tick wrote the index last",
+       "from": {"writer": "returning", "step": "resumed", "index_last_written_by": "watcher", "holder": "none", "starter": "absent"},
+       "step": "full-cycle", "expect": {"writer": "returning", "step": "full-cycle", "index_last_written_by": "tick", "bound": "WRITER_SWITCH_STEP_S"}},
+      {"case": "the way back settles at tick after its last applicable step",
+       "from": {"writer": "returning", "step": "full-cycle", "index_last_written_by": "tick", "holder": "none", "starter": "absent"},
+       "step": "settled", "expect": {"writer": "tick", "step": "settled", "bound": null}},
+      {"case": "a way back never settles while a step applies",
+       "from": {"writer": "returning", "step": "resumed", "index_last_written_by": "watcher", "holder": "none", "starter": "absent"},
+       "step": "settled", "expect": "refused"},
+      {"case": "a put-back of a switch that reached the starter begins returning",
+       "from": {"writer": "switching", "step": "starter", "index_last_written_by": "watcher", "holder": "required", "starter": "deployed"},
+       "step": "begun", "expect": {"writer": "returning", "step": "begun", "bound": "WRITER_SWITCH_STARTER_GONE_S"}},
+      {"case": "a put-back of a switch that stopped at the roll goes straight to the roll",
+       "from": {"writer": "switching", "step": "prepared", "index_last_written_by": "tick", "holder": "none", "starter": "absent"},
+       "step": "begun", "expect": {"writer": "returning", "step": "begun", "bound": "WRITER_SWITCH_ROLL_S"}},
+      {"case": "the way back begins from a settled watcher",
+       "from": {"writer": "watcher", "step": "settled", "index_last_written_by": "watcher", "holder": "required", "starter": "deployed"},
+       "step": "begun", "expect": {"writer": "returning", "step": "begun", "bound": "WRITER_SWITCH_STARTER_GONE_S"}},
+      {"case": "a settled tick does not begin returning",
+       "from": {"writer": "tick", "step": "settled", "index_last_written_by": "tick", "holder": "none", "starter": "absent"},
+       "step": "begun", "expect": "refused"}
+    ],
+    "remaining": [
+      {"record": {"writer": "returning", "step": "begun", "index_last_written_by": "watcher", "holder": "required", "starter": "deployed"},
+       "expect": ["starter-removed", "returned", "holder-none", "rolled", "resumed", "full-cycle"]},
+      {"record": {"writer": "returning", "step": "begun", "index_last_written_by": "tick", "holder": "none", "starter": "absent"},
+       "expect": ["rolled", "resumed"]},
+      {"record": {"writer": "returning", "step": "begun", "index_last_written_by": "tick", "holder": "required", "starter": "absent"},
+       "expect": ["holder-none", "rolled", "resumed"]},
+      {"record": {"writer": "returning", "step": "holder-none", "index_last_written_by": "watcher", "holder": "none", "starter": "absent"},
+       "expect": ["rolled", "resumed", "full-cycle"]}
+    ]
+  }
+}

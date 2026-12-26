@@ -173,6 +173,42 @@ class Rows:
         plan = self.plan(year, objs, teams)
         return self.build(plan, plan.keys)
 
+    def past_season(self, year: int, store: Any, whole: bool) -> Dict[RowKey, Item]:
+        """A past season's rows from its tables in the private bucket
+        (``watcher/parquet/{year}/{table}.parquet``, installed from a past-season run), built
+        where their inputs differ from the season's last-sent record and kept where the hash
+        differs, with the deletes of keys the season no longer holds: what a recompute of the
+        season sends. ``whole`` (a ``--rows-only`` run, the fill): against the row store's own
+        keys instead, every row built, so the row store ends holding the tables' rows
+        whatever the record said. A table the bucket lacks is raised: the season's tables
+        are installed whole or not at all."""
+        import tempfile
+        from pathlib import Path
+
+        from src.db_duckdb.schema import PARQUET_PREFIX
+        from src.row_store import rows as rs
+
+        tables = names(year, None)
+        with tempfile.TemporaryDirectory(prefix="watcher-past-rows-") as base:
+            folder = Path(base) / PARQUET_PREFIX / str(year)
+            folder.mkdir(parents=True)
+            for table in ["year", *rs.OBJS_INDEX]:
+                key = f"watcher/parquet/{year}/{table}.parquet"
+                got = store.read(key)
+                if got is None:
+                    raise FileNotFoundError(f"{key} is absent: the season's tables were not installed")
+                (folder / f"{table}.parquet").write_bytes(got.body)
+            objs = rs.objs_from_tables(year, base)
+        self.load(year, tables)
+        if whole:
+            with self._lock:
+                for table in tables:
+                    keys = self.client.keys(table, send.season_of(table, year))
+                    self.written[(year, table)] = record.Held(rows=dict(keys), inputs={})
+                    self.planned[(year, table)] = record.Held(rows=dict(keys), inputs={})
+        plan = self.plan(year, objs, None)
+        return self.build(plan, plan.keys)
+
     def hashes(self, year: int) -> Dict[str, str]:
         """``table/key`` -> hash of every row the watcher computed for the season (the
         freeze)."""

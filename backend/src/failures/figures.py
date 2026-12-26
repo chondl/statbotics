@@ -150,6 +150,10 @@ SOURCE_FIGURES: Dict[str, Tuple[str, ...]] = {
     "watcher-nightly": (*_TBA,),
     # The starter's record is written by the starter itself (watcher-starter/).
     "starter": (),
+    # A past-season run (src/watcher/past_run.py): TBA asked serially, the season's files.
+    "past-season-run": (*_TBA, "files_built", "files_written", "bytes_written"),
+    # The adoption and the return job (src/watcher/adopt.py, return_to_tick.py): copies only.
+    "writer-switch-jobs": (),
 }
 
 

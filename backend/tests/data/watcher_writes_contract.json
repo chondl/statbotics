@@ -1,0 +1,64 @@
+{
+  "about": "The refusal (the watcher-in-production plan, interface 2; the design details, 'One writer'). Under DATA_WRITER=watcher the Makefile gives the server and every Cloud Run job WATCHER_RUNS=starter, and every writing entry point of the server calls settings.refuse_when_watcher_writes(entry) first, before any lock or store call: it raises settings.WatcherWrites(entry) when settings.watcher_runs() is 'starter' and does nothing otherwise. A route answers `route`; a job process ends as `job` says. `entries` are the entry points the design lists; unit 1's walk (test_watcher_writes_refusal.py) starts from every route and job main of the server and fails on one that reaches any of `store_writers` without calling the refusal, so an entry point missing here is found by the walk, not by this list. `not_refused` are left out of the walk: two write only stores production does not read before the adoption, and the writer switch's two jobs (the adoption and the return job, which the walk finds in writer_switch.py) run while WATCHER_RUNS is starter by design, each refusing itself unless the switch record allows it. Held by backend/tests/test_watcher_writes_contract.py.",
+  "route": {
+    "status": 409,
+    "body": {"detail": "the watcher writes production's data", "code": "watcher-writes"}
+  },
+  "job": {
+    "line": "WATCHER WRITES: <entry> refused",
+    "how": "the job's entry function raises settings.WatcherWrites, whose text is the line; the process ends non-zero with the line as the last line of its traceback, having written nothing"
+  },
+  "entries": {
+    "routes": [
+      {"entry": "gate", "method": "GET", "path": "/v3/site/update_curr_year"},
+      {"entry": "reset_all_years", "method": "GET", "path": "/v3/data/reset_all_years"},
+      {"entry": "reset_curr_year", "method": "GET", "path": "/v3/data/reset_curr_year"},
+      {"entry": "update_curr_year", "method": "GET", "path": "/v3/data/update_curr_year"},
+      {"entry": "update_curr_year_debug", "method": "GET", "path": "/v3/data/update_curr_year_debug"},
+      {"entry": "update_trailing_year", "method": "GET", "path": "/v3/data/update_trailing_year"},
+      {"entry": "close_trailing_year", "method": "GET", "path": "/v3/data/close_trailing_year"},
+      {"entry": "refresh_teams", "method": "GET", "path": "/v3/data/refresh_teams"},
+      {"entry": "revalidate_tba", "method": "GET", "path": "/v3/data/revalidate_tba"},
+      {"entry": "gc_blobs", "method": "GET", "path": "/v3/data/gc_blobs"},
+      {"entry": "update_icons", "method": "GET", "path": "/v3/data/update_icons"},
+      {"entry": "pay_owed", "method": "GET", "path": "/v3/data/pay_owed"}
+    ],
+    "jobs": [
+      {"entry": "reprocess_year", "function": "src.data.main:reprocess_year", "make": "reprocess-year"},
+      {"entry": "row_store_fill", "function": "src.row_store.fill:main", "make": "row-store-fill"},
+      {"entry": "season_figures_fill", "function": "src.site.season_figures_fill:main", "make": "fill-season-figures"},
+      {"entry": "records_fill_season", "function": "src.site.records_publish:fill_season", "make": "fill-records"},
+      {"entry": "records_fill_seasons", "function": "src.site.records_publish:fill_seasons", "make": "fill-records"},
+      {"entry": "events_order_fill_season", "function": "src.site.events_order_publish:fill_season", "make": "fill-events-order"},
+      {"entry": "events_order_fill_seasons", "function": "src.site.events_order_publish:fill_seasons", "make": "fill-events-order"}
+    ]
+  },
+  "store_writers": [
+    "src.google.site_store:_put",
+    "src.google.site_store:_put_over",
+    "src.google.site_store:mirror_delete",
+    "src.google.site_store:publish_index",
+    "src.google.site_store:_write_record",
+    "src.google.site_store:put_image",
+    "src.google.site_store:delete_images",
+    "src.google.site_store:delete_team_parts",
+    "src.google.site_store:put_fixed",
+    "src.google.storage:_upload_bytes",
+    "src.google.storage:upload_file_to_gcs",
+    "src.google.storage:update_manifest",
+    "src.google.storage:_delete_listed",
+    "src.google.storage:_write_collection_record",
+    "src.google.state_objects:upload",
+    "src.google.state_objects:write_r2",
+    "src.google.snapshot:write_snapshot",
+    "src.google.parquet:write_parquet",
+    "src.row_store.client:RowStoreClient.rows",
+    "src.row_store.client:RowStoreClient.commit"
+  ],
+  "not_refused": [
+    {"function": "src.row_store.replay:main", "why": "writes the row store `replay` only"},
+    {"function": "src.watcher.seed_copy:copy_past_seasons", "why": "writes the private bucket's watcher/ keys, which the adoption writes again"},
+    {"function": "src.watcher.adopt:main", "why": "the writer switch's adoption: runs at the step drained, after the roll gave every job WATCHER_RUNS=starter, and writes only the private bucket's watcher/ keys; it refuses itself unless the switch record allows it (exit 3)"},
+    {"function": "src.watcher.return_to_tick:main", "why": "the way back's return job: runs at the step starter-removed, while WATCHER_RUNS is still starter, and copies the watcher's records into Google's storage for the tick; it refuses itself unless the switch record allows it (exit 3)"}
+  ]
+}

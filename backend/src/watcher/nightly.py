@@ -14,28 +14,66 @@ a change for the watcher, no failure.
 
 `tables` writes each season's tables (Parquet, as `src/google/parquet.py` builds them)
 to ``watcher/parquet/{year}/{table}.parquet``.
+
+The jobs that leave Google at the writer switch (the watcher-in-production design, "Where
+Google's jobs go"; its details, "Where each job goes") run here too, after the check:
+
+- `health`: the health checks (`src/data/invariants.py`) over each live season the check
+  computed whole, recorded in the pass's own run (``health-check-failed`` naming the season,
+  ``health-check-noted`` per event), daily rather than every cycle: the checks find faults in
+  TBA's data, whose repair is a person's.
+- `keep_frozen` and `keep_index`: the frozen answers the check compared, kept under the
+  night's date (``watcher/{year}/frozen/{date}.json.zst``), and the watcher's manifest object
+  (``watcher/index/{date}.json``), which the removal at G1 reads for an index at least 7 days
+  old. Both kept, as everything is kept at first.
+- `icons`: the live seasons' icon files and icon sheets, as the icon update writes them
+  (`src/data/avatars.py`, `src/google/icons.py`), its state in the private bucket
+  (``watcher/avatars/{year}``, ``watcher/avatars/last_full``, the bytes the adoption copies
+  from ``state/avatars/``) and its files in R2 only.
+- the recheck of one past season (`src/watcher/sweep.py`), which queues a past-season run
+  for a season TBA changed.
+
+`run_pass` is the whole pass, in that order, the report to the grant before the icons and
+the recheck so that the watcher's repairs never wait on them.
 """
 
+import base64
+import hashlib
 import json
+import zlib
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set, Tuple
+from datetime import date as Date
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+import orjson
 import zstandard
 
 from src import failures
+from src.data import avatars
+from src.data import invariants as invariants_mod
 from src.data.utils import objs_type
 from src.db.models import Team
-from src.google import parquet, storage
+from src.google import icons as icons_mod
+from src.google import parquet, site_store, storage
 from src.google.publish import content_hash
 from src.google.store_calls import subject_of
 from src.google.year_path import year_from_path
 from src.row_store import record, send
 from src.watcher import asking, files as files_mod, season
+from src.watcher import grant as grant_mod
+from src.watcher import sweep as sweep_mod
 from src.watcher.answers import Answers, Held, body_sha
 from src.watcher.asking import Ask
 from src.watcher.past import Past
 from src.watcher.rows import names
 from src.watcher.watcher import frozen_key
+
+AVATARS_PREFIX = "watcher/avatars/"
+LAST_FULL_KEY = AVATARS_PREFIX + "last_full"
+# A full fetch of a season's avatars, every answer asked without its ETag, when the last one
+# is this many nights old (TBA's ETags are not content fingerprints; `avatars.FULL_FETCH_EVERY`).
+FULL_FETCH_DAYS = avatars.FULL_FETCH_EVERY.days
 
 
 @dataclass
@@ -45,12 +83,14 @@ class Frozen:
     answers: Dict[str, str]
     rows: Dict[str, str]
     files: Dict[str, str]
+    raw: bytes = b""  # the object's bytes as read, kept under the night's date
 
 
 @dataclass
 class Result:
     differs: List[str] = field(default_factory=list)
     changed: Dict[str, str] = field(default_factory=dict)
+    frozen: List[Frozen] = field(default_factory=list)  # what the check compared
 
 
 def read_frozen(store: Any, year: int) -> Frozen:
@@ -58,7 +98,10 @@ def read_frozen(store: Any, year: int) -> Frozen:
     if got is None:
         raise FileNotFoundError(f"{frozen_key(year)} is absent: the watcher has frozen nothing for {year}")
     body = json.loads(zstandard.ZstdDecompressor().decompress(got.body))
-    return Frozen(year=body["year"], cycle=body["cycle"], answers=body["answers"], rows=body["rows"], files=body["files"])
+    return Frozen(
+        year=body["year"], cycle=body["cycle"], answers=body["answers"], rows=body["rows"], files=body["files"],
+        raw=got.body,
+    )
 
 
 def held_answers(frozen: List[Frozen]) -> Answers:
@@ -151,7 +194,7 @@ def check(
         seeds[year] = past.seed(year, live)
         season_teams[year], computed[year] = season.compute_season(year, answers, season.load_teams(answers), seeds[year])
     teams = season.published_teams(season_teams[curr], computed, past)
-    result = Result()
+    result = Result(frozen=frozen)
     # Files that follow the clock of their render: the Upcoming files and the home files'
     # stamps. They are not compared.
     timed = set(storage.UPCOMING_PATHS.values()) | set(files_mod.HOME_PATHS)
@@ -224,3 +267,271 @@ def tables(store: Any, computed: Dict[int, objs_type], teams: List[Team]) -> Lis
             store.write(key, data, None if got is None else got.etag)
             written.append(key)
     return written
+
+
+# --- the health checks -------------------------------------------------------------------
+
+
+def health(
+    computed: Dict[int, objs_type], invariants: Optional[List[Callable[..., Any]]] = None
+) -> Dict[int, List[str]]:
+    """Every health check (or ``invariants``) over each season computed, recorded in the
+    run this thread is in (`invariants.run_invariants`); season -> the checks that failed."""
+    return {year: sorted(invariants_mod.run_invariants(objs, year, invariants)) for year, objs in sorted(computed.items())}
+
+
+# --- the dated copies --------------------------------------------------------------------
+
+
+def frozen_dated_key(year: int, night: str) -> str:
+    return f"watcher/{year}/frozen/{night}.json.zst"
+
+
+def index_dated_key(night: str) -> str:
+    return f"watcher/index/{night}.json"
+
+
+def _keep(store: Any, key: str, body: bytes) -> bool:
+    """``body`` at ``key``; False when the key already holds it. A pass run again the same
+    night writes over its earlier copy (over the ETag read)."""
+    got = store.read(key)
+    if got is not None and got.body == body:
+        return False
+    store.write(key, body, None if got is None else got.etag)
+    return True
+
+
+def keep_frozen(store: Any, frozen: List[Frozen], night: str) -> List[str]:
+    """The frozen answers the check compared, byte for byte, under the night's date; the keys
+    written."""
+    return [frozen_dated_key(f.year, night) for f in frozen if _keep(store, frozen_dated_key(f.year, night), f.raw)]
+
+
+def keep_index(store: Any, night: str) -> Optional[str]:
+    """The watcher's manifest object under the night's date; the key, or None when the key
+    already holds it. An absent manifest object is an error: the pass runs only beside a
+    watcher that has written one."""
+    source = files_mod.manifest_key()
+    got = store.read(source)
+    if got is None:
+        raise FileNotFoundError(f"{source} is absent: no watcher has written an index to keep")
+    key = index_dated_key(night)
+    return key if _keep(store, key, got.body) else None
+
+
+# --- the icons ---------------------------------------------------------------------------
+
+
+def avatars_key(year: int) -> str:
+    return f"{AVATARS_PREFIX}{year}"
+
+
+def _read_state(store: Any, key: str) -> Tuple[Any, Optional[str]]:
+    """An avatar state object (zlib JSON, as the icon update writes it) and its ETag."""
+    got = store.read(key)
+    return (None, None) if got is None else (orjson.loads(zlib.decompress(got.body)), got.etag)
+
+
+def _write_state(store: Any, key: str, data: Any, etag: Optional[str]) -> str:
+    return store.write(key, zlib.compress(orjson.dumps(data)), etag)
+
+
+def _r2_read(what: str, call: Callable[[], Any]) -> Any:
+    """A read of the site bucket; one that fails is ``read-failed`` naming ``what``, raised."""
+    try:
+        return call()
+    except Exception:
+        failures.current().fail("read-failed", what)
+        raise
+
+
+class _SheetObject:
+    """An object of the site bucket as `icons` reads one of Google's (``name``,
+    ``md5_hash``, ``time_created``, ``download_as_bytes``)."""
+
+    def __init__(self, name: str, key: str, data: Optional[bytes] = None, created: Optional[datetime] = None) -> None:
+        self.name = name
+        self._key = key
+        self._data = data
+        self._created = created
+
+    def download_as_bytes(self) -> bytes:
+        if self._data is None:
+            data = _r2_read(self.name, lambda: site_store._backend().get(self._key))
+            if data is None:
+                raise LookupError(f"{self._key} was listed in R2 and then not found")
+            self._data = data
+        return self._data
+
+    @property
+    def md5_hash(self) -> str:
+        return base64.b64encode(hashlib.md5(self.download_as_bytes()).digest()).decode("ascii")
+
+    @property
+    def time_created(self) -> Optional[datetime]:
+        if self._created is None:
+            listed = _r2_read(self.name, lambda: site_store._backend().list(self._key))
+            self._created = dict(listed).get(self._key)
+        return self._created
+
+
+class _NoCopy:
+    """The Google copy `icons` makes after each R2 write: not kept. R2 holds the one copy of
+    every icon sheet and index, written by the call just before this one."""
+
+    cache_control: Optional[str] = None
+
+    def upload_from_string(self, data: bytes, content_type: str) -> None:
+        return None
+
+
+class SheetBucket:
+    """The bucket `icons.write_sheets`, `sheets_for_seasons_without` and `gc_sheets` take,
+    over the site bucket in R2 alone: a sheet index ``icon_sheets/{year}/{start}`` is the R2
+    object at its key plus ``.bin``, a sheet image the object at its own key. Each of those
+    calls writes and deletes in R2 first (``site_store.mirror_put``, ``put_image``,
+    ``delete_images``), so the writes and deletes this bucket is given after them are already
+    done (`_NoCopy`, `delete_blobs`)."""
+
+    @staticmethod
+    def _key(name: str) -> str:
+        return name if name.endswith(icons_mod.SHEET_SUFFIX) else site_store.r2_key(name)
+
+    def get_blob(self, name: str) -> Optional[_SheetObject]:
+        key = self._key(name)
+        data = _r2_read(name, lambda: site_store._backend().get(key))
+        return None if data is None else _SheetObject(name, key, data=data)
+
+    def blob(self, name: str) -> _NoCopy:
+        return _NoCopy()
+
+    def list_blobs(self, prefix: str) -> List[_SheetObject]:
+        listed = _r2_read(prefix, lambda: site_store._backend().list(prefix))
+        out = []
+        for key, created in listed:
+            name = key[: -len(site_store.SUFFIX)] if key.endswith(site_store.SUFFIX) else key
+            out.append(_SheetObject(name, key, created=created))
+        return out
+
+    def delete_blobs(self, blobs: List[Any]) -> None:
+        return None
+
+
+def _media(path: str, etag: Optional[str]) -> Any:
+    from src.tba.read_tba import get_media
+
+    return get_media(path, etag)
+
+
+def _full_due(last: Optional[str], night: str) -> bool:
+    return last is None or (Date.fromisoformat(night) - Date.fromisoformat(last[:10])).days >= FULL_FETCH_DAYS
+
+
+def icons(
+    store: Any, computed: Dict[int, objs_type], night: str, fetch: Optional[avatars.Fetch] = None,
+    full: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Each live season's avatars from TBA and its icon files and sheets, oldest season first
+    (a current-season team without an avatar takes the trailing season's icon), as the icon
+    update does for the live seasons (`avatars.update_live_icons`, `update_icons`), the
+    season's events and teams from the season the check computed; then the sheets of any
+    season with icon files and no sheet index of some part, and the deletion of sheet images
+    no index names after their grace. A full fetch every `FULL_FETCH_DAYS` nights; otherwise
+    each answer asked with the ETag of the last. ``full=True``: a full fetch whatever the last
+    (a past-season run's own season, as the reprocess job's `avatars.write_past_icons`)."""
+    fetch = fetch or _media
+    bucket = SheetBucket()
+    last_full, last_full_etag = _read_state(store, LAST_FULL_KEY)
+    last_full = last_full or {}
+    out: Dict[str, Any] = {"years": []}
+    forced = full
+    for year in sorted(computed):
+        objs = computed[year]
+        full = _full_due(last_full.get(str(year)), night) if forced is None else forced
+        state, etag = _read_state(store, avatars_key(year))
+        old_paths: Dict[str, Any] = (state or {"paths": {}})["paths"]
+        new_paths: Dict[str, Any] = {}
+        failed = 0
+        paths = avatars.season_paths(
+            year, objs[2].keys(), {te.team for te in objs[3].values()}, {ty.team for ty in objs[1].values()}
+        )
+        for path in paths:
+            previous = old_paths.get(path)
+            answer, new_etag = fetch(path, None if full or previous is None else previous.get("etag"))
+            if answer is True and previous is not None:
+                new_paths[path] = previous
+            elif answer is True or answer is False:
+                # A 404, or TBA did not answer readably (recorded by `get_media`): the
+                # path's earlier icons, if any, stay.
+                failed += 1
+                if previous is not None:
+                    new_paths[path] = previous
+            else:
+                converted: Dict[str, Any] = {}
+                for team, b64 in avatars.extract_avatars(answer).items():
+                    entry = avatars.make_icon(b64)
+                    if entry is None:
+                        print(f"ICONS {year} refused avatar of team {team} ({path})")
+                        continue
+                    converted[str(team)] = entry
+                new_paths[path] = {"etag": new_etag, "icons": converted}
+        found: Dict[int, Any] = {}
+        for path in sorted(new_paths):
+            for team, entry in new_paths[path]["icons"].items():
+                found[int(team)] = entry
+        earlier = (icons_mod.read_icon_files(year - 1) if year > avatars.FIRST_AVATAR_YEAR else None) or {}
+        entries: Dict[int, Any] = {}
+        for team in {ty.team for ty in objs[1].values()}:
+            entry = found.get(team % 65536) or earlier.get(str(team % 65536))
+            if entry is not None:
+                entries[team] = entry
+        written = icons_mod.write_icon_files(year, entries)
+        sheets = icons_mod.write_sheets(year, entries, bucket)
+        _write_state(store, avatars_key(year), {"paths": new_paths}, etag)
+        if full:
+            last_full[str(year)] = night
+            last_full_etag = _write_state(store, LAST_FULL_KEY, last_full, last_full_etag)
+        failures.count("avatars_read", len(found))
+        failures.count("avatar_paths_failed", failed)
+        failures.count("icon_files_written", len(written))
+        failures.count("icon_sheets_written", len(sheets))
+        print(
+            f"ICONS {year} full={full} avatars={len(found)} teams={len(entries)} "
+            f"written={len(written)} sheets={len(sheets)} failed={failed}"
+        )
+        out["years"].append({"year": year, "full": full, "written": written, "sheets": sheets, "failed": failed})
+    out["sheets_built"] = icons_mod.sheets_for_seasons_without(bucket)
+    deleted = icons_mod.gc_sheets(bucket)
+    failures.count("icon_sheets_deleted", len(deleted))
+    out["sheets_deleted"] = deleted
+    if out["sheets_built"] or deleted:
+        print(f"ICON SHEETS built for {out['sheets_built']}, deleted {len(deleted)} unnamed")
+    return out
+
+
+# --- the whole pass ----------------------------------------------------------------------
+
+
+def run_pass(
+    store: Any, years: List[int], curr: int, now: datetime, post: Optional[Callable[..., Any]] = None
+) -> Result:
+    """The nightly pass, inside its run (source ``watcher-nightly``): the check, the health
+    checks, the dated copies, TBA asked afresh, the tables, the report to the grant, the icons
+    and the recheck of one past season. ``now``: the calendar time of the pass (its night is
+    its UTC date)."""
+    night = now.astimezone(timezone.utc).date().isoformat()
+    with failures.run("watcher-nightly", long=True):
+        result, computed, teams, answers = check(store, years, curr)
+        health(computed)
+        keep_frozen(store, result.frozen, night)
+        keep_index(store, night)
+        result.changed = new_answers(answers, years, int(now.timestamp() * 1000))
+        tables(store, computed, teams)
+        grant_mod.report_nightly(result.differs, result.changed, post=post)
+        icons(store, computed, night)
+        visit = sweep_mod.recheck(store, now)
+        print(
+            f"WATCHER NIGHTLY differs={len(result.differs)} changed={len(result.changed)} "
+            f"past_season={visit.year} past_queued={'yes' if visit.queued else 'no'}"
+        )
+    return result

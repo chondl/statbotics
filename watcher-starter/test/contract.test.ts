@@ -7,7 +7,24 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contractJson from "../../backend/tests/data/watcher_grant_contract.json";
 import worker from "../src/index";
-import { advance, at, cycle, event, FakePurge, FakeTba, fakeOutside, fresh, grant, Machines } from "./fakes";
+import {
+  advance,
+  at,
+  cycle,
+  event,
+  FakePurge,
+  FakeTba,
+  fakeOutside,
+  fresh,
+  fromInstance,
+  grant,
+  grantSettings,
+  Machines,
+  PRODUCTION,
+  putRequests,
+  request,
+  seen,
+} from "./fakes";
 
 type Exchange = {
   from?: string;
@@ -43,6 +60,14 @@ const contract = contractJson as unknown as {
   grant_to_container: Call[];
   calendar: { key: string; at: string; events: { key: string; start_date: string; end_date: string }[]; body: unknown };
   starter_record: { key: string; cloudflare_answer: { status: number; body: unknown }; body: unknown };
+  past_runs: {
+    instance: string;
+    live_seasons: number[];
+    container_env: Record<string, string>;
+    command: string[];
+    run_to_grant: { from: string; path: string; body: Record<string, unknown>; status: number; answer: unknown }[];
+    grant_to_container: Call[];
+  };
   rehearsal_controls: {
     token: string;
     start: string;
@@ -161,6 +186,52 @@ describe("the contract with the watcher", () => {
     await runInDurableObject(grant(), (g: unknown) => {
       (g as { env: Cloudflare.Env }).env = env;
     });
+  });
+
+  it("a production grant's past-season runs: started, answered and handed to the watcher as written", async () => {
+    const c = contract.past_runs;
+    await grantSettings(PRODUCTION);
+    try {
+      for (const y of c.live_seasons) tba.set(`events/${y}`, []);
+      for (const y of c.live_seasons) await seen(tba, y);
+      at("2026-06-10T18:00:00Z"); // a day without play, the trailing window open
+      // The runs of the exchanges: 2025's, then 2019's rows-only fill, which runs a second time
+      // after its first container ends without a result (serials 2 and 3). A run the grant
+      // started asks through its container's intercept; an instance it never started is asked
+      // for as the intercept would hand its request on.
+      await putRequests([request({ year: 2025 }), request({ year: 2019, rows_only: true, by: "make row-store-fill" })]);
+      await cycle(PRODUCTION);
+      const first = machines.of(c.instance);
+      expect(first.spec!.entrypoint).toEqual(c.command);
+      expect(first.spec!.instance).toEqual(JSON.parse(PRODUCTION.NIGHTLY_INSTANCE_TYPE as string));
+      expect(first.spec!.env).toEqual({ ...first.spec!.env, ...c.container_env });
+      const [run2025, fromWatcher, liveSeason, run2019] = c.run_to_grant;
+      const expected = (x: (typeof c.run_to_grant)[number]) => ({ status: x.status, body: x.answer });
+      expect(await machines.toStarter(run2025.from, run2025.path, run2025.body)).toEqual(expected(run2025));
+      for (const x of [fromWatcher, liveSeason]) expect(await fromInstance(x.from, x.path, x.body), x.from).toEqual(expected(x));
+      await machines.exit(c.instance);
+      advance(30_000);
+      await cycle(PRODUCTION);
+      await machines.exit("past-2019-2", false);
+      advance(30_000);
+      await cycle(PRODUCTION);
+      expect(await machines.toStarter(run2019.from, run2019.path, run2019.body)).toEqual(expected(run2019));
+      await machines.exit(run2019.from);
+
+      // Handed to the watcher, which the grant starts on a day without play.
+      advance(30_000);
+      await cycle(PRODUCTION);
+      const w = (await grant().state()).watcher!.name;
+      machines.of(w).answers.set("/ready", 200);
+      for (const call of c.grant_to_container) machines.of(w).answers.set(call.path, call.status);
+      advance(30_000);
+      await cycle(PRODUCTION);
+      expect(machines.of(w).calls.filter((x) => x.path === "/past")).toEqual(
+        c.grant_to_container.map((call) => ({ method: call.method, path: call.path, body: call.body })),
+      );
+    } finally {
+      await grantSettings(null);
+    }
   });
 
   it("the calendar is written in the shape written", async () => {

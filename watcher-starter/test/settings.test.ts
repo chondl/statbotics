@@ -1,7 +1,9 @@
 // The starter's settings have no defaults: one left out or malformed is refused by name.
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import productionContract from "../../backend/tests/data/watcher_production_contract.json";
 import { settingsOf } from "../src/settings";
+import { PRODUCTION } from "./fakes";
 
 describe("settings", () => {
   it("refuses a setting left out, naming it", () => {
@@ -27,6 +29,7 @@ describe("settings", () => {
       DATA_ADDRESS: "data-statbotics.popcornpenguins.com",
       WITHOUT_PLAY: undefined,
       STARTER_REHEARSAL_TOKEN: undefined,
+      WATCHER_SETTING_NAMES: "TBA_AUTH_KEY",
     };
     const p = settingsOf(production);
     expect(p.rehearsalToken).toBeNull();
@@ -87,10 +90,31 @@ describe("settings", () => {
       DATA_ADDRESS: "data-statbotics.popcornpenguins.com",
       WITHOUT_PLAY: undefined,
       STARTER_REHEARSAL_TOKEN: undefined,
-      WATCHER_SETTING_NAMES: names,
+      WATCHER_SETTING_NAMES: "TBA_AUTH_KEY,SEASON_WIDE_FIELDS",
     };
     expect(() => settingsOf({ ...production, SEASON_WIDE_FIELDS: "left_out" })).toThrow("SEASON_WIDE_FIELDS");
     expect(settingsOf({ ...production, SEASON_WIDE_FIELDS: "embedded" }).seasonWideFields).toBe("embedded");
+  });
+
+  it("takes a production starter's settings as the production deploy gives them: 2 processors and 6 GiB, production's data address", () => {
+    const p = settingsOf({ ...env, ...PRODUCTION });
+    expect(p.watcherInstanceType).toEqual({ vcpu: 2, memoryMib: 6144, diskMb: 8000 });
+    expect(p.nightlyInstanceType).toEqual({ vcpu: 2, memoryMib: 6144, diskMb: 8000 });
+    expect(p.dataAddress).toBe(productionContract.starter_settings.vars.DATA_ADDRESS);
+    expect(p.currentSeason).toBe(2027);
+    expect(p.rehearsalToken).toBeNull();
+    expect(p.containerEnv).toEqual({ TBA_AUTH_KEY: "tba-key-for-tests" });
+  });
+
+  it("refuses, on a production starter, to pass a container any setting that would make it a rehearsal process or that the grant sets", () => {
+    // backend/src/settings.py: a process given CURRENT_SEASON, TBA_URL or CLOCK_PLAN is a
+    // rehearsal process, whose guards refuse production's buckets.
+    const values = { CLOCK_PLAN: "", WATCHER_GRANT: "x", WATCHER_INSTANCE: "x", WATCHER_DATA_URL: "x" };
+    for (const name of productionContract.starter_settings.never_passed) {
+      if (name === "WITHOUT_PLAY" || name === "STARTER_REHEARSAL_TOKEN") continue; // a production starter holds neither
+      const given = { ...env, ...PRODUCTION, ...values, WATCHER_SETTING_NAMES: `TBA_AUTH_KEY,${name}` };
+      expect(() => settingsOf(given), name).toThrow(name);
+    }
   });
 
   it("refuses a named setting that the grant sets itself at each start", () => {

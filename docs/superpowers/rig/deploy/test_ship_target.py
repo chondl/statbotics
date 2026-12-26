@@ -8,6 +8,7 @@ script are replaced by fake commands; failure_check.py, settings_check.py and se
 run for real. What this file shows that no faster test can: the recipes' order, their arguments
 and their exit codes as make runs them.
 """
+import argparse
 import hashlib
 import json
 import os
@@ -16,7 +17,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
+from unittest import mock
 
 import test_fakes as fakes
 from test_retirement import (API_HOST, CF_ENV, DEPLOY_SH, LEGACY_ACCOUNT, LEGACY_TOKEN, PP_ACCOUNT, PP_TOKEN,
@@ -33,6 +35,7 @@ CF_TOKEN = "planted-cloudflare-token-xyz"
 LEGACY_CF = {"CLOUDFLARE_API_TOKEN": "planted-legacy-token-abc", "CLOUDFLARE_ACCOUNT_ID": "LEGACY_ACCOUNT"}
 R2_SECRET = "planted-r2-secret-key-abc"
 RUN_APP = "https://statbotics-api-abc123-uc.a.run.app"
+WATCHER_IMAGE = "registry.cloudflare.com/ACCOUNT_ID/statbotics-watcher@sha256:" + "d" * 64
 # The server's request logs, which quiet-hours reads for the synthetic test's and the rig's own requests.
 QUIET_LOGS = ["--project", "statbotics-staging", "--service", "statbotics-api", "--region", "us-central1"]
 SERVICE_SETTINGS = ["PROD", "GCS_BUCKET", "TBA_AUTH_KEY", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID",
@@ -84,7 +87,9 @@ class MakeCase(unittest.TestCase):
         for name in ("gcloud", "wrangler", "git", "yarn", "site_static", "ship_check", "files_check", "check_prepared",
                      "pages_precondition",
                      "probe", "sentry_setup", "api_worker_check", "upload_proxies", "proxy_permissions",
-                     "api_routes", "proxy_secrets", "legacy_forward_check"):
+                     "api_routes", "proxy_secrets", "legacy_forward_check", "watcher_image",
+                     # watcher_image is replaced; the ship's start checks its tools are on the path.
+                     "crane"):
             fakes.fake_bin(self.bin, name)
         self.checkout = os.path.join(self.tmp, "checkout")
         os.makedirs(os.path.join(self.checkout, "frontend", "out"))
@@ -104,12 +109,19 @@ class MakeCase(unittest.TestCase):
             ["gcloud", ["projects", "describe"], "123456789\n", 0],
             ["gcloud", ["secrets", "versions", "access", "latest", "--secret", "r2-secret-access-key"], R2_SECRET, 0],
             ["gcloud", ["secrets", "versions", "access", "latest", "--secret", "r2-access-key-id"], "planted-key-id", 0],
+            # The production starter's secrets (watcher_deploy.py), read only when it deploys.
+            ["gcloud", ["--secret=tba-auth-key"], TBA_KEY, 0],
+            ["gcloud", ["--secret=row-store-token"], "planted-row-store-token", 0],
+            # The watcher's image (watcher_image.py, replaced): its pushed reference.
+            ["watcher_image", [], WATCHER_IMAGE + "\n", 0],
         ]
         cf = self.services.cloudflare
         cf.buckets.clear()
         cf.buckets["statbotics-private"] = {}
         cf.requests.clear()
         cf.fail.clear()
+        cf.scripts.clear()
+        cf.applications.clear()
         self.services.sentry.envelopes.clear()
         self.services.sentry.checkins.clear()
         self.services.sentry.refuse = None
@@ -142,13 +154,13 @@ class MakeCase(unittest.TestCase):
         args = ["make", "-s", "-C", HERE, target, f"DEPLOY_DIR={self.checkout}", f"BACKEND_DIR={BACKEND}",
                 f"SHIP_LOG_DIR={self.logs}", f"SENTRY_DSN_SERVER={self.services.dsn('1')}",
                 f"SENTRY_DSN_PAGES={self.services.dsn('2')}", f"SENTRY_DSN_MATCHDAY={self.services.dsn('3')}",
-                f"CF_API={self.services.cf_api}",
+                f"CF_API={self.services.cf_api}", f"R2_S3={self.services.s3}",
                 f"API_URL={self.services.url}", "WRANGLER=wrangler", "SITE_STATIC=site_static",
                 "SHIP_CHECK_CMD=ship_check", "FILES_CHECK_CMD=files_check", "CHECK_PREPARED_CMD=check_prepared",
                 "PAGES_PRECONDITION_CMD=pages_precondition", "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe",
                 "UPLOAD_PROXIES_CMD=upload_proxies", "PROXY_PERMISSIONS_CMD=proxy_permissions",
                 "API_ROUTES_CMD=api_routes", "PROXY_SECRETS_CMD=proxy_secrets",
-                "LEGACY_FORWARD_CHECK_CMD=legacy_forward_check",
+                "LEGACY_FORWARD_CHECK_CMD=legacy_forward_check", "WATCHER_IMAGE_BUILD=watcher_image",
                 f"SENTRY_REPORT=env -u SENTRY_AUTH_TOKEN python3 {HERE}/sentry_report.py", *overrides]
         p = subprocess.run(args, env=env, capture_output=True, text=True, timeout=120)
         return p.returncode, p.stdout, p.stderr
@@ -195,6 +207,8 @@ class Ship(MakeCase):
             rc, out, err = self.make("ship")
             logs = {}
             for n in os.listdir(self.logs):
+                if not os.path.isfile(os.path.join(self.logs, n)):
+                    continue
                 with open(os.path.join(self.logs, n)) as f:
                     logs[n] = f.read()
             cls._passing = (rc, out, err, fakes.read_log(self.log), logs,
@@ -251,6 +265,29 @@ class Ship(MakeCase):
         self.assertTrue([r for r in self.services.mirror.requests if r[0] == "/v3/data/failures" and "since" in r[1]])
         self.assertIn("failures/_started.json", self.services.cloudflare.buckets["statbotics-private"])
 
+    def test_the_ship_s_steps_are_the_contract_s_order_and_check_only_under_tick(self):
+        """The writer switch's steps (the watcher-in-production plan, unit 2) in the contract's
+        order; under tick with no record, each only checks (the contract's `under_tick`)."""
+        with open(os.path.join(BACKEND, "tests", "data", "watcher_production_contract.json")) as f:
+            order = json.load(f)["ship_steps"]["order"]
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual([line[3:] for line in out.splitlines() if line.startswith("== ")][:len(order)], order)
+        self.assertIn(f"watcher-image: {WATCHER_IMAGE}", out)
+        self.assertRegex(out, r"watcher-settings: the production container's \d+ settings pass src.settings --check watcher")
+        self.assertIn("deploy-api-worker: ROW_STORE_HOLDER=none (the switch record)", out)
+        self.assertIn(f"writer-switch: record tick settled bound_at=none release={COMMIT[:12]}", out)
+        self.assertIn("starter-deploy: no production starter (the switch record is a settled tick)", out)
+        self.assertIn("handover-check: no watcher", out)
+        rec = self.services.cloudflare.stored("statbotics-private", "watcher/writer_state.json")
+        self.assertEqual((rec["writer"], rec["step"], rec["release"]), ("tick", "settled", COMMIT))
+        deploy = [c["args"] for c in self.calls("yarn") if "deploy" in c["args"] and "--var" in c["args"]][0]
+        self.assertIn("ROW_STORE_HOLDER:none", deploy)
+        self.assertFalse([c for c in self.calls("gcloud") if c["args"][:1] == ["scheduler"]])
+        # The image is built from the release, for the production starter's repository.
+        self.assertTrue(self.printed("WATCHER_IMAGE_BUILD").endswith(
+            f"/watcher_image.py --commit {COMMIT} --repository statbotics-watcher"))
+
     def test_the_export_step_installs_the_site_s_packages_from_the_lockfile_first(self):
         """Seeing-ship review, finding 1: the ship ran `yarn export` only, so a
         checkout whose node_modules predated a new package stopped at the
@@ -298,7 +335,7 @@ class Ship(MakeCase):
         with open(os.path.join(HERE, "ship.env")) as f:
             env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
         for name in settings_list("roll")[3:]:
-            if name not in ("BACKEND_URL", "ROW_STORE_SEND_BUDGET_S", "ROW_STORE_RECORDS"):
+            if name not in ("BACKEND_URL", "ROW_STORE_SEND_BUDGET_S", "ROW_STORE_RECORDS", "WATCHER_RUNS"):
                 self.assertIn(f"{name}={env[name]}", value.split(","))
         # The tick keeps the row store's records in Google's storage, as it always has.
         self.assertIn("ROW_STORE_RECORDS=google", value.split(","))
@@ -359,7 +396,8 @@ class Ship(MakeCase):
 
     def test_the_whole_output_is_in_a_new_ship_log(self):
         rc, out, _ = self.passing_ship()
-        logs = os.listdir(self.logs)
+        # Beside the logs, the folder watcher-images/ keeps each release's watcher image reference.
+        logs = [n for n in os.listdir(self.logs) if os.path.isfile(os.path.join(self.logs, n))]
         self.assertEqual(len(logs), 1)
         self.assertRegex(logs[0], r"^\d{8}T\d{6}Z-" + COMMIT[:12] + r"\.log$")
         with open(os.path.join(self.logs, logs[0])) as f:
@@ -599,6 +637,55 @@ class Ship(MakeCase):
             self.assertIn("API_ADDRESSES_SERVED_BY", out + err)
             self.assertIn(f"'{value}'", out + err)
             self.assertFalse(self.calls("gcloud") or self.calls("yarn") or self.calls("proxy_secrets"), value)
+
+    def test_a_data_writer_other_than_tick_or_watcher_stops_the_ship_before_anything_is_built_naming_it(self):
+        """The writer switch's declared state (the watcher-in-production plan, interface 1):
+        any value but the two is refused before a build, a roll or an upload."""
+        for value in ("Tick", "", "starter", "none"):
+            open(self.log, "w").close()
+            rc, out, err = self.make("ship", f"DATA_WRITER={value}")
+            self.assertNotEqual(rc, 0, value)
+            self.assertIn(f"DATA_WRITER must be tick or watcher in ship.env, not '{value}'", out + err)
+            self.assertFalse(self.calls("gcloud") or self.calls("yarn") or self.calls("proxy_secrets"), value)
+
+    def test_a_tool_the_ship_needs_missing_stops_it_before_anything_is_built_naming_each(self):
+        """watcher-image builds and pushes the watcher's image with crane, uv and npx (wrangler):
+        each one missing from the path is named at the ship's start, before a build."""
+        self.assertEqual(self.printed("SHIP_TOOLS"), "crane uv npx")
+        open(self.log, "w").close()
+        rc, out, err = self.make("ship", "SHIP_TOOLS=crane no-such-tool-a no-such-tool-b")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("ERROR: make ship needs no-such-tool-a no-such-tool-b on the path", out + err)
+        self.assertFalse(self.calls("gcloud") or self.calls("yarn") or self.calls("watcher_image"))
+
+    def test_watcher_runs_is_derived_from_data_writer_alone_and_given_to_the_roll_and_every_job(self):
+        """WATCHER_RUNS is the Makefile's derivation of DATA_WRITER (the contract's
+        `data_writer`), in the roll's settings and every Cloud Run job's: `none` under ship.env's
+        `tick`, today's value, so W1 changes nothing the server does."""
+        with open(os.path.join(BACKEND, "tests", "data", "writer_state_contract.json")) as f:
+            derived = json.load(f)["data_writer"]
+        with open(os.path.join(HERE, "ship.env")) as f:
+            env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+        self.assertEqual(env["DATA_WRITER"], "tick")
+        for writer in ("tick", "watcher"):
+            runs = derived[writer]["WATCHER_RUNS"]
+            self.assertEqual(self.printed("WATCHER_RUNS", f"DATA_WRITER={writer}"), runs)
+            self.assertIn(f"WATCHER_RUNS={runs}", self.printed("JOB_ENV", f"DATA_WRITER={writer}").split("|"))
+            self.assertIn(f"WATCHER_RUNS={runs}", self.printed("ROLL_ENV", f"DATA_WRITER={writer}").split(","))
+        self.assertEqual(self.printed("WATCHER_RUNS", "DATA_WRITER=elsewhere"), "")
+
+    def test_ship_env_names_production_s_watcher_resources_as_the_contract_does(self):
+        """The production starter's name and its containers' sizes (interface 12): one home,
+        ship.env, never a rehearsal name."""
+        with open(os.path.join(BACKEND, "tests", "data", "watcher_production_contract.json")) as f:
+            names = json.load(f)["ship_env"]
+        with open(os.path.join(HERE, "ship.env")) as f:
+            env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+        for name, value in names.items():
+            self.assertEqual(env[name], value, name)
+            self.assertNotIn("matchday", value, name)
+        for name in ("WATCHER_SIZE", "NIGHTLY_SIZE"):
+            self.assertRegex(env[name], r"^[1-9][0-9]*x[1-9][0-9]*x[1-9][0-9]*$", name)
 
     def test_api_routes_and_upload_proxies_are_given_the_routing_switch_and_the_release_s_deploy_sh(self):
         for served in ("statbotics-proxy", "statbotics-api-worker"):
@@ -1760,6 +1847,402 @@ class WranglerToml(unittest.TestCase):
         # LIMITS_ACT and SERVER_ORIGIN, like every plain setting, come from `make ship` as --var.
         self.assertNotIn("vars", [n for n, _ in tables])
         self.assertNotRegex(text, r"LIMITS_ACT|SERVER_ORIGIN")
+
+
+import handover_check  # noqa: E402
+import r2_api  # noqa: E402
+import watcher_deploy  # noqa: E402
+import writer_state  # noqa: E402
+
+PRIVATE = "statbotics-private"
+
+
+class WriterSwitchShip(MakeCase):
+    """The writer switch's steps inside `make ship` (the watcher-in-production plan, unit 2):
+    their order and what each does as make runs it. The switch's own logic is held by
+    test_writer_switch.py against a faked world; what only a real `make ship` shows is the order
+    of the steps, the arguments the Makefile gives them, and that a ship at the declared state
+    changes nothing."""
+
+    def steps(self, out):
+        return [line[3:] for line in out.splitlines() if line.startswith("== ")]
+
+    def record(self):
+        return self.services.cloudflare.stored(PRIVATE, writer_state.KEY)
+
+    def test_converged_ship_does_nothing(self):
+        # Under tick, a ship that finds the record it wants writes nothing.
+        cf = self.services.cloudflare
+        cf.seed(PRIVATE, writer_state.KEY, fakes.writer_record("tick", "settled"))
+        cf.requests.clear()
+        rc, out, err = self.make("ship")
+        self.assertEqual(rc, 0, out + err)
+        self.assertFalse([r for r in cf.requests if r[0] == "PUT" and r[1].endswith("writer_state.json")])
+        self.assertNotIn("writer-switch: record", out)
+        # Under watcher from a settled watcher: the holder required, no scheduler, job or holder
+        # change, the record unwritten; the starter deployed at this release (the hand-over),
+        # and the hand-over waited for.
+        cf.seed(PRIVATE, writer_state.KEY, fakes.writer_record("watcher", "settled"))
+        cf.seed(PRIVATE, "watcher/calendar.json", {"written_ms": 1, "handing_over_from": None, "watcher": {
+            "instance": "watcher-0123456789ab-1", "release": COMMIT, "ready": True}})
+        cf.requests.clear()
+        open(self.log, "w").close()
+        rc, out, err = self.make("ship", "DATA_WRITER=watcher", f"BACKEND_DIR={self.backend_after_ship_3()}")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("deploy-api-worker: ROW_STORE_HOLDER=required (the switch record)", out)
+        deploy = [c["args"] for c in self.calls("yarn") if "deploy" in c["args"] and "--var" in c["args"]][0]
+        self.assertIn("ROW_STORE_HOLDER:required", deploy)
+        self.assertFalse([c for c in self.calls("gcloud") if c["args"][:1] in (["scheduler"],) or
+                          c["args"][:2] == ["run", "jobs"]])
+        self.assertFalse([r for r in cf.requests if r[0] in ("PUT", "PATCH", "DELETE") and
+                          (r[1].endswith("writer_state.json") or "/workers/scripts/" in r[1])])
+        self.assertNotIn("writer-switch: record", out)
+        starter = [c["args"] for c in self.calls("yarn") if "--config" in c["args"]]
+        self.assertTrue(starter and starter[0][starter[0].index("wrangler") + 1] == "deploy", starter)
+        self.assertIn(f"starter-deploy: statbotics-watcher deployed with release {COMMIT[:12]}", out)
+        self.assertIn(f"handover-check: {COMMIT[:12]} ready", out)
+        roll = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "services", "update"]][0]
+        self.assertIn("WATCHER_RUNS=starter", roll[roll.index("--update-env-vars") + 1].split(","))
+
+    def test_a_refused_switch_stops_the_ship_before_the_roll(self):
+        # DATA_WRITER=watcher before the trailing season's window close: writer-switch-prepare
+        # reads Google's index and refuses; the roll never runs.
+        self.answer("gcloud", ["storage", "cat"], json.dumps({"trailing_year": 2026, "blobs": {}}))
+        rc, out, _ = self.make("ship", "DATA_WRITER=watcher")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("writer-switch: refused: Google's manifest.json has trailing_year 2026", out)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (writer-switch-prepare)")
+        self.assertFalse([c for c in self.calls("gcloud") if c["args"][:3] == ["run", "services", "update"]])
+        self.assertEqual(self.record()["writer"], "tick")
+
+    def test_a_failed_roll_after_the_switch_began_puts_the_tick_back_in_the_same_ship(self):
+        # DATA_WRITER=watcher: writer-switch-prepare begins the switch (the record `switching
+        # prepared`), then the ship's roll fails. The same ship puts the tick back (step
+        # put-back: the put-back's own roll with WATCHER_RUNS=none) and still fails; the record
+        # ends a settled tick, so the server is never left refusing with no writer.
+        self.answer("gcloud", ["storage", "cat"], json.dumps({"trailing_year": None, "blobs": {}}))
+        self.answer("gcloud", ["--update-env-vars"], "", 1)
+        rc, out, err = self.make("ship", "DATA_WRITER=watcher", f"BACKEND_DIR={self.backend_after_ship_3()}")
+        self.assertNotEqual(rc, 0)
+        steps = self.steps(out)
+        self.assertEqual(steps[steps.index("writer-switch-prepare"):],
+                         ["writer-switch-prepare", "failure-init", "roll", "put-back"], out + err)
+        self.assertIn("writer-switch: put back from switching prepared", out)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (roll)")
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("tick", "settled"))
+        rolls = [c["args"] for c in self.calls("gcloud") if "services" in c["args"] and "update" in c["args"]]
+        self.assertTrue(any("WATCHER_RUNS=none" in a for r in rolls for a in r if a.startswith("--update-env-vars=")),
+                        rolls)
+
+    def test_the_make_targets_ask_through_the_request_list_under_a_watcher(self):
+        cf = self.services.cloudflare
+        cf.seed(PRIVATE, writer_state.KEY, fakes.writer_record("watcher", "settled"))
+        for target, extra, want in (("reprocess-curr-year", [], ("resync", None, False)),
+                                    ("update-curr-year", [], ("resync", None, False)),
+                                    ("reprocess-year", ["YEAR=2019"], ("past-season", 2019, False)),
+                                    ("row-store-fill", ["YEAR=2019"], ("past-season", 2019, True)),
+                                    ("row-store-fill", ["YEAR=2027"], ("resync", None, False))):
+            with self.subTest(f"{target} {extra}"):
+                open(self.log, "w").close()
+                cf.buckets[PRIVATE].pop("watcher/requests.json", None)
+                rc, out, err = self.make(target, *extra)
+                self.assertEqual(rc, 0, out + err)
+                self.assertIn(f"{target}: the watcher writes production's data; asked through the request list", out)
+                [r] = cf.stored(PRIVATE, "watcher/requests.json")["requests"]
+                self.assertEqual((r["kind"], r["year"], r["rows_only"], r["by"]), (*want, f"make {target}"))
+                # Nothing at Google: no job, no pause, no call to the server.
+                self.assertFalse([c for c in self.calls("gcloud") if c["args"][:1] != ["run"] or
+                                  c["args"][:2] == ["run", "jobs"]])
+                self.assertNotIn("pause.json", "".join(cf.buckets[PRIVATE]))
+        # While a switch is in progress the target is refused and nothing is asked.
+        cf.seed(PRIVATE, writer_state.KEY, fakes.writer_record("switching", "paused"))
+        cf.buckets[PRIVATE].pop("watcher/requests.json", None)
+        rc, out, err = self.make("reprocess-curr-year")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("a writer switch is in progress", out + err)
+        self.assertIsNone(cf.stored(PRIVATE, "watcher/requests.json"))
+
+    def test_smoke_is_told_the_writer_and_gets_no_server_address_under_a_watcher(self):
+        self.services.cloudflare.seed(PRIVATE, writer_state.KEY, fakes.writer_record("watcher", "settled"))
+        rc, out, err = self.make("smoke", "SMOKE_PY=smoke_fake")
+        smoke = [c["args"] for c in self.calls("smoke_fake")]
+        self.assertEqual(len(smoke), 1, out + err)
+        self.assertEqual(smoke[0][smoke[0].index("--writer") + 1], "watcher")
+        self.assertNotIn("--server-url", smoke[0])
+        self.services.cloudflare.buckets[PRIVATE].clear()
+        open(self.log, "w").close()
+        self.make("smoke", "SMOKE_PY=smoke_fake")
+        smoke = [c["args"] for c in self.calls("smoke_fake")][0]
+        self.assertEqual(smoke[smoke.index("--writer") + 1], "tick")
+        self.assertEqual(smoke[smoke.index("--server-url") + 1], RUN_APP)
+
+    def setUp(self):
+        super().setUp()
+        fakes.fake_bin(self.bin, "smoke_fake")
+
+    def backend_after_ship_3(self):
+        """This backend as a release after season-file ship 3 (the only release a production
+        starter is deployed with): every file linked, settings.py's WATCHER_PASSED without
+        SEASON_WIDE_FIELDS. When season-file ship 3 has merged, this is the backend itself."""
+        root = os.path.join(self.tmp, "backend")
+        os.makedirs(os.path.join(root, "src"))
+        for name in os.listdir(BACKEND):
+            if name != "src":
+                os.symlink(os.path.join(BACKEND, name), os.path.join(root, name))
+        for name in os.listdir(os.path.join(BACKEND, "src")):
+            if name != "settings.py":
+                os.symlink(os.path.join(BACKEND, "src", name), os.path.join(root, "src", name))
+        with open(os.path.join(BACKEND, "src", "settings.py")) as f:
+            text = f.read()
+        passed = 'WATCHER_PASSED: Tuple[str, ...] = REQUIRED_WATCHER + WATCHER_TUNABLES + ("SEASON_WIDE_FIELDS",)'
+        if passed in text:
+            text = text.replace(passed, "WATCHER_PASSED: Tuple[str, ...] = REQUIRED_WATCHER + WATCHER_TUNABLES")
+        with open(os.path.join(root, "src", "settings.py"), "w") as f:
+            f.write(text)
+        return root
+
+
+class HandoverCheck(unittest.TestCase):
+    """handover_check.py's waits, by a clock the test moves (each bound 600 s, each read 15 s)."""
+
+    def setUp(self):
+        self.model = fakes.CloudflareModel(buckets=[PRIVATE])
+        self.api = r2_api.R2Api(PRIVATE, "planted", "ACCOUNT", opener=fakes.opener(self.model))
+        self.model.seed(PRIVATE, writer_state.KEY, fakes.writer_record("watcher", "settled"))
+        self.t = 0.0
+        self.script = []  # (at seconds, calendar)
+        base = datetime(2027, 1, 2, 18, 0, 0).astimezone()
+        patches = [mock.patch.object(handover_check, "_now", lambda: base + timedelta(seconds=self.t)),
+                   mock.patch.object(handover_check, "_sleep", self.sleep)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.lines = []
+
+    def sleep(self, s):
+        self.t += s
+        for at, cal in [x for x in self.script if x[0] <= self.t]:
+            self.script.remove((at, cal))
+            self.model.seed(PRIVATE, "watcher/calendar.json", cal)
+
+    @staticmethod
+    def cal(release, ready, handing_over_from=None):
+        return {"written_ms": 1, "handing_over_from": handing_over_from,
+                "watcher": {"instance": f"watcher-{release[:12]}-1", "release": release, "ready": ready}}
+
+    def check(self):
+        return handover_check.check(self.api, COMMIT, 600, 15, present=lambda: True, say=self.lines.append)
+
+    def test_handover_check_waits_for_release(self):
+        old = "a" * 40
+        self.model.seed(PRIVATE, "watcher/calendar.json", self.cal(old, True))
+        self.script = [(120, self.cal(COMMIT, False, f"watcher-{old[:12]}-1")), (300, self.cal(COMMIT, True))]
+        self.assertEqual(self.check(), f"handover-check: {COMMIT[:12]} ready")
+        self.assertGreaterEqual(self.t, 300)
+        # Never ready: the bound counts from when the calendar first names this release.
+        self.t = 0.0
+        self.model.seed(PRIVATE, "watcher/calendar.json", self.cal(old, True))
+        self.script = [(500, self.cal(COMMIT, False, f"watcher-{old[:12]}-1"))]
+        with self.assertRaises(handover_check.Failed) as e:
+            self.check()
+        self.assertGreaterEqual(self.t, 1100)
+        self.assertIn("ready with no handover open within 600 s", str(e.exception))
+        # A day without play: no watcher runs, nothing to hand over.
+        self.model.seed(PRIVATE, "watcher/calendar.json", {"written_ms": 1, "watcher": None, "handing_over_from": None})
+        self.assertEqual(self.check(), "handover-check: no watcher")
+
+    def test_handover_check_waits_behind_open_handover(self):
+        # A ship minutes before left a handover open (to release `other`): this release's begins
+        # only after it closes, so the wait passes 600 s in all within its two bounds.
+        old, other = "a" * 40, "b" * 40
+        self.model.seed(PRIVATE, "watcher/calendar.json", self.cal(other, False, f"watcher-{old[:12]}-1"))
+        self.script = [(400, self.cal(other, True)), (430, self.cal(COMMIT, False, f"watcher-{other[:12]}-1")),
+                       (900, self.cal(COMMIT, True))]
+        self.assertEqual(self.check(), f"handover-check: {COMMIT[:12]} ready")
+        self.assertEqual(self.lines, [f"handover-check: waiting behind {other[:12]}", f"handover-check: {COMMIT[:12]} ready"])
+        self.assertGreater(self.t, 600)
+        # An open handover that never closes fails at the first bound, naming the calendar.
+        self.t, self.lines[:] = 0.0, []
+        self.model.seed(PRIVATE, "watcher/calendar.json", self.cal(other, False, f"watcher-{old[:12]}-1"))
+        self.script = []
+        with self.assertRaises(handover_check.Failed) as e:
+            self.check()
+        self.assertIn("to name this release's watcher within 600 s", str(e.exception))
+
+    def test_under_a_settled_tick_no_starter_may_exist(self):
+        self.model.seed(PRIVATE, writer_state.KEY, fakes.writer_record("tick", "settled"))
+        with self.assertRaises(handover_check.Failed):
+            self.check()
+        self.assertEqual(handover_check.check(self.api, COMMIT, 600, 15, present=lambda: False, say=self.lines.append),
+                         "handover-check: no watcher")
+        self.model.seed(PRIVATE, writer_state.KEY, fakes.writer_record("switching", "paused"))
+        with self.assertRaises(handover_check.Failed):
+            self.check()
+
+    def test_starter_deploy_under_a_settled_tick_refuses_a_production_starter(self):
+        # The starter-deploy step's tick branch: a starter (its script or its container
+        # application) while the record is a settled tick fails the step; none passes, writing
+        # nothing.
+        services = fakes.FakeServices()
+        self.addCleanup(services.close)
+        cfg = watcher_deploy.Config.from_args(ProductionWatcherDeploy.args(None, api=services.cf_api))
+        api = r2_api.R2Api(PRIVATE, CF_TOKEN, "ACCOUNT_ID", opener=fakes.opener(services.cloudflare), api=services.cf_api)
+        services.cloudflare.buckets[PRIVATE] = {}
+        env = {"POPCORNPENGUINS_CLOUDFLARE_API_TOKEN": CF_TOKEN, "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID": "ACCOUNT_ID"}
+        with mock.patch.dict(os.environ, env):
+            said = []
+            watcher_deploy.deploy(cfg, api, say=said.append)
+            self.assertEqual(said, ["starter-deploy: no production starter (the switch record is a settled tick)"])
+            for planted in ("application", "script"):
+                services.cloudflare.applications[:] = []
+                services.cloudflare.scripts.clear()
+                if planted == "application":
+                    services.cloudflare.applications.append({"id": "app9", "name": "statbotics-watcher"})
+                else:
+                    services.cloudflare.scripts["statbotics-watcher"] = []
+                with self.assertRaises(watcher_deploy.Refused) as e:
+                    watcher_deploy.deploy(cfg, api, say=said.append)
+                self.assertIn("a production starter statbotics-watcher exists while the record is a settled tick",
+                              str(e.exception))
+        self.assertFalse([r for r in services.cloudflare.requests if r[0] in ("PUT", "PATCH", "DELETE")])
+
+
+def after_season_file_ship_3():
+    """`--list watcher` of a release after season-file ship 3, which removes SEASON_WIDE_FIELDS:
+    the only release the production starter is deployed with."""
+    return [n for n in settings_list("watcher") if n != "SEASON_WIDE_FIELDS"]
+
+
+class ProductionWatcherDeploy(unittest.TestCase):
+    """watcher_deploy.py: production's names only, and the container's settings checked first."""
+
+    def args(self, **over):
+        a = dict(starter="statbotics-watcher", private_bucket="statbotics-private", site_bucket="statbotics-site",
+                 data_address="data-statbotics.popcornpenguins.com", watcher_size="2x6144x8000",
+                 nightly_size="2x6144x8000", sentry_dsn="https://k@o1.ingest.sentry.io/2",
+                 row_store_url="https://api-test-statbotics.popcornpenguins.com", send_budget="30", release=COMMIT,
+                 image_file="/nonexistent", project="statbotics-staging", backend_dir=BACKEND, wrangler="wrangler",
+                 api="http://127.0.0.1:9/client/v4", tba_secret="tba-auth-key", row_store_secret="row-store-token")
+        a.update(over)
+        return argparse.Namespace(**a)
+
+    def test_production_watcher_deploy_names(self):
+        cfg = watcher_deploy.Config.from_args(self.args())
+        self.assertEqual((cfg.starter, cfg.private_bucket), ("statbotics-watcher", "statbotics-private"))
+        for over in ({"starter": "statbotics-watcher-matchday"}, {"private_bucket": "statbotics-matchday-private"},
+                     {"data_address": "data-matchday-statbotics.popcornpenguins.com"}, {"starter": "statbotics-api"},
+                     {"private_bucket": "statbotics-site"}):
+            with self.subTest(over):
+                with self.assertRaises(watcher_deploy.Refused):
+                    watcher_deploy.Config.from_args(self.args(**over))
+        # The configuration wrangler deploys: production's names, the image by digest, the bucket
+        # bound as PRIVATE, no workers.dev address; the starter's own settings never passed on.
+        names = after_season_file_ship_3()
+        plain, secrets = watcher_deploy.container_settings(cfg, "ACCOUNT_ID", names)
+        variables = watcher_deploy.starter_vars(cfg, "ACCOUNT_ID", "zone1", plain, secrets)
+        config = watcher_deploy.starter_config(cfg, WATCHER_IMAGE, "ACCOUNT_ID", variables)
+        self.assertEqual((config["name"], config["workers_dev"]), ("statbotics-watcher", False))
+        self.assertEqual(config["r2_buckets"], [{"binding": "PRIVATE", "bucket_name": "statbotics-private"}])
+        self.assertEqual(config["containers"][0]["images"]["watcher"]["image"], WATCHER_IMAGE)
+        passed = variables["WATCHER_SETTING_NAMES"].split(",")
+        self.assertEqual(sorted(passed), sorted(names))
+        with open(os.path.join(BACKEND, "tests", "data", "watcher_production_contract.json")) as f:
+            never = json.load(f)["starter_settings"]["never_passed"]
+        self.assertFalse(set(never) & set(passed))
+        with open(os.path.join(BACKEND, "src", "constants.py")) as f:
+            season = re.search(r"^CURR_YEAR = (\d{4})$", f.read(), re.M).group(1)
+        self.assertEqual((variables["CURRENT_SEASON"], variables["TBA_URL"]),
+                         (season, "https://www.thebluealliance.com/api/v3/"))
+        self.assertEqual(json.loads(variables["WATCHER_INSTANCE_TYPE"]), {"vcpu": 2, "memoryMib": 6144, "diskMb": 8000})
+        self.assertEqual((plain["R2_BUCKET"], plain["ROW_STORE_RECORDS"], plain["ROW_STORE_SEND_BUDGET_S"]),
+                         ("statbotics-site", "r2", "30"))
+        self.assertNotIn("STARTER_REHEARSAL_TOKEN", variables)
+        self.assertNotIn("WITHOUT_PLAY", variables)
+        # A rehearsal image is refused.
+        with self.assertRaises(watcher_deploy.Refused):
+            watcher_deploy.starter_config(cfg, WATCHER_IMAGE.replace("statbotics-watcher", "statbotics-watcher-matchday"),
+                                          "ACCOUNT_ID", variables)
+        # The holder is set on production's API Worker only.
+        with self.assertRaises(watcher_deploy.Refused):
+            watcher_deploy.set_holder(None, "statbotics-api-worker-matchday", "required")
+
+    def services_and_env(self):
+        services = fakes.FakeServices()
+        self.addCleanup(services.close)
+        services.cloudflare.buckets[PRIVATE] = {}
+        env = {"POPCORNPENGUINS_CLOUDFLARE_API_TOKEN": CF_TOKEN, "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID": "ACCOUNT_ID"}
+        return services, env
+
+    def test_an_absent_starter_is_read_from_cloudflare_s_seen_answer(self):
+        """The settings GET of a script that does not exist, as Cloudflare answered it
+        (testdata/cloudflare/workers-settings-absent-*.json, seen Fri 2026-12-25), is "absent";
+        a 404 with another code is not, and fails the step."""
+        services, env = self.services_and_env()
+        for name in ("workers-settings-absent-starter.json", "workers-settings-absent-random.json"):
+            seen = fakes.seen_answer(fakes.TESTDATA_CLOUDFLARE, name)
+            self.assertEqual((seen["status"], [e["code"] for e in seen["body"]["errors"]]), (404, [10007]))
+        with mock.patch.dict(os.environ, env):
+            cf = watcher_deploy.cloudflare(services.cf_api)
+            self.assertFalse(watcher_deploy.present(cf, "statbotics-watcher"))
+            services.cloudflare.fail[("GET", "/client/v4/accounts/ACCOUNT_ID/workers/scripts")] = 404
+            with self.assertRaises(watcher_deploy.Refused):
+                watcher_deploy.present(cf, "statbotics-watcher")
+
+    def test_a_cloudflare_refusal_fails_the_step_with_its_message(self):
+        """A refusal of Cloudflare's interface in starter-deploy or handover-check ends the step
+        with its one line naming the answer, not a traceback."""
+        services, env = self.services_and_env()
+        services.cloudflare.fail[("GET", "/client/v4/accounts/ACCOUNT_ID/workers/scripts")] = 403
+        a = vars(self.args(api=services.cf_api))
+        argv = ["deploy", "--bucket", PRIVATE]
+        for k, v in a.items():
+            argv += [f"--{k.replace('_', '-')}", str(v)]
+        with mock.patch.dict(os.environ, env):
+            with self.assertRaises(SystemExit) as e:
+                watcher_deploy.main(argv)
+            self.assertRegex(str(e.exception.code),
+                             r"^watcher-deploy: deploy: refused: Cloudflare answered 403 to GET "
+                             r"/workers/scripts/statbotics-watcher/settings")
+            with self.assertRaises(SystemExit) as e:
+                handover_check.main(["--bucket", PRIVATE, "--release", COMMIT, "--starter", "statbotics-watcher",
+                                     "--api", services.cf_api])
+            self.assertRegex(str(e.exception.code),
+                             r"^handover-check: failed: Cloudflare answered 403 to GET /workers/scripts/statbotics-watcher")
+
+    def test_production_container_settings_checked_first(self):
+        cfg = watcher_deploy.Config.from_args(self.args())
+        done = []
+        env = {"POPCORNPENGUINS_CLOUDFLARE_API_TOKEN": CF_TOKEN, "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID": "ACCOUNT_ID"}
+        with tempfile.NamedTemporaryFile("w", suffix=".ref") as ref:
+            ref.write(WATCHER_IMAGE + "\n")
+            ref.flush()
+            cfg.image_file = ref.name
+            for bad in (["CLOCK_PLAN"], ["CURRENT_SEASON"], ["TBA_URL"], ["PURGE_TOKEN"]):
+                with self.subTest(bad), mock.patch.dict(os.environ, env), \
+                        mock.patch.object(watcher_deploy, "listed", lambda cfg, b=bad: after_season_file_ship_3() + b), \
+                        mock.patch.object(watcher_deploy, "cloudflare", lambda api: mock.Mock(zone_id=lambda: "zone1")), \
+                        mock.patch.object(watcher_deploy, "wrangler", lambda *a, **k: done.append(a)):
+                    with self.assertRaises(watcher_deploy.Refused) as e:
+                        watcher_deploy.deploy_starter(cfg, say=lambda line: None)
+                    self.assertIn(bad[0], str(e.exception))
+            self.assertEqual(done, [])
+            # A release that still lists the season-wide setting deploys no production starter.
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(watcher_deploy, "listed", lambda cfg: after_season_file_ship_3() + ["SEASON_WIDE_FIELDS"]), \
+                    mock.patch.object(watcher_deploy, "wrangler", lambda *a, **k: done.append(a)):
+                with self.assertRaises(watcher_deploy.Refused) as e:
+                    watcher_deploy.deploy_starter(cfg, say=lambda line: None)
+                self.assertIn("season-file ship 3", str(e.exception))
+            # A malformed production value is refused by the release's own --check watcher.
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(watcher_deploy, "listed", lambda cfg: after_season_file_ship_3()), \
+                    mock.patch.object(watcher_deploy, "cloudflare", lambda api: mock.Mock(zone_id=lambda: "zone1")), \
+                    mock.patch.object(watcher_deploy, "wrangler", lambda *a, **k: done.append(a)):
+                cfg.send_budget = "thirty"
+                with self.assertRaises(watcher_deploy.Refused) as e:
+                    watcher_deploy.deploy_starter(cfg, say=lambda line: None)
+                self.assertIn("--check watcher refused", str(e.exception))
+            self.assertEqual(done, [])
 
 
 class Removed(unittest.TestCase):

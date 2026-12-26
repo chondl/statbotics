@@ -659,9 +659,10 @@ PAGE = 100
 
 
 def _sources() -> list[str]:
-    """The sources with run lines: every one but `api`, whose note is recorded outside any run."""
+    """The sources with run lines: every one but `api`, whose note is recorded outside any run,
+    and `writer-switch`, judged from the switch record alone (no process runs under it)."""
     with open(SOURCES_JSON) as f:
-        return [s["name"] for s in json.load(f)["sources"] if s["name"] != "api"]
+        return [s["name"] for s in json.load(f)["sources"] if s["name"] not in ("api", "writer-switch")]
 
 
 def _seconds(message: str) -> int | None:
