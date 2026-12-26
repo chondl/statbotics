@@ -213,6 +213,46 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Fri 2026-12-25 night: PRs #197, #198 and #199 joined and shipped (PR #202), writer switch `tick`
+
+PR #202 (`feature/join-197-199`) joined #197 (a page joins only matching files: `event_digests`
+in live seasons' season figures files), #198 (the second review's fixes of the watcher in
+production, which run only under a watcher) and #199 (the short measurement's rehearsal
+harness). One conflict: the watcher's imports. Built at the join: `check-prepared`'s check that each
+live season's season figures file names every event file the index names by the index's
+digest (a file written before the writers that add them is printed as waiting, not a miss);
+`check-prepared` reads the trailing season's season figures file through the index from the
+close instant (the live copy is dropped then by the clock rule); the team page test's
+intermittent `manifest` (the store's 20 ms head start lost to a busy main thread under load)
+made to control the page clock; `test_matchday_contained` at 2,090 files. Suites at load 0.93:
+backend 2,634 (186 s), frontend 7 s, deploy 745 (59 s), API Worker 426 (33 s), watcher starter
+75 (7 s), pages 141 (239 s), 531 s in all. #197, #198 and #199 closed naming #202.
+
+**The ship** from release `6e0356c3cf41`, log `20261226T040617Z-6e0356c3cf41.log`, 20:06 to
+20:16 PT (628 s): `ship: live in 454 s` (the finding "over 5 minutes to live"), `site_static:
+build HNw1Cx5lEt_v9L0t-Cbce shipped`, `roll: WATCHER_RUNS=none (the switch record)`,
+`api-worker-check` each API address serving the release after 0 s, `commit: 6e0356c3cf41 on the
+server after 14 s and the pages after 0 s`, `season_figures/2026` and `season_figures/2027`
+printed as naming no `event_digests` yet, `check-prepared: ok (10550 files)`, `failure-check:
+ok`, last line `ship: ok`. Before it: failure check ok, `make sentry-open` empty, load 0.08, no
+rehearsal execution running, Sentry 94 of 5,000 for the mirror.
+
+**After it**: `make smoke` 10 of 10, `make verify-web` as wanted, the API answered by the API
+Worker (`x-statbotics-release: 6e0356c3cf41…` on both API addresses); a browser load of
+`/event/2026cmptx`, `/match/2026cmptx_f1m1`, `/team/254/2026`, `/event/2024casj`,
+`/match/2024casj_qm1`, `/team/254/2024` and `/team/254` with content drawn, no status line and
+the API's values on the page (254's 2026 EPA 327.8 and normalised 1949, the final 456 to 518,
+1678's 2024casj EPA 49.2 and 1847, 254's 2024 EPA 51.7). The browser's very first open showed
+`net::ERR_FAILED` for the scripts (no answer, not a 404; `curl` answered 200 and every later load
+drew). Watched to 20:49 PT: no publish (twelve ticks, no cycle of either season), so no
+season figures file carries `event_digests` yet. The current season's next cycle writes them,
+whenever the tick's probe next sees a change at The Blue Alliance (7 current-season cycles in
+the 24 h before). The trailing season gets none as a live season: window close, at the first
+tick after Mon 2026-12-28 00:00 PT, writes its file under the epoch, where no digests are
+written. `make failure-check` ok, `make sentry-open` empty, no warning or error log line, no
+alert, no `row-store-owed`. Season-file ship 3's earliest time moves to Fri 2027-01-01 20:14 PT
+(PR #203, documents only, merged; it goes out with the next ship).
+
 ## Fri 2026-12-25 evening: the watcher-in-production preparation release (W1) shipped, writer switch `tick`
 
 PR #196 (`feature/watcher-in-production`, with `origin/cph-staging` at `975acac8` merged in:
