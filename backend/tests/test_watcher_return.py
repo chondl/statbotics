@@ -77,6 +77,10 @@ def stores(monkeypatch):
     private.put(seed_copy.INDEX_HEADER_KEY, json.dumps(header).encode(), "no-store", "application/json")
     # The watcher's own index (its manifest object), which says which seasons are past.
     private.put(adopt.MANIFEST_KEY, manifest.to_json().encode(), "no-store", "application/json")
+    # The adoption's run record: it finished before the starter's deploy.
+    adoption = {"schema": 1, "source": adopt.SOURCE, "last_started": "2026-12-26T09:55:00Z",
+                "last_finished": "2026-12-26T10:00:00Z", "failures": [], "notes": []}
+    private.put(f"failures/{adopt.SOURCE}.json", json.dumps(adoption).encode(), "no-store", "application/json")
     return gcs, epoch
 
 
@@ -88,11 +92,11 @@ def test_return_copies_records_tables_and_epochs(stores, capsys):
     writer_fakes.seed_record("returning", "starter-removed")
     code, lines = run_return(capsys)
     assert code == 0
-    for key in ("state/row_store/main/2027/matches.json", "state/row_store/main/teams.json",
-                "state/row_store/main/owed.json"):
+    for key in ("state/row_store/main/2027/matches.json", "state/row_store/main/teams.json"):
         assert gcs.objects[key] == site_store.PRIVATE_FAKE.objects[key]
-    for key in ("state/row_store/main/2027/matches.json", "state/row_store/main/owed.json"):
-        assert gcs.metadata[key]["cache_control"] == "no-store"
+    assert gcs.metadata["state/row_store/main/2027/matches.json"]["cache_control"] == "no-store"
+    # The ledger is never copied back as it was: below, what a watcher cycle proved paid.
+    assert "state/row_store/main/owed.json" not in gcs.objects
     manifest = storage.read_manifest()
     body = site_store.PRIVATE_FAKE.objects[adopt.table_key(PAST, "team_years")]
     logical = parquet.parquet_logical(PAST, "team_years")
@@ -118,29 +122,60 @@ def test_return_copies_records_tables_and_epochs(stores, capsys):
     assert all(line.split()[2] == "unchanged" for line in lines)
 
 
-def test_return_leaves_the_tick_a_ledger_owing_nothing(stores, capsys, failures_seen):
-    """The ledger the adoption copied is the tick's of the switch, which nothing has written
-    since (the watcher keeps no ledger: it sends until nothing is pending, and its last-sent
-    records, returned, are what the row store holds). Returned as it was, a debt in it would be
-    judged at the tick's first publish after the way back as owed since the switch: a
-    `row-store-owed` failure (15 minutes for a live season's changed rows, 26 h otherwise) for
-    rows the watcher may have sent long since. So the return writes the ledger owing nothing;
-    the full cycle that follows plans the live season's rows against the returned records and
-    owes afresh whatever it cannot send."""
+LEDGER = "state/row_store/main/owed.json"
+STALE = {"2027": {"since": 1, "rows": 5, "changed": 5, "changed_since": 1},
+         "teams": {"since": 1, "rows": 2, "changed": 0, "changed_since": None},
+         "2019": {"since": 1, "rows": 7, "changed": 0, "changed_since": None}}
+
+
+def _plant(gcs, adopted_at, cycled_at):
+    """The switch's ledger in both buckets (the adoption copied it), the adoption's finish in
+    its run record, and the watcher's last finished cycle (None: none)."""
+    body = json.dumps({"schema": 1, "owed": STALE}).encode()
+    site_store.PRIVATE_FAKE.put(LEDGER, body, "no-store", "application/json")
+    gcs.put(LEDGER, body)
+    for source, at in ((adopt.SOURCE, adopted_at), ("watcher", cycled_at)):
+        if at is not None:
+            rec = {"schema": 1, "source": source, "last_started": at, "last_finished": at, "failures": [], "notes": []}
+            site_store.PRIVATE_FAKE.put(f"failures/{source}.json", json.dumps(rec).encode(), "no-store",
+                                        "application/json")
+    return body
+
+
+def test_a_put_back_before_any_watcher_cycle_leaves_the_tick_its_own_ledger(stores, capsys):
+    """No watcher cycle finished after the adoption (an arm that failed, a first cycle that
+    never came): no watcher sent a row, so Google's ledger is left as the tick left it (the
+    review of pull request 207, M2)."""
+    gcs, _ = stores
+    body = _plant(gcs, "2026-12-26T10:00:00Z", None)
+    writer_fakes.seed_record("returning", "starter-removed")
+    code, lines = run_return(capsys)
+    assert code == 0
+    assert gcs.objects[LEDGER] == body
+    assert f"RETURN {LEDGER} unchanged (the tick's own: no watcher cycle finished since the adoption)" in lines
+
+
+def test_after_a_watcher_cycle_the_ledger_keeps_only_what_no_watcher_pays(stores, capsys, failures_seen,
+                                                                       monkeypatch):
+    """A watcher cycle that finished after the adoption sent every row of each season it
+    computes and of the teams whose bytes differ from the adopted records (what proves those
+    entries paid; the records returned beside the ledger hold them). A past season's entry no
+    watcher pays (it computes live seasons only) is kept, its debt counted from the return, so
+    the daily sweep pays it and the 26 h rule still stands behind it; nothing is erased that was
+    not shown sent, and nothing returns already 26 h old (the review of pull request 207, M2)."""
     from src import failures
     from src.row_store import record, send
 
     gcs, _ = stores
-    stale = b'{"schema":1,"owed":{"2026":{"since":1,"rows":5,"changed":5,"changed_since":1}}}'
-    site_store.PRIVATE_FAKE.put("state/row_store/main/owed.json", stale, "no-store", "application/json")
-    gcs.put("state/row_store/main/owed.json", stale)
+    _plant(gcs, "2026-12-26T10:00:00Z", "2026-12-26T10:05:00Z")
+    monkeypatch.setattr(send, "_now", lambda: 5_000_000.0)
     writer_fakes.seed_record("returning", "starter-removed")
     code, lines = run_return(capsys)
     assert code == 0
-    assert record.read_owed("main") == {}
-    assert "RETURN state/row_store/main/owed.json written bytes=" in "\n".join(lines)
+    assert record.read_owed("main") == {"2019": {"since": 5_000_000.0, "rows": 7, "changed": 0, "changed_since": None}}
+    assert any(x.startswith(f"RETURN {LEDGER} written bytes=") for x in lines)
     with failures.run("tick") as run:
-        send.judge_owed(record.read_owed("main"), run, 10**10)
+        send.judge_owed(record.read_owed("main"), run, 5_000_100.0)
     assert not [f for f in failures_seen if f[2] == "row-store-owed"]
 
 

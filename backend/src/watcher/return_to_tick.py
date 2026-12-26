@@ -18,9 +18,10 @@ and exit 3, having written nothing. A record that does not parse ends the job
 - every object under ``state/row_store/main/`` (the watcher's last-sent records, newer than
   Google's) from the private bucket to the same keys in Google's storage (``no-store``,
   conditional on the generation read just before), so the tick's next publish sends only what
-  differs from what the row store holds; the ledger ``owed.json`` is written owing nothing
-  (`owing_nothing`: the adoption's copy is the tick's of the switch, and a debt in it would be
-  judged as owed since then);
+  differs from what the row store holds; the ledger ``owed.json`` is not copied
+  (`return_ledger`): left as the tick left it when no watcher cycle finished after the
+  adoption, else written without the entries that cycle proved paid (the live seasons' and the
+  teams'), a past season's kept with its debt counted from the return;
 - each past season's record summary the watcher holds (``watcher/records/{year}``) to
   ``state/records/{year}``, from which the tick's publishes rebuild the All time pair, so the
   corrections made under the watcher stay in it;
@@ -50,7 +51,8 @@ setting, and it writes only what the tick reads after the way back.
 
 import json
 import sys
-from typing import Any, Dict, List, Tuple
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
 
 from src import failures, writer_state
 from src.google import site_store, state_objects, storage
@@ -86,17 +88,59 @@ def _private(key: str) -> bytes:
     return got.body
 
 
-def owing_nothing() -> bytes:
-    """The ledger the tick resumes with: owing nothing (``record.write_owed``'s form). The one
-    the adoption copied is the tick's of the switch, which nothing wrote since: the watcher keeps
-    no ledger (it sends until nothing is pending), and its last-sent records, returned beside it,
-    are what the row store holds. Returned as it was, a debt in it would be judged at the tick's
-    first publish as owed since the switch (`row-store-owed`, 15 minutes or 26 h) for rows the
-    watcher may have sent long since; the full cycle that follows the return owes afresh
-    whatever of the live season it cannot send."""
-    from src.row_store.record import SCHEMA
+def _last_finished(source: str) -> Optional[datetime]:
+    """A source's record's `last_finished` in the private bucket, or None."""
+    got = store.read(f"failures/{source}.json")
+    if got is None:
+        return None
+    at = json.loads(got.body).get("last_finished")
+    return None if at is None else datetime.fromisoformat(at.replace("Z", "+00:00"))
 
-    return json.dumps({"schema": SCHEMA, "owed": {}}, separators=(",", ":")).encode("utf-8")
+
+def watcher_cycled_since_adoption() -> bool:
+    """Whether a watcher cycle finished after the adoption: the source `watcher`'s
+    `last_finished` (each cycle's checkpoint, `Run.checkpoint`) no earlier than the adoption's
+    own (its run record, `writer-switch-jobs`, which the return job's run has not yet ended).
+    The return job runs only from a step after the adoption finished, so a missing adoption
+    record is raised."""
+    adopted = _last_finished(adopt.SOURCE)
+    if adopted is None:
+        raise NothingToReturn(f"failures/{adopt.SOURCE}.json holds no finished adoption")
+    cycled = _last_finished("watcher")
+    return cycled is not None and cycled >= adopted
+
+
+def return_ledger(bucket: Any, index: Manifest) -> None:
+    """The row store's ledger the tick resumes with (the review of pull request 207, M2). The
+    adoption copied the tick's of the switch, and nothing wrote it since: the watcher keeps no
+    ledger. With no watcher cycle finished since the adoption, no watcher sent a row: Google's
+    ledger is left as the tick left it. After one, that cycle sent every row of each season the
+    watcher computes (the current season and the trailing season its index names) and of the
+    teams whose bytes differ from the adopted records, which proves those entries paid; the
+    records returned beside the ledger hold them. A past season's entry no watcher pays is kept,
+    its debt counted from now, so the daily sweep pays it and the 26 h rule still stands behind
+    it, without its being judged at once as owed since the switch."""
+    from src import constants
+    from src.row_store import send
+    from src.row_store.record import SCHEMA, owed_key
+
+    key = owed_key("main")
+    if not watcher_cycled_since_adoption():
+        print(f"RETURN {key} unchanged (the tick's own: no watcher cycle finished since the adoption)")
+        return
+    raw = store.read(key)
+    adopted = {} if raw is None else json.loads(raw.body)["owed"]
+    live = {str(constants.CURR_YEAR), "teams"} | ({str(index.trailing_year)} if index.trailing_year else set())
+    now = send._now()  # the ledger's own clock
+    kept = {e: dict(v, since=now, changed_since=None if v.get("changed_since") is None else now)
+            for e, v in sorted(adopted.items()) if e not in live}
+    body = json.dumps({"schema": SCHEMA, "owed": kept}, separators=(",", ":")).encode("utf-8")
+    got = state_objects.read(bucket, key)
+    if got is not None and got[0] == body:
+        line(key, False, len(body))
+        return
+    state_objects.upload(bucket, key, body, "application/json", if_generation_match=0 if got is None else got[1])
+    line(key, True, len(body))
 
 
 def return_records(bucket: Any) -> None:
@@ -105,9 +149,8 @@ def return_records(bucket: Any) -> None:
         raise NothingToReturn(f"the private bucket holds nothing under {adopt.ROW_STORE_PREFIX}")
     from src.row_store.record import owed_key
 
-    ledger = owed_key("main")
-    for key in sorted(set(keys) | {ledger}):
-        body = owing_nothing() if key == ledger else _private(key)
+    for key in sorted(set(keys) - {owed_key("main")}):
+        body = _private(key)
         got = state_objects.read(bucket, key)
         if got is not None and got[0] == body:
             line(key, False, len(body))
@@ -219,6 +262,7 @@ def return_to_tick() -> None:
     bucket = storage._bucket()
     index = watcher_index()
     return_records(bucket)
+    return_ledger(bucket, index)
     return_summaries(bucket, index)
     return_tables_and_epochs(bucket, index)
 
