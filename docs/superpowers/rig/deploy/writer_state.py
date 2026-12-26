@@ -43,6 +43,11 @@ ABSENT = {"schema": SCHEMA, "writer": "tick", "step": "settled", "index_last_wri
           "starter": "absent", "release": None, "at": None, "bound_at": None}
 FIELDS = tuple(ABSENT)
 WATCHER_RUNS = {"tick": "none", "watcher": "starter"}
+# The grant's calendar (watcher-starter/src/grant.ts CALENDAR_KEY), and the age past which it
+# names a grant that does not cycle (the failure check judges the source `starter` late past the
+# same age, `calendar-age`).
+CALENDAR_KEY = "watcher/calendar.json"
+CALENDAR_FRESH_S = 150
 # The seconds each step may take (settings of writer_switch.py; the contract's `bounds`).
 BOUNDS = {
     "WRITER_SWITCH_READ_S": 15,

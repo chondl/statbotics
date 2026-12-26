@@ -633,10 +633,13 @@ From `tick` to `watcher` (W2: `DATA_WRITER=watcher` merged and shipped):
    index as the watcher's: from here a watcher may write); a `resync` request is added to the
    request list and the production starter `statbotics-watcher` is deployed with the release's
    image and its secrets, its workers.dev address on, then armed: `POST /arm` there with the
-   bearer token derived from the deploy token (`starter-arm: the grant's alarm set at once`),
-   so the grant's first alarm does not wait for the Worker's cron (seen 8.0 and 9.5 minutes
-   after a deploy); asked 24 times 5 s apart, and a starter that answers none of them, or
-   answers 401, fails the step (`starter`).
+   bearer token derived from the starter's name and the deploy token (`starter-arm: the grant's
+   alarm set at once`), so the grant's first alarm does not wait for the Worker's cron (seen 8.0
+   and 9.5 minutes after a deploy); asked 5 s apart for at most 120 s of wall time, each try's
+   time-out at most 5 s, and a starter that does not answer in that time, or answers 401,
+   fails the step (`starter`). At a later ship under a settled watcher an unanswered arm fails
+   `starter-deploy` only when the grant's calendar is older than 150 s; over a cycling grant
+   it prints `starter-arm: not answered (…); the grant cycles …` and the ship goes on.
 4. The step waits until the grant's calendar names a ready watcher of this release and the
    source `watcher` has finished a cycle (bounded by 900 s from the starter's deploy: about
    190 s of it used at the observations' figures, derived), prints `writer-switch: first
@@ -650,8 +653,10 @@ From `tick` to `watcher` (W2: `DATA_WRITER=watcher` merged and shipped):
 
 **What to expect at the switch** (the design's "W2's gates after the observations"):
 
-- *Before it*: a daily sweep has run since the last ship that changed `backend/src`, and the
-  tick's run line shows `row_store_owed` 0, so the ledger the adoption copies owes nothing.
+- *Before it*: Google's row store ledger owes nothing; `writer-switch-prepare` refuses the
+  switch otherwise (`writer-switch: refused: Google's row store ledger owes <n> rows (…)`), the
+  record unchanged. The daily sweep pays every entry, so a switch the day after a ship that
+  changed `backend/src` finds it paid.
 - *No writer for about 9 to 9.5 minutes* (derived) from the drain's end to the first cycle's
   writes: the adoption 350 to 367 s (seen), the holder about 5 s (derived), the request and the
   starter's deploy 18 to 23 s (seen), the arm and first alarm a few seconds (believed), the
@@ -678,8 +683,9 @@ From `tick` to `watcher` (W2: `DATA_WRITER=watcher` merged and shipped):
   the first night's pass, `watcher-lease-lost`), `watcher-nightly` (late 26 h after its last
   pass), `past-season-run` (`past-run-ended`, as for 2026's window close when the switch comes
   first). A put-back or the way back mails only if a step outlives its bound or the return job
-  or the full cycle raises; the tick resumes with the watcher's records and a ledger owing
-  nothing (the return job), so no `row-store-owed` follows from the switch, while a failure
+  or the full cycle raises; the tick resumes with the watcher's records and a ledger holding
+  only what no watcher cycle proved paid, counted from the return (the return job), so no
+  `row-store-owed` follows from the switch, while a failure
   that stood in a tick source's record before the switch stands again.
 
 **2026's window close and the writer switch, in either order.** A switch after the tick's
@@ -741,7 +747,9 @@ an earlier ship left past its bound is taken up again with a bound of its own (`
 resumed returning …`), so the next ship finishes it. Then it runs the return job
 `statbotics-return` (`python -m src.watcher.return_to_tick`, source `writer-switch-jobs`;
 `returned`: the records, the past seasons' record summaries, tables and epochs into Google's
-storage, the row store's ledger written owing nothing (the adoption's copy is the switch's), and Google's `manifest.json` only, the index pages read left as the watcher wrote it);
+storage, the row store's ledger left as the tick left it when no watcher cycle finished since
+the adoption, else without the entries that cycle proved paid (the live seasons' and the
+teams'; a past season's kept, its debt counted from the return), and Google's `manifest.json` only, the index pages read left as the watcher wrote it);
 sets the holder `none` (`holder-none`); rolls the server with `WATCHER_RUNS=none` (`rolled`:
 the refusal goes off only now, after the starter is gone, so no writing route writes while a
 watcher may); runs `reprocess-curr-year`'s full cycle at the server's own address and waits

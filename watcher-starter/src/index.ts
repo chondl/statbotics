@@ -67,13 +67,15 @@ export const REHEARSAL_PATHS = ["/rehearsal/stop", "/rehearsal/start", "/rehears
 // The arm at deploy (backend/tests/data/watcher_production_contract.json, `resources.starter.arm`):
 // every starter deploy asks it once its secrets are set, so the grant's first alarm does not
 // wait for the cron (seen 8.0 and 9.5 minutes after a deploy). Its bearer token is derived from
-// the deploy token the starter holds as PURGE_TOKEN, so the deploy needs no new credential and
-// never sends the token itself; arming is all it can do.
+// the starter's name (the first label of the address it is asked at, its script's name) and the
+// deploy token the starter holds as PURGE_TOKEN, so the deploy needs no new credential, never
+// sends the token itself, and the rehearsal's starter and production's never take each other's;
+// arming is all it can do.
 export const ARM_PATH = "/arm";
 const ARM_PREFIX = "statbotics-starter-arm:";
 
-export async function armToken(deployToken: string): Promise<string> {
-  const bytes = new Uint8Array(await digest(ARM_PREFIX + deployToken));
+export async function armToken(deployToken: string, starter: string): Promise<string> {
+  const bytes = new Uint8Array(await digest(`${ARM_PREFIX}${starter}:${deployToken}`));
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -83,7 +85,8 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === ARM_PATH && request.method === "POST") {
-      if (!(await authorised(request, await armToken(settingsOf(env).purgeToken)))) return json(401, { detail: "Not authenticated" });
+      const starter = url.hostname.split(".")[0];
+      if (!(await authorised(request, await armToken(settingsOf(env).purgeToken, starter)))) return json(401, { detail: "Not authenticated" });
       return json(200, { armed: await grantOf(env).ensure() });
     }
     const token = settingsOf(env).rehearsalToken;

@@ -1908,7 +1908,7 @@ class WriterSwitchShip(MakeCase):
         # token (never the deploy token itself).
         self.assertLess(out.index("starter-deploy: secrets set"), out.index("starter-arm: the grant's alarm set at once"))
         self.assertEqual(cf.armed, [("POST", "statbotics-watcher.planted-sub/arm",
-                                     f"Bearer {mw.arm_token(CF_TOKEN)}")])
+                                     f"Bearer {mw.arm_token(CF_TOKEN, 'statbotics-watcher')}")])
         self.assertIn(f"handover-check: {COMMIT[:12]} ready", out)
         roll = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "services", "update"]][0]
         self.assertIn("WATCHER_RUNS=starter", roll[roll.index("--update-env-vars") + 1].split(","))
@@ -2259,7 +2259,7 @@ class ProductionWatcherDeploy(unittest.TestCase):
                     mock.patch.object(watcher_deploy, "listed", lambda cfg: settings_list("watcher")), \
                     mock.patch.object(watcher_deploy, "cloudflare", lambda api: mock.Mock(zone_id=lambda: "zone1")), \
                     mock.patch.object(watcher_deploy, "secret_values", lambda cfg, secrets: {n: "v" for n in secrets}), \
-                    mock.patch.object(watcher_deploy, "arm_starter", lambda cf, cfg, say: configs.append("armed")), \
+                    mock.patch.object(watcher_deploy, "arm_starter", lambda cf, cfg, say, grant_age: configs.append("armed")), \
                     mock.patch.object(watcher_deploy, "wrangler",
                                       lambda cfg, args, input_text=None: configs.append(open(args[-1]).read())
                                       if args[0] == "deploy" else None):

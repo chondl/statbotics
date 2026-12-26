@@ -224,8 +224,10 @@ window close in either order").
    systems"): done Thu 2026-12-24, honoured; run again if the writer changes.
 4. `make failure-check` answers 200; no 2027 event window falls on the day (a day without
    play).
-5. A daily sweep has run since the last ship that changed `backend/src`, and the tick's run
-   line shows `row_store_owed` 0: the ledger the adoption copies owes nothing.
+5. Google's row store ledger owes nothing (`writer-switch-prepare` refuses otherwise): a daily
+   sweep after the last ship that changed `backend/src` pays it.
+6. For the next observation run, not gating W2: the seconds from a starter's deploy to its
+   answered arm on a newly turned-on workers.dev address (the review of pull request 207, L5).
 
 ### W2
 

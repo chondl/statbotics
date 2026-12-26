@@ -179,15 +179,20 @@ From `tick` to `watcher` (W2):
    starter `statbotics-watcher` (wrangler.toml written with the production names, the image
    digest pushed by `watcher-image`, the sizes from `ship.env`, its workers.dev address on),
    its secrets set (below), then **armed**: `POST /arm` at its workers.dev address, with the
-   bearer token derived from the deploy token (the hex SHA-256 of `statbotics-starter-arm:`
-   and the token, which the starter holds as `PURGE_TOKEN`: no new credential, the token never
-   sent), sets the grant's alarm at once (the contract's `resources.starter.arm`). Without it
-   the first alarm waited for the Worker's cron, seen 8.0 and 9.5 minutes after a deploy (Fri
-   12-25 23:32 and Sat 12-26 01:54 PT), and Cloudflare documents up to 15 minutes for a cron
-   change; the cron stays the backstop that keeps the alarm going. The arm is asked 24 times
-   5 s apart (a new workers.dev address may answer nothing for a moment: believed, not
-   measured); no answer within those 120 s, or a 401, fails the step, so the put-back runs
-   rather than a first cycle left to the cron. The step `starter` sets `starter` `deployed`.
+   bearer token derived from the starter's name and the deploy token (the hex SHA-256 of
+   `statbotics-starter-arm:`, the starter's name, a colon and the token, which the starter
+   holds as `PURGE_TOKEN`: no new credential, the token never sent, and the rehearsal's and
+   production's starters never take each other's), sets the grant's alarm at once (the
+   contract's `resources.starter.arm`). Without it the first alarm waited for the Worker's
+   cron, seen 8.0 and 9.5 minutes after a deploy (Fri 12-25 23:32 and Sat 12-26 01:54 PT), and
+   Cloudflare documents up to 15 minutes for a cron change; the cron stays the backstop that
+   keeps the alarm going. The arm is asked again 5 s apart for at most 120 s of wall time, each
+   try's time-out the smaller of 5 s and what is left (a new workers.dev address may answer
+   nothing for a moment: believed, not measured; the next observation run times it). At the
+   switch no answer within those 120 s, or a 401, fails the step, so the put-back runs rather
+   than a first cycle left to the cron; at a later ship under a settled watcher an unanswered
+   arm fails the step only when the grant's calendar is older than 150 s (no grant cycling),
+   since over a cycling grant the arm changes nothing. The step `starter` sets `starter` `deployed`.
    The grant takes the request at its first alarm and starts a watcher at once on a day
    without play.
 7. Wait until the calendar names a ready watcher of this release and the source `watcher`'s
@@ -294,7 +299,11 @@ starter's removal. Every ship under a settled `tick` deploys `none`, as today.
   03:00 (derived). A freeze refused (the right lost, an install's writes not done), an ask the
   watcher does not hold (it restarted), or one not done 300 s after it was asked
   (`FREEZE_CONFIRM_MS`) is the note `freeze-refused` of the source `starter`; the grant asks
-  again or waits. Nothing serialises a pass's start with a running watcher's or a past-season
+  again or waits. A freeze is never used across past-season work that came after its ask: the
+  watcher drops its ask when it takes a result (`POST /past`), and the grant drops its own and
+  starts no pass during a handover, while a window close is pending or while a handed result is
+  not reported installed, then asks anew (`watcher-starter/test/past.test.ts`, "a freeze is
+  never used across past-season work that came after its ask"). Nothing serialises a pass's start with a running watcher's or a past-season
   run's: the grant holds a pass back only during a handover or while a window close is queued,
   running or not yet installed, and runs one past-season run at a time
   (`watcher-starter/test/past.test.ts`, "three containers at once").

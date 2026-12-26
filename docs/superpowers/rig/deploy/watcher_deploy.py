@@ -349,9 +349,10 @@ def image_ref(cfg):
     return ref
 
 
-def deploy_starter(cfg, say=print):
+def deploy_starter(cfg, say=print, grant_age=None):
     """The production starter deployed with this release's image, its container settings checked
-    first, then every secret set."""
+    first, then every secret set, then armed (`arm_starter`; `grant_age`, under a settled watcher,
+    gives the grant's calendar age)."""
     account = need(ACCOUNT_VAR)
     cf = cloudflare(cfg.api)
     ref = image_ref(cfg)
@@ -368,17 +369,39 @@ def deploy_starter(cfg, say=print):
         for name in sorted(values):
             wrangler(cfg, ["secret", "put", name, "--config", str(path)], input_text=values[name])
         say(f"starter-deploy: secrets set: {', '.join(sorted(values))}")
-    arm_starter(cf, cfg, say)
+    arm_starter(cf, cfg, say, grant_age)
 
 
-def arm_starter(cf, cfg, say=print):
+def calendar_age_s(api, now_ms=None):
+    """Seconds since the grant last wrote its calendar (`watcher/calendar.json`'s `written_ms`),
+    or None when there is none."""
+    import time
+
+    raw = api.get(writer_state.CALENDAR_KEY)
+    if raw is None:
+        return None
+    now_ms = time.time() * 1000 if now_ms is None else now_ms
+    return (now_ms - json.loads(raw)["written_ms"]) / 1000
+
+
+def arm_starter(cf, cfg, say=print, calendar_age_s=None):
     """The grant's alarm set at once after the deploy (`matchday_watcher.arm`, the contract's
     `resources.starter.arm`), at the starter's workers.dev address (`--workers-dev`, the account's
-    subdomain read from Cloudflare), so the first alarm does not wait for the cron; a starter
-    that does not answer within the bound fails the step."""
+    subdomain read from Cloudflare), so the first alarm does not wait for the cron. A starter
+    that does not answer within the bound fails the step, unless `calendar_age_s` (a deploy under
+    a settled watcher) shows the grant cycling, its calendar written within CALENDAR_FRESH_S: the
+    arm would change nothing there, and its next alarm takes the deploy (the review of pull
+    request 207, L2)."""
     starter = production_name("starter", cfg.starter)
     sub = cf.call("GET", "/workers/subdomain")["subdomain"]
-    mw.arm(cfg.workers_dev.format(starter=starter, subdomain=sub), need(TOKEN_VAR), say=say)
+    try:
+        mw.arm(cfg.workers_dev.format(starter=starter, subdomain=sub), need(TOKEN_VAR), starter, say=say)
+    except mw.Refused as e:
+        age = None if calendar_age_s is None else calendar_age_s()
+        if age is None or age > writer_state.CALENDAR_FRESH_S:
+            raise
+        say(f"starter-arm: not answered ({e}); the grant cycles (its calendar written {age:.0f} s ago), so its"
+            " next alarm takes the deploy")
 
 
 def deploy(cfg, api, say=print):
@@ -391,7 +414,7 @@ def deploy(cfg, api, say=print):
         return
     if (record["writer"], record["step"]) != ("watcher", "settled"):
         raise Refused(f"the switch record is {record['writer']} {record['step']}")
-    deploy_starter(cfg, say)
+    deploy_starter(cfg, say, grant_age=lambda: calendar_age_s(api))
 
 
 def add_arguments(ap, common=True):

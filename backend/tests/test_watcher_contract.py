@@ -164,10 +164,23 @@ def test_every_shape_of_key_a_purge_can_name_is_in_the_contract(monkeypatch):
     (the rehearsal, Sat 2026-12-26)."""
     import src.constants as constants
 
+    from datetime import datetime, timezone
+
+    from src.google.team_parts import TEAM_PART_STARTS
+
     monkeypatch.setattr(constants, "CURR_YEAR", 2027)
+    # The live set as the writers decide it (`desired_live_copies`, the review of pull request
+    # 207, L4) over a planted index holding one of each kind of file and some that are never
+    # live: a new kind of live copy added there fails here until the contract names it.
+    events = {2027: [{"key": "2027isde1", "start_date": "2027-02-28", "end_date": "2027-03-01"}],
+              2026: [{"key": "2026mnbt2", "start_date": "2027-02-28", "end_date": "2027-03-01"},
+                     {"key": "2026casj", "start_date": "2026-03-20", "end_date": "2026-03-22"}]}
+    planted = ["team_years/2027.limit=100.metric=epa", *[f"team_years/2027.part={s}" for s in TEAM_PART_STARTS],
+               "season_figures/2027", "season_figures/2026", "event/2027isde1", "event/2026mnbt2", "event/2026casj",
+               "team/254", "events/2027", "team_figures/2027.part=0", "team_years/2027"]
+    at = int(datetime(2027, 2, 28, 18, tzinfo=timezone.utc).timestamp() * 1000)
+    live = sorted(site_store.desired_live_copies({p: f"v2/{p}" for p in planted}, events, 2027, at))
     built = {site_store.INDEX_KEY}
-    live = site_store._season_live_paths(2027) + ["season_figures/2027", "season_figures/2026",
-                                                 "event/2027isde1", "event/2026mnbt2"]
     built |= {site_store.live_key(p) for p in live}
     for year in (2027, 2026):
         built |= {site_store.r2_key(p) for p in files.fixed_paths(year)}

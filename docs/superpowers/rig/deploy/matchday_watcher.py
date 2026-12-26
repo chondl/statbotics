@@ -383,34 +383,52 @@ def starter_address(cf, s):
 # for production's starter (watcher_deploy.py) and the rehearsal's (`deploy`) alike: once the
 # secrets are set, `POST /arm` at the starter's workers.dev address sets the grant's alarm at
 # once, so its first cycle does not wait for the Worker's cron (seen 8.0 and 9.5 minutes after a
-# deploy, Sat 2026-12-26). The bearer token is the hex SHA-256 of the prefix and the deploy
-# token, which the starter holds as PURGE_TOKEN: no new credential, and the token is never sent.
+# deploy, Sat 2026-12-26). The bearer token is the hex SHA-256 of the prefix, the starter's name,
+# a colon and the deploy token, which the starter holds as PURGE_TOKEN: no new credential, the
+# token never sent, and the rehearsal's and production's starters never take each other's.
 ARM_PATH = "/arm"
 ARM_PREFIX = "statbotics-starter-arm:"
 # A new workers.dev address may answer nothing, or 404, for a moment after the deploy that turns
-# it on: asked again ARM_WAIT_S apart, ARM_TRIES times (the contract's bound_s, 120 s).
-ARM_TRIES = 24
+# it on: asked again ARM_WAIT_S apart, within ARM_BOUND_S of wall time all told, each try's
+# time-out the smaller of ARM_TRY_S and what is left (the contract's bound_s and try_s).
+ARM_BOUND_S = 120.0
+ARM_TRY_S = 5.0
 ARM_WAIT_S = 5.0
+# More tries than the bound can hold (each takes a wait): the bound ends the asking.
+ARM_TRIES = 1000
 
 
-def arm_token(deploy_token):
-    return hashlib.sha256((ARM_PREFIX + deploy_token).encode("utf-8")).hexdigest()
+def arm_token(deploy_token, starter):
+    return hashlib.sha256(f"{ARM_PREFIX}{starter}:{deploy_token}".encode("utf-8")).hexdigest()
 
 
-def arm(address, deploy_token, opener=urllib.request.urlopen, sleep=time.sleep, say=print):
+def _post(opener, req, timeout):
+    """(status, body) of one request; an HTTP error is its status."""
+    try:
+        with opener(req, timeout=timeout) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def arm(address, deploy_token, starter, opener=urllib.request.urlopen, sleep=time.sleep, say=print,
+        clock=time.monotonic):
     """The grant's alarm set at once (`POST /arm`); True when the starter set it, False when one
-    was already set (a deploy over a running grant). A 401 (the starter's PURGE_TOKEN is not this
-    deploy token) is Refused at once; no answer or another status is asked again, and Refused
-    after the last try, naming the last answer: the deploy fails rather than leave the first
-    alarm to the cron."""
-    req_headers = {"Authorization": f"Bearer {arm_token(deploy_token)}", "User-Agent": USER_AGENT}
+    was already set (a deploy over a running grant). A 401 (the token is not this starter's) is
+    Refused at once; no answer or another status is asked again until ARM_BOUND_S of wall time
+    has passed, time-outs included, then Refused naming the last answer."""
+    req_headers = {"Authorization": f"Bearer {arm_token(deploy_token, starter)}", "User-Agent": USER_AGENT}
+    deadline = clock() + ARM_BOUND_S
     last = "not asked"
     for attempt in range(ARM_TRIES):
         if attempt:
-            sleep(ARM_WAIT_S)
+            sleep(min(ARM_WAIT_S, max(0.0, deadline - clock())))
+        left = deadline - clock()
+        if left <= 0:
+            break
         req = urllib.request.Request(address.rstrip("/") + ARM_PATH, data=b"", method="POST", headers=req_headers)
         try:
-            status, raw = iso.http(opener, req)
+            status, raw = _post(opener, req, min(ARM_TRY_S, left))
         except (urllib.error.URLError, OSError) as e:
             last = f"no answer ({getattr(e, 'reason', e)})"
             continue
@@ -419,9 +437,9 @@ def arm(address, deploy_token, opener=urllib.request.urlopen, sleep=time.sleep, 
             say("starter-arm: the grant's alarm set at once" if armed else "starter-arm: the grant's alarm was already set")
             return armed
         if status == 401:
-            raise Refused(f"POST {ARM_PATH} at {address} answered 401: the starter's PURGE_TOKEN is not this deploy token")
+            raise Refused(f"POST {ARM_PATH} at {address} answered 401: the token is not this starter's")
         last = f"answered {status}"
-    raise Refused(f"POST {ARM_PATH} at {address}: {last} after {ARM_TRIES} tries {ARM_WAIT_S:g} s apart")
+    raise Refused(f"POST {ARM_PATH} at {address}: {last}, after {ARM_BOUND_S:g} s")
 
 
 def calendar(bucket_api):
@@ -491,7 +509,7 @@ def deploy(spec, s, project, say=print):
         say(f"watcher-deploy: secrets set: {', '.join(STARTER_SECRETS)}")
     address = starter_address(cf, s)
     say(f"watcher-deploy: address {address}")
-    arm(address, cf.token, say=say)
+    arm(address, cf.token, config["name"], say=say)
 
 
 def main(argv=None):

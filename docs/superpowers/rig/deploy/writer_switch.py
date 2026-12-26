@@ -78,9 +78,8 @@ WATCHER_LEASE_S = 60
 # of a watcher not ended 180 s after its stop (watcher-starter/src/grant.ts STAND_DOWN_STOP_MS),
 # then the next alarm's calendar and the ship's read.
 STAND_DOWN_S = 300
-# A calendar older than this names a grant that does not cycle (the failure check judges the
-# source `starter` late past the same age, `calendar-age`).
-CALENDAR_FRESH_S = 150
+# A calendar older than this names a grant that does not cycle (writer_state.py).
+CALENDAR_FRESH_S = writer_state.CALENDAR_FRESH_S
 # The requests a make target may ask through `--request` (the contract's `makers`); a stand-down
 # is not among them.
 MAKER_KINDS = ("past-season", "resync", "fill")

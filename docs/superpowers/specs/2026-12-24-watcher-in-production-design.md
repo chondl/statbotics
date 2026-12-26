@@ -316,14 +316,17 @@ JSON objects of 51 bytes or more a weak ETag, which the S3 interface refuses, so
 move of the switch record would have failed); the starter purging live copies whose names
 carry `=` (refused, they would stand as `purge-failed` under the watcher); the freeze asked
 and then confirmed, so a nightly pass starts beside a running watcher; the starter armed at
-deploy; and the way back leaving the tick a ledger owing nothing. Two observations remain for
-the next observation run, neither gating W2, since W2 queues no past-season run and no watch
-window opens at 03:00 Pacific in January: a past-season run over 2025 to its end with its
-peak memory at 6 GiB, and a watcher, a nightly pass and a past-season run at once. The
-stand-in now serves a past season's recording and the rehearsal can ask the run, so that run
-can show both. A further gate, so that a put-back finds no old debt: W2 comes after a daily
-sweep that followed the last ship changing `backend/src`, with the tick's run line showing
-`row_store_owed` 0.
+deploy; a freeze never used across past-season work that came after its ask; and the way back
+keeping every row store debt no watcher cycle proved paid. Three observations remain for the
+next observation run, none gating W2, since W2 queues no past-season run, no watch window opens
+at 03:00 Pacific in January, and a slow arm fails the switch visibly with the tick put back: a
+past-season run over 2025 to its end with its peak memory at 6 GiB; a watcher, a nightly pass
+and a past-season run at once; and the seconds from a starter's deploy to its answered arm on a
+newly turned-on workers.dev address. The stand-in now serves a past season's recording and the
+rehearsal can ask the run, so that run can show all three. A further gate, enforced by
+`writer-switch-prepare`, which refuses the switch with its line while Google's row store ledger
+owes anything: the adoption copies that ledger and no watcher pays a past season's debt, so
+the switch begins only from a ledger the tick has paid (the daily sweep pays every entry).
 
 **W2's gap without a writer**, from the tick's last write (the jobs paused, the drain ended)
 to the watcher's first writes, on a day without play:
@@ -373,8 +376,10 @@ each send once.
 - *During a put-back or the way back* the failure check judges `writer-switch` alone until the
   record settles at `tick`, as above; the return job and the full cycle each send `run-failed`
   if they raise. Once at `tick`, the tick's sources are judged from that moment, and the full
-  cycle and the first ticks publish against the watcher's returned records and a ledger owing
-  nothing, so no `row-store-owed` follows from the switch's ledger. A failure that already
+  cycle and the first ticks publish against the watcher's returned records and a ledger
+  holding only what no watcher cycle proved paid, each kept debt counted from the return
+  (owing nothing when the switch began, which `writer-switch-prepare` requires), so no
+  `row-store-owed` follows from the switch's ledger. A failure that already
   stood in a tick source's record before the switch, still within its visibility, stands again
   (one uptime mail if it makes the check 503; its Sentry error was sent when it was first
   recorded).
@@ -914,5 +919,14 @@ Changed before W2, after the observations of Sat 2026-12-26 (the gates above):
 - Every starter deploy arms the grant (`POST /arm`, `watcher_deploy.arm_starter`,
   `matchday_watcher.arm`; the production starter's workers.dev address on, `WORKERS_DEV`); the
   first alarm waited for the cron.
-- The return job writes the ledger `owed.json` owing nothing (it copied the adoption's).
+- The return job no longer copies the ledger `owed.json` back: with no watcher cycle finished
+  since the adoption it leaves Google's as the tick left it, else it drops the entries that
+  cycle proved paid (the live seasons' and the teams') and keeps a past season's, its debt
+  counted from the return (`return_ledger`); `writer-switch-prepare` refuses while Google's
+  ledger owes anything (`ledger_owes_nothing`).
+- The freeze ask dies with what invalidates it: the watcher drops it when it takes a
+  past-season result, and the grant drops it and starts no pass during a handover, while a
+  window close is pending or while a handed result is not reported installed.
+- The arm: a true bound on wall time; the bearer token names the starter; under a settled
+  watcher an unanswered arm over a cycling grant does not fail the ship.
 - `make freeze-measure` measures the freeze over the whole 2026 season.
