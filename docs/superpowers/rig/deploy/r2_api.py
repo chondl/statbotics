@@ -30,8 +30,10 @@ object interface ignores If-Match and If-None-Match (seen Thu 2026-12-24,
 testdata/r2/conditional-*.json: a stale If-Match and If-None-Match: * over an existing object
 both answered 200 and wrote); the S3 interface refuses a PUT whose condition does not hold with
 412 and writes nothing (seen Thu 2026-12-24, testdata/r2/s3-conditional-*.json). The ETag a
-conditional write compares is the one the v4 GET answers (`get_tagged`): the same quoted MD5 the
-S3 interface holds (seen: the calibration's `match-current` case writes over it).
+conditional write is made over is read at the S3 interface too (`get_tagged`, a signed GET): the
+v4 GET answers a JSON object of 51 bytes or more with a weak ETag, W/"<MD5>", which the S3
+interface refuses as If-Match (seen Sat 2026-12-26, testdata/r2/object-get-weak-etag.json; one of
+29 bytes and every application/octet-stream object kept the strong one).
 
 Calls (Cloudflare's v4 interface, seen in testdata/r2/ on Mon 12-14):
 GET/PUT/DELETE  /accounts/{a}/r2/buckets/{b}/objects/{key, percent-encoded}
@@ -40,6 +42,7 @@ GET, POST       /accounts/{a}/r2/buckets/{b}, /accounts/{a}/r2/buckets
 GET             /user/tokens/verify (testdata/r2/token-verify.json)
 R2's S3 interface (path style, region `auto`, Signature Version 4):
 PUT             https://{a}.r2.cloudflarestorage.com/{b}/{key} with If-Match or If-None-Match: *
+GET             https://{a}.r2.cloudflarestorage.com/{b}/{key} (the ETag a conditional write is made over)
 """
 import argparse
 import hashlib
@@ -186,16 +189,37 @@ class R2Api:
         self._result(self.call("PUT", self._object_url(key), data, content_type)[2], f"put {key}")
 
     def get_tagged(self, key):
-        """(bytes, ETag) of the object, the ETag quoted as its GET's header gives it
-        (object-get.json), or None when it does not exist (as `get`)."""
-        got = self._get_object(key)
-        if got is None:
-            return None
-        _, headers, body = got
-        etag = {k.lower(): v for k, v in headers.items()}.get("etag")
-        if not etag:
-            raise R2Error(f"get {key}: Cloudflare's answer carries no ETag")
-        return body, etag
+        """(bytes, ETag) of the object, the ETag quoted as R2's S3 interface gives it, or None
+        when it does not exist (S3's 404 NoSuchKey). Read at the S3 interface, the one that
+        compares a conditional write's ETag: Cloudflare's v4 GET answers a JSON object of 51
+        bytes or more with a weak ETag, W/"…", which the S3 interface refuses as If-Match (seen
+        Sat 2026-12-26, testdata/r2/object-get-weak-etag.json). A passing fault (no answer, 429
+        or a 5xx) is tried again as a conditional write is (`_s3_put`), then raises R2Error."""
+        for attempt in range(TRIES):
+            req = self._s3_request("GET", key, None, {})
+            last = attempt + 1 == TRIES
+            try:
+                with self.opener(req, timeout=self.timeout_s) as resp:
+                    body = resp.read()
+                    etag = {k.lower(): v for k, v in resp.headers.items()}.get("etag")
+                    if not etag:
+                        raise R2Error(f"get {key}: R2's S3 interface answered with no ETag")
+                    return body, '"' + etag.strip('"') + '"'
+            except urllib.error.HTTPError as e:
+                code = _s3_code(e.read())
+                if e.code == 404 and code == "NoSuchKey":
+                    return None
+                if e.code not in RETRY_STATUSES or last:
+                    raise R2Error(f"get {key}: R2's S3 interface answered {e.code} {code}") from None
+                self.say(f"r2_api: GET {key} answered {e.code} at R2's S3 interface; try {attempt + 2} of {TRIES}")
+            except (urllib.error.URLError, OSError) as e:
+                if last:
+                    raise R2Error(f"get {key}: no answer from R2's S3 interface after {TRIES} tries"
+                                  f" ({getattr(e, 'reason', e)})") from None
+                self.say(f"r2_api: GET {key} got no answer from R2's S3 interface ({getattr(e, 'reason', e)});"
+                         f" try {attempt + 2} of {TRIES}")
+            self.sleep(self.waits[min(attempt, len(self.waits) - 1)])
+        raise R2Error(f"get {key}: no answer from R2's S3 interface after {TRIES} tries")
 
     def put_conditional(self, key, data, etag, content_type="application/json"):
         """Write the object only if it is still as read: over `etag` (If-Match), or, with

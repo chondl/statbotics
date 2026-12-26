@@ -1,0 +1,14 @@
+{
+ "body": {
+  "_body_bytes": 29
+ },
+ "headers": {
+  "content-length": "29",
+  "content-type": "application/octet-stream",
+  "etag": "\"3945fb7a511678ea8161acb58c45fed0\""
+ },
+ "request": "GET /client/v4/accounts/ACCOUNT_ID/r2/buckets/statbotics-matchday-private/objects/calibration%2Fobservations-weak-probe.json",
+ "seen": "Sat 2026-12-26",
+ "status": 200,
+ "written": "s3 PUT, Content-Type application/octet-stream"
+}

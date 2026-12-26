@@ -2194,7 +2194,7 @@ class ProductionWatcherDeploy(unittest.TestCase):
         services, env = self.services_and_env()
         services.cloudflare.fail[("GET", "/client/v4/accounts/ACCOUNT_ID/workers/scripts")] = 403
         a = vars(self.args(api=services.cf_api))
-        argv = ["deploy", "--bucket", PRIVATE]
+        argv = ["deploy", "--bucket", PRIVATE, "--s3", services.s3]
         for k, v in a.items():
             argv += [f"--{k.replace('_', '-')}", str(v)]
         with mock.patch.dict(os.environ, env):
@@ -2205,7 +2205,7 @@ class ProductionWatcherDeploy(unittest.TestCase):
                              r"/workers/scripts/statbotics-watcher/settings")
             with self.assertRaises(SystemExit) as e:
                 handover_check.main(["--bucket", PRIVATE, "--release", COMMIT, "--starter", "statbotics-watcher",
-                                     "--api", services.cf_api])
+                                     "--api", services.cf_api, "--s3", services.s3])
             self.assertRegex(str(e.exception.code),
                              r"^handover-check: failed: Cloudflare answered 403 to GET /workers/scripts/statbotics-watcher")
 

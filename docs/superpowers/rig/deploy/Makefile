@@ -384,9 +384,9 @@ WRITER_SWITCH_ARGS = $(PRIVATE_ARGS) --release $(RELEASE) --data-writer $(DATA_W
 # runs) puts the tick back at once, in the same ship: writer-switch-prepare under tick puts back
 # a record left `switching` and does nothing to a settled one.
 WRITER_SWITCH_ARGS_TICK = $(subst --data-writer $(DATA_WRITER),--data-writer tick,$(WRITER_SWITCH_ARGS))
-STARTER_DEPLOY_CMD = $(WATCHER_DEPLOY_PY) deploy --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API) --release $(RELEASE) \
+STARTER_DEPLOY_CMD = $(WATCHER_DEPLOY_PY) deploy --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API) --s3 $(R2_S3) --release $(RELEASE) \
   --project $(PROJECT_ID) --backend-dir $(BACKEND_DIR) $(WATCHER_DEPLOY_ARGS)
-HANDOVER_CHECK_CMD = $(HANDOVER_CHECK_PY) --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API) --release $(RELEASE) \
+HANDOVER_CHECK_CMD = $(HANDOVER_CHECK_PY) --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API) --s3 $(R2_S3) --release $(RELEASE) \
   --starter $(WATCHER_STARTER)
 # The make targets that ask the pipeline for work: under a settled watcher, a request on the
 # request list (the contract's `makers`); under a settled tick `tick`, and the target runs as

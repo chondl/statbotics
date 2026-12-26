@@ -409,6 +409,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("check-settings", "deploy"))
     ap.add_argument("--bucket", help="the private bucket, where the switch record is")
+    # R2's S3 interface, where the switch record is read (r2_api.get_tagged); tests point it at
+    # a local fake.
+    ap.add_argument("--s3", help=argparse.SUPPRESS)
     add_arguments(ap)
     a = ap.parse_args(argv)
     try:
@@ -418,7 +421,7 @@ def main(argv=None):
         else:
             if not a.bucket:
                 ap.error("deploy needs --bucket")
-            deploy(cfg, r2_api.from_environment(a.bucket, a.api))
+            deploy(cfg, r2_api.from_environment(a.bucket, a.api, a.s3))
     except Refused as e:
         sys.exit(f"watcher-deploy: {a.command}: refused: {e}")
     return 0
