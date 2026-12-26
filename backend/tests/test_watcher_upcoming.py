@@ -75,6 +75,7 @@ def test_changed_paths_until_seen(monkeypatch, failures_seen):
     sha = hashlib.sha256(json.dumps(posted, sort_keys=True).encode()).hexdigest()
     with wf.running(w):
         w.rebuild()
+        assert answer(w, Calls(), "GET", "/ready", b"")[0] == 200  # the grant sees it ready
         assert answer(w, Calls(), "POST", "/changed", json.dumps({"paths": {"event/2026ccc/teams/simple": sha}}).encode())[0] == 200
         w.cycle()  # TBA's cache still answers the empty list
         w.drain()

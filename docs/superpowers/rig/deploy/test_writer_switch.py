@@ -446,8 +446,8 @@ class PutBack(SwitchCase):
     def test_record_left_switching_is_put_back_first(self):
         # A ship whose process died after the starter step: the record says a watcher may have
         # written and the starter is deployed. The next ship removes it, runs the return job,
-        # sets the holder none, rolls the refusal off, resumes, runs the full cycle, then starts
-        # the switch again from the beginning.
+        # sets the holder none, rolls the refusal off, runs the full cycle, resumes the jobs,
+        # then starts the switch again from the beginning.
         self.plant("switching", "starter", holder="required", starter="deployed", index_last_written_by="watcher")
         self.world.starter, self.world.holder, self.world.paused, self.world.server_runs = \
             "deployed", "required", True, "starter"
@@ -457,7 +457,7 @@ class PutBack(SwitchCase):
         self.assert_tick_writes()
         calls = [c for c in self.world.calls if c not in ("starter-present",)]
         self.assertEqual(calls, ["deploy-api-worker:required", "starter-remove", "return", "holder:none", "roll-tick",
-                                 "resume", "full-cycle", "judged-since:tick"])
+                                 "full-cycle", "resume", "judged-since:tick"])
 
     def test_record_left_at_holder_removes_a_starter_it_does_not_name(self):
         # A ship whose process died during the starter's deploy (after `wrangler deploy` and its
@@ -480,7 +480,7 @@ class PutBack(SwitchCase):
         self.assert_tick_writes()
         calls = [c for c in self.world.calls if c not in ("starter-present",)]
         self.assertEqual(calls, ["deploy-api-worker:required", "starter-remove", "return", "holder:none", "roll-tick",
-                                 "resume", "full-cycle", "judged-since:tick"])
+                                 "full-cycle", "resume", "judged-since:tick"])
         steps = [line.split()[2:4] for line in self.record_lines()]
         self.assertEqual(steps[0], ["returning", "begun"])
 
@@ -490,8 +490,8 @@ class PutBack(SwitchCase):
         self.world.holder, self.world.paused, self.world.server_runs = "required", True, "starter"
         self.assertIsNone(self.ship("watcher"))
         steps = [line.split()[2:4] for line in self.record_lines()]
-        self.assertEqual(steps[:5], [["returning", "holder-none"], ["returning", "rolled"], ["returning", "resumed"],
-                                     ["returning", "full-cycle"], ["tick", "settled"]])
+        self.assertEqual(steps[:5], [["returning", "holder-none"], ["returning", "rolled"], ["returning", "full-cycle"],
+                                     ["returning", "resumed"], ["tick", "settled"]])
         self.assertEqual(self.record()["writer"], "watcher")
         self.assertEqual(self.world.calls.count("return"), 0)
 
@@ -563,13 +563,22 @@ class WayBack(SwitchCase):
         # starter is removed and its writes returned, so no writing route of the server writes
         # while a watcher may.
         self.assertEqual(calls, ["deploy-api-worker:required", "roll:starter", "starter-remove", "return", "holder:none",
-                                 "roll-tick", "resume", "full-cycle", "judged-since:tick"])
+                                 "roll-tick", "full-cycle", "resume", "judged-since:tick"])
         steps = [line.split()[2:4] for line in self.record_lines()]
         self.assertEqual(steps, [["returning", "begun"], ["returning", "starter-removed"], ["returning", "returned"],
-                                 ["returning", "holder-none"], ["returning", "rolled"], ["returning", "resumed"],
-                                 ["returning", "full-cycle"], ["tick", "settled"]])
+                                 ["returning", "holder-none"], ["returning", "rolled"], ["returning", "full-cycle"],
+                                 ["returning", "resumed"], ["tick", "settled"]])
         self.assert_tick_writes()
         self.assertFalse([line for line in self.lines if "put back" in line])
+
+    def test_no_tick_runs_before_the_full_cycle_has_published(self):
+        """The scheduler jobs resume only after the full cycle: a tick before it would publish
+        the index from Google's state at the switch, so pages would read every live season as
+        then until the full cycle ended."""
+        self.assertIsNone(self.ship("watcher"))
+        self.world.calls.clear()
+        self.assertIsNone(self.ship("tick"))
+        self.assertLess(self.world.calls.index("full-cycle"), self.world.calls.index("resume"))
 
     def test_the_starter_s_instances_not_gone_in_their_bound_fail_the_way_back(self):
         self.assertIsNone(self.ship("watcher"))

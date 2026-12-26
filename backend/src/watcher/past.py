@@ -113,6 +113,20 @@ def merge_season(combined: bytes, year: int, season: bytes) -> bytes:
     return seed_copy.combined(parts)
 
 
+def live_years(curr: int, past: "Past") -> List[int]:
+    """The seasons the watcher and the nightly pass compute whole: the current season, and the
+    trailing season while its window is open and after it until the past copy holds it (its
+    window close's result installed). So a watcher started between a window close's date and
+    the install of its result holds what a watcher already running holds, and the pass
+    computes what both hold."""
+    from src.data import trailing
+
+    trailing_year = curr - 1
+    if trailing.is_live_year(trailing_year) or trailing_year not in past.by_year:
+        return [trailing_year, curr]
+    return [curr]
+
+
 class Past:
     """The past seasons' inputs (``seed_copy``): team years by season, then by team; every
     past event in season order; the teams with a past team event; the past record

@@ -8,7 +8,8 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contractJson from "../../backend/tests/data/watcher_grant_contract.json";
-import { advance, at, cycle, event, FakePurge, FakeTba, fakeOutside, fresh, fromInstance, grant, Machines, putRequests, request, seen } from "./fakes";
+import { PAST_RUN_LIMIT_MS } from "../src/past";
+import { advance, at, cycle, event, FakePurge, FakeTba, fakeOutside, fresh, fromInstance, grant, grantSettings, Machines, putRequests, request, seen, settle } from "./fakes";
 
 let machines: Machines;
 let tba: FakeTba;
@@ -25,7 +26,10 @@ afterEach(() => vi.restoreAllMocks());
 
 const done = (name: string, body: Record<string, unknown>) => machines.toStarter(name, "/past-done", body);
 const result = (year: number, serial: number, epoch: number, rows: true | "whole" = true) => ({ year, serial, epoch, close: false, rows });
-const pastCalls = (name: string) => machines.of(name).calls.filter((c) => c.path === "/past");
+const pastCalls = (name: string) => machines.of(name).calls.filter((c) => c.path === "/past" && c.method === "POST");
+// The watcher's answer to GET /past (the contract's `past_runs.report`).
+const report = (name: string, finished: { year: number; serial: number }[], installing: { year: number; serial: number }[] = []) =>
+  machines.of(name).bodies.set("GET /past", { finished, installing });
 
 async function pastRecord(): Promise<unknown> {
   const o = await env.PRIVATE.get("failures/past-season-run.json");
@@ -85,13 +89,115 @@ describe("on a day without play", () => {
     expect(w.reason).toBe("change");
     machines.of(w.name).answers.set("/ready", 200);
     machines.of(w.name).answers.set("/past", 200);
+    report(w.name, [], [{ year: 2025, serial: 1 }]);
     advance(30_000);
     await cycle();
     expect(pastCalls(w.name)).toEqual([{ path: "/past", method: "POST", body: result(2025, 1, 3) }]);
-    expect((await grant().state()).past.results).toEqual([]);
+    // Kept until the watcher reports its install finished.
+    expect((await grant().state()).past.results.map((x) => x.handed)).toEqual([w.name]);
+    report(w.name, [{ year: 2025, serial: 1 }]);
     advance(30_000);
     await cycle();
+    expect((await grant().state()).past.results).toEqual([]);
     expect(pastCalls(w.name)).toHaveLength(1);
+  });
+
+  it("keeps a handed result until a watcher reports it finished, handing it to the next watcher when the one it was handed to ends first", async () => {
+    await putRequests([request({ year: 2025 })]);
+    await cycle();
+    await done("past-2025-1", result(2025, 1, 3));
+    await machines.exit("past-2025-1");
+    advance(30_000);
+    await cycle();
+    const first = (await grant().state()).watcher!.name;
+    machines.of(first).answers.set("/ready", 200);
+    machines.of(first).answers.set("/past", 200);
+    report(first, [], [{ year: 2025, serial: 1 }]);
+    advance(30_000);
+    await cycle();
+    expect(pastCalls(first)).toHaveLength(1);
+    // The watcher's container ends (a restart, or it stopped) before the install finished.
+    await machines.exit(first, false);
+    advance(30_000);
+    await cycle();
+    const second = (await grant().state()).watcher!.name;
+    expect(second).not.toBe(first);
+    expect((await grant().state()).past.results.map((x) => x.handed ?? null)).toEqual([null]);
+    machines.of(second).answers.set("/ready", 200);
+    machines.of(second).answers.set("/past", 200);
+    machines.of(second).answers.set("/resync", 200);
+    report(second, [{ year: 2025, serial: 1 }]);
+    advance(30_000);
+    await cycle();
+    expect(pastCalls(second)).toEqual([{ path: "/past", method: "POST", body: result(2025, 1, 3) }]);
+    expect((await grant().state()).past.results).toEqual([]);
+  });
+
+  it("a watcher that ended uncleanly is followed by a resynchronisation", async () => {
+    tba.set("events/2026", [event("2026casj", "2026-06-20", "2026-06-21")]);
+    tba.set("event/2026casj/matches", [1]);
+    advance(60_000);
+    await cycle(); // a change at TBA: a watcher starts for it
+    const w = (await grant().state()).watcher!.name;
+    await machines.exit(w, false);
+    advance(30_000);
+    await cycle();
+    expect((await grant().state()).pending.resync).toBe(true);
+  });
+
+  it("starts no run of a season while a result of that season is kept, and runs the queue's other seasons meanwhile", async () => {
+    await putRequests([request({ year: 2025 })]);
+    await cycle();
+    // A second request of 2025 (the nightly recheck) while its first run works.
+    await putRequests([request({ year: 2025, by: "watcher-nightly" }), request({ year: 2024 })]);
+    advance(30_000);
+    await cycle();
+    await done("past-2025-1", result(2025, 1, 3));
+    await machines.exit("past-2025-1");
+    advance(30_000);
+    await cycle();
+    let st = await grant().state();
+    expect(st.past.running!.year).toBe(2024);
+    expect(st.past.queue.map((q) => q.year)).toEqual([2025, 2024]);
+    const w = st.watcher!.name;
+    machines.of(w).answers.set("/ready", 200);
+    machines.of(w).answers.set("/past", 200);
+    report(w, [], [{ year: 2025, serial: 1 }]);
+    await done(st.past.running!.name, result(2024, st.past.running!.serial, 1));
+    await machines.exit(st.past.running!.name);
+    advance(30_000);
+    await cycle();
+    expect((await grant().state()).past.running).toBeNull(); // 2025's result still kept
+    report(w, [{ year: 2025, serial: 1 }, { year: 2024, serial: 2 }]);
+    advance(30_000);
+    await cycle();
+    advance(30_000);
+    await cycle();
+    st = await grant().state();
+    expect(st.past.running!.year).toBe(2025);
+  });
+
+  it("takes and drops a request equal to one already queued and not yet running", async () => {
+    await putRequests([request({ year: 2024 }), request({ year: 2025 }), request({ year: 2025, by: "watcher-nightly" })]);
+    await cycle();
+    expect((await grant().state()).past.queue.map((q) => q.year)).toEqual([2024, 2025]);
+  });
+
+  it("a run that passes its time limit is stopped and counts as a run ended without a result", async () => {
+    await putRequests([request({ year: 2025 })]);
+    await cycle();
+    advance(PAST_RUN_LIMIT_MS - 30_000);
+    await cycle();
+    expect(machines.of("past-2025-1").running).toBe(true);
+    advance(30_000);
+    await cycle();
+    expect(machines.of("past-2025-1").running).toBe(false);
+    await settle();
+    advance(30_000);
+    await cycle();
+    const st = await grant().state();
+    expect(st.past.queue[0].ended).toBe(1);
+    expect(st.past.running!.name).toBe("past-2025-2");
   });
 
   it("keeps a result the watcher refused, a note of the source starter, and hands it again", async () => {
@@ -109,6 +215,7 @@ describe("on a day without play", () => {
     expect(st.past.results).toHaveLength(1);
     expect(Object.values(st.record).map((n) => n.kind)).toEqual(["past-refused"]);
     machines.of(w).answers.set("/past", 200);
+    report(w, [{ year: 2025, serial: 1 }]);
     advance(30_000);
     await cycle();
     st = await grant().state();
@@ -238,6 +345,36 @@ describe("the trailing season's window close", () => {
     expect((await grant().state()).past.queue[0]).toMatchObject({ year: 2026, close: true, rows_only: false, by: "the grant" });
   });
 
+  it("a window close dropped after its tries makes the season's next run a window close", async () => {
+    at("2026-12-28T07:59:30Z");
+    await cycle(settings);
+    advance(30_000);
+    await cycle(settings); // 2026's window close queued and started
+    for (let tries = 1; tries <= ended.tries; tries++) {
+      await machines.exit(`past-2026-${tries}`, false);
+      advance(30_000);
+      await cycle(settings);
+    }
+    let st = await grant().state();
+    expect(st.past.queue).toEqual([]);
+    expect(st.past.close_owed).toBe(2026);
+    // `make reprocess-year YEAR=2026` asks again: the run retires the season as a window close
+    // does (its Events order files settled after the index write), not as a plain recompute.
+    await putRequests([request({ year: 2026, by: "make reprocess-year" })]);
+    advance(30_000);
+    await cycle(settings);
+    st = await grant().state();
+    const run = st.past.running!;
+    expect(machines.of(run.name).spec!.entrypoint).toEqual(["python", "-m", "src.watcher.past_run", "--year", "2026", "--close"]);
+    await grantSettings({ CURRENT_SEASON: "2027" });
+    try {
+      expect(await done(run.name, { ...result(2026, run.serial, 2), close: true })).toEqual({ status: 200, body: {} });
+    } finally {
+      await grantSettings(null);
+    }
+    expect((await grant().state()).past.close_owed).toBeNull();
+  });
+
   it("queues none at a grant's first cycle after it: that season's window close was the tick's", async () => {
     at("2026-12-31T18:00:00Z");
     await cycle(settings);
@@ -263,22 +400,36 @@ describe("a window close not yet handed", () => {
     await cycle();
     expect((await grant().state()).past.running!.name).toBe("past-2025-1");
 
+    // Its first run ends without a result; the second starts at 02:30 PST.
+    at("2025-12-28T10:30:00Z");
+    await machines.exit("past-2025-1", false);
+    await cycle();
+    expect((await grant().state()).past.running!.name).toBe("past-2025-2");
+
     // 03:00 PST and after: the run still works, so no pass starts.
     at("2025-12-28T11:00:30Z");
     await cycle();
     expect((await grant().state()).nightly.name).toBeNull();
 
     // The result, handed as soon as a watcher is ready; the pass starts only after.
-    expect(await done("past-2025-1", { ...result(2025, 1, 2), close: true })).toEqual({ status: 200, body: {} });
-    await machines.exit("past-2025-1");
+    expect(await done("past-2025-2", { ...result(2025, 2, 2), close: true })).toEqual({ status: 200, body: {} });
+    await machines.exit("past-2025-2");
     advance(30_000);
     await cycle();
     const w = (await grant().state()).watcher!.name;
     expect((await grant().state()).nightly.name).toBeNull();
     for (const p of ["/ready", "/freeze", "/past"]) machines.of(w).answers.set(p, 200);
+    report(w, [], [{ year: 2025, serial: 2 }]);
     advance(30_000);
     await cycle();
     expect(pastCalls(w)).toHaveLength(1);
+    // Handed, not yet installed whole: still no pass.
+    advance(30_000);
+    await cycle();
+    expect((await grant().state()).nightly.name).toBeNull();
+    report(w, [{ year: 2025, serial: 2 }]);
+    advance(30_000);
+    await cycle(); // reported finished: let go
     advance(30_000);
     await cycle();
     expect((await grant().state()).nightly.name).toBe("nightly-2025-12-28");

@@ -130,7 +130,10 @@ export class FakeMachine implements Machine {
   spec: StartSpec | null = null;
   intercepts = new Map<string, Fetcher>();
   calls: { path: string; method: string; body: unknown }[] = [];
+  // Each call's status by `${method} ${path}`, or by path for every method; its body by
+  // `${method} ${path}` (`{}` when none is set).
   answers = new Map<string, number>();
+  bodies = new Map<string, unknown>();
   private stop: ((clean: boolean) => void) | null = null;
 
   async intercept(host: string, target: Fetcher): Promise<void> {
@@ -164,10 +167,11 @@ export class FakeMachine implements Machine {
   async fetch(path: string, init?: RequestInit): Promise<Response> {
     if (!this.running) throw new Error("container not running");
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
-    this.calls.push({ path, method: init?.method ?? "GET", body });
-    const status = this.answers.get(path);
+    const method = init?.method ?? "GET";
+    this.calls.push({ path, method, body });
+    const status = this.answers.get(`${method} ${path}`) ?? this.answers.get(path);
     if (status === undefined) throw new Error("connection refused");
-    return new Response("{}", { status });
+    return new Response(JSON.stringify(this.bodies.get(`${method} ${path}`) ?? {}), { status });
   }
 
   monitor(): Promise<void> {

@@ -44,14 +44,18 @@ import { ended, lease, renew, type LeaseState } from "./lease";
 import {
   closeDue,
   closePending,
+  finishedOf,
   freshPast,
   handable,
   isPast,
   pastCommand,
   pastName,
+  PAST_RUN_LIMIT_MS,
   PAST_TRIES,
   queued,
   refusal,
+  resultKept,
+  sameAsQueued,
   type PastResult,
   type PastState,
 } from "./past";
@@ -247,9 +251,16 @@ export class Grant extends DurableObject<Env> {
     if (state.nightly.name === name) state.nightly.name = null;
     if (state.past.running?.name === name) this.pastEnded(state, end, now);
     if (state.lease.designated === name) state.lease.designated = state.old?.name ?? state.watcher?.name ?? null;
+    // A result handed to it and not reported installed is handed to the next watcher, whose
+    // install writes only what differs.
+    for (const w of state.past.results) if (w.handed === name) delete w.handed;
     const role = roleOf(name);
     if (end !== null && !end.clean) this.note(state, "instance-ended", role, `${name}: ${end.detail}`, now);
     else if (role !== "watcher") this.clear(state, "instance-ended", role);
+    // A watcher that did not stop by itself (a host restart, a crash) froze nothing at its end
+    // and may have left writes half done: the next watcher reads the records again, writes the
+    // difference and freezes at its own stop, which a night with no watcher compares.
+    if (role === "watcher" && (end === null || !end.clean)) state.pending.resync = true;
     line({ instance: name, ended: end });
   }
 
@@ -265,7 +276,10 @@ export class Grant extends DurableObject<Env> {
     this.pastNote(state, "past-run-ended", String(run.year), `${run.name}: ended without a result (${how}), run ${q.ended} of ${PAST_TRIES}`, now);
     if (q.ended >= PAST_TRIES) {
       state.past.queue = state.past.queue.filter((x) => x.id !== q.id);
-      line({ past_request: q.id, year: q.year, dropped: `ended without a result ${q.ended} times` });
+      // A window close dropped: the season stays unretired (the watcher keeps it live, the
+      // failure stands) until a run of it, which is then a window close.
+      if (q.close) state.past.close_owed = q.year;
+      line({ past_request: q.id, year: q.year, dropped: `ended without a result ${q.ended} times`, close_owed: q.close });
     }
   }
 
@@ -333,7 +347,7 @@ export class Grant extends DurableObject<Env> {
   }
 
   private async keepWatcher(state: GrantState, s: Settings, watch: boolean, now: number): Promise<void> {
-    const handing = state.past.results.some((w) => handable(w, watch, state.nightly));
+    const handing = state.past.results.some((w) => w.handed === undefined && handable(w, watch, state.nightly));
     const wanted = watch || Object.keys(state.pending.paths).length > 0 || state.pending.resync || handing;
     if (state.watcher === null && wanted) {
       const name = this.nextName(state, s);
@@ -406,18 +420,38 @@ export class Grant extends DurableObject<Env> {
         this.clear(state, "resync-refused", "watcher");
       } else this.note(state, "resync-refused", "watcher", `${w.name}: status ${r.status}: ${r.body.slice(0, 200)}`, now);
     }
-    // In the order the results came; one refused keeps it and those after it for the next cycle.
-    while (state.past.results.length > 0 && handable(state.past.results[0], watch, state.nightly)) {
-      const result = state.past.results[0].result;
-      const r = await this.instance(w.name).call("POST", "/past", result);
+    // In the order the results came, each not yet handed to this watcher; one refused keeps it
+    // and those after it for the next cycle. A handed result is kept until this watcher reports
+    // its install finished.
+    for (const waiting of state.past.results) {
+      if (waiting.handed === w.name) continue;
+      if (!handable(waiting, watch, state.nightly)) break;
+      const r = await this.instance(w.name).call("POST", "/past", waiting.result);
       if (r.status !== 200) {
         this.note(state, "past-refused", "watcher", `${w.name}: status ${r.status}: ${r.body.slice(0, 200)}`, now);
         break;
       }
-      state.past.results.shift();
+      waiting.handed = w.name;
       this.clear(state, "past-refused", "watcher");
-      line({ instance: w.name, past_handed: result });
+      line({ instance: w.name, past_handed: waiting.result });
     }
+    if (state.past.results.some((x) => x.handed === w.name)) await this.pastReport(state, w, now);
+  }
+
+  // The watcher's report of the results handed to it (`GET /past`): each it reports finished is
+  // let go. An answer refused or not of the contract's shape is a note, asked again next cycle.
+  private async pastReport(state: GrantState, w: Running, now: number): Promise<void> {
+    const r = await this.instance(w.name).call("GET", "/past");
+    const finished = r.status === 200 ? finishedOf(r.body) : null;
+    if (finished === null) {
+      this.note(state, "past-report-refused", "watcher", `${w.name}: status ${r.status}: ${r.body.slice(0, 200)}`, now);
+      return;
+    }
+    this.clear(state, "past-report-refused", "watcher");
+    const done = new Set(finished.map((x) => `${x.year}-${x.serial}`));
+    const left = state.past.results.filter((x) => !(x.handed === w.name && done.has(`${x.result.year}-${x.result.serial}`)));
+    for (const x of state.past.results) if (!left.includes(x)) line({ instance: w.name, past_installed: x.result });
+    state.past.results = left;
   }
 
   // The nightly pass at 03:00 Pacific: the running watcher first freezes the answers it
@@ -481,7 +515,10 @@ export class Grant extends DurableObject<Env> {
       if (taken.has(r.id)) continue;
       taken.add(r.id);
       if (r.kind === "resync") state.pending.resync = true;
-      else state.past.queue.push(queued(r));
+      else if (sameAsQueued(state.past, r)) {
+        line({ request: r.id, kind: r.kind, year: r.year, by: r.by, at: r.at, dropped: "the same as a request queued" });
+        continue;
+      } else state.past.queue.push(queued(r));
       line({ request: r.id, kind: r.kind, year: r.year, close: r.close, rows_only: r.rows_only, by: r.by, at: r.at });
     }
     state.past.taken = [...taken];
@@ -504,21 +541,37 @@ export class Grant extends DurableObject<Env> {
       line({ request: "window close", year: close, at });
     }
     if (p.running === null) {
-      while (p.queue.length > 0 && !isPast(p.queue[0].year, s.currentSeason, cal)) {
-        const q = p.queue.shift()!;
+      for (const q of p.queue.filter((x) => !isPast(x.year, s.currentSeason, cal))) {
         this.note(state, "request-refused", String(q.year), `${q.by} at ${q.at} asked a past-season run of ${q.year}, a live season`, now);
       }
-      const q = p.queue[0];
+      p.queue = p.queue.filter((x) => isPast(x.year, s.currentSeason, cal));
+      // The first request of a season with no result kept: a second run of a season waits until
+      // the first's result is installed (it reads the season's epoch at its start).
+      const q = p.queue.find((x) => !resultKept(p, x.year));
       if (q === undefined) return;
+      if (p.close_owed === q.year && !q.close && !q.rows_only) {
+        q.close = true;
+        line({ past_request: q.id, year: q.year, close: "a window close the grant dropped" });
+      }
       p.serial += 1;
       p.running = { name: pastName(q.year, p.serial), id: q.id, year: q.year, serial: p.serial, done: false, starting: true };
       await this.save(state);
     }
     const run = p.running;
-    if (!run.starting) return;
+    if (!run.starting) {
+      // Past its time limit: stopped; its end is recorded as a run that ended without a result.
+      if (!run.done && !run.stopping && run.started_ms !== undefined && now - run.started_ms >= PAST_RUN_LIMIT_MS) {
+        run.stopping = true;
+        await this.save(state);
+        await this.instance(run.name).destroy(`ran past its limit of ${PAST_RUN_LIMIT_MS / 1000} s`);
+        line({ instance: run.name, stopped: `past its limit of ${PAST_RUN_LIMIT_MS / 1000} s` });
+      }
+      return;
+    }
     const q = p.queue.find((x) => x.id === run.id)!;
     await this.launch(s, "past", run.name, pastCommand(q));
     delete run.starting;
+    run.started_ms = now;
     await this.save(state);
   }
 
@@ -532,6 +585,7 @@ export class Grant extends DurableObject<Env> {
     state.past.queue = state.past.queue.filter((x) => x.id !== run.id);
     state.past.results.push({ result, night: state.nightly.date, during_pass: state.nightly.name !== null });
     delete state.past.record[`past-run-ended ${result.year}`];
+    if (result.close && state.past.close_owed === result.year) state.past.close_owed = null;
     line({ instance, past_done: result });
     return { status: 200, body: {} };
   }

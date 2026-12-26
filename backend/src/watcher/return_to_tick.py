@@ -19,13 +19,20 @@ and exit 3, having written nothing. A record that does not parse ends the job
   newer than Google's) from the private bucket to the same keys in Google's storage
   (``no-store``, conditional on the generation read just before), so the tick's next publish
   sends only what differs from what the row store holds;
+- each past season's record summary the watcher holds (``watcher/records/{year}``) to
+  ``state/records/{year}``, from which the tick's publishes rebuild the All time pair, so the
+  corrections made under the watcher stay in it;
 - each past season's tables the watcher holds (``watcher/parquet/{year}/{table}.parquet``,
   installed from a past-season run since the switch) that differ from the tables
   ``manifest.json`` names, each under its versioned key, and the index header's epochs
   (``watcher/index_header.json``'s ``hist_epochs``, the higher of the two), in one
   ``manifest.json`` write through ``storage.update_manifest``, which marks the chained
   current-season render due when a season's team years changed, as ``parquet.write_parquet``
-  does. A table the watcher holds as Google's index names it is not written.
+  does. A table the watcher holds as Google's index names it is not written. That write
+  leaves the index pages read (``manifest.bin``, its team parts, the live copies) as the
+  watcher wrote it (``update_manifest(..., index=False)``): built from Google's index, it
+  would name every live season's files as at the switch until the tick's full cycle, which
+  publishes the tick's own.
 
 Nothing is restored: every file Google's index names is still in R2, since nothing deletes
 superseded files before G1. One line per object, ``RETURN <key> written|unchanged
@@ -136,13 +143,37 @@ def return_tables_and_epochs(bucket: Any) -> None:
         if chain:
             m.chain_pending = True
 
-    written = storage.update_manifest(mutate, bucket)
+    # Google's index only: the index pages read (manifest.bin, its team parts, the live
+    # copies) stays the watcher's, newer than this one, until the tick's full cycle publishes
+    # its own; written from this one, pages would read every live season as at the switch.
+    written = storage.update_manifest(mutate, bucket, index=False)
     line("manifest.json", True, len(written.to_json()))
+
+
+def return_summaries(bucket: Any) -> None:
+    """Each past season's record summary the watcher holds (``watcher/records/{year}``, renewed
+    by every past-season result it installed) to Google's ``state/records/{year}``, which the
+    tick rebuilds the All time pair from, conditional on the generation read just before."""
+    from src.site.records_files import summary_key
+
+    for year in seed_copy.past_seasons():
+        got_private = store.read(seed_copy.records_key(year))
+        if got_private is None:
+            continue  # a season with no record summary (none since the records began)
+        body, key = got_private.body, summary_key(year)
+        got = state_objects.read(bucket, key)
+        if got is not None and got[0] == body:
+            line(key, False, len(body))
+            continue
+        state_objects.upload(bucket, key, body, "application/octet-stream",
+                             if_generation_match=0 if got is None else got[1])
+        line(key, True, len(body))
 
 
 def return_to_tick() -> None:
     bucket = storage._bucket()
     return_records(bucket)
+    return_summaries(bucket)
     return_tables_and_epochs(bucket)
 
 

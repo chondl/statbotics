@@ -818,6 +818,11 @@ class Files:
         with self._lock:
             self.drop_years.add(year)
 
+    def dropping(self) -> Set[int]:
+        """The seasons whose entries leave the index at its next write, not yet written."""
+        with self._lock:
+            return set(self.drop_years)
+
     def sync_live(self, now_ms: int) -> List[str]:
         """The live copies brought in line with the index this watcher last wrote or read, at
         ``now_ms`` (the details, "Live copies every cycle"): the live set follows the clock,

@@ -122,10 +122,15 @@ class Rows:
 
     def load(self, year: int, tables: List[str]) -> None:
         """The season's last-sent records, read at the start and again at a handover (what
-        the process held of them forgotten first, so they are read from the bucket)."""
-        record.release_all(send.STORE)
+        the process held of them forgotten first, so they are read from the bucket). Only
+        this season's records are forgotten: the copies held of another season's are the
+        ETags its next record write is made over, and forgetting them would make that write
+        one for an absent record, refused as another writer's (``watcher-lease-lost``)."""
+        from src.google import state_objects
+
         with self._lock:
             for table in tables:
+                state_objects.release_r2(record.record_key(send.STORE, table, send.season_of(table, year)))
                 held = record.read_held(send.STORE, table, send.season_of(table, year))
                 self.written[(year, table)] = held
                 self.planned[(year, table)] = deepcopy(held)

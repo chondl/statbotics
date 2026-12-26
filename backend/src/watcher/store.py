@@ -17,7 +17,7 @@ too, and no module of the tick imports this package. The bucket is opened only t
 local runs and tests.
 """
 
-from typing import Optional
+from typing import Optional, Set
 
 from src.google import site_store, state_objects
 
@@ -33,6 +33,11 @@ def read(key: str) -> Optional[Stored]:
     client's tries, or answered with a copy this process has written over, is recorded
     ``read-failed`` with the key and raised as ``StoreFailed``."""
     return state_objects.read_r2(key)
+
+
+def keys(prefix: str) -> Set[str]:
+    """Every key under ``prefix`` (one listing)."""
+    return {k for k, _ in site_store.private().list(prefix)}
 
 
 def write(key: str, body: bytes, if_match: Optional[str]) -> str:

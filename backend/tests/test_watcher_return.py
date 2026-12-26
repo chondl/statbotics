@@ -116,6 +116,29 @@ def test_return_copies_records_tables_and_epochs(stores, capsys):
     assert all(line.split()[2] == "unchanged" for line in lines)
 
 
+def test_return_leaves_the_pages_index_and_returns_the_record_summaries(stores, capsys):
+    """The return job writes Google's ``manifest.json`` and nothing pages read: the index in the
+    site bucket (``manifest.bin``, its team parts, the live copies) stays the watcher's, newer
+    than Google's of the switch, until the tick's full cycle publishes its own. Each past
+    season's record summary the watcher holds (installed with a past-season result) reaches
+    Google's ``state/records/{year}``, from which the tick rebuilds the All time pair."""
+    import zlib
+
+    gcs, _ = stores
+    summary = zlib.compress(b'{"season": 2025, "corrected": true}')
+    site_store.PRIVATE_FAKE.put(seed_copy.records_key(PAST), summary, "no-store", "application/octet-stream")
+    site_store.FAKE.objects["manifest.bin"] = b"the watcher's index"
+    site_before = dict(site_store.FAKE.objects)
+    writer_fakes.seed_record("returning", "starter-removed")
+    code, lines = run_return(capsys)
+    assert code == 0
+    assert dict(site_store.FAKE.objects) == site_before
+    assert gcs.objects[f"state/records/{PAST}"] == summary
+    assert f"RETURN state/records/{PAST} written bytes={len(summary)}" in lines
+    code, lines = run_return(capsys)
+    assert f"RETURN state/records/{PAST} unchanged bytes={len(summary)}" in lines
+
+
 def test_return_keeps_the_higher_epoch(stores, capsys):
     """An epoch Google's index already holds higher than the header's stays."""
     gcs, epoch = stores
