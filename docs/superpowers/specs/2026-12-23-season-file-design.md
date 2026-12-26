@@ -208,7 +208,9 @@ flowchart TB
    writer that already adds the digests, so no page meets a file lacking them. Its effect
    for visitors starts at ship 3. A tab still open on ship 2's build after ship 3 joins
    without the check until the carry period of the matching ship's successor ends; ship 3 at
-   least 7 days after the matching ship's `shipped` line leaves none.
+   least 7 days after the matching ship's `shipped` line leaves none. The matching ship
+   (release `6e0356c3cf41`) shipped Fri 2026-12-25 20:13 PT, so ship 3 goes out no earlier
+   than Fri 2027-01-01 20:14 PT (later than the 7 days from ship 2, Thu 2026-12-31 15:27 PT).
 5. **Ship 3, writers drop the old fields** of live seasons, and the setting with them:
    production then writes as the rehearsal does under `left_out`.
 

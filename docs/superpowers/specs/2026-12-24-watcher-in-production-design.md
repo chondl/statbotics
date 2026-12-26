@@ -289,16 +289,16 @@ Nothing in the writer switch waits for the rehearsal. The retirement does.
 | The routing switch | planned for the evening of Thu 2026-12-24 | its own checks (DEPLOY.md §3) | The API answered from the row store |
 | **W1** (one or more) | as the build merges | `make test`; `DATA_WRITER=tick` | The production watcher image built and pushed by every ship and its container settings checked; the server's refusal, the switch record and its judging, the new jobs' code, all inactive under `tick`. Nothing writes differently |
 | Window close of 2026 | the first tick after Mon 2026-12-28 00:00 PT | the tick, by itself | 2026 retired under its epoch; its season figures file written; `event/2026mnbt2` unnamed, then deleted by the blob collection by Wed 2026-12-30 |
-| The matching-files change | before season-file ship 3 | the season-file work's tests | Pages join only matching files |
-| Season-file ship 3 | earliest Thu 2026-12-31 15:27 PT | 7 days from season-file ship 2's `shipped` line with no ship of pages reading the old fields since; the matching-files change shipped | The old fields leave live seasons' files; `SEASON_WIDE_FIELDS` removed |
+| The matching-files change | shipped Fri 2026-12-25 20:13 PT, release `6e0356c3cf41` | the season-file work's tests | Pages join only matching files |
+| Season-file ship 3 | earliest Fri 2027-01-01 20:14 PT | 7 days from season-file ship 2's `shipped` line with no ship of pages reading the old fields since; 7 days from the matching-files change's `shipped` line | The old fields leave live seasons' files; `SEASON_WIDE_FIELDS` removed |
 | **W2: the writer switch** | a day without play, after all of its gates | season-file ship 3 shipped; 2026's window close in the index; the routing switch in force 24 h; the four observations; units 1 to 5 shipped in W1 | `DATA_WRITER=watcher`: the switch record moves through the switch, the server refuses writes, the scheduler jobs pause, the adoption runs, the holder becomes `required`, the production starter runs and its watcher writes production |
 | **W3** | after W2, when unit 6 merges | W2 | The failure check and `/info` answered by the API Worker; the server's routes for them removed. The first production handover of the write right, unless an earlier ship after W2 was |
 | TBA calibration | before week 0 of 2027 | — | The watcher's ask pattern against TBA for ten minutes, read from its lines: TBA's rate moves from believed to seen |
 | **G1** | after the rehearsal and week 2 of 2027's events | the point of no return's first two conditions | `make ship` stops building and rolling the server and deploying the rehearsal's Google parts; billing figures from Cloudflare; the removal and the nightly pass's write right for it begin. Google is left idle and intact: the way back is to revert G1 and ship |
 | **G2** | 7 days after G1, on the owner's yes | every condition of the point of no return | The Google project deleted, Google's code and documents removed |
 
-**W2 waits for season-file ship 3.** Waiting costs about three days of the tick in the
-offseason (window close is Mon 2026-12-28, season-file ship 3 Thu 2026-12-31 at the
+**W2 waits for season-file ship 3.** Waiting costs about four days of the tick in the
+offseason (window close is Mon 2026-12-28, season-file ship 3 Fri 2027-01-01 at the
 earliest), when no score is played and the write volume either way is near nothing, and
 it costs a few dollars of Google's bill. It buys one fewer moving part: the production
 watcher only ever writes the set the rehearsal proved, the starter's `SEASON_WIDE_FIELDS`
