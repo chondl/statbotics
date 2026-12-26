@@ -83,7 +83,8 @@ def score_metrics_for(matches: List[Match]) -> Metrics:
         if actual is None or match.epa_win_prob is None:
             continue
         counted += 1
-        briers.append((match.epa_win_prob - actual) ** 2)
+        d = match.epa_win_prob - actual
+        briers.append(d * d)
         if (match.epa_win_prob >= 0.5) == (actual >= 0.5) or actual == 0.5:
             correct += 1
 

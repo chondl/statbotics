@@ -12,12 +12,14 @@ figures file", "The team figures parts"; the plan's Unit 1).
 """
 
 import json
+import math
 import random
 import re
 from bisect import bisect_left
 from pathlib import Path
 from typing import Any, Callable, Dict, List
 
+import numpy as np
 import pytest
 from scipy.stats import expon, exponnorm
 
@@ -41,32 +43,53 @@ def vectors() -> Any:
     return json.loads((DATA / "norm_epa_vectors.json").read_text())
 
 
-def interpolation_before_the_table(year_epas: List[float]) -> Callable[[float], float]:
+def interpolation_before_the_table(year_epas: List[float], machine_free: bool = True) -> Callable[[float], float]:
     """``get_epa_to_norm_epa_func`` as it was before the table (``cph-staging`` at
-    ``341cbe3a``), kept as the reference every stored value was computed by."""
+    ``341cbe3a``): the normalised EPA computed at each quantile, then the line between them.
+    ``machine_free``: each quantile's value from the fit, the distribution function and the
+    inversion as the pipeline computes them now (``unitless``, in fixed maths, the same bits on
+    every machine); else from scipy's distributions, which every stored value was computed by
+    before (their last bits depend on the machine)."""
     desc_sorted_epas = sorted(year_epas, reverse=True)
     total_N, cutoff_N = len(desc_sorted_epas), int(len(desc_sorted_epas) / 10)
-    exponnorm_disrib = expon_distrib = None
-    if total_N > 0:
-        exponnorm_disrib = exponnorm(*exponnorm.fit(desc_sorted_epas))
-    if cutoff_N > 0:
-        expon_distrib = expon(*expon.fit(desc_sorted_epas[:cutoff_N]))
     sorted_epas = desc_sorted_epas[::-1]
+    if machine_free:
+        k, loc, scale = unitless.fit_exponnorm(desc_sorted_epas)
+        e_loc, e_scale = expon.fit(desc_sorted_epas[:cutoff_N]) if cutoff_N > 0 else (None, None)
 
-    def _get_norm_epa(epa: float) -> float:
+        def exponnorm_cdf(epa: float) -> float:
+            return float(unitless.exponnorm_cdf(np.asarray([(epa - loc) / scale]), k)[0])
+
+        def expon_cdf(epa: float) -> float:
+            return float(-unitless.fm.expm1(np.asarray([-((epa - e_loc) / e_scale)]))[0])
+
+        def ppf_all(ps: List[float]) -> List[float]:
+            # Each element's bisection is its own: one call over all of them computes each as
+            # a call of its own would.
+            return unitless.distrib_ppf(np.asarray(ps)).tolist()
+    else:
+        exponnorm_distrib = exponnorm(*exponnorm.fit(desc_sorted_epas))
+        expon_distrib = expon(*expon.fit(desc_sorted_epas[:cutoff_N])) if cutoff_N > 0 else None
+        exponnorm_cdf = exponnorm_distrib.cdf
+        expon_cdf = expon_distrib.cdf if expon_distrib is not None else None
+        scipy_ppf = exponnorm(unitless.DISTRIB_K, unitless.DISTRIB_LOC, unitless.DISTRIB_SCALE).ppf
+
+        def ppf_all(ps: List[float]) -> List[float]:
+            return [float(scipy_ppf(p)) for p in ps]
+
+    def _get_percentile(epa: float) -> float:
         i = total_N - bisect_left(sorted_epas, epa)
-        exponnorm_value: float = exponnorm_disrib.cdf(epa)
+        exponnorm_value: float = exponnorm_cdf(epa)
         percentile = exponnorm_value
         if i < cutoff_N:
-            expon_value: float = expon_distrib.cdf(epa)
+            expon_value: float = expon_cdf(epa)
             expon_value = 1 - cutoff_N / total_N * (1 - expon_value)
             expon_frac = min(1, 2 * (cutoff_N - i) / cutoff_N)
             percentile = expon_frac * expon_value + (1 - expon_frac) * exponnorm_value
-        out: float = unitless.distrib.ppf(percentile)
-        return NORM_MEAN + NORM_SD * out
+        return percentile
 
     quantiles = [sorted_epas[((total_N - 1) * i) // 100] for i in range(101)]
-    quantile_norm_epas = [_get_norm_epa(epa) for epa in quantiles]
+    quantile_norm_epas = [NORM_MEAN + NORM_SD * out for out in ppf_all([_get_percentile(e) for e in quantiles])]
 
     def get_norm_epa(epa: float) -> float:
         i = bisect_left(quantiles, epa)
@@ -102,6 +125,68 @@ def test_table_leaves_every_value_as_before(seed):
     now = unitless.get_epa_to_norm_epa_func(epas)
     probes = epas + [min(epas) - 5, max(epas) + 5] + [rng.uniform(-10, 300) for _ in range(200)]
     assert [now(x) for x in probes] == [before(x) for x in probes]
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_where_the_search_lands_alike_the_table_is_the_library_s_but_for_last_bits(seed):
+    """What is promised is the same table on every host of ours, not the library's. The
+    library (scipy's fit, distribution functions and root finding) rounds by the host, and a
+    last-bit difference in the fit's objective can turn one of the search's comparisons, so on
+    some populations the search ends at other parameters (a nearly normal population, whose
+    shape the data barely determine), and a shown ``norm_epa`` can then differ from the
+    library's in its last shown digit. Where the search lands at the library's parameters,
+    each normalised EPA is within 1e-13 of the library's (the inversion near the season's top
+    amplifies a last-bit difference in the distribution function, as between two hosts' scipy)
+    and every value a page or the API shows, rounded by ``r()``, is the same. Measured on
+    production's seasons in the design ("The same bytes on every machine")."""
+    from scipy.stats import exponnorm as scipy_exponnorm
+
+    rng = random.Random(seed)
+    n = rng.choice([10, 57, 400, 3000])
+    epas = [round(rng.expovariate(1 / 30), 2) for _ in range(n)]
+    desc = sorted(epas, reverse=True)
+    if unitless.fit_exponnorm(desc) != tuple(float(v) for v in scipy_exponnorm.fit(desc)):
+        return  # the search landed elsewhere: nothing is promised against the library
+    now = interpolation_before_the_table(epas)
+    scipy_s = interpolation_before_the_table(epas, machine_free=False)
+    probes = epas + [rng.uniform(-10, 300) for _ in range(300)]
+    for x in probes:
+        assert abs(now(x) - scipy_s(x)) <= 1e-13 * abs(scipy_s(x)), x
+        assert r(now(x)) == r(scipy_s(x)), x
+
+
+def test_the_search_is_scipy_s_step_for_step_with_a_stated_tie_rule():
+    """`unitless.nelder_mead` against scipy 1.13's `optimize.fmin` over the same objective and
+    start: the same parameters on the six planted seasons and on populations whose sorts tie
+    (EPAs rounded to a coarse grid). And the tie rule: a flat objective leaves every vertex
+    tied at every sort, and the start, first before any sort, stays first (numpy's argsort
+    promises no order for ties)."""
+    from scipy import optimize
+    from scipy.stats import exponnorm as scipy_exponnorm
+
+    from watcher_measure import hostcheck
+
+    populations = [hostcheck.planted_season(j) for j in (0, 2)]
+    rng = random.Random(11)
+    populations += [[round(rng.gauss(30, 8) * 2) / 2 for _ in range(400)] for _ in range(2)]
+    for epas in populations:
+        data = np.asarray(sorted(epas, reverse=True), dtype=np.float64)
+        x0 = [float(v) for v in scipy_exponnorm._fitstart(data)]
+        scipy_s = [float(v) for v in optimize.fmin(unitless.penalized_nnlf, x0, args=(data,), disp=0)]
+        assert unitless.nelder_mead(lambda t: unitless.penalized_nnlf(t, data), x0) == scipy_s
+    assert unitless.nelder_mead(lambda t: 0.0, [1.0, 2.0, 3.0]) == [1.0, 2.0, 3.0]
+    with pytest.raises(ValueError, match="not a number"):
+        unitless.nelder_mead(lambda t: float("nan"), [1.0, 2.0, 3.0])
+
+
+def test_the_inversion_s_domain():
+    """0 < p < 1 inverts; the ends are scipy's (-inf, +inf), which `r()` refuses, so a cycle
+    meeting one stops; a probability that is not a number raises."""
+    inside = unitless.distrib_ppf(np.asarray([0.25, 0.75]))
+    mixed = unitless.distrib_ppf(np.asarray([0.0, 0.25, 1.0, -0.5, 0.75, 1.5]))
+    assert mixed.tolist() == [-math.inf, inside[0], math.inf, -math.inf, inside[1], math.inf]
+    with pytest.raises(ValueError, match="not a number"):
+        unitless.distrib_ppf(np.asarray([0.5, float("nan")]))
 
 
 def test_applying_the_table_is_the_function():

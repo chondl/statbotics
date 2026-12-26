@@ -4,9 +4,10 @@
 // removed by the rig (docs/superpowers/rig/deploy/measure_watcher.py) under the rehearsal's
 // names only; every request carries the run's key, which only the rig holds.
 //
-//   POST /start?name=N&vcpu=V&memory_mib=M&rows=send|fake&r2=r2|none&ask=stand-in|none&label=L
+//   POST /start?name=N&vcpu=V&memory_mib=M&rows=send|fake&r2=r2|none&ask=stand-in|none&mode=measure|hostcheck&label=L
 //        starts the instance N and answers when its process first answers, with the times
 //   GET  /status?name=N   the process's /status, and the instance's start and exit
+//   GET  /hostcheck?name=N   the process's GET /hostcheck (mode=hostcheck: the host check's digests)
 //   POST /run?name=N      the process's POST /run (the measurement)
 //   POST /stop?name=N&kill=1   SIGKILL (destroy), or without kill SIGTERM
 import { DurableObject } from "cloudflare:workers";
@@ -45,11 +46,13 @@ export class MeasureBox extends DurableObject {
     const r2 = url.searchParams.get("r2");
     const label = url.searchParams.get("label");
     const ask = url.searchParams.get("ask");
+    const mode = url.searchParams.get("mode");
     if (!(vcpu > 0) || !(memoryMib > 0) || !["send", "fake"].includes(rows) || !["r2", "none"].includes(r2) ||
-        !["stand-in", "none"].includes(ask) || !label) {
-      return json({ error: "vcpu, memory_mib, rows (send|fake), r2 (r2|none), ask (stand-in|none) and label are required" }, 400);
+        !["stand-in", "none"].includes(ask) || !["measure", "hostcheck"].includes(mode) || !label) {
+      return json({ error: "vcpu, memory_mib, rows (send|fake), r2 (r2|none), ask (stand-in|none), mode (measure|hostcheck) and label are required" }, 400);
     }
-    const env = { MEASURE_INSTANCE: label, MEASURE_ROWS: rows, MEASURE_R2: r2, MEASURE_ASK: ask, MEASURE_VCPU: String(vcpu) };
+    const env = { MEASURE_INSTANCE: label, MEASURE_ROWS: rows, MEASURE_R2: r2, MEASURE_ASK: ask, MEASURE_VCPU: String(vcpu),
+                  MEASURE_MODE: mode };
     if (ask === "stand-in") {
       env.MEASURE_STAND_IN_URL = this.env.STAND_IN_URL;
       env.MEASURE_STAND_IN_KEY = this.env.STAND_IN_KEY;
@@ -116,6 +119,10 @@ export class MeasureBox extends DurableObject {
         out.process = r.ok ? await r.json() : { httpStatus: r.status };
       }
       return json(out);
+    }
+    if (op === "/hostcheck") {
+      const r = await this.processFetch("/hostcheck");
+      return json(await r.json(), r.status);
     }
     if (op === "/run" && request.method === "POST") {
       const r = await this.processFetch("/run", { method: "POST" });

@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from src.db.models import Event, Match, TeamEvent, TeamYear, Year
+from src.models.epa import fixed_math
 from src.models.epa.breakdown import (
     get_score_from_breakdown,
     post_process_attrib,
@@ -170,7 +171,9 @@ class EPA(Model):
         )
 
         norm_diff = (red_score - blue_score) / self.year_obj.score_sd
-        win_prob = 1 / (1 + 10 ** (self.k * norm_diff))
+        # 10 ** y the same on every machine (`fixed_math`; the platform's pow differs in the
+        # last bit).
+        win_prob = 1 / (1 + fixed_math.pow10(self.k * norm_diff))
 
         foul_rate = self.year_obj.get_foul_rate()
         red_score_with_fouls = red_score * (1 + foul_rate)

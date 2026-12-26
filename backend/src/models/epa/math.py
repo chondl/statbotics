@@ -1,6 +1,6 @@
 from typing import Any
 
-import numpy as np
+from src.models.epa import fixed_math
 
 # 5 represent the asymptote of the sample size of the moving average
 # 1 / (1 - p) where p = 0.8, the decay rate of the EWMA. By the Bayesian
@@ -27,16 +27,20 @@ class EPARating:
         return f"EPARating(mean={self.mean})"
 
 
+# The exponential and logarithm here are `fixed_math`'s, the same bits on every machine (the
+# host's library and numpy's processor-dependent loops round differently in the last bit).
+
+
 # used for 2018 switch/scale power
 # -2 instead of -4 since both alliances contribute
 def zero_sigmoid(x: float) -> float:
-    return 1 / (1 + np.exp(-2 * x))
+    return 1 / (1 + fixed_math.exp_scalar(-2 * x))
 
 
 # used for ranking point system
 def unit_sigmoid(x: float) -> float:
-    return 1 / (1 + np.exp(-4 * (x - 0.5)))
+    return 1 / (1 + fixed_math.exp_scalar(-4 * (x - 0.5)))
 
 
 def inv_unit_sigmoid(x: float) -> float:
-    return 0.5 + np.log(x / (1 - x)) / 4
+    return 0.5 + fixed_math.log_scalar(x / (1 - x)) / 4

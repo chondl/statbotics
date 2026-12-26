@@ -1,10 +1,14 @@
 """The watcher measurement's rig step (measure_watcher.py, `deploy.sh matchday-measure`), against
 fakes: every name it deploys or removes is the rehearsal's, its image is digest-pinned, and its
 removal deletes only objects under measure/. Nothing here reaches Cloudflare or Google."""
+import io
+import json
 import os
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import measure_watcher as wm
@@ -100,6 +104,57 @@ class RemoveTest(unittest.TestCase):
         self.assertNotIn(["containers", "images", "delete", "other:z"], calls)
         self.assertEqual(sorted(bucket.deleted), ["measure/1vcpu-2gib/busy/a.bin", "measure/x.bin"])
         self.assertEqual(bucket.keys, ["v2/manifest.bin", "manifest.bin"])
+
+
+class HostCheckTest(unittest.TestCase):
+    def test_the_google_payload_holds_this_checkout_s_three_modules_and_no_delimiter(self):
+        import base64
+        import re
+        import zlib
+
+        script = wm.google_payload()
+        self.assertNotIn(wm.ARGS_DELIMITER, script)
+        compile(script, "payload", "exec")
+        parts = dict(re.findall(r"\('([\w.]+)', '([A-Za-z0-9+/=]+)'\)", script))
+        self.assertEqual(sorted(parts), sorted(name for name, _ in wm.PAYLOAD_MODULES))
+        for name, path in wm.PAYLOAD_MODULES:
+            self.assertEqual(zlib.decompress(base64.b64decode(parts[name])), (wm.BACKEND / path).read_bytes(), name)
+
+    def test_the_google_execution_is_deleted_even_when_it_printed_no_line(self):
+        calls = []
+
+        def gcloud(args, timeout=900):
+            calls.append(args[:3])
+            if args[:3] == ["run", "jobs", "execute"]:
+                self.assertIn("statbotics-matchday-fill", args)
+                return json.dumps({"metadata": {"name": "statbotics-matchday-fill-abc"}})
+            if args[:2] == ["logging", "read"]:
+                return "[]"
+            return ""
+
+        with mock.patch.object(wm, "gcloud", gcloud), mock.patch.object(wm.time, "sleep", lambda s: None), \
+                mock.patch.dict(os.environ, {"PROJECT_ID": "p"}), tempfile.TemporaryDirectory() as out:
+            with self.assertRaises(SystemExit):
+                wm.hostcheck_google(SimpleNamespace(out=out, region="us-central1"), io.StringIO())
+        self.assertEqual(calls[-1], ["run", "jobs", "executions"])
+
+    def test_the_comparison_names_any_host_that_differs(self):
+        def run(core, seasons=None, machine="x86_64"):
+            d = {"core": core, "host": {"machine": machine, "cpu": "c", "avx512f": False}}
+            if seasons:
+                d["seasons_all"] = seasons
+            return {"digests": d}
+
+        with tempfile.TemporaryDirectory() as folder:
+            for name, body in (("local", run("a", "s", "aarch64")), ("google", run("a")),
+                               ("cloudflare-1", run("a", "s")), ("cloudflare-2", run("a", "s"))):
+                Path(folder, f"{name}.json").write_text(json.dumps(body))
+            self.assertTrue(wm.hostcheck_compare(folder, io.StringIO()))
+            Path(folder, "cloudflare-3.json").write_text(json.dumps(run("b", "s")))
+            out = io.StringIO()
+            self.assertFalse(wm.hostcheck_compare(folder, out))
+            self.assertIn("cloudflare-3", out.getvalue())
+            self.assertIn("the hosts DIFFER", out.getvalue())
 
 
 class DeployStepTest(unittest.TestCase):

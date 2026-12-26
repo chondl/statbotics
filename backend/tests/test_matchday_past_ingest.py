@@ -22,6 +22,7 @@ from starlette.testclient import TestClient
 
 import src.tba.main as tba_main
 from matchday import record_past
+from matchday import recording as rec_mod
 from matchday.recording import Recording
 from matchday.stand_in.app import StandIn, make_app
 from matchday.stand_in.timeline import Clump, Corrections, Disturbances, Slow
@@ -61,15 +62,16 @@ class App(BaseAdapter):
         return None
 
 
-def recorded_2025(tmp_path, leave_out=()):
+def recorded_2025(tmp_path, leave_out=(), fetch=None):
     """The planted archive in production's bucket, made into a recording by the recorder's
-    command line, read back from the rehearsal bucket as the stand-in opens it."""
+    command line (the paths it lacks asked of `fetch`, TBA's stand-in here), read back from the
+    rehearsal bucket as the stand-in opens it."""
     prod, rehearsal = FakeBucket(), FakeBucket()
     prod.name, rehearsal.name = "statbotics-staging-site", "statbotics-matchday"
     prod.put(record_past.archive_object(2025), past_archive.pack(tmp_path / "cache", past_archive.answers(), leave_out))
     buckets = {prod.name: prod, rehearsal.name: rehearsal}
     record_past.main(["--season", "2025", "--production", prod.name, "--into", INTO, "--project", "p"],
-                     open_bucket=lambda name, project: buckets[name])
+                     open_bucket=lambda name, project: buckets[name], fetch=fetch, now=lambda: "2026-12-26T13:00:00Z")
     return Recording.open(INTO, bucket=rehearsal)
 
 
@@ -113,12 +115,33 @@ def test_a_past_season_run_s_ingest_asks_every_path_and_the_stand_in_answers_eac
     assert client.get("/_stand-in/unrecorded").json() == []
 
 
-def test_a_path_the_archive_lacks_stops_the_run_and_is_listed(tmp_path, monkeypatch, stand_in_with):
-    # What the recorder printed as lacking is what stops a past-season run: the stand-in answers
-    # it "not recorded" and the run, which computes no season from fewer answers, stops.
+def test_a_path_the_archive_lacks_is_asked_of_tba_and_the_run_ingests_to_its_end(tmp_path, monkeypatch, stand_in_with):
+    # Production's archive of 2025 lacked 296 paths the run asks (Sat 2026-12-26), each of which
+    # stopped the run over the stand-in: the recorder asks each of TBA, so the run asks every
+    # path and the stand-in answers each, TBA's bytes for the completed one.
     monkeypatch.setenv("RELEASE_COMMIT", "f" * 40)
-    past = recorded_2025(tmp_path, leave_out=["event/2025bbb/rankings"])
+    lacking = "event/2025bbb/rankings"
+    tba_body = record_past.body_of(past_archive.answers()[lacking])
+    asked = []
+    past = recorded_2025(tmp_path, leave_out=[lacking], fetch=lambda path: asked.append(path) or (200, tba_body, 20))
+    assert asked == [lacking]
     _, client = stand_in_with(past)
+    answers = past_run.ask_season(2025, 0)
+    assert answers.held[lacking].raw == tba_body
+    assert client.get("/_stand-in/unrecorded").json() == []
+
+
+def test_a_path_the_recording_lacks_stops_the_run_and_is_listed(tmp_path, monkeypatch, stand_in_with):
+    # A recording without a path the run asks (here one made from the archive alone, before its
+    # completion) stops the run: the stand-in answers it "not recorded" and the run, which
+    # computes no season from fewer answers, stops.
+    monkeypatch.setenv("RELEASE_COMMIT", "f" * 40)
+    raw = past_archive.pack(tmp_path / "cache", past_archive.answers(), ["event/2025bbb/rankings"])
+    got = record_past.convert(raw, 2025, "2026-12-20T09:30:05Z", "rec")
+    rehearsal = FakeBucket()
+    rehearsal.name = "statbotics-matchday"
+    rec_mod.write(INTO, got.manifest, got.bodies, bucket=rehearsal)
+    _, client = stand_in_with(Recording.open(INTO, bucket=rehearsal))
     with pytest.raises(past_run.Unanswered, match="event/2025bbb/rankings"):
         with failures.run(past_run.SOURCE, season=2025):
             past_run.ask_season(2025, 0)

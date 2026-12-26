@@ -504,7 +504,11 @@ same publish's old fields at every publish). What its checks verify:
    `hist/{epoch}/season_figures/{year}` for each past season with matches (2002 to 2025
    without 2021, and 2026 when run after Mon 2026-12-28 00:00 PT; before then window close
    writes 2026's) under the season's current year epoch, only where absent, R2 first: a
-   name no page has read, so no epoch moves and no index is written. It pauses no scheduled
+   name no page has read, so no epoch moves and no index is written. A file already there
+   passes when it shows what today's would (the same `year` and EPA quantiles, and a table
+   that gives every stored `norm_epa`): since the table has been computed the same on every
+   machine (Sat 2026-12-26), a stored file differs from a recomputation in the table's last
+   bits until its season is recomputed (`make reprocess-year`), and that is no failure. It pauses no scheduled
    job (no pipeline lock, no index write). A run over every season (no `YEAR`) then looks in
    the index for each live season's season figures file and team figures parts and, all
    named, writes the marker `state/season_figures_filled` to the site bucket (log line
@@ -2570,10 +2574,13 @@ taken as before. What a watcher run adds:
   which the stand-in's account reads and the setup's emptying keeps; the inputs bucket
   `statbotics-matchday-inputs` is never written. Each answer is TBA's last 200 as the cache holds
   it, as JSON rather than TBA's bytes, dated by the archive's generation, with no answer time
-  (the stand-in draws waits from the run's recording). It prints every path a past-season run's
-  ingest asks that the archive lacks; such a path stops a past-season run, so the list says what
-  an observation of one will meet. A past-season run over the stand-in leaves out its icons, as
-  the nightly pass does there (no recording holds team media).
+  (the stand-in draws waits from the run's recording). Every path a past-season run's ingest asks
+  that the archive lacks is asked of TBA (`TBA_AUTH_KEY` in the environment; without it nothing is
+  written) and kept with TBA's status and bytes, one line each (`record-past: from TBA <path>
+  <status>`): the tick asks an event's team list only where its filters need it, so production's
+  archive of 2025 lacked 296 such paths (217 events' `teams/simple`, 27 events' four paths; Sat
+  2026-12-26), and each stopped a past-season run over the stand-in. A past-season run over the
+  stand-in leaves out its icons, as the nightly pass does there (no recording holds team media).
 - **Three containers at once.** `make matchday-past-request YEAR=2025` adds a past-season request
   to the rehearsal's request list. Added a few minutes before 03:00 Pacific of the plan's watch
   day, the grant starts the run beside the watcher at once and the nightly pass beside both at

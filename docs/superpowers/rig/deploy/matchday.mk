@@ -25,7 +25,7 @@ TEST_MATCHDAY_RIG = python3 -m unittest discover -s $(RIG_DIR) -p "test_matchday
 
 .PHONY: matchday-watcher
 .PHONY: test-matchday matchday-traffic matchday-record matchday-record-past matchday-local matchday-fetch \
-  matchday-report matchday matchday-isolation matchday-calibrate watcher-measure watcher-measure-remove
+  matchday-report matchday matchday-isolation matchday-calibrate watcher-measure watcher-measure-remove host-check
 
 # The watcher's size and speed in a Cloudflare container (the watcher plan's unit 1): the figures'
 # raw runs land here, read by docs/superpowers/research/2026-12-23-match-day-watcher/measurements.md.
@@ -51,7 +51,7 @@ matchday-record: ## Record TBA's answers for every path a cycle of SEASON asks i
 	@$(NEED_PROJECT)
 	$(MATCHDAY_PY) matchday.record --season $(SEASON) --project $(PROJECT_ID) --into $(MATCHDAY_INPUTS)/$(MATCHDAY_RECORDINGS_PREFIX)/$(SEASON)/
 
-matchday-record-past: ## Make a past season's recording from production's TBA cache archive tba-cache/SEASON.tar.gz (read only) into the rehearsal bucket's recordings/SEASON/, which the stand-in serves beside the run's (MATCHDAY_PAST_SEASONS); prints the paths a past-season run asks that the archive lacks. Usage: make matchday-record-past SEASON=2025
+matchday-record-past: ## Make a past season's recording from production's TBA cache archive tba-cache/SEASON.tar.gz (read only) into the rehearsal bucket's recordings/SEASON/, which the stand-in serves beside the run's (MATCHDAY_PAST_SEASONS); the paths a past-season run asks that the archive lacks are asked of TBA (needs TBA_AUTH_KEY). Usage: make matchday-record-past SEASON=2025
 	@test -n "$(SEASON)" || { echo "ERROR: set SEASON=<year>" >&2; exit 1; }
 	@$(NEED_PROJECT)
 	$(MATCHDAY_PY) matchday.record_past --season $(SEASON) --production $(BUCKET_NAME) --project $(PROJECT_ID) \
@@ -126,6 +126,19 @@ watcher-measure: ## The watcher's peak memory and step times in Cloudflare conta
 	@command -v crane >/dev/null || { echo "ERROR: crane is not on the path (the image is pushed with it)" >&2; exit 1; }
 	MEASURE_OUT=$(WATCHER_MEASURE_OUT) MEASURE_DATA=$(MATCHDAY_LOCAL)/$(WATCHER_MEASURE_DAY) MEASURE_SIZES=$(SIZES) MEASURE_RESTART_ONLY=$(RESTART_ONLY) MEASURE_ROWS=$(ROWS) \
 	  PROJECT_ID=$(PROJECT_ID) $(RIG_DIR)/deploy.sh matchday-measure
+
+HOST_CHECK_OUT ?= $(MATCHDAY_LOCAL)/host-check
+host-check: ## The bits of every value computed with an exponential, a logarithm, the normal distribution or the normalised-EPA fit, on this machine, an x86 Google host (one execution of the rehearsal's fill job, deleted after) and STARTS (3) Cloudflare container starts (the measurement Worker, removed after), compared. Usage: make host-check [STARTS=3]
+	@test -d "$(MATCHDAY_LOCAL)/$(WATCHER_MEASURE_DAY)/production" || { echo "ERROR: no production tables at $(MATCHDAY_LOCAL)/$(WATCHER_MEASURE_DAY); run make matchday-fetch DAY=$(WATCHER_MEASURE_DAY)" >&2; exit 1; }
+	@$(NEED_PROJECT)
+	@command -v crane >/dev/null || { echo "ERROR: crane is not on the path (the image is pushed with it)" >&2; exit 1; }
+	mkdir -p $(HOST_CHECK_OUT)
+	PROD=False $(MATCHDAY_PY) watcher_measure.hostcheck --data $(MATCHDAY_LOCAL)/$(WATCHER_MEASURE_DAY) \
+	  | sed -n 's/^HOSTCHECK //p' | python3 -c 'import json, sys; print(json.dumps({"digests": json.load(sys.stdin)}))' > $(HOST_CHECK_OUT)/local.json
+	python3 $(RIG_DIR)/measure_watcher.py hostcheck-google --out $(HOST_CHECK_OUT) --project $(PROJECT_ID)
+	python3 $(RIG_DIR)/measure_watcher.py hostcheck --out $(HOST_CHECK_OUT) --project $(PROJECT_ID) \
+	  --data $(MATCHDAY_LOCAL)/$(WATCHER_MEASURE_DAY) --starts $(or $(STARTS),3)
+	python3 $(RIG_DIR)/measure_watcher.py hostcheck-compare --out $(HOST_CHECK_OUT)
 
 watcher-measure-remove: ## Remove whatever watcher-measure left: its Worker, container application, image and measure/ objects
 	$(RIG_DIR)/deploy.sh matchday-measure-remove

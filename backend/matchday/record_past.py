@@ -25,8 +25,14 @@ last 200 answer for it as parsed JSON (`src.tba.main.get_tba` writes it only for
   a past season's too, from the main recording's measured times;
 - `recorder` names this module's release and the archive's generation;
 - a path a past-season run's ingest asks (`asking.every_path` and `district_team_asks`, from
-  the archive's own events and districts lists) that the archive lacks is printed, one line
-  each, and left out: the stand-in answers it "not recorded". TBA's team pages are not a
+  the archive's own events and districts lists) that the archive lacks is asked of TBA and
+  kept with TBA's status and bytes, as the main recorder (`matchday.record`) keeps every
+  answer, one line each (`complete`). The tick asks an event's team list only where its
+  filters need it, so production's archive of 2025 lacked 217 events' `teams/simple` and 27
+  events' four paths (Sat 2026-12-26), each of which stopped a past-season run over the
+  stand-in at the first. TBA's key is the environment variable `TBA_AUTH_KEY`, sent and never
+  written; with paths lacking and no key, nothing is written. A status the recording does not
+  keep (`record.KEPT_STATUSES`) stops it, nothing written. TBA's team pages are not a
   season's paths (`cache.archive_for`: the global archive); the stand-in answers them from the
   main recording.
 
@@ -41,7 +47,7 @@ import io
 import json
 import pickle
 import tarfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -64,15 +70,22 @@ class Unreadable(Exception):
     """The archive holds something that is not one of the cache's answers of the season."""
 
 
+class Unrecordable(Exception):
+    """TBA answered a lacking path with a status the recording does not keep: nothing written."""
+
+
 @dataclass(frozen=True)
 class Converted:
-    """The recording made from an archive, the ingest's paths it lacks, and the oldest and
-    newest last validation its manifest names."""
+    """The recording made from an archive, the ingest's paths it lacks, the oldest and newest
+    last validation its manifest names, the paths asked of TBA (`complete`) and their
+    statuses."""
 
     manifest: Manifest
     bodies: Dict[str, bytes]
     lacking: List[str]
     validated: Tuple[Optional[str], Optional[str]]
+    fetched: List[str] = field(default_factory=list)
+    statuses: Dict[str, int] = field(default_factory=dict)
 
 
 def archive_object(season: int) -> str:
@@ -160,7 +173,26 @@ def convert(raw: bytes, season: int, fetched_at: str, recorder: str) -> Converte
                     if p in answers and isinstance(e, dict) and "last_validated" in e)
     validated = (stamps[0], stamps[-1]) if stamps else (None, None)
     made = rec_mod.manifest_of(season, fetched_at, recorder, (), {p: (200, b) for p, b in bodies.items()})
-    return Converted(made, bodies, lacking, validated)
+    return Converted(made, bodies, lacking, validated, statuses={p: 200 for p in bodies})
+
+
+def complete(got: Converted, fetch: rec_mod.Fetch, asked_at: str) -> Converted:
+    """`got` with each path it lacks asked of TBA (`fetch`, `record.tba_fetch`'s shape) and kept
+    with TBA's status and bytes; the recording stays dated by the archive, and its recorder
+    names how many paths came from TBA and when. A status the recording does not keep is
+    `Unrecordable`."""
+    from matchday.record import KEPT_STATUSES
+
+    bodies, statuses = dict(got.bodies), dict(got.statuses)
+    for path in got.lacking:
+        status, body, _ = fetch(path)
+        if status not in KEPT_STATUSES:
+            raise Unrecordable(f"TBA answered {status} for {path}; nothing is written")
+        bodies[path], statuses[path] = body, status
+    recorder = got.manifest.recorder + (f"; {len(got.lacking)} paths from TBA at {asked_at}" if got.lacking else "")
+    made = rec_mod.manifest_of(got.manifest.season, got.manifest.fetched_at, recorder, (),
+                               {p: (statuses[p], b) for p, b in bodies.items()})
+    return Converted(made, bodies, [], got.validated, sorted(got.lacking), statuses)
 
 
 def read_archive(bucket: Any, season: int) -> Tuple[bytes, int, datetime]:
@@ -190,8 +222,11 @@ def _google_bucket(name: str, project: str) -> Any:
     return storage.Client(project=project).bucket(name)
 
 
-def main(argv: Optional[List[str]] = None, open_bucket: Optional[Callable[[str, str], Any]] = None) -> int:
-    from matchday.record import _release
+def main(argv: Optional[List[str]] = None, open_bucket: Optional[Callable[[str, str], Any]] = None,
+         fetch: Optional[rec_mod.Fetch] = None, now: Optional[Callable[[], str]] = None) -> int:
+    import os
+
+    from matchday.record import _release, tba_fetch
 
     p = argparse.ArgumentParser(prog="python -m matchday.record_past")
     p.add_argument("--season", type=int, required=True)
@@ -206,12 +241,20 @@ def main(argv: Optional[List[str]] = None, open_bucket: Optional[Callable[[str, 
     raw, generation, written = read_archive(production, a.season)
     recorder = f"{_release()} from gs://{a.production}/{archive_object(a.season)}#{generation}"
     got = convert(raw, a.season, _z(written), recorder)
+    if got.lacking and fetch is None:
+        if "TBA_AUTH_KEY" not in os.environ or not os.environ["TBA_AUTH_KEY"]:
+            raise Refused(f"TBA_AUTH_KEY is not set: {len(got.lacking)} paths the ingest asks are not in the archive"
+                          " and are asked of TBA; nothing is written")
+        fetch = tba_fetch(os.environ["TBA_AUTH_KEY"])
+    if got.lacking:
+        got = complete(got, fetch, (now or (lambda: _z(datetime.now(timezone.utc))))())  # type: ignore[arg-type]
     target, _, _ = a.into[len("gs://"):].partition("/")
     rec_mod.write(a.into, got.manifest, got.bodies, bucket=opener(target, a.project))
-    for path in got.lacking:
-        print(f"record-past: lacking {path}")
-    noun = "path the ingest asks is" if len(got.lacking) == 1 else "paths the ingest asks are"
-    print(f"record-past: {len(got.lacking)} {noun} not in the archive; the stand-in answers each 'not recorded'")
+    for path in got.fetched:
+        print(f"record-past: from TBA {path} {got.statuses[path]}")
+    said = ("path the ingest asks was not in the archive and was" if len(got.fetched) == 1
+            else "paths the ingest asks were not in the archive and were")
+    print(f"record-past: {len(got.fetched)} {said} asked of TBA")
     print(f"record-past: answers last validated from {got.validated[0]} to {got.validated[1]};"
           " TBA's team pages come from the main recording")
     size = sum(len(b) for b in got.bodies.values())

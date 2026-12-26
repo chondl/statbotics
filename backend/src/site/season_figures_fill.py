@@ -22,7 +22,11 @@ events), without recomputing the season:
    no object of that name: a name no page has read, so no epoch moves and the index is not
    written. R2 is written first, then Google's storage, so a name Google holds is in R2
    too and a run stopped between the two writes both again. A file already there with
-   other bytes stays and fails the season, named.
+   other bytes stays; it passes when it shows what today's file would (the same ``year``,
+   the same EPA quantiles and a table from which every stored ``norm_epa`` comes again:
+   a file written by an earlier release's maths differs from today's computation in the
+   table's last bits until the season is recomputed, `shows_the_same`), else the season
+   fails, named.
 
 ``--check-only`` checks every season and writes nothing. Every season is checked (and,
 passing, written) before the job fails, so one run names every season that fails; the run
@@ -219,10 +223,40 @@ def fill_one(year: int, check_only: bool) -> bool:
         print(f"{say} written {key}")
         return True
     if held.md5_hash != base64.b64encode(hashlib.md5(data).digest()).decode("ascii"):
-        print(f"{say} present {key} differs from the file the tables give; left as it is")
-        return False
+        try:
+            present = json.loads(zlib.decompress(held.download_as_bytes()))
+        except Exception:
+            record("read-failed", key)
+            raise
+        if not shows_the_same(present, figures, objs):
+            print(f"{say} present {key} differs from the file the tables give; left as it is")
+            return False
+        print(f"{say} present {key}, from an earlier release's maths: the same year and EPA quantiles, and its"
+              " table gives every stored value; left as it is")
+        return True
     print(f"{say} present {key}")
     return True
+
+
+def shows_the_same(present: Any, figures: Any, objs: objs_type) -> bool:
+    """Whether a file present under the epoch shows what today's file would: the same `year`,
+    the same EPA quantiles and a table from which every stored `norm_epa` comes again, applied
+    and rounded as pages apply it. A file written by an earlier release's maths differs from
+    today's computation in the table's last bits (the table has been computed the same on
+    every machine since Sat 2026-12-26) and stays until the season is recomputed, when its
+    epoch advances (`year_epoch.publish_past_year`)."""
+    built = json.loads(zlib.decompress(storage.compress(figures)))
+    if present.get("year") != built["year"]:
+        return False
+    table, want = present.get("norm_epa"), built["norm_epa"]
+    if (table is None) != (want is None):
+        return False
+    if table is None:
+        return True
+    if table.get("epa") != want["epa"] or len(table.get("norm") or []) != len(want["norm"]):
+        return False
+    rows = list(objs[1].values()) + list(objs[3].values())
+    return all(x.norm_epa == r(norm_epa_from_table(table, x.epa)) for x in rows)
 
 
 def live_seasons() -> List[int]:

@@ -6,6 +6,16 @@
                                        [--restart-only 1x8192]
     python3 measure_watcher.py remove   # the Worker, the container application, the image and
                                         # every object under measure/, whatever is left
+    python3 measure_watcher.py hostcheck --out DIR --data DIR --project P [--starts 3]
+    python3 measure_watcher.py hostcheck-google --out DIR --project P
+    python3 measure_watcher.py hostcheck-compare --out DIR
+
+`hostcheck` (`make host-check`) deploys the same image and Worker, starts STARTS instances one
+after another in host-check mode (`backend/watcher_measure/hostcheck.py`: the bits of every
+value computed with an exponential, a logarithm, the normal distribution or the
+normalised-EPA fit), writes each start's digests into DIR and removes everything it made.
+`hostcheck-google` runs the same check as one script in an execution of the rehearsal's fill
+job (an x86 Google host), reads its line from Cloud Logging and deletes the execution.
 
 Not named watcher_measure: that is the backend's measurement package, and a backend test puts
 this folder on the import path.
@@ -271,14 +281,19 @@ def wait_worker(box, bound_s=180):
     container is started by it); SystemExit with its last answer past the bound."""
     t0 = time.monotonic()
     last = None
-    for _ in range(max(bound_s // 5, 1)):
+    # Five answers in a row: a secret set just before reaches the Worker's copies one by one,
+    # and a copy without the run's key refuses (seen Sat 2026-12-26: the first answer 200, the
+    # next request 401).
+    in_a_row = 0
+    for _ in range(max(bound_s // 3, 1)):
         try:
             last = box.call("GET", "/status?name=probe", timeout=30)
         except urllib.error.URLError as e:
             last = (None, {"error": str(e)[:300]})
-        if last[0] == 200:
+        in_a_row = in_a_row + 1 if last[0] == 200 else 0
+        if in_a_row == 5:
             return round(time.monotonic() - t0, 1)
-        time.sleep(5)
+        time.sleep(3)
     raise SystemExit(f"ERROR: the Worker did not answer within {bound_s} s; last answer {json.dumps(last)[:800]}")
 
 
@@ -286,7 +301,8 @@ def one_run(box, vcpu, mib, label, rows, r2, out):
     name = f"{label}-{int(time.time())}"
     t0 = time.monotonic()
     status, started = box.call(
-        "POST", f"/start?name={name}&vcpu={vcpu}&memory_mib={mib}&rows={rows}&r2={r2}&ask=stand-in&label={label}")
+        "POST", f"/start?name={name}&vcpu={vcpu}&memory_mib={mib}&rows={rows}&r2={r2}&ask=stand-in&mode=measure"
+                f"&label={label}")
     result = {"label": label, "vcpu": vcpu, "memory_mib": mib, "name": name, "start": started,
               "start_http": status, "rows": rows, "r2": r2}
     if status != 200:
@@ -313,7 +329,7 @@ def restart_run(box, vcpu, mib, label, out):
     stop that gives no time), and starts the same instance again: the second start's first
     answer and ready are the new start after a stop."""
     name = f"{label}-restart-{int(time.time())}"
-    q = f"name={name}&vcpu={vcpu}&memory_mib={mib}&rows=fake&r2=none&ask=none&label={label}"
+    q = f"name={name}&vcpu={vcpu}&memory_mib={mib}&rows=fake&r2=none&ask=none&mode=measure&label={label}"
     first = {"start": box.call("POST", f"/start?{q}")}
     first["at_ready"] = wait_for(box, name, ("ready",), out)
     box.call("POST", f"/run?name={name}")
@@ -365,47 +381,203 @@ def remove(cf, out):
         raise SystemExit(f"ERROR: objects are still listed under {site}/{PREFIX}")
 
 
-def measure(args, out):
-    cf = Cloudflare()
+def deploy_box(cf, data, work, out, all_secrets=True):
+    """The measurement image built from this checkout (with `data`, matchday-fetch's folder),
+    the measuring Worker and its container application deployed, its secrets set: the Box that
+    reaches it. `all_secrets=False` sets only the run's key (the host check reads no bucket,
+    row store or stand-in)."""
     project = need("PROJECT_ID")
     names = matchday_names()
+    tag = datetime.now(timezone.utc).strftime("%Y%m%dt%H%M%Sz")
+    built = subprocess.run(
+        [sys.executable, str(BACKEND / "watcher_measure" / "image.py"), "--backend", str(BACKEND),
+         "--data", data, "--repository", rehearsal_name(NAME), "--tag", tag, "--work", work],
+        env=cf.env, capture_output=True, text=True, timeout=3600)
+    if built.returncode != 0:
+        raise SystemExit(f"ERROR: the image build failed: {built.stderr.strip()[-1500:]}")
+    ref = built.stdout.strip().splitlines()[-1]
+    out.write(f"measure: image {ref}\n")
+    config = Path(work) / "wrangler.json"
+    stand_in = stand_in_address(names, project) if all_secrets else "https://stand-in.unused.invalid"
+    config.write_text(json.dumps(wrangler_config(ref, cf.account, stand_in), indent=1))
+    deployed = cf.wrangler(["deploy", "--config", str(config)], check=False)
+    if deployed.returncode != 0:
+        raise SystemExit(f"ERROR: wrangler deploy failed: {(deployed.stdout + deployed.stderr).strip()[-2500:]}")
+    out.write(f"measure: Worker and container application {NAME} deployed\n")
+    key = secrets.token_urlsafe(32)
+    values = {"MEASURE_KEY": key}
+    if all_secrets:
+        values.update({
+            "R2_ACCOUNT_ID": cf.account,
+            "R2_KEY_ID": google_secret(names["MATCHDAY_R2_KEY_ID_SECRET"], project),
+            "R2_SECRET": google_secret(names["MATCHDAY_R2_SECRET_SECRET"], project),
+            "ROW_STORE_TOKEN": google_secret(names["MATCHDAY_ROW_STORE_TOKEN_SECRET"], project),
+            "STAND_IN_KEY": google_secret(names["MATCHDAY_TBA_KEY_SECRET"], project),
+        })
+    for secret_name, value in values.items():
+        put = cf.wrangler(["secret", "put", secret_name, "--config", str(config)], input_text=value, check=False)
+        if put.returncode != 0:
+            raise SystemExit(f"ERROR: the Worker secret {secret_name} was not set: {put.stderr.strip()[-500:]}")
+    del values
+    box = Box(cf.workers_dev_host(), key)
+    answered = wait_worker(box)
+    out.write(f"measure: the Worker answers at its workers.dev address after {answered} s\n")
+    return box
+
+
+def hostcheck_start(box, i, out):
+    """One container start in host-check mode (1 vCPU, 4 GiB), its digests, then destroyed."""
+    label = f"hostcheck-{i}"
+    name = f"{label}-{int(time.time())}"
+    status, started = box.call("POST", f"/start?name={name}&vcpu=1&memory_mib=4096&rows=fake&r2=none&ask=none"
+                                       f"&mode=hostcheck&label={label}")
+    if status != 200:
+        raise SystemExit(f"ERROR: the host check's start {i} answered {status}: {json.dumps(started)[:500]}")
+    status, digests = box.call("GET", f"/hostcheck?name={name}", timeout=900)
+    box.call("POST", f"/stop?name={name}&kill=1")
+    if status != 200:
+        raise SystemExit(f"ERROR: the host check {i} answered {status}: {json.dumps(digests)[:800]}")
+    out.write(f"hostcheck: start {i}: core={digests['core']} seasons={digests['seasons_all']}"
+              f" cpu={digests['host']['cpu']!r} avx512f={digests['host']['avx512f']}\n")
+    return {"start": started, "digests": digests}
+
+
+def hostcheck(args, out):
+    """`args.starts` separate container starts of the host check, each its own instance, one
+    after another; one JSON file per start in `args.out`; everything made removed."""
+    cf = Cloudflare()
+    outdir = Path(args.out)
+    outdir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="watcher-hostcheck-") as work:
+        try:
+            box = deploy_box(cf, args.data, work, out, all_secrets=False)
+            for i in range(1, args.starts + 1):
+                (outdir / f"cloudflare-{i}.json").write_text(json.dumps(hostcheck_start(box, i, out), indent=1))
+        finally:
+            remove(cf, out)
+
+
+# --- the host check on Google's x86 hosts ---------------------------------------------------
+#
+# The rehearsal's fill job (matchday.env's MATCHDAY_FILL_JOB) runs `python` with the execution's
+# arguments in the image of the release live in production, which holds another `fixed_math`
+# (or none). So the check goes as one script: this checkout's `fixed_math.py`, `unitless.py` and
+# `watcher_measure/hostcheck.py`, compressed, installed as those modules before it runs. The
+# execution is deleted after its line is read.
+
+PAYLOAD_MODULES = (("src.models.epa.fixed_math", "src/models/epa/fixed_math.py"),
+                   ("src.models.epa.unitless", "src/models/epa/unitless.py"),
+                   ("hostcheck_payload", "watcher_measure/hostcheck.py"))
+ARGS_DELIMITER = "@"
+
+
+def google_payload(backend=BACKEND):
+    """The script the fill job runs: each module of PAYLOAD_MODULES, zlib and base64, made a
+    module of its name, then the host check's line printed."""
+    import base64
+    import zlib
+
+    parts = []
+    for name, path in PAYLOAD_MODULES:
+        packed = base64.b64encode(zlib.compress((Path(backend) / path).read_bytes(), 9)).decode()
+        parts.append(f"({name!r}, {packed!r})")
+    script = (
+        "import base64, json, sys, types, zlib\n"
+        "import src.models.epa as package\n"
+        f"for name, packed in [{', '.join(parts)}]:\n"
+        "    module = types.ModuleType(name)\n"
+        "    sys.modules[name] = module\n"
+        "    if name.startswith('src.models.epa.'):\n"
+        "        setattr(package, name.rsplit('.', 1)[1], module)\n"
+        "    exec(compile(zlib.decompress(base64.b64decode(packed)), name, 'exec'), module.__dict__)\n"
+        "print('HOSTCHECK ' + json.dumps(sys.modules['hostcheck_payload'].digests(None), sort_keys=True), flush=True)\n"
+    )
+    if ARGS_DELIMITER in script:
+        raise SystemExit(f"ERROR: the payload holds {ARGS_DELIMITER!r}, the arguments' delimiter")
+    return script
+
+
+def gcloud(args, timeout=900):
+    done = subprocess.run(["gcloud"] + args, capture_output=True, text=True, timeout=timeout, input="")
+    if done.returncode != 0:
+        raise SystemExit(f"ERROR: gcloud {' '.join(args[:4])} failed: {done.stderr.strip()[-800:]}")
+    return done.stdout
+
+
+def hostcheck_google(args, out):
+    project = need("PROJECT_ID")
+    job = rehearsal_name(matchday_names()["MATCHDAY_FILL_JOB"])
+    region = args.region
+    script = google_payload()
+    executed = json.loads(gcloud(["run", "jobs", "execute", job, f"--region={region}", f"--project={project}",
+                                  f"--args=^{ARGS_DELIMITER}^-c{ARGS_DELIMITER}{script}", "--wait",
+                                  "--format=json"], timeout=1800))
+    execution = executed["metadata"]["name"]
+    out.write(f"hostcheck: Google execution {execution} of {job}\n")
+    try:
+        line = None
+        query = (f'resource.type="cloud_run_job" AND resource.labels.job_name="{job}" AND '
+                 f'labels."run.googleapis.com/execution_name"="{execution}" AND textPayload:"HOSTCHECK "')
+        for _ in range(40):  # Cloud Logging shows a line within a minute or two
+            entries = json.loads(gcloud(["logging", "read", query, f"--project={project}", "--freshness=1h",
+                                         "--format=json"]))
+            if entries:
+                line = entries[0]["textPayload"]
+                break
+            time.sleep(6)
+        if line is None:
+            raise SystemExit(f"ERROR: the execution {execution} printed no HOSTCHECK line within 4 minutes")
+        digests = json.loads(line[len("HOSTCHECK "):])
+        Path(args.out).mkdir(parents=True, exist_ok=True)
+        (Path(args.out) / "google.json").write_text(json.dumps({"execution": execution, "digests": digests}, indent=1))
+        out.write(f"hostcheck: Google: core={digests['core']} cpu={digests['host']['cpu']!r}"
+                  f" avx512f={digests['host']['avx512f']}\n")
+    finally:
+        gcloud(["run", "jobs", "executions", "delete", execution, f"--region={region}", f"--project={project}",
+                "--quiet"])
+        out.write(f"hostcheck: Google execution {execution} deleted\n")
+
+
+def hostcheck_compare(folder, out):
+    """Every host's digests in `folder` (`local.json`, `google.json`, `cloudflare-*.json`, each
+    `{"digests": …}`) side by side: the core (every function's grid and the planted tables) of
+    each against the first's, the seasons' tables where both computed them. Returns whether all
+    agree."""
+    runs = []
+    for path in sorted(Path(folder).glob("*.json")):
+        runs.append((path.stem, json.loads(path.read_text())["digests"]))
+    if len(runs) < 2:
+        raise SystemExit(f"ERROR: {folder} holds fewer than two hosts' digests")
+    first_name, first = runs[0]
+    agree = True
+    for name, d in runs:
+        same_core = d["core"] == first["core"]
+        seasons = "not computed"
+        if "seasons_all" in d:
+            other = next((x for _, x in runs if "seasons_all" in x), None)
+            seasons = "equal" if other is not None and d["seasons_all"] == other["seasons_all"] else "DIFFER"
+            agree = agree and seasons == "equal"
+        agree = agree and same_core
+        host = d["host"]
+        # The library's own tables (scipy, the release before): shown, not promised.
+        library = "not computed" if "library" not in d else (
+            "equal" if d["library"] == first.get("library") else "differs from " + first_name)
+        out.write(f"hostcheck: {name}: {host['machine']} cpu={host['cpu']!r} avx512f={host['avx512f']}"
+                  f" core={d['core']} ({'equal' if same_core else 'DIFFERS from ' + first_name}) seasons {seasons};"
+                  f" the library's tables: {library}"
+                  + (f", seasons {d['seasons_library']}" if "seasons_library" in d else "") + "\n")
+    out.write(f"hostcheck: {'every host agrees' if agree else 'the hosts DIFFER'}\n")
+    return agree
+
+
+def measure(args, out):
+    cf = Cloudflare()
     sizes = parse_sizes(args.sizes)
     outdir = Path(args.out)
     outdir.mkdir(parents=True, exist_ok=True)
-    tag = datetime.now(timezone.utc).strftime("%Y%m%dt%H%M%Sz")
     with tempfile.TemporaryDirectory(prefix="watcher-measure-") as work:
         try:
-            built = subprocess.run(
-                [sys.executable, str(BACKEND / "watcher_measure" / "image.py"), "--backend", str(BACKEND),
-                 "--data", args.data, "--repository", rehearsal_name(NAME), "--tag", tag, "--work", work],
-                env=cf.env, capture_output=True, text=True, timeout=3600)
-            if built.returncode != 0:
-                raise SystemExit(f"ERROR: the image build failed: {built.stderr.strip()[-1500:]}")
-            ref = built.stdout.strip().splitlines()[-1]
-            out.write(f"measure: image {ref}\n")
-            config = Path(work) / "wrangler.json"
-            config.write_text(json.dumps(wrangler_config(ref, cf.account, stand_in_address(names, project)), indent=1))
-            deployed = cf.wrangler(["deploy", "--config", str(config)], check=False)
-            if deployed.returncode != 0:
-                raise SystemExit(f"ERROR: wrangler deploy failed: {(deployed.stdout + deployed.stderr).strip()[-2500:]}")
-            out.write(f"measure: Worker and container application {NAME} deployed\n")
-            key = secrets.token_urlsafe(32)
-            values = {
-                "MEASURE_KEY": key,
-                "R2_ACCOUNT_ID": cf.account,
-                "R2_KEY_ID": google_secret(names["MATCHDAY_R2_KEY_ID_SECRET"], project),
-                "R2_SECRET": google_secret(names["MATCHDAY_R2_SECRET_SECRET"], project),
-                "ROW_STORE_TOKEN": google_secret(names["MATCHDAY_ROW_STORE_TOKEN_SECRET"], project),
-                "STAND_IN_KEY": google_secret(names["MATCHDAY_TBA_KEY_SECRET"], project),
-            }
-            for secret_name, value in values.items():
-                put = cf.wrangler(["secret", "put", secret_name, "--config", str(config)], input_text=value, check=False)
-                if put.returncode != 0:
-                    raise SystemExit(f"ERROR: the Worker secret {secret_name} was not set: {put.stderr.strip()[-500:]}")
-            del values
-            box = Box(cf.workers_dev_host(), key)
-            answered = wait_worker(box)
-            out.write(f"measure: the Worker answers at its workers.dev address after {answered} s\n")
+            box = deploy_box(cf, args.data, work, out)
             if args.restart_only:
                 vcpu, mib, label = parse_sizes(args.restart_only)[0]
                 out.write(f"measure: restart only, on {label}\n")
@@ -442,6 +614,17 @@ def main(argv=None):
     m.add_argument("--rows", choices=("send", "fake"), default="send",
                    help="send: rows to the rehearsal's row store; fake: the suite's in-memory row store in the container")
     m.add_argument("--restart-only",help="VCPUxMEMORY_MIB: time only the new start after a stop, on this shape")
+    h = sub.add_parser("hostcheck", help="the host check in STARTS separate Cloudflare container starts")
+    h.add_argument("--out", required=True)
+    h.add_argument("--data", required=True)
+    h.add_argument("--starts", type=int, default=3)
+    h.add_argument("--project", required=True, help="the Google project the rehearsal's secrets are read in")
+    g = sub.add_parser("hostcheck-google", help="the host check in one execution of the rehearsal's fill job")
+    g.add_argument("--out", required=True)
+    g.add_argument("--region", default="us-central1")
+    g.add_argument("--project", required=True, help="the Google project of the rehearsal's fill job")
+    c = sub.add_parser("hostcheck-compare", help="every host's digests in a folder, side by side")
+    c.add_argument("--out", required=True)
     sub.add_parser("remove")
     args = ap.parse_args(argv)
     # A stop (SIGTERM, or SIGINT, which a shell's background job ignores by default) ends the
@@ -450,6 +633,15 @@ def main(argv=None):
         signal.signal(signo, lambda n, _frame: sys.exit(f"stopped by signal {n}"))
     if args.cmd == "measure":
         measure(args, sys.stdout)
+    elif args.cmd == "hostcheck":
+        os.environ["PROJECT_ID"] = args.project
+        hostcheck(args, sys.stdout)
+    elif args.cmd == "hostcheck-google":
+        os.environ["PROJECT_ID"] = args.project
+        hostcheck_google(args, sys.stdout)
+    elif args.cmd == "hostcheck-compare":
+        if not hostcheck_compare(args.out, sys.stdout):
+            sys.exit(1)
     else:
         remove(Cloudflare(), sys.stdout)
 

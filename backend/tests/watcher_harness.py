@@ -286,7 +286,14 @@ class Slice:
         its reader over TBA's session, the rating steps, ``post_process``, the prune and
         ``publish_curr_year``), into its own site bucket: every row it sends
         (``table/key`` -> hash) and every prepared file a page reads (``prepared``). Run
-        twice, so its tables, which ``events/all`` and the prune read, are its own."""
+        twice, so its tables, which ``events/all`` and the prune read, are its own. The
+        normalised-EPA tables the process keeps (``agg._TABLES``, keyed by the season teams'
+        EPAs) are emptied first, so the tick fits its own table and is never handed the one the
+        watcher's computation fitted: a table that depended on anything but those EPAs would
+        differ here instead of passing unseen."""
+        from src.data.epa import agg
+
+        agg.forget_norm_epa_tables()
         sent: List[Any] = []
 
         def publish_rows(year: int, objs: Any, teams: Any, **kwargs: Any) -> bool:

@@ -3,6 +3,7 @@
 from statistics import NormalDist
 
 from records_data import team_year
+from src.models.epa.fixed_math import normal_inv_cdf
 from src.site import records_teams
 from src.site.records_teams import (
     IMPROVED_CLIP,
@@ -25,15 +26,24 @@ def ty(team, start, now, count=12):
 
 def test_the_weight_above_the_middle_is_one_named_constant():
     assert IMPROVED_UPPER_WEIGHT == 1.5
-    q = NormalDist().inv_cdf(0.84)
+    q = normal_inv_cdf(0.84)
     assert standing(0.84) == q * IMPROVED_UPPER_WEIGHT
-    assert standing(0.16) == NormalDist().inv_cdf(0.16)
+    assert standing(0.16) == normal_inv_cdf(0.16)
     assert standing(0.5) == 0
+
+
+def test_the_quantile_is_the_normal_inverse_the_same_on_every_machine():
+    """CPython's ``NormalDist.inv_cdf`` is its C copy, compiled per platform (on this aarch64
+    machine it differs from the same algorithm in plain Python in the last bit at 0.84, where no
+    logarithm is taken: the compiler fuses its multiply-adds); the quantile is `fixed_math`'s,
+    within a bound that leaves room for any host's own rounding."""
+    for p in (0.0005, 0.01, 0.16, 0.5, 0.84, 0.99, 0.9995):
+        assert abs(normal_inv_cdf(p) - NormalDist().inv_cdf(p)) <= 1e-14 * max(1.0, abs(NormalDist().inv_cdf(p)))
 
 
 def test_percentiles_are_held_inside_the_clip_before_the_quantile():
     assert IMPROVED_CLIP == (0.0005, 0.9995)
-    assert standing(0.0) == standing(0.0005) == NormalDist().inv_cdf(0.0005)
+    assert standing(0.0) == standing(0.0005) == normal_inv_cdf(0.0005)
     assert standing(1.0) == standing(0.9995)
 
 
