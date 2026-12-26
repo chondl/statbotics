@@ -7,7 +7,9 @@
 Its steps, in order; the first that fails stops the command with
 `matchday: stopped at <step>: <why>` and exit 1, and nothing after it runs:
 
-1. `checks`: the recording and the traffic file exist in the inputs bucket; the rehearsal's
+1. `checks`: the recording and the traffic file exist in the inputs bucket, and each past
+   season's recording matchday.env's `MATCHDAY_PAST_SEASONS` names in the rehearsal bucket's
+   `recordings/` (`make matchday-record-past`); the rehearsal's
    secrets exist (the R2 pair `deploy.sh matchday-secrets` derives from the rig's Cloudflare
    token among them); the release live in production holds `backend/matchday`, the four
    production changes and the isolation guards;
@@ -264,13 +266,30 @@ def pipeline_url(s, cfg):
     return f"https://{s['MATCHDAY_PIPELINE_SERVICE']}-{cfg['project_number']}.{cfg['region']}.run.app"
 
 
+def past_recordings(s, season):
+    """The stand-in's STAND_IN_PAST_RECORDINGS: each season matchday.env's MATCHDAY_PAST_SEASONS
+    names (comma-separated, each before the run's season), its recording in the rehearsal
+    bucket's recordings/ (backend `matchday.record_past` writes it there, the setup's emptying
+    keeps it); `none` for none."""
+    text = s["MATCHDAY_PAST_SEASONS"]
+    if text == "none":
+        return "none"
+    seasons = text.split(",")
+    if not all(y.isdigit() and len(y) == 4 and int(y) < season for y in seasons):
+        raise Stop(f"MATCHDAY_PAST_SEASONS={text!r} in matchday.env is not `none` nor seasons before {season}"
+                   " separated by commas")
+    return ",".join(f"gs://{s['MATCHDAY_GCS_BUCKET']}/{s['MATCHDAY_RECORDINGS_PREFIX']}/{y}/" for y in seasons)
+
+
 def stand_in_spec(revision, s, cfg):
-    """The stand-in, the first part deployed: its address is read from Cloud Run after."""
+    """The stand-in, the first part deployed: its address is read from Cloud Run after. It
+    answers from the run's recording and the past seasons' recordings (`past_recordings`)."""
     account = account_email(s["MATCHDAY_ACCOUNT"], cfg["project"])
     return {
         "name": s["MATCHDAY_STAND_IN_SERVICE"],
         "env": {"CLOCK_PLAN": cfg["plan_text"], "STAND_IN_DISTURBANCES": cfg["disturbances_text"],
-                "STAND_IN_RECORDING": cfg["recording"]},
+                "STAND_IN_RECORDING": cfg["recording"],
+                "STAND_IN_PAST_RECORDINGS": past_recordings(s, cfg["season"])},
         "secrets": {"STAND_IN_KEY": s["MATCHDAY_TBA_KEY_SECRET"] + ":latest"},
         "flags": STAND_IN_FLAGS + [f"--service-account={account}", "--command=python,-m,matchday.stand_in"],
     }
@@ -531,6 +550,8 @@ RELEASE_HOLDS = (
     ("backend/src/constants.py", "settings.refuse_outside_the_rehearsal()"),
     ("backend/src/google/site_store.py", "settings.rehearsal_r2_bucket(bucket)"),
     ("backend/matchday/isolation.py", None),
+    # The stand-in that serves past seasons' recordings beside the run's (STAND_IN_PAST_RECORDINGS).
+    ("backend/matchday/stand_in/__main__.py", "STAND_IN_PAST_RECORDINGS"),
 )
 # What a watcher run needs of the release besides (the watcher plan's units 3 to 5): the watcher,
 # its store and copy of past seasons, the conductor's controls and the watcher's line files.
@@ -561,6 +582,11 @@ def step_checks(cmd):
     recording = f"{inputs}/{s['MATCHDAY_RECORDINGS_PREFIX']}/{cmd.cfg['season']}/"
     cmd.cfg["recording"] = recording
     cmd.gcloud("storage", "ls", recording + "manifest.json", what=f"the recording {recording}manifest.json")
+    past = past_recordings(s, cmd.cfg["season"])
+    for location in ([] if past == "none" else past.split(",")):
+        season = location.rstrip("/").rsplit("/", 1)[1]
+        cmd.gcloud("storage", "ls", location + "manifest.json",
+                   what=f"the past recording {location}manifest.json (make matchday-record-past SEASON={season} makes it)")
     cmd.gcloud("storage", "ls", f"{inputs}/{s['MATCHDAY_TRAFFIC_FILE']}", what="the traffic file")
     listed = cmd.gcloud("secrets", "list", "--filter=name:matchday-", "--format=value(name)").split()
     held = {n.rsplit("/", 1)[-1] for n in listed}

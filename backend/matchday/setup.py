@@ -50,6 +50,9 @@ FIRST_SEASON = 2002
 # "Interfaces between the units", the store's keys).
 PAST_COPY = "watcher/parquet/past/"
 WATCHER_TABLES = "watcher/parquet/"
+# The past seasons' recordings in the rehearsal bucket (`matchday.record_past`): the stand-in
+# reads them at every run, and nothing remakes them, so every emptying keeps them.
+RECORDINGS = _ENV["MATCHDAY_RECORDINGS_PREFIX"] + "/"
 PIPELINES = ("google", "watcher", "watcher-cloudflare")
 # Deletes in flight at once in the rehearsal's Google bucket (`empty`), as the blob
 # collection's `storage.GC_DELETE_WORKERS`.
@@ -162,8 +165,8 @@ def watcher_kept(season: int) -> List[str]:
 
 
 def empty(buckets: Buckets, keep: List[str], keep_private: Sequence[str] = (), google_only: bool = False) -> None:
-    """Deletes every object of the rehearsal bucket not in `keep` (the copy's list), every
-    object of the site bucket, and every object of the private bucket but those under a
+    """Deletes every object of the rehearsal bucket not in `keep` (the copy's list) nor under
+    `RECORDINGS` (the past seasons' recordings), every object of the site bucket, and every object of the private bucket but those under a
     prefix of `keep_private` (a watcher run's `watcher_kept`; none for the tick's). Refuses,
     before deleting anything, any bucket whose name is not the one `matchday.env` gives for
     its place. With `google_only` (a watcher run's end, before its reference publish:
@@ -171,7 +174,7 @@ def empty(buckets: Buckets, keep: List[str], keep_private: Sequence[str] = (), g
     they are."""
     _check_all(buckets)
     kept = set(keep)
-    gone = [b for b in buckets.rehearsal.list_blobs() if b.name not in kept]
+    gone = [b for b in buckets.rehearsal.list_blobs() if b.name not in kept and not b.name.startswith(RECORDINGS)]
     # Google deletes one object per request, and google-cloud-storage's `delete_blobs` sends
     # them one after another: after a whole day's run (164,204 objects left in `v2/`, Wed
     # 2026-12-23) that was about 34 a second, longer than the job's time limit. So in

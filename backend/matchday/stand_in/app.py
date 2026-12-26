@@ -12,7 +12,13 @@ and the health read.
 - Each answer waits its drawn time; an answer drawn unanswered is held for `HOLD_S`, past
   every client's time-out (the pipeline's is 30 s), then answered 504, which no client is
   still waiting for.
-- `GET /_stand-in/health`: 200 once the recording is open, 503 before.
+- `GET /_stand-in/health`: 200 once the recordings are open, naming each (season, paths,
+  fetch time, recorder), 503 before.
+- Past seasons' recordings beside the main one (a past-season run's ingest): a path of a past
+  recording's season is answered from it alone, as recorded at every time
+  (`timeline.past_answer`); every other path, TBA's team pages among them, from the main
+  recording. A past recording made from production's TBA cache (`matchday.record_past`)
+  holds TBA's last 200 answer per path as JSON, not TBA's bytes, and no answer time.
 
 How each behaviour is known; the believed ones are the first suspects when production
 disagrees (calibration: `make matchday-calibrate`).
@@ -75,14 +81,14 @@ BELIEVED:
 """
 import asyncio
 from datetime import datetime
-from typing import Any, Awaitable, Callable, Dict, Optional
+from typing import Any, Awaitable, Callable, Dict, Optional, Sequence, Tuple
 
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from matchday.recording import Recording
+from matchday.recording import Recording, season_of
 from matchday.stand_in import timeline
 from matchday.stand_in.timeline import Disturbances
 from src import clock
@@ -95,23 +101,55 @@ UNAUTHORISED = {"Error": "X-TBA-Auth-Key is invalid. Please get an access key at
 
 
 class StandIn:
-    """The service's state: the recording once open, and the paths asked and not recorded."""
+    """The service's state: the recordings once open, and the paths asked and not recorded.
+
+    `opener` opens the main recording (the rehearsed season's); `past_opener` the past seasons'
+    recordings, none or more, each of an earlier season than the main one and no two of one
+    season. Each path has one owner: a path of a past recording's season
+    (`recording.season_of`) is that recording's, every other path the main recording's; a path
+    its owner does not hold is "not recorded", never looked for in another recording."""
 
     def __init__(self, key: str, plan: Plan, dist: Disturbances, opener: Callable[[], Recording],
+                 past_opener: Callable[[], Sequence[Recording]],
                  wall: Callable[[], datetime] = clock.wall_now,
                  sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep) -> None:
         self.key = key
         self.plan = plan
         self.dist = dist
         self.opener = opener
+        self.past_opener = past_opener
         self.wall = wall
         self.sleep = sleep
         self.recording: Optional[Recording] = None
+        self.past: Dict[int, Recording] = {}
         self.unrecorded: Dict[str, None] = {}
         self.first_etag: Dict[str, str] = {}
 
+    def _open_all(self) -> Tuple[Recording, Dict[int, Recording]]:
+        main = self.opener()
+        past: Dict[int, Recording] = {}
+        for rec in self.past_opener():
+            season = rec.manifest.season
+            if season >= main.manifest.season:
+                raise ValueError(f"a past recording of {season} beside the main recording of {main.manifest.season}:"
+                                 " a past recording is of an earlier season")
+            if season in past:
+                raise ValueError(f"a second past recording of {season}: one recording a season")
+            past[season] = rec
+        return main, past
+
     async def open(self) -> None:
-        self.recording = await asyncio.get_running_loop().run_in_executor(None, self.opener)
+        main, past = await asyncio.get_running_loop().run_in_executor(None, self._open_all)
+        self.past = past
+        self.recording = main
+
+    def answer(self, path: str, at: datetime) -> Optional[timeline.Answer]:
+        """The answer of the path's one owner (the class's rule)."""
+        assert self.recording is not None
+        season = season_of(path)
+        if season is not None and season in self.past:
+            return timeline.past_answer(self.past[season], path, at, self.dist, self.recording.manifest.answer_ms)
+        return timeline.answer(self.recording, path, at, self.dist)
 
     async def tba(self, request: Request) -> Response:
         if request.headers.get("x-tba-auth-key") != self.key:
@@ -120,7 +158,7 @@ class StandIn:
             return JSONResponse({"stand_in": "recording not open"}, status_code=503)
         path = request.path_params["path"]
         at = clock.rehearsal_time(self.plan, self.wall())
-        got = timeline.answer(self.recording, path, at, self.dist)
+        got = self.answer(path, at)
         if got is None:
             self.unrecorded[path] = None
             return JSONResponse({"stand_in": "not recorded", "path": path}, status_code=422)
@@ -142,8 +180,12 @@ class StandIn:
     async def health(self, request: Request) -> Response:
         if self.recording is None:
             return JSONResponse({"stand_in": "recording not open"}, status_code=503)
+        recordings = [self.recording] + [self.past[s] for s in sorted(self.past, reverse=True)]
         return JSONResponse({"stand_in": "open", "paths": len(self.recording.paths()),
-                             "fetched_at": self.recording.manifest.fetched_at})
+                             "fetched_at": self.recording.manifest.fetched_at,
+                             "recordings": [{"season": r.manifest.season, "paths": len(r.paths()),
+                                             "fetched_at": r.manifest.fetched_at, "recorder": r.manifest.recorder}
+                                            for r in recordings]})
 
 
 def make_app(stand_in: StandIn) -> Starlette:
