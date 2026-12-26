@@ -51,6 +51,9 @@ import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TESTDATA_R2 = os.path.join(HERE, "testdata", "r2")
+# From this size a JSON object's v4 GET carries a weak ETag (seen at 51 bytes and above, not at 29,
+# Sat 2026-12-26; the size between is believed).
+WEAK_ETAG_FROM_BYTES = 50
 TESTDATA_CLOUDFLARE = os.path.join(HERE, "testdata", "cloudflare")
 
 
@@ -100,6 +103,7 @@ class CloudflareModel:
         self.scripts = {}  # Worker name -> its bindings
         self.applications = []  # container applications, {"id", "name"}
         self.zones = [{"id": "zone1", "name": "popcornpenguins.com"}]
+        self.armed = []  # (method, "{script}.{subdomain}/{path}", authorization) at workers.dev
 
     def _workers(self, method, rest, body, headers):
         """/workers/scripts/{name}[/settings] and /containers/applications[/{id}]."""
@@ -120,6 +124,10 @@ class CloudflareModel:
                 self.scripts[name] = [kept[b["name"]] if b["type"] == "inherit" else b
                                       for b in json.loads(part)["bindings"]]
                 return _ok({})
+        if rest == ["workers", "subdomain"] and method == "GET":
+            # SEEN (the rehearsal's starter address, matchday_watcher.starter_address, read in every
+            # watcher-cloudflare run): `result.subdomain`, the account's workers.dev subdomain.
+            return _ok({"subdomain": "planted-sub"})
         if rest[:2] == ["containers", "applications"]:
             if len(rest) == 2 and method == "GET":
                 return _ok(list(self.applications))
@@ -136,16 +144,25 @@ class CloudflareModel:
         the token): If-None-Match: * over an existing object, If-Match with an ETag the object no
         longer has, and If-Match while the object does not exist each answer 412 with an XML
         `PreconditionFailed` and write nothing; a PUT whose condition holds answers 200, an empty
-        body and the new ETag quoted in its header, the same quoted MD5 the v4 GET answers.
+        body and the new ETag quoted in its header, the same quoted MD5 the S3 GET answers (the
+        v4 GET answers a JSON object of 51 bytes or more with it weak, `W/"<MD5>"`).
         SEEN Fri 2026-12-25 (testdata/r2/s3-get-other-key-id.json, a read-only GET): a request
         signed with a key id that is not the account's answers 401 with an XML `Unauthorized`."""
         if not headers.get("authorization", "").startswith("AWS4-HMAC-SHA256 Credential=planted-token-id/"):
             seen = seen_answer(TESTDATA_R2, "s3-get-other-key-id.json")
             return seen["status"], seen["headers"], seen["body"].encode()
-        if method != "PUT" or bucket not in self.buckets:
+        if method not in ("PUT", "GET") or bucket not in self.buckets:
             return 404, {"content-type": "application/xml"}, b"<Error><Code>NoSuchBucket</Code></Error>"
         objects = self.buckets[bucket]
         held = objects.get(key)
+        if method == "GET":
+            # SEEN Sat 2026-12-26 (the observations' probes): R2's S3 interface answers an
+            # object's GET with its strong ETag, the quoted MD5, whatever its type and size.
+            # An absent key's GET is 404 NoSuchKey (seen the same day: get_tagged read None).
+            if held is None:
+                return 404, {"content-type": "application/xml"}, (
+                    b'<?xml version="1.0" encoding="UTF-8"?><Error><Code>NoSuchKey</Code></Error>')
+            return 200, {"content-type": held[1], "etag": f'"{_md5(held[0])}"'}, held[0]
         if_match, if_none = headers.get("if-match"), headers.get("if-none-match")
         if (if_match is not None and (held is None or if_match.strip('"') != _md5(held[0]))) or (
             if_none == "*" and held is not None
@@ -172,6 +189,13 @@ class CloudflareModel:
             if m == method and path.startswith(prefix):
                 return _err(status, 10000, "made to fail by the test")
         parts = path.split("/")
+        if parts[1] == "workers.dev":
+            # A starter's workers.dev address, `/workers.dev/{script}.{subdomain}/{path}`: the
+            # deploy's arm, answered as the starter answers it (watcher-starter/src/index.ts, held
+            # by watcher-starter/test/arm.test.ts to the contract's `resources.starter.arm`): every
+            # request kept in `armed`, 200 {"armed": true}.
+            self.armed.append((method, "/".join(parts[2:]), headers.get("authorization")))
+            return _json(200, {"armed": True})
         if parts[1:3] != ["client", "v4"]:
             return self._s3(method, parts[1], urllib.parse.unquote("/".join(parts[2:])), body, headers)
         if parts[1:4] == ["client", "v4", "zones"]:
@@ -215,6 +239,12 @@ class CloudflareModel:
             if key not in objects:
                 return _err(404, 10007, "The specified key does not exist.")
             data, ctype = objects[key]
+            # SEEN Sat 2026-12-26 (testdata/r2/object-get-weak-etag.json): a JSON object of 51
+            # bytes or more is answered with no content-length and a weak ETag, W/"<MD5>", which
+            # R2's S3 interface does not take as If-Match (412); one of 29 bytes, and every
+            # application/octet-stream object, with the strong one. The size between is believed.
+            if ctype.startswith("application/json") and len(data) >= WEAK_ETAG_FROM_BYTES:
+                return 200, {"content-type": ctype, "etag": f'W/"{_md5(data)}"'}, data
             return 200, {"content-type": ctype, "etag": f'"{_md5(data)}"'}, data
         if method == "PUT":  # as object-put.json: the size is a string, the ETag the unquoted MD5
             # SEEN Thu 2026-12-24 (testdata/r2/conditional-*.json): the v4 object interface
@@ -359,6 +389,8 @@ class FakeServices:
                     model = outer.cloudflare
                 elif path.startswith("/s3/"):  # R2's S3 interface, handed on path style
                     model, path = outer.cloudflare, path[len("/s3"):]
+                elif path.startswith("/workers.dev/"):  # a starter's workers.dev address
+                    model = outer.cloudflare
                 elif url.path.startswith("/api/"):
                     model = outer.sentry
                 else:
@@ -386,6 +418,11 @@ class FakeServices:
     def s3(self):
         """R2's S3 interface (make's R2_S3, the scripts' --s3)."""
         return self.url + "/s3"
+
+    @property
+    def workers_dev(self):
+        """A starter's workers.dev address (make's WORKERS_DEV, the scripts' --workers-dev)."""
+        return self.url + "/workers.dev/{starter}.{subdomain}"
 
     def dsn(self, project="1"):
         return f"http://publickey@127.0.0.1:{self.server.server_address[1]}/{project}"

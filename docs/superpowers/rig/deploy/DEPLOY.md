@@ -544,18 +544,40 @@ check until then). Ship 2 (release `bbcd0dc214ab`) shipped Thu 2026-12-24 15:27 
 (`site_static: build z_IEKvCJY4H73pYx1Xxia shipped`; `live_at` 2026-12-24T23:27:46Z). The
 matching ship (release `6e0356c3cf41`) shipped Fri 2026-12-25 20:13 PT (`site_static: build
 HNw1Cx5lEt_v9L0t-Cbce shipped`, `ship: live in 454 s` from its start at 2026-12-26T04:06:17Z),
-so ship 3's earliest time is Fri 2027-01-01 20:14 PT. Ship 3 precedes the writer switch (W2 of
-[the watcher-in-production design](../../specs/2026-12-24-watcher-in-production-design.md#the-ships-in-time)):
-it is an ordinary ship under `DATA_WRITER=tick`, and `writer-switch` refuses to begin while the
-release still has `SEASON_WIDE_FIELDS`, so the production watcher only ever writes the old
-fields left out.
+so ship 3's earliest time is Fri 2027-01-01 20:14 PT. Ship 3 and the writer switch (W2 of
+[the watcher-in-production design](../../specs/2026-12-24-watcher-in-production-design.md#the-ships-in-time))
+come in either order (the owner's decision of Fri 2026-12-25). Which fields a release writes is
+decided by the release alone: no production process is given `SEASON_WIDE_FIELDS`, so a release
+before ship 3 writes the old fields embedded in the tick and in a production watcher alike,
+byte-equal, and the release of ship 3 leaves them out in both.
+
+- **Ship 3 under the tick** is an ordinary ship; the tick leaves the old fields out of each file
+  as it renders it again, the team files at its next full cycle.
+- **Ship 3 under the watcher** is the ordinary hand-over (below, "Every later ship under the
+  watcher"): the new release's watcher renders every file at its first cycle and writes those
+  whose bytes differ, every event file and team file of the live season and the season figures
+  file, whose `event_digests` follow them in the same index write, with their live copies and the
+  index. As at every ship of a new release, it builds every row again under the new code
+  version (about 40,000 for 2027) and sends those whose bytes differ: none, since ship 3
+  changes no row. On production's index of Sun 2026-12-20 that is about 8,820 files and
+  as many Class A writes (224 event files of 2027, 8,597 team files), with purges of the index,
+  the season figures file's live copy and the home files. No score is pending in January, so no
+  `watcher-behind` and no lateness; `handover-check` sees the new watcher ready before that
+  cycle. Contained: `backend/tests/test_watcher_ship_3.py`.
+
+Before ship 3 under the watcher a score would cost the embedded set (one qualification score of
+the recorded season: 2,212 files, 2,267 writes, 60 purge addresses in 2 requests, 2,658 rows;
+left out 45 files, 60 writes, 20 purge addresses, the same rows; `make season-file-volume
+DAY=2026-03-21 SEASON_WIDE_FIELDS=embedded`, measured Fri 2026-12-25); the first 2027 event is on
+Sat 2027-02-20, after ship 3's earliest time.
 
 **The rehearsal runs the old fields left out from ship 1 on.** `backend/matchday/matchday.env`
 sets `MATCHDAY_SEASON_WIDE_FIELDS=left_out`, which the rig gives the rehearsal pipeline, its
 fill job (the reference publish) and its watcher as `SEASON_WIDE_FIELDS`, so the rehearsal
 writes as production will after ship 3 (§12, "The rehearsal's watcher"). Production never
 holds it: the settings guard refuses `left_out` in any process that is not a rehearsal
-process, and no roll or job of production is given it.
+process, and no roll, job or production watcher's container is given it (the production
+starter's settings leave it out, `watcher_deploy.container_settings`).
 
 ### The writer switch
 
@@ -585,13 +607,15 @@ them (under a watcher, `starter-deploy` deploys the new release, which is the ha
 
 From `tick` to `watcher` (W2: `DATA_WRITER=watcher` merged and shipped):
 
-1. `writer-switch-prepare` checks, from the stores themselves, that Google's `manifest.json`
-   has `trailing_year` null and no entry of the trailing season beside its Parquet tables (the
-   window close has run), that this release's `python3 -m src.settings --list watcher` names
-   no `SEASON_WIDE_FIELDS` (season-file ship 3 has shipped), and that the record is a settled
-   tick whose index the tick wrote last. One false: `writer-switch: refused: <reason>`, the
-   ship ends `ship: failed (writer-switch-prepare)` and nothing has changed. All true: the
-   record becomes `switching` at `prepared`.
+1. `writer-switch-prepare` checks that the record is a settled tick whose index the tick wrote
+   last. False: `writer-switch: refused: <reason>`, the ship ends `ship: failed
+   (writer-switch-prepare)` and nothing has changed. True: it prints `writer-switch: starting
+   trailing_year=<year|none> season_wide_fields=<embedded|left_out>` (the trailing season
+   Google's `manifest.json` still names, and whether this release's `python3 -m src.settings
+   --list watcher` names `SEASON_WIDE_FIELDS`: `embedded` before season-file ship 3) and the
+   record becomes `switching` at `prepared`. The switch waits neither for 2026's window close
+   nor for season-file ship 3 (below, "2026's window close and the writer switch"; §1, "The
+   season-file ships").
 2. `roll` rolls the server with `WATCHER_RUNS=starter`. `writer-switch` then records
    `refusing`, pauses the five scheduler jobs by name (`paused`; no pause window), and waits
    until no run is open by its record and no Cloud Run execution of production runs
@@ -608,15 +632,79 @@ From `tick` to `watcher` (W2: `DATA_WRITER=watcher` merged and shipped):
    `required` through Cloudflare's script settings, read back (`holder`, which also records the
    index as the watcher's: from here a watcher may write); a `resync` request is added to the
    request list and the production starter `statbotics-watcher` is deployed with the release's
-   image and its secrets (`starter`).
+   image and its secrets, its workers.dev address on, then armed: `POST /arm` there with the
+   bearer token derived from the starter's name and the deploy token (`starter-arm: the grant's
+   alarm set at once`), so the grant's first alarm does not wait for the Worker's cron (seen 8.0
+   and 9.5 minutes after a deploy); asked 5 s apart for at most 120 s of wall time, each try's
+   time-out at most 5 s, and a starter that does not answer in that time, or answers 401,
+   fails the step (`starter`). At a later ship under a settled watcher an unanswered arm fails
+   `starter-deploy` only when the grant's calendar is older than 150 s; over a cycling grant
+   it prints `starter-arm: not answered (…); the grant cycles …` and the ship goes on.
 4. The step waits until the grant's calendar names a ready watcher of this release and the
-   source `watcher` has finished a cycle (bounded by 900 s), prints `writer-switch: first
+   source `watcher` has finished a cycle (bounded by 900 s from the starter's deploy: about
+   190 s of it used at the observations' figures, derived), prints `writer-switch: first
    cycle files_written=<n> rows_written=<n> row_code=<v>/<g> adopted=<v>/<g>` (the cycle's
    figures and the watcher's own row code from its cycle line at Sentry; the adopted records'
    row code, the tick's, from the teams table's last-sent record in the private bucket after
-   the adoption; when the two differ the first cycle sends every row once), records
+   the adoption; when the two differ the first cycle builds every row again and sends those
+   whose bytes differ, none when the two codes make the same bytes), records
    `first-cycle`, writes the judging starts of the watcher's group (`failure_check.py
    --judged-since watcher`), and settles the record at `watcher`.
+
+**What to expect at the switch** (the design's "W2's gates after the observations"):
+
+- *Before it*: Google's row store ledger owes nothing; `writer-switch-prepare` refuses the
+  switch otherwise (`writer-switch: refused: Google's row store ledger owes <n> rows (…)`), the
+  record unchanged. The daily sweep pays every entry, so a switch the day after a ship that
+  changed `backend/src` finds it paid.
+- *No writer for about 9 to 9.5 minutes* (derived) from the drain's end to the first cycle's
+  writes: the adoption 350 to 367 s (seen), the holder about 5 s (derived), the request and the
+  starter's deploy 18 to 23 s (seen), the arm and first alarm a few seconds (believed), the
+  container's start and rebuild 131 s (seen), the first cycle's hand-over about 38 s (seen). A
+  change at TBA in that time reaches the site at the first cycle.
+- *The first cycle's rows*: `rows_written` near 0 on a day without play (derived). Rows are sent
+  only where their bytes differ from the adopted records'; the row code (`row_code=` beside
+  `adopted=`) decides only which rows are built again. Equal codes are expected (one commit,
+  pinned packages, the digest version `9b9da2a5` seen in both images); were they to differ,
+  every row (about 48,000 for 2026 and the teams, a few hundred for 2027) would be built again,
+  about 1 to 2 minutes more in the first cycle (21.8 s for 40,293 rows on an aarch64 Linux
+  machine, 3 to 5 times that in production's processes; derived), still sent only where the
+  bytes differ. Were every
+  row sent, about 53 s at 908 rows a second (the rehearsal's first watcher, seen, which started
+  from records its setup had emptied). No alert follows either way: nothing judged under the
+  watcher counts a row debt, and the API answers the same bytes throughout.
+- *What can mail the owner*: Sentry's uptime monitor (two failed failure-check calls in a row,
+  5 minutes apart, then the recovery) and a Sentry error (a newly failing source, a run's
+  uncaught exception, a route error). During the switch the check judges `writer-switch` alone,
+  late only past the record's `bound_at`, so a switch whose steps keep their bounds mails
+  nothing; the adoption's job sends `run-failed` if it raises. Once the record is `watcher`, a
+  newly failing source of the watcher's group mails: `starter` (`purge-failed`,
+  `requests-refused`, `request-refused`, `past-refused`), `watcher` (`watcher-differs` after
+  the first night's pass, `watcher-lease-lost`), `watcher-nightly` (late 26 h after its last
+  pass), `past-season-run` (`past-run-ended`, as for 2026's window close when the switch comes
+  first). A put-back or the way back mails only if a step outlives its bound or the return job
+  or the full cycle raises; the tick resumes with the watcher's records and a ledger holding
+  only what no watcher cycle proved paid, counted from the return (the return job), so no
+  `row-store-owed` follows from the switch, while a failure
+  that stood in a tick source's record before the switch stands again.
+
+**2026's window close and the writer switch, in either order.** A switch after the tick's
+window close (Mon 2026-12-28 00:00 PT and the first tick after it) starts from an index with
+`trailing_year` null: the grant queues nothing, and `event/2026mnbt2`'s object goes with the
+blob collection's next nightly run if one comes before the switch. A switch before it starts from
+an index naming 2026: the watcher computes 2026 as a live season, and at 00:00 PT the grant
+queues a past-season run with `close` for 2026, whose result is handed over at once and
+installed (the index write that names 2026's new epoch and drops its entries, its Events order
+files settled after it), equal to the tick's window close; no nightly pass starts until then,
+and `event/2026mnbt2`'s object stays, unnamed, until G1. A switch whose adoption and starter
+come after 00:00 PT while the tick, paused, never closed 2026 gets the close too, once: the
+adoption takes the past seasons from the index it adopts, which still names 2026 as trailing,
+so 2026 stays out of the past copy whatever the clock; the first ready watcher's `GET /ready`
+names it, and the grant owes and queues the close (the design, "2026's window close in either
+order"; `backend/tests/test_watcher_window_close.py`). The grant's line `{"request": "window
+close", "year": 2026, …}` (and `"window close owed"` in the last case) says when. A way back
+after the watcher's close retires 2026 in Google's index too (the return job), so the tick does
+not close it again.
 
 **The put-back.** A step that fails, or a bound that passes, puts the tick back inside the
 same step: `writer-switch: put back from <writer> <step>: <reason>`, then the steps of the
@@ -659,7 +747,9 @@ an earlier ship left past its bound is taken up again with a bound of its own (`
 resumed returning …`), so the next ship finishes it. Then it runs the return job
 `statbotics-return` (`python -m src.watcher.return_to_tick`, source `writer-switch-jobs`;
 `returned`: the records, the past seasons' record summaries, tables and epochs into Google's
-storage, and Google's `manifest.json` only, the index pages read left as the watcher wrote it);
+storage, the row store's ledger left as the tick left it when no watcher cycle finished since
+the adoption, else without the entries that cycle proved paid (the live seasons' and the
+teams'; a past season's kept, its debt counted from the return), and Google's `manifest.json` only, the index pages read left as the watcher wrote it);
 sets the holder `none` (`holder-none`); rolls the server with `WATCHER_RUNS=none` (`rolled`:
 the refusal goes off only now, after the starter is gone, so no writing route writes while a
 watcher may); runs `reprocess-curr-year`'s full cycle at the server's own address and waits
@@ -689,6 +779,13 @@ while absent (`If-None-Match: *`). The rig makes these writes through R2's S3 in
 (`R2_S3`, `https://<account>.r2.cloudflarestorage.com`), signed with the S3 key `r2_api.py`
 derives from the Cloudflare token in memory (key id: the token's id from token verify; secret:
 the SHA-256 of the token's value; the pair production's server already holds), never printed.
+The ETag such a write is made over is read there too (`r2_api.get_tagged`, a signed GET):
+Cloudflare's v4 GET answers a JSON object of 51 bytes or more with a weak ETag, `W/"<MD5>"`,
+which the S3 interface refuses as `If-Match`: read through the v4 GET, every conditional write
+over an existing switch record, request list or judging starts file is refused (seen on the
+rehearsal's request list and on probes Sat 2026-12-26,
+`testdata/r2/object-get-weak-etag.json`; a JSON object of 29 bytes and every
+`application/octet-stream` object kept the strong ETag).
 Cloudflare's v4 object interface, which the rig uses for every other read and write, ignores
 both conditions (seen Thu 2026-12-24, `testdata/r2/conditional-*.json`); the S3 interface
 refuses a write whose condition does not hold with 412 and writes nothing (seen Thu
@@ -2371,7 +2468,7 @@ recording, the deployment, the read-back, the starting data, the day, the row st
 comparison and the report. The comparison writes its lines to the run's
 `comparison.txt`; a table not equal goes on to the report, which fails rule 4 naming it.
 Once deployed, the stand-in is scaled to zero whatever the outcome. `make matchday-report RUN=<run>` prints a finished run's verdicts again.
-Every rehearsal target that reaches Google (each but `matchday-local` and `season-file-volume`), and each backend module
+Every rehearsal target that reaches Google (each but `matchday-local`, `season-file-volume`, `freeze-measure` and `matchday-past-request`, which reaches R2 alone), and each backend module
 `make matchday` runs on the rig's machine (the plan, the report), is given the rig's
 `PROJECT_ID` as `--project` and stops naming `PROJECT_ID` when it is empty; none leaves Google's
 client to find a project in the machine's environment (`test_matchday_rig.py`,
@@ -2413,7 +2510,10 @@ taken as before. What a watcher run adds:
   publish of the run's watcher is then refused.
 - **The row store's records**: the watcher keeps them in the private bucket
   (`ROW_STORE_RECORDS=r2`); the tick, its jobs and the rehearsal pipeline in Google's storage
-  (`google`, which every roll and job sets).
+  (`google`, which every roll and job sets). A run's setup deletes the watcher's records
+  (`setup.watcher_kept`), so the run's first watcher cycle sends every row of the season
+  (47,780 for the whole 2026 recording: 52.6 s at 908 rows a second, Sat 2026-12-26); production's
+  first cycle starts from the records the adoption copies instead.
 - **The watcher's settings** (`backend/src/settings.py`): what a watcher process must hold,
   `REQUIRED_WATCHER` (no Google setting; `ROW_STORE_RECORDS=r2`), checked by `python3 -m
   src.settings --check watcher`, and its tunables `WATCHER_TUNABLES`, each with its default
@@ -2425,7 +2525,11 @@ taken as before. What a watcher run adds:
   `WATCHER_ROW_PAUSE_S`). `WATCHER_PASSED`, both lists and `SEASON_WIDE_FIELDS`, is what the
   grant passes at each start: `--list watcher` prints it, and the rig reads the same tuple
   (`matchday_watcher.watcher_settings`) and refuses a watcher's settings lacking any of it. The rehearsal server's `WATCHER_RUNS` is set by its pipeline (`none`, `plain`,
-  `starter`; `matchday_command.WATCHER_RUNS`); production's is derived from `DATA_WRITER`.
+  `starter`; `matchday_command.WATCHER_RUNS`) from the step `start` to `watcher stop`, and is
+  `none` before and after, while the tick writes the starting data and the reference: under
+  `starter` every writing route and job entry refuses (409 `watcher-writes`), which stopped
+  the morning's ticks of a `watcher-cloudflare` run on Fri 2026-12-25; `watcher stop` deploys
+  the jobs again with `none` before the reference. Production's is derived from `DATA_WRITER`.
 - **`PIPELINE=watcher`**: the job runs from the live image (`python -m src.watcher --instance
   statbotics-matchday-watcher`, `WATCHER_GRANT=none`) from the step `start`; the conductor cancels and runs it through the
   stretch without play and once for the restart. With no starter nothing is purged, and the
@@ -2449,7 +2553,39 @@ taken as before. What a watcher run adds:
   (`TBA_AUTH_KEY`), the deploy token (`PURGE_TOKEN`), the rehearsal token, the R2 key and the
   row store's token, each piped from Google's secret store or the environment. The running
   instance, if any, is then stopped through `POST /rehearsal/restart`, so the grant starts one
-  with the run's settings (a deploy does not replace a running instance).
+  with the run's settings (a deploy does not replace a running instance). Once its secrets are
+  set the deploy arms the grant (`POST /arm` at the workers.dev address, as production's deploy
+  does, §1, "The writer switch"), so the first alarm does not wait for the cron.
+- **Past seasons in the stand-in.** The stand-in serves past seasons' recordings beside the
+  run's, for the watcher's past-season runs. `matchday.env`'s `MATCHDAY_PAST_SEASONS` names them
+  (`2025`, or `none`); the rig passes each as `STAND_IN_PAST_RECORDINGS`, a required setting of
+  the stand-in, checks at `checks` that each recording exists and reads it back with the other
+  settings. A path of a past recording's season (`events/2025`, `districts/2025`, `event/2025…`,
+  `district/2025…`) is answered from that recording alone, its final answer at every rehearsal
+  time; every other path, TBA's team pages among them, from the run's recording; a path its
+  recording lacks is answered 422 "not recorded" and listed, never looked for in the other. The
+  health read names each recording. `make matchday-record-past SEASON=2025` makes a past season's
+  recording from production's TBA cache archive `tba-cache/2025.tar.gz` (read by generation,
+  never written) into the rehearsal bucket's `recordings/2025/`, the one destination it accepts,
+  which the stand-in's account reads and the setup's emptying keeps; the inputs bucket
+  `statbotics-matchday-inputs` is never written. Each answer is TBA's last 200 as the cache holds
+  it, as JSON rather than TBA's bytes, dated by the archive's generation, with no answer time
+  (the stand-in draws waits from the run's recording). It prints every path a past-season run's
+  ingest asks that the archive lacks; such a path stops a past-season run, so the list says what
+  an observation of one will meet. A past-season run over the stand-in leaves out its icons, as
+  the nightly pass does there (no recording holds team media).
+- **Three containers at once.** `make matchday-past-request YEAR=2025` adds a past-season request
+  to the rehearsal's request list. Added a few minutes before 03:00 Pacific of the plan's watch
+  day, the grant starts the run beside the watcher at once and the nightly pass beside both at
+  03:00, once the watcher's freeze is read back done: a watcher, a nightly pass and a past-season
+  run at once, with the run going on to its end and its peak memory at 6 GiB (its run line's
+  `rss_peak_mb`, the grant's `past_done` line). Nothing in the grant serialises the three starts
+  (`watcher-starter/test/past.test.ts`, "three containers at once").
+- **The freeze's time** at production's size: `make freeze-measure DAY=2026-03-21` runs the real
+  watcher over the whole 2026 recording (less the 17 events the stand-in cannot place) on this
+  machine and prints the freeze's seconds, parts and bytes and how long a call held open for it
+  would wait (Sat 2026-12-26: ask answered in 0.1 ms, freeze 0.92 s, 7.76 MB, a cycle 11.1 s,
+  a held call up to 30.9 s against the grant's 10 s). It reaches nothing outside the machine.
 - **Rule 4's reference.** After the day, `watcher stop` stops the watcher, so what it published
   is what is judged. `reference` puts the rehearsal's Google bucket back to the morning's start
   (`matchday.setup --google-only`: past seasons' tables alone, the R2 buckets untouched), then
@@ -2469,8 +2605,8 @@ taken as before. What a watcher run adds:
   `MATCHDAY_SEASON_WIDE_FIELDS`; §1, "The season-file ships"): the watcher, the rehearsal
   pipeline and the fill job's reference publish all write as production will after ship 3,
   so rule 4 compares files written alike, and a score writes its forced set alone (45 files
-  and 61 writes for one qualification score of the recorded season, measured by `make
-  season-file-volume` under the design's 45 and 64; 388 and 437 for a week-1 score).
+  and 60 writes for one qualification score of the recorded season, measured Fri 2026-12-25
+  by `make season-file-volume` under the design's 45 and 64; 388 and 437 for a week-1 score).
 - **On this machine, before a real run**: `make matchday-local DAY=2026-03-21 PIPELINE=watcher
   SEASON_WIDE_FIELDS=left_out` (and `=embedded`) runs the real watcher over the whole day,
   compares it with the tick's publish written under the same value and prints

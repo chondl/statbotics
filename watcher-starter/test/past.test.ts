@@ -324,6 +324,121 @@ describe("on a watch day", () => {
   });
 });
 
+describe("a freeze is never used across past-season work that came after its ask", () => {
+  // The review of pull request 207 (M1): once the freeze was asked, then confirmed, the 409 that
+  // kept a pass from an install guarded only the ask; a result handed after it, or a window close
+  // queued after it, left a confirmed freeze made before the install, and the pass compared the
+  // two apart (a false `watcher-differs`).
+  async function watcherAtThree(): Promise<string> {
+    tba.set("events/2026", []);
+    await seen(tba, 2026);
+    at("2026-06-10T09:50:00Z"); // 02:50 PDT, a day without play
+    await putRequests([request({ year: 2025 }), request({ year: 2024 })]);
+    await cycle();
+    await done("past-2025-1", result(2025, 1, 3));
+    await machines.exit("past-2025-1");
+    advance(30_000);
+    await cycle(); // a watcher starts for the result; the 2024 run starts
+    const w = (await grant().state()).watcher!.name;
+    const m = machines.of(w);
+    for (const p of ["/ready", "/past", "/freeze"]) m.answers.set(p, 200);
+    m.bodies.set("GET /past", { finished: [{ year: 2025, serial: 1 }], installing: [] });
+    advance(30_000);
+    await cycle(); // ready
+    advance(30_000);
+    await cycle(); // 2025 handed and reported installed
+    expect((await grant().state()).past.results).toEqual([]);
+    at("2026-06-10T10:00:10Z"); // 03:00 PDT: the freeze asked, not yet done
+    m.bodies.set("GET /freeze", { night: "2026-06-10", state: "asked" });
+    await cycle();
+    expect((await grant().state()).nightly.freeze?.night).toBe("2026-06-10");
+    return w;
+  }
+  const posts = (w: string) => machines.of(w).calls.filter((c) => c.method === "POST" && c.path === "/freeze").length;
+
+  it("a result handed after the ask: no pass on that freeze; asked again once the install is reported", async () => {
+    const w = await watcherAtThree();
+    const m = machines.of(w);
+    // The watcher freezes; then the 2024 run's result arrives before the grant's next alarm.
+    m.bodies.set("GET /freeze", { night: "2026-06-10", state: "frozen", written: [], freeze_s: 1 });
+    await done("past-2024-2", result(2024, 2, 1));
+    await machines.exit("past-2024-2");
+    m.bodies.set("GET /past", { finished: [], installing: [{ year: 2024, serial: 2 }] });
+    advance(30_000);
+    await cycle();
+    let st = await grant().state();
+    expect(st.past.results.map((x) => x.handed)).toEqual([w]); // handed, installing
+    expect(st.nightly.name).toBeNull();
+    expect(st.nightly.freeze).toBeUndefined();
+    // The install reported finished: a new freeze is asked, and the pass starts on that one.
+    m.bodies.set("GET /past", { finished: [{ year: 2024, serial: 2 }], installing: [] });
+    m.bodies.delete("GET /freeze");
+    advance(30_000);
+    await cycle();
+    advance(30_000);
+    await cycle();
+    st = await grant().state();
+    expect(st.past.results).toEqual([]);
+    expect(st.nightly.name).toBe("nightly-2026-06-10");
+    expect(posts(w)).toBe(2);
+  });
+
+  it("a window close queued after the ask: the ask dropped; the pass waits for the close and a new freeze", async () => {
+    const w = await watcherAtThree();
+    const m = machines.of(w);
+    m.bodies.set("GET /freeze", { night: "2026-06-10", state: "frozen", written: [], freeze_s: 1 });
+    await done("past-2024-2", result(2024, 2, 1));
+    await machines.exit("past-2024-2");
+    m.bodies.set("GET /past", { finished: [{ year: 2024, serial: 2 }], installing: [] });
+    await putRequests([request({ year: 2023, close: true })]);
+    advance(30_000);
+    await cycle(); // the close queued: no pass, the ask dropped
+    let st = await grant().state();
+    expect(st.nightly.name).toBeNull();
+    expect(st.nightly.freeze).toBeUndefined();
+    const run = st.past.running!.name;
+    await done(run, { ...result(2023, st.past.running!.serial, 2), close: true });
+    await machines.exit(run);
+    m.bodies.set("GET /past", { finished: [{ year: 2023, serial: st.past.running!.serial }], installing: [] });
+    m.bodies.delete("GET /freeze");
+    for (let i = 0; i < 3; i++) {
+      advance(30_000);
+      await cycle();
+    }
+    st = await grant().state();
+    expect(st.past.results).toEqual([]);
+    expect(st.nightly.name).toBe("nightly-2026-06-10");
+    expect(posts(w)).toBe(2); // asked again after the close, never the old freeze
+  });
+});
+
+describe("three containers at once", () => {
+  it("a watcher kept for a watch day, the night's pass and a past-season run run together: nothing serialises their starts", async () => {
+    // What the observations before W2 could not show (the nightly pass never started beside a
+    // watcher at full size, its freeze given up at the call bound): on a watch day, a
+    // past-season request taken before 03:00 Pacific starts at once beside the watcher, and at
+    // 03:00 the pass starts beside both once the freeze is read back done. The grant holds a
+    // pass back only during a handover or while a window close is queued, running or not yet
+    // installed (`closePending`), and runs one past-season run at a time.
+    tba.set("events/2026", [event("2026casj", "2026-03-20", "2026-03-22")]);
+    for (const p of ["event/2026casj/matches", "event/2026casj/teams/simple"]) tba.set(p, []);
+    await seen(tba, 2026);
+    at("2026-03-21T09:50:00Z"); // 02:50 PDT on a watch day
+    await cycle();
+    const w = (await grant().state()).watcher!.name;
+    for (const p of ["/ready", "/freeze"]) machines.of(w).answers.set(p, 200);
+    await putRequests([request({ year: 2025 })]);
+    advance(30_000);
+    await cycle();
+    expect((await grant().state()).past.running!.name).toBe("past-2025-1");
+    at("2026-03-21T10:00:00Z"); // 03:00 PDT
+    await cycle();
+    const st = await grant().state();
+    expect([st.watcher!.name, st.nightly.name, st.past.running!.name]).toEqual([w, "nightly-2026-03-21", "past-2025-1"]);
+    expect([w, "nightly-2026-03-21", "past-2025-1"].map((n) => machines.of(n).running)).toEqual([true, true, true]);
+  });
+});
+
 describe("the trailing season's window close", () => {
   const settings = { CURRENT_SEASON: "2027" };
   beforeEach(async () => {
@@ -382,6 +497,74 @@ describe("the trailing season's window close", () => {
     await cycle(settings);
     expect((await grant().state()).past.running).toBeNull();
     expect((await grant().state()).past.queue).toEqual([]);
+  });
+
+  // A grant whose first cycle comes after Dec 28 00:00 Pacific takes the season as closed by
+  // the tick. Its first watcher says what it holds (`GET /ready`'s `live_years`, from the past
+  // copy): one still holding the trailing season has it unretired (an adoption over an index
+  // whose close has not run, whatever the clock), so the grant queues the close; one that
+  // holds only the current season confirms it closed. The answers are the contract's
+  // `window_close`, which backend/tests/test_watcher_window_close.py holds the real watcher's
+  // answers to, after an adoption past the instant and after the close's install.
+  const windowClose = contractJson.window_close;
+  async function firstWatcherReady(answer: unknown): Promise<void> {
+    at(windowClose.at);
+    await cycle(settings);
+    expect((await grant().state()).past.closed).toBe(2026);
+    await putRequests([request({ kind: "resync", by: "writer-switch" })]);
+    advance(30_000);
+    await cycle(settings);
+    const w = (await grant().state()).watcher!.name;
+    for (const p of ["/ready", "/resync"]) machines.of(w).answers.set(p, 200);
+    machines.of(w).bodies.set("GET /ready", answer);
+    advance(30_000);
+    await cycle(settings);
+    advance(30_000);
+    await cycle(settings);
+  }
+
+  it("the contract's window close is this suite's season", () => {
+    expect(String(windowClose.current_season)).toBe(settings.CURRENT_SEASON);
+  });
+
+  it("queues the close when the first watcher still holds the trailing season after the instant", async () => {
+    await firstWatcherReady(windowClose.ready_unretired);
+    const st = await grant().state();
+    expect(st.past.running!.name).toBe("past-2026-1");
+    expect(machines.of("past-2026-1").spec!.entrypoint).toEqual(["python", "-m", "src.watcher.past_run", "--year", "2026", "--close"]);
+    expect(st.past.queue[0]).toMatchObject({ year: 2026, close: true, by: "the grant" });
+  });
+
+  it("queues none when the first watcher holds only the current season: the tick closed it", async () => {
+    await firstWatcherReady(windowClose.ready_retired);
+    const st = await grant().state();
+    expect([st.watcher!.ready, st.past.running, st.past.queue, st.past.closed]).toEqual([true, null, [], 2026]);
+  });
+
+  it("refuses a ready answer that does not say what the watcher holds: not ready, the note ready-refused until a good one", async () => {
+    at(windowClose.at);
+    await putRequests([request({ kind: "resync", by: "writer-switch" })]);
+    await cycle(settings);
+    const w = (await grant().state()).watcher!.name;
+    machines.of(w).answers.set("/ready", 200);
+    machines.of(w).bodies.set("GET /ready", { ready: true });
+    advance(30_000);
+    await cycle(settings);
+    advance(30_000);
+    await cycle(settings);
+    let st = await grant().state();
+    expect(st.watcher!.ready).toBe(false);
+    const note = st.record["ready-refused watcher"];
+    expect(note).toMatchObject({ kind: "ready-refused", subject: "watcher", count: 2 });
+    // Written where the failure check reads the source `starter`'s notes.
+    const stored = (await (await env.PRIVATE.get("failures/starter.json"))!.json()) as { notes?: unknown };
+    expect(JSON.stringify(stored)).toContain("ready-refused");
+    machines.of(w).bodies.set("GET /ready", windowClose.ready_retired);
+    advance(30_000);
+    await cycle(settings);
+    st = await grant().state();
+    expect(st.watcher!.ready).toBe(true);
+    expect(st.record["ready-refused watcher"]).toBeUndefined();
   });
 });
 

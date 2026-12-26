@@ -95,6 +95,9 @@ CF_API       ?= https://api.cloudflare.com/client/v4
 # request list, the judging starts), signed with the S3 key r2_api.py derives from the
 # Cloudflare token in memory; the v4 interface ignores conditions (tests point it at a local fake).
 R2_S3        ?= https://$(R2_ACCOUNT_ID).r2.cloudflarestorage.com
+# The production starter's workers.dev address, where every starter deploy asks its arm
+# (watcher_deploy.py arm_starter; tests point it at a local fake).
+WORKERS_DEV  ?= https://{starter}.{subdomain}.workers.dev
 
 # Build/deploy from the repository root checkout, which since 2026-07-20 IS the
 # `cph-staging` branch (the deployed fork line) — the former dedicated worktree
@@ -370,7 +373,8 @@ WATCHER_DEPLOY_ARGS = --starter $(WATCHER_STARTER) --private-bucket $(R2_PRIVATE
   --data-address $(DATA_DOMAIN) --watcher-size $(WATCHER_SIZE) --nightly-size $(NIGHTLY_SIZE) \
   --sentry-dsn $(SENTRY_DSN_SERVER) --row-store-url $(ROW_STORE_URL) \
   --send-budget $(ROW_STORE_SEND_BUDGET_S_API_WORKER) --image-file $(WATCHER_IMAGE_REF) \
-  --wrangler "$(API_WORKER_WRANGLER)" --tba-secret tba-auth-key --row-store-secret $(ROW_STORE_TOKEN_SECRET)
+  --wrangler "$(API_WORKER_WRANGLER)" --tba-secret tba-auth-key --row-store-secret $(ROW_STORE_TOKEN_SECRET) \
+  --workers-dev '$(WORKERS_DEV)'
 WATCHER_IMAGE_CMD = ref=$$($(WATCHER_IMAGE_BUILD)) && test -n "$$ref" && echo "watcher-image: $$ref" \
   && mkdir -p $(dir $(WATCHER_IMAGE_REF)) && echo "$$ref" > $(WATCHER_IMAGE_REF) \
   && $(WATCHER_DEPLOY_PY) check-settings --release $(RELEASE) --backend-dir $(BACKEND_DIR) --api $(CF_API) \
@@ -384,9 +388,9 @@ WRITER_SWITCH_ARGS = $(PRIVATE_ARGS) --release $(RELEASE) --data-writer $(DATA_W
 # runs) puts the tick back at once, in the same ship: writer-switch-prepare under tick puts back
 # a record left `switching` and does nothing to a settled one.
 WRITER_SWITCH_ARGS_TICK = $(subst --data-writer $(DATA_WRITER),--data-writer tick,$(WRITER_SWITCH_ARGS))
-STARTER_DEPLOY_CMD = $(WATCHER_DEPLOY_PY) deploy --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API) --release $(RELEASE) \
+STARTER_DEPLOY_CMD = $(WATCHER_DEPLOY_PY) deploy --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API) --s3 $(R2_S3) --release $(RELEASE) \
   --project $(PROJECT_ID) --backend-dir $(BACKEND_DIR) $(WATCHER_DEPLOY_ARGS)
-HANDOVER_CHECK_CMD = $(HANDOVER_CHECK_PY) --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API) --release $(RELEASE) \
+HANDOVER_CHECK_CMD = $(HANDOVER_CHECK_PY) --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API) --s3 $(R2_S3) --release $(RELEASE) \
   --starter $(WATCHER_STARTER)
 # The make targets that ask the pipeline for work: under a settled watcher, a request on the
 # request list (the contract's `makers`); under a settled tick `tick`, and the target runs as

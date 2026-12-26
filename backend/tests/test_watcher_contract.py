@@ -119,6 +119,9 @@ class _Watcher:
     def ready_seen(self):
         pass
 
+    def years(self):
+        return [2026, 2027]
+
     def stop(self):
         pass
 
@@ -128,8 +131,15 @@ class _Watcher:
     def changed_paths(self, paths):
         self.paths = paths
 
-    def freeze(self):
-        return "watcher/2026/frozen.json.zst"
+    def ask_freeze(self, night):
+        return {"night": night, "state": "asked"}, True
+
+    def freeze_state(self):
+        (frozen,) = [c for c in GRANT["grant_to_container"] if (c["method"], c["path"]) == ("GET", "/freeze")]
+        return frozen["answer"]
+
+    def freeze_for(self, night):
+        pass
 
     def installing(self):
         return False
@@ -144,11 +154,51 @@ class _Calls(server.Calls):
         return done
 
 
+def test_every_shape_of_key_a_purge_can_name_is_in_the_contract(monkeypatch):
+    """Every key the watcher's purge lists can name (`files.purge_urls`: the index, each live
+    copy of `site_store.desired_live_copies`, each fixed-name file of `files.fixed_paths`), built
+    by the writers' own path builders for a current and a trailing season, is the contract's
+    `purge_paths`, which the starter's suite holds every one of to its purge rule
+    (watcher-starter/test/purge.test.ts): a new shape of key fails here until both sides take it.
+    The live copies' `=` (the season parts, the top-100 file) once failed every purge naming one
+    (the rehearsal, Sat 2026-12-26)."""
+    import src.constants as constants
+
+    from datetime import datetime, timezone
+
+    from src.google.team_parts import TEAM_PART_STARTS
+
+    monkeypatch.setattr(constants, "CURR_YEAR", 2027)
+    # The live set as the writers decide it (`desired_live_copies`, the review of pull request
+    # 207, L4) over a planted index holding one of each kind of file and some that are never
+    # live: a new kind of live copy added there fails here until the contract names it.
+    events = {2027: [{"key": "2027isde1", "start_date": "2027-02-28", "end_date": "2027-03-01"}],
+              2026: [{"key": "2026mnbt2", "start_date": "2027-02-28", "end_date": "2027-03-01"},
+                     {"key": "2026casj", "start_date": "2026-03-20", "end_date": "2026-03-22"}]}
+    planted = ["team_years/2027.limit=100.metric=epa", *[f"team_years/2027.part={s}" for s in TEAM_PART_STARTS],
+               "season_figures/2027", "season_figures/2026", "event/2027isde1", "event/2026mnbt2", "event/2026casj",
+               "team/254", "events/2027", "team_figures/2027.part=0", "team_years/2027"]
+    at = int(datetime(2027, 2, 28, 18, tzinfo=timezone.utc).timestamp() * 1000)
+    live = sorted(site_store.desired_live_copies({p: f"v2/{p}" for p in planted}, events, 2027, at))
+    built = {site_store.INDEX_KEY}
+    built |= {site_store.live_key(p) for p in live}
+    for year in (2027, 2026):
+        built |= {site_store.r2_key(p) for p in files.fixed_paths(year)}
+    want = set(GRANT["purge_paths"]["paths"])
+    assert sorted(built) == sorted(want), sorted(built ^ want)
+    # And the purge list names each at the data address, as the starter's rule reads it.
+    data = f"https://{GRANT['data_address']}"
+    urls = files.purge_urls(data, True, live, [p for y in (2027, 2026) for p in files.fixed_paths(y)])
+    assert sorted(u[len(data) + 1:] for u in urls) == sorted(want)
+
+
 def test_the_watcher_answers_the_grants_calls_as_written():
     for call in GRANT["grant_to_container"]:
         body = b"" if call["body"] is None else json.dumps(call["body"]).encode()
-        status, _ = server.answer(_Watcher(), _Calls(), call["method"], call["path"], body)
+        status, answer = server.answer(_Watcher(), _Calls(), call["method"], call["path"], body)
         assert status == call["status"], call
+        if "answer" in call:
+            assert answer == call["answer"], call
 
 
 class _PastWatcher(_Watcher):
@@ -173,10 +223,11 @@ def test_no_freeze_while_a_past_season_result_waits_to_be_installed():
     and asks again at its next cycle."""
     p = GRANT["past_runs"]
     w = _PastWatcher()
-    assert server.answer(w, _Calls(), "POST", "/freeze", b"")[0] == 200
+    ask = json.dumps({"night": "2026-03-21"}).encode()
+    assert server.answer(w, _Calls(), "POST", "/freeze", ask)[0] == 200
     call = p["grant_to_container"][0]
     server.answer(w, _Calls(), call["method"], call["path"], json.dumps(call["body"]).encode())
-    status, body = server.answer(w, _Calls(), "POST", "/freeze", b"")
+    status, body = server.answer(w, _Calls(), "POST", "/freeze", ask)
     assert (status, body) == (p["freeze_while_installing"]["status"], {"detail": "a past-season result waits to be installed"})
 
 

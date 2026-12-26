@@ -227,8 +227,9 @@ class Slice:
         # inputs into the private bucket, as production makes it.
         past_season(self.rec)
         with failures.run("job-reprocess", long=True):
-            seed_copy.copy_past_seasons()
-            seed_copy.copy_past_inputs()
+            index = seed_copy.pipeline_index()
+            seed_copy.copy_past_seasons(index)
+            seed_copy.copy_past_inputs(index)
         self.tick_mirror = site_store.FakeMirror()
         self.run: Optional[failures.Run] = None
 

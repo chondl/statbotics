@@ -302,12 +302,20 @@ data address confirms it.
   its steps peaked at 4,027 MB of 4 GiB as built, measured, so 6 GiB until the past seasons
   are held compactly) that the grant starts, without the write right: it slows no watcher, whatever
   events play abroad (03:00 PT is 13:00 in Israel).
-- **The check, on the same inputs**: the grant asks the running watcher to freeze
-  (`POST /freeze`); the watcher writes the answers it holds and the digests of every row
-  and file it computed for them to `watcher/{year}/frozen.json.zst`, with the cycle's
-  number. `/freeze` first finishes every write handed over, so the digests frozen are those
-  of what is published, and answers 409 while a past-season result's install has writes
-  not done (the grant asks again). On a day the watcher is not running, the frozen set is
+- **The check, on the same inputs**: the grant asks the running watcher to freeze and then
+  reads that it did: `POST /freeze {"night"}` is answered at once (`asked`), the watcher
+  freezes on its cycle's thread after the cycle in progress, and `GET /freeze` answers the
+  ask's state (`asked`, `frozen` with the keys written, or `refused` with why), read at the
+  grant's alarm and the next ones; the pass starts only once it names the night `frozen`. No
+  request is held open for the freeze: the cycle's thread takes it only after its cycle in
+  progress and the pause after it, up to 30.9 s over the whole 2026 season against the
+  grant's 10 s call bound, while the freeze itself takes 0.92 s and writes 7.76 MB (measured
+  Sat 2026-12-26, `make freeze-measure`). The freeze writes the answers it holds and the
+  digests of every row and file it computed for them to `watcher/{year}/frozen.json.zst`,
+  with the cycle's number. It first finishes every write handed over, so the digests frozen
+  are those of what is published; `POST /freeze` answers 409 while a past-season result's
+  install has writes not done, and a freeze that finds one at its turn, or finds the right
+  lost, is `refused` (the grant asks again). On a day the watcher is not running, the frozen set is
   the one it wrote when it last stopped: a watcher's loop freezes at its stop, after its
   last writes and before it gives up the right (`Watcher.finish`). A watcher that lost the
   right, or stops with an install half done, freezes nothing; the grant hands that result
@@ -382,7 +390,7 @@ starts a new one: 30 + 108.5 s, about 140 s on a slow host (measured restart), a
 a fast one. The short measurement of Fri 2026-12-25 measured more for a whole restart at the
 production image: 192 s from the restart to the first write (about 70 s to the rebuild's
 start, the rebuild 83.5 s, the first cycle about 38 s to its rows), and the changes of that gap
-361 s to the API, over the 5 minutes ([the watcher-in-production design](2026-12-24-watcher-in-production-design.md#choice-a-host-restart-during-play)).
+361 s to the API, over the 5 minutes, accepted by the owner ([the watcher-in-production design](2026-12-24-watcher-in-production-design.md#a-host-restart-during-play-accepted)).
 The ended watcher froze nothing, so the grant queues a resynchronisation for the
 new one. No restart was seen in 85 minutes
 of measurement; Cloudflare documents restarts at an irregular cadence and no rate.
@@ -457,8 +465,11 @@ store's records when the process is the watcher), `watcher/parquet/{year}/{table
 `watcher/calendar.json` (the grant's).
 
 **The watcher and the starter** (units 4 and 6): the container answers on port 8080
-`GET /ready` (200 once rebuilt), `POST /stop`, `POST /freeze` (409 while an install's
-writes are not done), `POST /resync` (read the
+`GET /ready` (200 once rebuilt, `{"ready": true, "live_years": [...]}`: the seasons it
+computes whole, from which the grant learns whether a trailing season's window close is still
+owed after its instant), `POST /stop`, `POST /freeze` (`{"night"}`, answered at once; 409
+while an install's writes are not done) and `GET /freeze` (the ask's state), `POST /resync`
+(read the
 records again and write every difference), `POST /changed` (`{"paths": {path: sha256}}`),
 `POST /past` (a past-season run's result `{"year", "serial", "epoch", "close", "rows"}`,
 answered 409 when an object its install reads is absent: the grant keeps the result, records
@@ -917,3 +928,8 @@ The design's paragraph is complete. The files each difference touches:
 - [The server design](2026-12-16-server-on-cloudflare-design.md): sections "The pipeline
   container and the watcher", "What you need to do", "Expected latency: pages" and "Cost
   through the year".
+- Changed before the writer switch, after the observations of Sat 2026-12-26: the freeze is
+  asked and then read back (`POST /freeze {"night"}`, `GET /freeze`), where `POST /freeze`
+  waited for the freeze and the grant's 10 s call gave up first at the whole season's size, so
+  no nightly pass started beside a running watcher (`backend/src/watcher/server.py`,
+  `watcher.py`, `watcher-starter/src/grant.ts`, the contract's `freeze`).

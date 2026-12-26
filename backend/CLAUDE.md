@@ -187,8 +187,13 @@ Never add a `/v3/site` route for a page to read.
   and the import of `src.constants` refuse it in production; another value is `BadSetting`.
   The rehearsal sets it (`backend/matchday/matchday.env`, `MATCHDAY_SEASON_WIDE_FIELDS=left_out`),
   for its pipeline, its fill job and its watcher alike; `--list watcher` names it, so the
-  starter passes it on. Ship 3 removes the setting, its guard and that line, and the writers
-  then write as under `left_out`.
+  rehearsal's starter passes it on. No production process is given it, the production
+  watcher's container included (`watcher_deploy.container_settings` leaves it out), so a
+  release decides alone what it writes: a production watcher started before ship 3 (the
+  writer switch may come first, the owner's decision of Fri 2026-12-25) writes the old fields
+  embedded, byte-equal to the tick. Ship 3 removes the setting, its guard and that line, and
+  the writers then write as under `left_out`; under the watcher it is a hand-over whose first
+  cycle rewrites the live season's event and team files (`tests/test_watcher_ship_3.py`).
 - **Every team in `teams/all` has its `team/{n}`**, inactive teams included
   (`_team_render_set` in `src/google/storage.py`): any cycle renders a listed team
   with no published `team/{n}`, and a full current-year cycle renders every listed
@@ -1373,10 +1378,11 @@ the tick imports it (`tests/test_watcher_isolation.py`).
   (`test_watcher_equivalence.py`, both values); the rehearsal runs `left_out`, where a score
   writes its forced set (its event's, its teams' and their events' files, the season lists
   and parts, the season figures file, home, Upcoming, records) and nothing else
-  (`test_watcher_volume.py::test_score_writes_forced_set`): 45 files and 61 writes for one
-  qualification score of the recorded season (measured, `make season-file-volume`; the
-  design's ceiling is 64), against 2,200 and 2,264 with the old fields
-  embedded. The nightly pass compares both families as it compares every other file. Past
+  (`test_watcher_volume.py::test_score_writes_forced_set`): 45 files and 60 writes for one
+  qualification score of the recorded season (measured Fri 2026-12-25, `make
+  season-file-volume`; the design's ceiling is 64), against 2,212 files and 2,267 writes with
+  the old fields embedded (`make season-file-volume SEASON_WIDE_FIELDS=embedded`, the same
+  day). The nightly pass compares both families as it compares every other file. Past
   seasons' inputs come from the past seasons' copy (`seed_copy`), made in production by the
   adoption at the writer switch and installed by the watcher from each past-season run's
   result; in the rehearsal by `python -m src.watcher.seed_copy`. The
@@ -1385,7 +1391,16 @@ the tick imports it (`tests/test_watcher_isolation.py`).
   the trailing season while its window is open and after it until the past copy holds it
   (its window close's result installed). `Watcher.years` and the nightly pass
   (`nightly.run_pass`) both take it, so a watcher started after the close's date keeps the
-  retiring season and the pass computes what the watcher computes.
+  retiring season and the pass computes what the watcher computes. `GET /ready` names them
+  (`{"ready": true, "live_years": [...]}`, `server.answer`): a grant whose first cycle came
+  after a trailing season's close instant queues that close when its first ready watcher still
+  computes the season (`watcher-starter/src/past.ts` `closeOwedByWatcher`), so 2026's window
+  close is done once whether the writer switch comes before Mon 2026-12-28 00:00 PT, across
+  it, or after the tick's close. **Which seasons are past has one source, the index**:
+  `seed_copy.past_seasons(index)` is every season before the current one but the index's
+  `trailing_year` (the adoption passes the index it adopts, the return job the watcher's own
+  `watcher/manifest.json`), never `trailing.is_live_year`; `Past.read` takes the summaries of
+  the seasons its copy holds (`tests/test_watcher_window_close.py`).
 - **A past-season result is kept until installed whole** (the rules in
   [the watcher-in-production details](../docs/superpowers/specs/2026-12-24-watcher-in-production-design-details.md),
   "Past-season runs"): `POST /past` refuses 409 a result an object of whose install is
@@ -1403,9 +1418,16 @@ the tick imports it (`tests/test_watcher_isolation.py`).
   after its last drain, before the right is given up), so the nightly pass on a night with
   no watcher compares what the last watcher published; it freezes nothing when it lost the
   right or an install is half done. A watcher that ended uncleanly makes the grant queue a
-  resynchronisation, and that next watcher freezes at its own stop. `/freeze` drains the
-  writers before it computes the digests and answers 409 while an install's writes are not
-  done.
+  resynchronisation, and that next watcher freezes at its own stop. **The freeze before a
+  night's pass is asked, then read back**: `POST /freeze {"night"}` answers at once
+  (`Watcher.ask_freeze`), the cycle's thread freezes after its cycle in progress
+  (`Watcher.freeze_for`), and `GET /freeze` answers the ask's state, which the grant reads at
+  its next alarms (`frozenFor` in `watcher-starter/src/grant.ts`). Never hold a request open for
+  work the cycle's thread does: it takes calls only after a cycle and its pause, up to 30.9 s
+  over the whole 2026 season against the grant's 10 s call bound (`make freeze-measure`; the
+  freeze itself 0.92 s, 7.76 MB). The freeze drains the writers before it computes the digests,
+  prints `WATCHER freeze: …` with its parts, and is refused while an install's writes are not
+  done (`POST /freeze` answers 409).
 - **`Rows.load` forgets only its own season's held records** (`state_objects.release_r2` on
   each of the season's record keys): the copies held of another season's are the ETags its
   next record write is made over, and forgetting every season's would make that write one
@@ -1482,7 +1504,10 @@ the tick imports it (`tests/test_watcher_isolation.py`).
 - **The nightly pass over a recorded match day** (`TBA_URL` not TBA's own,
   `nightly.recorded_match_day`) leaves out the icons and the past season's recheck, whose paths
   no match day's recording holds; every other path it asks still fails when the recording lacks
-  it (`tests/test_watcher_nightly_recorded.py`).
+  it (`tests/test_watcher_nightly_recorded.py`). A past-season run there leaves out its icons
+  the same way (`past_run.run`); its season's paths come from the stand-in's past recordings
+  (`STAND_IN_PAST_RECORDINGS`, made by `make matchday-record-past SEASON=2025` from production's
+  TBA cache archive).
 - `seen` and `written` are written a part per cycle (`src/watcher/journal.py`);
   `matchday/watcher_lines.py` joins the parts.
 

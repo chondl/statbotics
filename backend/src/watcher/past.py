@@ -168,7 +168,9 @@ class Past:
         for ty in parse(required(KEY)):
             by_year[ty.year][ty.team] = ty
         summaries: Dict[int, Dict[str, Any]] = {}
-        for year in seed_copy.past_seasons():
+        # The copy's own seasons: the past seasons are what the copy holds (made from an
+        # index's past seasons, extended by each window close installed), never the clock's.
+        for year in sorted(by_year):
             got = store.read(seed_copy.records_key(year))
             if got is not None:
                 summaries[year] = json.loads(zlib.decompress(got.body))

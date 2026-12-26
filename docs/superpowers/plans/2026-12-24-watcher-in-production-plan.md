@@ -160,7 +160,7 @@ at G1 (unit 9).
 | 4b. Starter | the past-season queue, the request list taken, `/past-done`, the hand-over's timing, `past-run-ended`, production names | interfaces 6, 7 | W1 |
 | 5. Nightly additions | the past seasons' recheck (`sweep.py`), icons, health checks, dated frozen answers, dated index copies | interface 6 | W1 |
 | 6. Failure check and `/info` in the API Worker | the verdict and `/info` ported, held to vectors; the server's routes for them removed | interfaces 3, 11, 13 | W3 |
-| 8. Documents | DEP §1 (season-file ship 3 before W2), DEP §3 heading and §12, `/info`'s epochs between W2 and W3, DR §3, §5, §9, CLAUDE.md, backend CLAUDE.md, WD, WDD, SD, the overview: the corrections listed in the details and in "Differences from the design" below | all units' names | W1 and W3 |
+| 8. Documents | DEP §1 (season-file ship 3 and W2 in either order), DEP §3 heading and §12, `/info`'s epochs between W2 and W3, DR §3, §5, §9, CLAUDE.md, backend CLAUDE.md, WD, WDD, SD, the overview: the corrections listed in the details and in "Differences from the design" below | all units' names | W1 and W3 |
 | 9. G1 | `Makefile` without `build-api`, `roll`, scheduler and Cloud Run steps and the rehearsal's Google parts; billing commands on Cloudflare's figures; the removal (`backend/src/watcher/removal.py`) and the nightly pass's write right for it, to the rules in the details | W2, W3, the rehearsal, weeks 1 and 2 | G1 |
 | 10. G2 | the project's deletion steps (DEP §11), Google's code and documents removed | the owner's yes | G2 |
 
@@ -199,24 +199,35 @@ starts after units 1 to 5 have merged. Each merge is shipped at once under
 
 ### Before W2 (checked, not built)
 
-`writer-switch-prepare` reads the first two itself and refuses W2 while either is false;
-the rest are read from their own records.
+Each is read from its own records. W2 waits neither for 2026's window close nor for
+season-file ship 3 (the owner's decision of Fri 2026-12-25): `writer-switch-prepare` prints
+which has come (`writer-switch: starting trailing_year=<2026|none>
+season_wide_fields=<embedded|left_out>`). Before Mon 2026-12-28 00:00 PT the grant queues
+2026's window close and a past-season run does it; after the tick's close nothing is queued;
+before season-file ship 3 the watcher writes the old fields embedded, as the tick does, and
+ship 3 is then a hand-over (the design, "Season-file ship 3 under the watcher" and "2026's
+window close in either order").
 
-1. Window close of 2026 has run: Google's `manifest.json` has `trailing_year` null and no
-   non-Parquet 2026 entry (Mon 2026-12-28 or later).
-2. Season-file ship 3 has shipped (earliest Fri 2027-01-01 20:14 PT, 7 days after the
-   matching-files change's `shipped` line): this release's `--list watcher` names no `SEASON_WIDE_FIELDS`.
-3. The routing switch in force for 24 h, through a daily sweep; `make cutover-report` meets
+1. The routing switch in force for 24 h, through a daily sweep; `make cutover-report` meets
    2 s and 5 s; no `row-store-owed` or `row-store-differs` standing.
-4. The observations, on rehearsal-named resources, each recorded in the details' table of
+2. The observations, on rehearsal-named resources, each recorded in the details' table of
    outside systems: `make matchday-watcher DAY=2026-03-21 COMMIT=<release>` at `2x6144x8000`
    reaches a ready watcher; a nightly pass and a past-season run of 2025 run to their end,
    with the run's peak memory; two watchers through a handover, and a watcher, a nightly pass
    and a past-season run at once, start without a refusal; the adoption, run once under
-   `tick`, timed.
-5. The calibration of conditional writes through R2's S3 interface (below, "Outside
+   `tick`, timed. Run Sat 2026-12-26; the fixes they called for (the design's "W2's gates
+   after the observations") shipped in a W1 before W2. The past-season run of 2025 to its end
+   and the three containers at once are left to the next observation run
+   (`make matchday-record-past SEASON=2025` once, then `make matchday-past-request YEAR=2025`
+   before 03:00 Pacific of the plan's watch day); neither gates W2.
+3. The calibration of conditional writes through R2's S3 interface (below, "Outside
    systems"): done Thu 2026-12-24, honoured; run again if the writer changes.
-6. `make failure-check` answers 200; no 2027 event window falls on the day.
+4. `make failure-check` answers 200; no 2027 event window falls on the day (a day without
+   play).
+5. Google's row store ledger owes nothing (`writer-switch-prepare` refuses otherwise): a daily
+   sweep after the last ship that changed `backend/src` pays it.
+6. For the next observation run, not gating W2: the seconds from a starter's deploy to its
+   answered arm on a newly turned-on workers.dev address (the review of pull request 207, L5).
 
 ### W2
 
@@ -264,7 +275,12 @@ recorders, `test_fakes.py`); Sentry (`sentry_sent`, `run_lines`).
 | The judged group follows the switch record; under `switching` past its bound the check is 503; no record value leaves no writer judged | `test_failures.py::test_judged_group_follows_switch_record`, `::test_switching_past_bound_is_late`, `::test_no_record_value_judges_nothing` | `make test-backend` |
 | Lateness counts from the later of the last finish and the judging start: no source late at birth, none late at once after a way back with week-old finishes, the starter's calendar age the same; a judged source without a start fails; a watcher that never cycled on a watch day is late | `test_failures.py::test_source_late_from_own_start`, `::test_way_back_with_old_finishes_not_late`, `::test_calendar_age_from_judging_start`, `::test_judged_source_without_start_fails`, `::test_watcher_late_without_any_cycle` | `make test-backend` |
 | A run left open by a failed or killed run closes at its start plus its open window | `test_run_open.py` (unit 0), `test_writer_switch.py::test_drain_passes_after_failed_run` | `make test-backend`, `make test-deploy` |
-| The switch refuses to begin before 2026's window close in the index, while the release has `SEASON_WIDE_FIELDS`, or unless the record says the tick wrote last; it changes nothing then | `test_writer_switch.py::test_refuses_before_window_close`, `::test_refuses_while_season_wide_setting_exists`, `::test_refuses_unless_tick_wrote_last` | `make test-deploy` |
+| The switch refuses to begin unless the record says the tick wrote last, and changes nothing then; it begins before 2026's window close and before season-file ship 3, saying which in the log | `test_writer_switch.py::test_refuses_unless_tick_wrote_last`, `::test_switches_before_window_close_and_before_season_file_ship_3`, `::test_switches_after_window_close_before_season_file_ship_3`, `::test_switches_after_season_file_ship_3`, `::test_starting_line_names_what_the_switch_starts_from` | `make test-deploy` |
+| The production starter is deployed with a release before season-file ship 3, its container given no `SEASON_WIDE_FIELDS` (the release's `embedded`) | `test_ship_target.py::ProductionWatcherDeploy::test_production_watcher_deploy_names`, `::test_production_container_settings_checked_first` | `make test-deploy` |
+| Season-file ship 3 under the watcher: a hand-over from an embedded watcher to a left-out one of a new code version builds every row again and sends none, rewrites only the live season's event and team files and its season figures file (with their live copies and the index), records nothing, and equals the tick's publish under `left_out` | `test_watcher_ship_3.py::test_ship_3_hands_over_from_an_embedded_watcher_to_one_that_leaves_the_old_fields_out` | `make test-watcher` |
+| A trailing season's window close is queued at its instant, and by a grant whose first cycle came after it when its first ready watcher still computes the season (the contract's `window_close` answers); a ready answer without `live_years` is not ready and is the note `ready-refused` | `watcher-starter/test/past.test.ts` "queues a run with close at Dec 28 00:00 Pacific", "queues the close when the first watcher still holds the trailing season after the instant", "queues none when the first watcher holds only the current season", "refuses a ready answer that does not say what the watcher holds"; `test_watcher_contract.py::test_the_watcher_answers_the_grants_calls_as_written` | `make test-watcher-starter`, `make test-watcher` |
+| Which seasons are past is the index's, never the clock's: an adoption after the close instant over an index still naming 2026 leaves it to the watcher, whose `GET /ready` names it as the contract says; the close installed, the next watcher names only 2027; the return job then retires 2026 in Google's index, so the tick has no close left | `test_watcher_window_close.py::test_past_seasons_are_the_index_s_not_the_clock_s`, `::test_an_adoption_after_the_close_instant_over_an_unretired_index_closes_the_season_once` | `make test-watcher` |
+| A record saying a watcher wrote the index last under a settled tick stops the ship before the roll, nothing changed; the step's refusal prints its contract line | `test_ship_target.py::WriterSwitchShip::test_a_record_saying_a_watcher_wrote_the_index_last_under_a_settled_tick_stops_the_ship_before_the_roll`, `test_writer_switch.py::test_a_refused_precondition_prints_its_line_and_changes_nothing` | `make test-deploy` |
 | The switch runs in order: prepare, roll, pause, drain, adoption, holder, resync request and starter, first cycle, starts, record `watcher` | `test_writer_switch.py::test_tick_to_watcher_order` | `make test-deploy` |
 | A drain held by a failed run's record ends by the clock and the switch completes | `test_writer_switch.py::test_drain_passes_after_failed_run` | `make test-deploy` |
 | Any failed step, and every bound passing, puts the tick back in the same step: refusal off, holder `none` where it was made `required`, no starter, five jobs resumed, record `tick`; and the next ship with `DATA_WRITER=watcher` completes with no step by hand | `test_writer_switch.py::test_every_failed_step_puts_the_tick_back` (parametrised over each step and each bound), `::test_next_ship_converges_after_put_back` | `make test-deploy` |
@@ -286,7 +302,7 @@ recorders, `test_fakes.py`); Sentry (`sentry_sent`, `run_lines`).
 | The watcher's teams equal the team refresh's | `test_watcher_teams.py::test_teams_equal_refresh_teams` (unit 4a) | `make test-watcher` |
 | The nightly pass rechecks one past season serially and queues a changed one | `test_watcher_nightly.py::test_sweep_one_season_serial`, `::test_changed_season_queued` | `make test-watcher` |
 | Icons, health checks, dated frozen answers and dated index copies each night | `test_watcher_nightly.py::test_icons_written`, `::test_health_checks_recorded`, `::test_frozen_answers_dated`, `::test_index_copy_dated` | `make test-watcher` |
-| A score writes the forced set (45 files, 61 writes) | `test_watcher_volume.py::test_score_writes_forced_set` (as built) | `make test-watcher` |
+| A score writes the forced set left out (45 files, 60 writes), and more embedded | `test_watcher_volume.py::test_score_writes_forced_set` (as built, both values on the slice; the whole recording's embedded figures, 2,212 files, 2,267 writes, 60 purge addresses, 2,658 rows, by `make season-file-volume SEASON_WIDE_FIELDS=embedded`, outside the suite) | `make test-watcher` |
 | The grant runs past-season runs one at a time, hands results only after the nightly check or on a day without play, and records a run that ended without a result, trying once more | `watcher-starter/test/past.test.ts` "one at a time", "handed after the check", "ended without a result" | `make test-watcher-starter` |
 | The grant takes the request list conditionally, the switch's resync request included | `watcher-starter/test/requests.test.ts` | `make test-watcher-starter` |
 | Both sides hold to the grant's contract, its `past_runs` exchanges included | `test_watcher_contract.py` (unit 4a), `watcher-starter/test/contract.test.ts` (unit 4b), extended | `make test-watcher` |
@@ -305,7 +321,9 @@ the rig changed the list since its read (believed from Cloudflare's reference); 
 production cycle's counts (W2's log); the first nightly pass equal (`watcher-differs`
 absent); the first handover (W3's or the first later ship's log); TBA's rate at the watcher's
 ask pattern (the calibration before week 0); the bill's rate for an unlisted size (the first
-month's invoice); host restarts and their gaps (the grant's lines); match-day lateness and API
+month's invoice); host restarts and their gaps, counted in weeks 1 and 2 of 2027 (the grant's
+`instance-ended` lines and the watcher's run lines without a finish, the design's "A host
+restart during play: accepted"); match-day lateness and API
 latency with real clients (the rehearsal, then weeks 1 and 2 of 2027 from the watcher's
 journals and `make cutover-report`).
 
@@ -348,3 +366,16 @@ Building the interfaces found these; unit 8 carries them into the design and its
   `WATCHER_STARTER`'s too.
 - **A past-season run's result body** is the same five fields for a `--rows-only` run, with
   its season's epoch unchanged.
+
+Changed by the owner's decisions of Fri 2026-12-25 (the design's "Differences from the code
+as built" has the whole list):
+
+- **W2 before season-file ship 3 and before 2026's window close.** "Before W2" loses both
+  checks `writer-switch-prepare` made; the step prints `writer-switch: starting …` instead
+  (`watcher_production_contract.json`, `ship_log_lines`). `watcher_deploy.deploy_starter`
+  deploys a release that lists `SEASON_WIDE_FIELDS`, its container given no value.
+- **`GET /ready` names the watcher's live seasons** (`watcher_grant_contract.json`,
+  `grant_to_container`), so the grant queues a window close its first cycle took as the
+  tick's when the watcher still computes the season.
+- **The host restart's lateness is accepted**; restarts are counted in weeks 1 and 2 of 2027
+  ("What a real run must still show").

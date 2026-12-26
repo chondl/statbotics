@@ -81,6 +81,8 @@ class World:
         self.watcher_ready_after_s = 40
         self.watcher_never_ready = False
         self.google_index = dict(CLOSED_INDEX)
+        # Google's row store ledger (`state/row_store/main/owed.json`'s `owed`): owing nothing.
+        self.google_owed = {}
         self.listed = list(LISTED)
         # The first cycle's line: the watcher's own row code, here another image's than the
         # adopted records'.
@@ -199,6 +201,10 @@ class World:
     def google_manifest(self):
         self._op("google-manifest")
         return self.google_index
+
+    def google_ledger(self):
+        self._op("google-ledger")
+        return dict(self.google_owed)
 
     def list_watcher(self):
         self._op("list-watcher")
@@ -364,29 +370,32 @@ class Preconditions(SwitchCase):
         self.assertEqual(self.record()["release"], RELEASE)
         self.assertFalse([r for r in self.model.requests[before:] if r[0] == "PUT"])
 
-    def test_refuses_before_window_close(self):
-        for index, why in (({"trailing_year": 2026, "blobs": {}}, "trailing_year 2026"),
-                           ({"trailing_year": None, "blobs": {"event/2026mnbt2": "v2/9", "parquet/2026/x.parquet": "v"}},
-                            "event/2026mnbt2")):
-            with self.subTest(why):
-                self.model.buckets[BUCKET].clear()
-                self.world.google_index = index
-                self.lines.clear()
-                e = self.ship("watcher")
-                self.assertIsInstance(e, ws.Refused)
-                self.assertIn(why, str(e))
-                self.assertTrue(any(line.startswith("writer-switch: refused: ") and why in line for line in self.lines))
-                # Nothing changed: the record a settled tick (written as absent), no roll.
-                self.assertEqual(self.record()["writer"], "tick")
-                self.assertNotIn("roll:starter", self.world.calls)
+    # The owner's decision of Fri 2026-12-25: the switch waits neither for 2026's window close
+    # nor for season-file ship 3. Before the close the index names the trailing season and its
+    # entries (the grant queues the close at Dec 28 00:00 PT); while the release lists
+    # SEASON_WIDE_FIELDS production gives it no value, so the watcher writes the old fields
+    # embedded, as the tick does. The switch completes either way, and the ship log says what
+    # it starts from.
+    def assert_switches_from(self, index, listed, line):
+        self.world.google_index = index
+        self.world.listed = listed
+        self.assertIsNone(self.ship("watcher"))
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("watcher", "settled"))
+        self.assertIn(line, self.lines)
+        self.assertFalse([x for x in self.lines if x.startswith("writer-switch: refused: ")])
 
-    def test_refuses_while_season_wide_setting_exists(self):
-        self.world.listed = LISTED + ["SEASON_WIDE_FIELDS"]
-        e = self.ship("watcher")
-        self.assertIsInstance(e, ws.Refused)
-        self.assertIn("SEASON_WIDE_FIELDS", str(e))
-        self.assertEqual(self.record()["writer"], "tick")
-        self.assertNotIn("pause", self.world.calls)
+    def test_switches_before_window_close_and_before_season_file_ship_3(self):
+        self.assert_switches_from(
+            {"trailing_year": 2026, "blobs": {"event/2026mnbt2": "v2/9", "parquet/2026/x.parquet": "v"}},
+            LISTED + ["SEASON_WIDE_FIELDS"], "writer-switch: starting trailing_year=2026 season_wide_fields=embedded")
+
+    def test_switches_after_window_close_before_season_file_ship_3(self):
+        self.assert_switches_from(CLOSED_INDEX, LISTED + ["SEASON_WIDE_FIELDS"],
+                                  "writer-switch: starting trailing_year=none season_wide_fields=embedded")
+
+    def test_switches_after_season_file_ship_3(self):
+        self.assert_switches_from(CLOSED_INDEX, LISTED,
+                                  "writer-switch: starting trailing_year=none season_wide_fields=left_out")
 
     def test_refuses_unless_tick_wrote_last(self):
         # A settled tick whose index a watcher wrote last cannot be a contract record; a record
@@ -402,9 +411,57 @@ class Preconditions(SwitchCase):
         rec = fakes.writer_record("tick", "settled")
         rec["index_last_written_by"] = "watcher"
         with self.assertRaises(ws.Refused) as e:
-            ws.preconditions(rec, CLOSED_INDEX, LISTED, 2027)
+            ws.preconditions(rec)
         self.assertIn("index last written by watcher", str(e.exception))
-        self.assertIsNone(ws.preconditions(fakes.writer_record(), CLOSED_INDEX, LISTED, 2027))
+        self.assertIsNone(ws.preconditions(fakes.writer_record()))
+
+    def test_a_refused_precondition_prints_its_line_and_changes_nothing(self):
+        # A record the contract accepts never fails the precondition (writer_state refuses a
+        # settled tick last written by a watcher first: test_ship_target's "a record saying a
+        # watcher wrote the index last"); the step's own refusal still prints the contract's
+        # line, writes no record version and rolls nothing.
+        self.plant("tick", "settled")
+        before = len(self.model.requests)
+        with mock.patch.object(ws, "preconditions", side_effect=ws.Refused("the switch record has the index last"
+                                                                            " written by watcher")):
+            e = self.ship("watcher")
+        self.assertIsInstance(e, ws.Refused)
+        with open(ws.CONTRACT) as f:
+            pattern = [x["pattern"] for x in json.load(f)["ship_log_lines"]["lines"]
+                       if x["format"].startswith("writer-switch: refused")][0]
+        refused = [line for line in self.lines if line.startswith("writer-switch: refused: ")]
+        self.assertEqual(refused, ["writer-switch: refused: the switch record has the index last written by watcher"])
+        self.assertRegex(refused[0], pattern)
+        self.assertNotIn("roll:starter", self.world.calls)
+        self.assertFalse([r for r in self.model.requests[before:] if r[0] == "PUT"])
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("tick", "settled"))
+
+    def test_refuses_while_google_s_ledger_owes_rows(self):
+        """The review of pull request 207 (M2): the adoption copies Google's row store ledger,
+        and no watcher pays a past season's debt, so the switch begins only from a ledger owing
+        nothing: refused with its line, nothing changed; an empty ledger (or none) switches."""
+        self.plant("tick", "settled")
+        self.world.google_owed = {"2019": {"since": 1, "rows": 7, "changed": 0, "changed_since": None},
+                                  "2027": {"since": 2, "rows": 3, "changed": 3, "changed_since": 2}}
+        before = len(self.model.requests)
+        e = self.ship("watcher")
+        self.assertIsInstance(e, ws.Refused)
+        self.assertIn("writer-switch: refused: Google's row store ledger owes 10 rows (2019: 7, 2027: 3); the"
+                      " daily sweep and the seasons' publishes pay them, and the switch waits for a ledger owing"
+                      " nothing", self.lines)
+        self.assertNotIn("roll:starter", self.world.calls)
+        self.assertFalse([r for r in self.model.requests[before:] if r[0] == "PUT"])
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("tick", "settled"))
+        self.world.google_owed = {}
+        self.assertIsNone(self.ship("watcher"))
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("watcher", "settled"))
+
+    def test_starting_line_names_what_the_switch_starts_from(self):
+        # The index's own trailing season (M1: never CURR_YEAR - 1) and the release's mode.
+        self.assertEqual(ws.starting({"trailing_year": 2026, "blobs": {}}, LISTED + ["SEASON_WIDE_FIELDS"]),
+                         "writer-switch: starting trailing_year=2026 season_wide_fields=embedded")
+        self.assertEqual(ws.starting(CLOSED_INDEX, LISTED),
+                         "writer-switch: starting trailing_year=none season_wide_fields=left_out")
 
 
 class TickToWatcher(SwitchCase):
@@ -412,7 +469,7 @@ class TickToWatcher(SwitchCase):
         self.assertIsNone(self.ship("watcher"))
         calls = [c for c in self.world.calls if c not in ("executions", "starter-present", "figures")]
         self.assertEqual(calls, [
-            "deploy-api-worker:none", "google-manifest", "list-watcher", "roll:starter", "pause", "adopt",
+            "deploy-api-worker:none", "google-ledger", "google-manifest", "list-watcher", "roll:starter", "pause", "adopt",
             "holder:required", "starter-deploy", "judged-since:watcher"])
         steps = [line.split()[3] for line in self.record_lines()]
         self.assertEqual(steps, ["settled", "prepared", *SWITCH_STEPS, "settled"])

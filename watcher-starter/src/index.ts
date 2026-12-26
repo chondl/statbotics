@@ -1,8 +1,10 @@
 // The starter (the watcher design, "Terms" and "Where it runs"): a Worker with two kinds of
 // Durable Object, the grant and one per watcher instance. It answers no public request but
-// the conductor's three controls, on the rehearsal's starter only.
-// Its cron arms the grant's alarm (a backstop: the alarm re-arms itself); containers reach
-// the grant at `starter.internal` through StarterEntrypoint.
+// the deploy's arm (`POST /arm`, on every starter, with a bearer token derived from the deploy
+// token) and the conductor's three controls, on the rehearsal's starter only.
+// The arm sets the grant's alarm at deploy; the cron arms it every minute when none is set (a
+// backstop: the alarm re-arms itself); containers reach the grant at `starter.internal`
+// through StarterEntrypoint.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { ContainerReply } from "./grant";
 import { STARTER_HOST } from "./instance";
@@ -62,11 +64,31 @@ async function authorised(request: Request, token: string): Promise<boolean> {
 // the grant's own calendar) and `restart`, the deliberate restart of rule 7.
 export const REHEARSAL_PATHS = ["/rehearsal/stop", "/rehearsal/start", "/rehearsal/restart"];
 
+// The arm at deploy (backend/tests/data/watcher_production_contract.json, `resources.starter.arm`):
+// every starter deploy asks it once its secrets are set, so the grant's first alarm does not
+// wait for the cron (seen 8.0 and 9.5 minutes after a deploy). Its bearer token is derived from
+// the starter's name (the first label of the address it is asked at, its script's name) and the
+// deploy token the starter holds as PURGE_TOKEN, so the deploy needs no new credential, never
+// sends the token itself, and the rehearsal's starter and production's never take each other's;
+// arming is all it can do.
+export const ARM_PATH = "/arm";
+const ARM_PREFIX = "statbotics-starter-arm:";
+
+export async function armToken(deployToken: string, starter: string): Promise<string> {
+  const bytes = new Uint8Array(await digest(`${ARM_PREFIX}${starter}:${deployToken}`));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export default {
-  // The rehearsal's three controls; every other request, and these at a production starter,
-  // is 404.
+  // The arm, on every starter; the rehearsal's three controls; every other request, and the
+  // controls at a production starter, is 404.
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === ARM_PATH && request.method === "POST") {
+      const starter = url.hostname.split(".")[0];
+      if (!(await authorised(request, await armToken(settingsOf(env).purgeToken, starter)))) return json(401, { detail: "Not authenticated" });
+      return json(200, { armed: await grantOf(env).ensure() });
+    }
     const token = settingsOf(env).rehearsalToken;
     if (token === null || !REHEARSAL_PATHS.includes(url.pathname) || request.method !== "POST") {
       return json(404, { detail: "Not Found" });

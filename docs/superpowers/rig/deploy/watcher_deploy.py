@@ -131,7 +131,7 @@ class Config:
                    site_bucket=a.site_bucket, watcher_size=a.watcher_size, nightly_size=a.nightly_size,
                    sentry_dsn=a.sentry_dsn, row_store_url=a.row_store_url, send_budget=a.send_budget,
                    release=a.release, image_file=a.image_file, project=a.project, backend_dir=a.backend_dir,
-                   wrangler=shlex.split(a.wrangler or "npx --yes wrangler@4"), api=a.api,
+                   wrangler=shlex.split(a.wrangler or "npx --yes wrangler@4"), api=a.api, workers_dev=a.workers_dev,
                    tba_secret=a.tba_secret, row_store_secret=a.row_store_secret)
 
 
@@ -164,7 +164,8 @@ def container_settings(cfg, account, names):
     plain = {n: v for n, v in plain.items() if n in names}
     secrets = {n: v for n, v in secrets.items() if n in names}
     # The season-wide setting is never given to a production part: unset is production's value,
-    # and no production starter is deployed while a release lists it (`deploy_starter`).
+    # the release's default, for the tick and the watcher alike. A release before season-file
+    # ship 3 lists it and writes the old fields embedded, as the tick does; ship 3 removes it.
     lacking = sorted(set(names) - set(plain) - set(secrets) - {SEASON_WIDE})
     if lacking:
         raise Refused(f"no production value for {', '.join(lacking)} (src.settings --list watcher)")
@@ -217,7 +218,9 @@ def starter_config(cfg, image_ref, account, variables):
     buckets = [dict(b, bucket_name=cfg.private_bucket) for b in base["r2_buckets"]]
     if [b["binding"] for b in buckets] != ["PRIVATE"]:
         raise Refused("watcher-starter/wrangler.toml must bind one bucket, PRIVATE")
-    out = {"name": cfg.starter, "main": str(STARTER_DIR / base["main"]), "account_id": account, "workers_dev": False,
+    # The workers.dev address on: the deploy's arm reaches the starter there (`arm_starter`); the
+    # starter answers it nothing but the arm, with its bearer token, and 404.
+    out = {"name": cfg.starter, "main": str(STARTER_DIR / base["main"]), "account_id": account, "workers_dev": True,
            "vars": dict(variables), "r2_buckets": buckets}
     out.update({k: base[k] for k in kept})
     out["containers"] = [{"name": cfg.starter, "class_name": "WatcherInstance", "scheduling_policy": "durable_object",
@@ -346,16 +349,14 @@ def image_ref(cfg):
     return ref
 
 
-def deploy_starter(cfg, say=print):
+def deploy_starter(cfg, say=print, grant_age=None):
     """The production starter deployed with this release's image, its container settings checked
-    first, then every secret set."""
+    first, then every secret set, then armed (`arm_starter`; `grant_age`, under a settled watcher,
+    gives the grant's calendar age)."""
     account = need(ACCOUNT_VAR)
     cf = cloudflare(cfg.api)
     ref = image_ref(cfg)
     names = listed(cfg)
-    if SEASON_WIDE in names:
-        raise Refused(f"this release's src.settings --list watcher names {SEASON_WIDE}: no production starter is"
-                      " deployed before season-file ship 3 has removed it")
     plain, secrets = check_settings(cfg, account, names, say)
     variables = starter_vars(cfg, account, cf.zone_id(), plain, secrets)
     config = starter_config(cfg, ref, account, variables)
@@ -368,6 +369,39 @@ def deploy_starter(cfg, say=print):
         for name in sorted(values):
             wrangler(cfg, ["secret", "put", name, "--config", str(path)], input_text=values[name])
         say(f"starter-deploy: secrets set: {', '.join(sorted(values))}")
+    arm_starter(cf, cfg, say, grant_age)
+
+
+def calendar_age_s(api, now_ms=None):
+    """Seconds since the grant last wrote its calendar (`watcher/calendar.json`'s `written_ms`),
+    or None when there is none."""
+    import time
+
+    raw = api.get(writer_state.CALENDAR_KEY)
+    if raw is None:
+        return None
+    now_ms = time.time() * 1000 if now_ms is None else now_ms
+    return (now_ms - json.loads(raw)["written_ms"]) / 1000
+
+
+def arm_starter(cf, cfg, say=print, calendar_age_s=None):
+    """The grant's alarm set at once after the deploy (`matchday_watcher.arm`, the contract's
+    `resources.starter.arm`), at the starter's workers.dev address (`--workers-dev`, the account's
+    subdomain read from Cloudflare), so the first alarm does not wait for the cron. A starter
+    that does not answer within the bound fails the step, unless `calendar_age_s` (a deploy under
+    a settled watcher) shows the grant cycling, its calendar written within CALENDAR_FRESH_S: the
+    arm would change nothing there, and its next alarm takes the deploy (the review of pull
+    request 207, L2)."""
+    starter = production_name("starter", cfg.starter)
+    sub = cf.call("GET", "/workers/subdomain")["subdomain"]
+    try:
+        mw.arm(cfg.workers_dev.format(starter=starter, subdomain=sub), need(TOKEN_VAR), starter, say=say)
+    except mw.Refused as e:
+        age = None if calendar_age_s is None else calendar_age_s()
+        if age is None or age > writer_state.CALENDAR_FRESH_S:
+            raise
+        say(f"starter-arm: not answered ({e}); the grant cycles (its calendar written {age:.0f} s ago), so its"
+            " next alarm takes the deploy")
 
 
 def deploy(cfg, api, say=print):
@@ -380,7 +414,7 @@ def deploy(cfg, api, say=print):
         return
     if (record["writer"], record["step"]) != ("watcher", "settled"):
         raise Refused(f"the switch record is {record['writer']} {record['step']}")
-    deploy_starter(cfg, say)
+    deploy_starter(cfg, say, grant_age=lambda: calendar_age_s(api))
 
 
 def add_arguments(ap, common=True):
@@ -398,6 +432,9 @@ def add_arguments(ap, common=True):
     ap.add_argument("--send-budget")
     ap.add_argument("--image-file")
     ap.add_argument("--wrangler")
+    # The starter's workers.dev address, where the deploy's arm is asked (`arm_starter`); tests
+    # point it at a local fake.
+    ap.add_argument("--workers-dev", default="https://{starter}.{subdomain}.workers.dev", help=argparse.SUPPRESS)
     ap.add_argument("--tba-secret", default="tba-auth-key")
     ap.add_argument("--row-store-secret", default="row-store-token")
     if common:
@@ -411,6 +448,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("check-settings", "deploy"))
     ap.add_argument("--bucket", help="the private bucket, where the switch record is")
+    # R2's S3 interface, where the switch record is read (r2_api.get_tagged); tests point it at
+    # a local fake.
+    ap.add_argument("--s3", help=argparse.SUPPRESS)
     add_arguments(ap)
     a = ap.parse_args(argv)
     try:
@@ -420,7 +460,7 @@ def main(argv=None):
         else:
             if not a.bucket:
                 ap.error("deploy needs --bucket")
-            deploy(cfg, r2_api.from_environment(a.bucket, a.api))
+            deploy(cfg, r2_api.from_environment(a.bucket, a.api, a.s3))
     except Refused as e:
         sys.exit(f"watcher-deploy: {a.command}: refused: {e}")
     return 0

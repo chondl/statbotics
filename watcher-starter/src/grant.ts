@@ -14,7 +14,8 @@
 // 3. hand over to the release in force in four steps: start the new instance beside the old,
 //    wait for its `/ready`, ask the old one to `/stop`, give the right to the new one once
 //    the old one's has ended (the new one then reads the records again before writing);
-// 4. start the nightly pass at 03:00 Pacific, after the running watcher froze its answers;
+// 4. start the nightly pass at 03:00 Pacific, after the running watcher froze its answers (a
+//    freeze asked, then read back done at this alarm or a later one: `frozenFor`);
 // 5. take the request list (`watcher/requests.json`, requests.ts): a resynchronisation joins
 //    what is pending for the watcher, a past-season run joins the queue; start the queue's runs
 //    one at a time, and hand each result to the watcher when the nightly check allows (past.ts);
@@ -43,6 +44,7 @@ import type { Ended, InstanceState, Kind, Reply } from "./instance";
 import { ended, lease, renew, type LeaseState } from "./lease";
 import {
   closeDue,
+  closeOwedByWatcher,
   closePending,
   finishedOf,
   freshPast,
@@ -53,6 +55,7 @@ import {
   PAST_RUN_LIMIT_MS,
   PAST_TRIES,
   queued,
+  readyYears,
   refusal,
   resultKept,
   sameAsQueued,
@@ -98,6 +101,39 @@ type Running = {
 // destroyed.
 export const STAND_DOWN_STOP_MS = 180_000;
 
+// How long a freeze asked of the watcher may take before the grant notes it (`freeze-refused`)
+// while it goes on waiting: a cycle in progress (55 s at most measured), the pause after it
+// (at most WATCHER_CYCLE_S, 30 s), then the freeze itself over every live season
+// (`make freeze-measure`), with room.
+export const FREEZE_CONFIRM_MS = 300_000;
+
+// The answer of `GET /freeze` (the contract's `freeze`), or null when it is not that shape.
+export type FreezeState =
+  | { night: null; state: "none" }
+  | { night: string; state: "asked" }
+  | { night: string; state: "frozen"; written: string[]; freeze_s: number }
+  | { night: string; state: "refused"; detail: string };
+
+export function freezeOf(body: string): FreezeState | null {
+  let v: unknown;
+  try {
+    v = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (typeof v !== "object" || v === null) return null;
+  const o = v as Record<string, unknown>;
+  const night = o.night;
+  if (o.state === "none" && night === null) return { night: null, state: "none" };
+  if (typeof night !== "string") return null;
+  if (o.state === "asked") return { night, state: "asked" };
+  if (o.state === "frozen" && Array.isArray(o.written) && typeof o.freeze_s === "number") {
+    return { night, state: "frozen", written: o.written as string[], freeze_s: o.freeze_s };
+  }
+  if (o.state === "refused" && typeof o.detail === "string") return { night, state: "refused", detail: o.detail };
+  return null;
+}
+
 export type GrantState = {
   lease: LeaseState;
   // The watcher instance in force, and during a handover the one it replaces.
@@ -107,7 +143,15 @@ export type GrantState = {
   // What is still to be handed to the watcher: changed paths with their digests, and a
   // resynchronisation (read the records again, write every difference).
   pending: { paths: Record<string, string>; resync: boolean };
-  nightly: { date: string | null; name: string | null; frozen: boolean; starting?: boolean; stopping?: boolean };
+  // `freeze`: the freeze asked of the running watcher for the night's pass, not yet confirmed.
+  nightly: {
+    date: string | null;
+    name: string | null;
+    frozen: boolean;
+    starting?: boolean;
+    stopping?: boolean;
+    freeze?: { watcher: string; night: string; asked_ms: number };
+  };
   record: Record<string, Note>;
   // Past-season runs: the queue, the run in progress, results waiting for the watcher (past.ts).
   past: PastState;
@@ -200,10 +244,12 @@ export class Grant extends DurableObject<Env> {
     for (const [key, n] of Object.entries(state.record)) if (now - n.last_ms > NOTE_RETAIN_MS) delete state.record[key];
   }
 
-  // Arms the alarm when none is set: the Worker's cron calls it, a backstop that starts the
-  // grant after a deploy and keeps it going.
-  async ensure(): Promise<void> {
-    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now());
+  // Arms the alarm when none is set; true when it did. A deploy's arm (`POST /arm`, index.ts)
+  // calls it at once, and the Worker's cron every minute, a backstop that keeps the grant going.
+  async ensure(): Promise<boolean> {
+    if ((await this.ctx.storage.getAlarm()) !== null) return false;
+    await this.ctx.storage.setAlarm(Date.now());
+    return true;
   }
 
   async alarm(): Promise<void> {
@@ -239,7 +285,7 @@ export class Grant extends DurableObject<Env> {
       await this.refresh(state, now);
       if (state.standing_down_since !== null) await this.standDown(state, now);
       else {
-        await this.keepWatcher(state, s, watch, now);
+        await this.keepWatcher(state, s, watch, cal, now);
         await this.nightly(state, s, cal, now);
         await this.pastRuns(state, s, cal, now);
       }
@@ -376,7 +422,7 @@ export class Grant extends DurableObject<Env> {
     return `watcher-${s.release.slice(0, 12)}-${state.serial}`;
   }
 
-  private async keepWatcher(state: GrantState, s: Settings, watch: boolean, now: number): Promise<void> {
+  private async keepWatcher(state: GrantState, s: Settings, watch: boolean, cal: number, now: number): Promise<void> {
     const handing = state.past.results.some((w) => w.handed === undefined && handable(w, watch, state.nightly));
     const wanted = watch || Object.keys(state.pending.paths).length > 0 || state.pending.resync || handing;
     if (state.watcher === null && wanted) {
@@ -404,10 +450,21 @@ export class Grant extends DurableObject<Env> {
     if (w !== null && watch) w.reason = "watch";
     if (w !== null && !w.ready) {
       const r = await this.instance(w.name).call("GET", "/ready");
-      if (r.status === 200) {
+      const years = r.status === 200 ? readyYears(r.body) : null;
+      if (r.status === 200 && years === null) {
+        // A ready answer that does not say what the watcher holds is not of the contract: the
+        // watcher is not taken as ready (no right, no hand-over), asked again next cycle, and
+        // the note `ready-refused` stands in the source `starter`'s record, as each other
+        // refused answer of a container's does.
+        this.note(state, "ready-refused", "watcher", `${w.name}: ${r.body.slice(0, 200)}`, now);
+      } else if (years !== null) {
         w.ready = true;
         this.clear(state, "instance-ended", "watcher");
-        line({ instance: w.name, ready: true });
+        this.clear(state, "ready-refused", "watcher");
+        line({ instance: w.name, ready: true, live_years: years });
+        if (closeOwedByWatcher(state.past, years, s.currentSeason, cal)) {
+          line({ request: "window close owed", year: s.currentSeason - 1, by: w.name, live_years: years });
+        }
       }
     }
     // The day is no longer a watch day: a watcher kept for it is asked to stop, and the grant
@@ -554,18 +611,19 @@ export class Grant extends DurableObject<Env> {
       return;
     }
     const date = nightlyDue(cal, state.nightly.date);
-    if (date === null || state.nightly.name !== null || state.old !== null) return;
-    // A window close not yet installed: the pass waits for it (past.ts `closePending`).
-    if (closePending(state.past)) return;
+    if (date === null || state.nightly.name !== null) return;
+    // A handover, a window close not yet installed (past.ts `closePending`) or a result handed
+    // and not yet reported installed: the pass waits, and a freeze asked before it is dropped,
+    // since it was made before what the pass would compare (the review of pull request 207,
+    // M1); the next freeze is asked once nothing is pending.
+    if (state.old !== null || closePending(state.past) || state.past.results.some((x) => x.handed !== undefined)) {
+      delete state.nightly.freeze;
+      return;
+    }
     const w = state.watcher;
     if (w !== null) {
       if (!w.ready) return;
-      const r = await this.instance(w.name).call("POST", "/freeze");
-      if (r.status !== 200) {
-        this.note(state, "freeze-refused", "watcher", `${w.name}: status ${r.status}: ${r.body.slice(0, 200)}`, now);
-        return;
-      }
-      this.clear(state, "freeze-refused", "watcher");
+      if (!(await this.frozenFor(state, w.name, date, now))) return;
     }
     const name = `nightly-${date}`;
     state.nightly = { date, name, frozen: w !== null, starting: true };
@@ -573,6 +631,49 @@ export class Grant extends DurableObject<Env> {
     await this.launch(s, "nightly", name, NIGHTLY_ENTRYPOINT);
     delete state.nightly.starting;
     await this.save(state);
+  }
+
+  // The running watcher's freeze for the night's pass, asked then confirmed (the contract's
+  // `freeze`): `POST /freeze` names the night and is answered at once; the watcher freezes on
+  // its cycle's thread after the cycle in progress, which over a whole season takes longer
+  // than one call may (CALL_MS); `GET /freeze`, at this alarm and the next ones, says when it
+  // is done. True once the watcher names the night frozen. A refusal, an ask the watcher does
+  // not hold (it restarted) or an unreadable answer is the note `freeze-refused` and the
+  // freeze is asked again; an ask still not done FREEZE_CONFIRM_MS after it was made is the
+  // same note, and is waited for.
+  private async frozenFor(state: GrantState, watcher: string, night: string, now: number): Promise<boolean> {
+    const asked = state.nightly.freeze;
+    if (asked === undefined || asked.watcher !== watcher || asked.night !== night) {
+      const r = await this.instance(watcher).call("POST", "/freeze", { night });
+      if (r.status !== 200) {
+        this.note(state, "freeze-refused", "watcher", `${watcher}: status ${r.status}: ${r.body.slice(0, 200)}`, now);
+        return false;
+      }
+      state.nightly.freeze = { watcher, night, asked_ms: now };
+    }
+    const ask = state.nightly.freeze!;
+    const r = await this.instance(watcher).call("GET", "/freeze");
+    const got = r.status === 200 ? freezeOf(r.body) : null;
+    if (got === null) {
+      this.note(state, "freeze-refused", "watcher", `${watcher}: status ${r.status}: ${r.body.slice(0, 200)}`, now);
+      return false;
+    }
+    if (got.state === "refused" || got.state === "none" || got.night !== night) {
+      delete state.nightly.freeze;
+      const why = got.state === "refused" && got.night === night ? got.detail : `it holds no freeze asked for ${night}`;
+      this.note(state, "freeze-refused", "watcher", `${watcher}: ${why}`, now);
+      return false;
+    }
+    if (got.state === "asked") {
+      if (now - ask.asked_ms > FREEZE_CONFIRM_MS) {
+        this.note(state, "freeze-refused", "watcher", `${watcher}: the freeze asked for ${night} is not done after ${FREEZE_CONFIRM_MS / 1000} s`, now);
+      }
+      return false;
+    }
+    this.clear(state, "freeze-refused", "watcher");
+    delete state.nightly.freeze;
+    line({ instance: watcher, frozen: night, freeze_s: got.freeze_s, asked_s: (now - ask.asked_ms) / 1000 });
+    return true;
   }
 
   // The request list taken: every entry not taken at the last read goes into the grant's
@@ -824,7 +925,7 @@ export class Grant extends DurableObject<Env> {
             ? { status: 200, body: { stopped: w?.name ?? null } }
             : { status: 502, body: { detail: `${w.name} did not take /stop` } };
       } else {
-        await this.keepWatcher(state, s, true, now);
+        await this.keepWatcher(state, s, true, cal, now);
         reply = { status: 200, body: { watcher: state.watcher?.name ?? null } };
       }
       line({ rehearsal: action, ...reply.body });

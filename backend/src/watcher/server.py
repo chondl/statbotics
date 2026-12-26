@@ -1,24 +1,29 @@
 """The calls the grant makes to the watcher's container, on port 8080 (the interface of
-units 4 and 6): ``GET /ready`` (200 once rebuilt), ``POST /stop``, ``POST /freeze``,
-``POST /resync``, ``POST /changed`` (``{"paths": {path: sha256}}``), ``POST /past`` (a
-past-season run's result, ``{"year", "serial", "epoch", "close", "rows"}``) and ``GET /past``
-(the installs of those results: ``{"finished": [{"year", "serial"}], "installing": […]}``).
+units 4 and 6): ``GET /ready`` (200 once rebuilt, ``{"ready": true, "live_years": [...]}``,
+the seasons computed whole), ``POST /stop``, ``POST /freeze`` (``{"night": "YYYY-MM-DD"}``)
+and ``GET /freeze`` (the ask's state), ``POST /resync``, ``POST /changed``
+(``{"paths": {path: sha256}}``), ``POST /past`` (a past-season run's result, ``{"year",
+"serial", "epoch", "close", "rows"}``) and ``GET /past`` (the installs of those results:
+``{"finished": [{"year", "serial"}], "installing": […]}``).
 
-A call that changes the watcher's state is handed to the cycle's thread (`Calls`) and
-done between two cycles, so it never meets a cycle half done; the answer waits for it.
-No answer prints the environment.
+The freeze is handed to the cycle's thread (`Calls`) and done between two cycles, so it never
+meets a cycle half done; no answer waits for it. ``POST /freeze`` answers at once that it is
+asked, and ``GET /freeze`` whether it is done: a freeze waits for the cycle in progress and the
+pause after it, then writes every live season's answers, rows and files (over the whole 2026
+season longer than the grant's 10 s call bound, ``make freeze-measure``), so a request held
+open for it could not be answered in time. No answer prints the environment.
 """
 
 import json
 import queue
+import re
 import threading
 from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, Tuple
 
-# How long a call waits for the cycle's thread to take it (a cycle of week 1 is under
-# 90 s, believed): past it the call answers 503 and the grant asks again.
-CALL_WAIT_S = 300.0
+# A freeze's night: the Pacific date of the nightly pass the grant asks it for.
+NIGHT = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 class Calls:
@@ -56,17 +61,23 @@ def is_past_result(body: Any) -> bool:
     return numbers and type(body["close"]) is bool and (body["rows"] is True or body["rows"] == "whole")
 
 
-def answer(watcher: Any, calls: Calls, method: str, path: str, body: bytes, wait_s: float = CALL_WAIT_S) -> Tuple[int, Dict[str, Any]]:
+def answer(watcher: Any, calls: Calls, method: str, path: str, body: bytes) -> Tuple[int, Dict[str, Any]]:
     """One call's status and JSON answer."""
     if method == "GET" and path == "/ready":
         if not watcher.ready:
             return 503, {"ready": False}
         watcher.ready_seen()
-        return 200, {"ready": True}
+        # The seasons computed whole (`Watcher.years`, from the past copy): the grant reads
+        # whether a trailing season past its window's close is still held, so its close owed.
+        return 200, {"ready": True, "live_years": watcher.years()}
     if method == "GET" and path == "/past":
         # The installs of the results handed over: those finished (rows sent, index written,
         # files settled), which the grant then lets go, and those still installing.
         return 200, watcher.past_report()
+    if method == "GET" and path == "/freeze":
+        # The last freeze asked: its night and state (`none`, `asked`, `frozen` with the keys
+        # written and its seconds, or `refused` with why).
+        return 200, watcher.freeze_state()
     if method != "POST":
         return 404, {"detail": f"no {method} {path}"}
     if path == "/stop":
@@ -98,17 +109,20 @@ def answer(watcher: Any, calls: Calls, method: str, path: str, body: bytes, wait
     if path == "/freeze":
         if not watcher.ready:
             return 503, {"ready": False}
+        parsed = json.loads(body) if body else None
+        night = parsed.get("night") if isinstance(parsed, dict) else None
+        if not isinstance(night, str) or NIGHT.fullmatch(night) is None:
+            return 400, {"detail": "a freeze is asked for a night: {\"night\": \"YYYY-MM-DD\"}"}
         if watcher.installing():
             # A past-season result taken and its install's writes not all done: the pass
             # would compare a copy, an index or rows the install is still changing. The
             # grant asks again.
             return 409, {"detail": "a past-season result waits to be installed"}
-        written = calls.put(watcher.freeze).result(timeout=wait_s)
-        if written is None:
-            # Not the holder of the write right, or it was found lost: the grant asks the
-            # watcher that holds it.
-            return 409, {"detail": "this watcher does not hold the write right"}
-        return 200, {"written": written}
+        state, new = watcher.ask_freeze(night)
+        if new:
+            # Done by the cycle's thread after its cycle in progress; nobody waits for it.
+            calls.put(lambda: watcher.freeze_for(night))
+        return 200, state
     return 404, {"detail": f"no {method} {path}"}
 
 

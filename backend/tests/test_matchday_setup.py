@@ -159,6 +159,24 @@ def test_empty_deletes_all_but_the_copy_list():
     assert buckets.site.objects == {} and buckets.private.objects == {}
 
 
+@pytest.mark.parametrize("google_only", [False, True])
+def test_empty_keeps_the_past_season_recordings_in_the_rehearsal_bucket(google_only):
+    """A past season's recording (`matchday.record_past`) lives in the rehearsal bucket's
+    `recordings/`, which the stand-in reads at every run: the setup's emptying, the start's and
+    the reference's alike, keeps it, and nothing else outside the copy list."""
+    from matchday import record_past
+
+    buckets = left_by_an_earlier_run()
+    recording = ["recordings/2025/manifest.json", "recordings/2025/events/2025.json",
+                 "recordings/2025/event/2025aaa/matches.json"]
+    for name in recording:
+        buckets.rehearsal.put(name, b"{}")
+    buckets.rehearsal.put("recordingsX/2025/manifest.json", b"{}")  # not under the prefix
+    assert record_past.destination(2025) == f"gs://{REHEARSAL}/{setup.RECORDINGS}2025/"
+    setup.empty(buckets, [], google_only=google_only)
+    assert sorted(buckets.rehearsal.objects) == sorted(recording)
+
+
 def test_empty_deletes_the_google_buckets_objects_in_parallel():
     """Google deletes one object per request; deleted one after another, a whole day's run
     left more than the job's hour of deletes (Wed 2026-12-23). Each delete here waits at a

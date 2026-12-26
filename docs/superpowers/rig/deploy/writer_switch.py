@@ -17,10 +17,12 @@ production is brought from the second to the first:
 
 - `--prepare` first finishes a record a ship left in progress (a `switching` record is put back,
   a `returning` one taken to the end of the way back), writes the record `tick` if there is none,
-  and, under `watcher` from a settled tick, checks the preconditions from the stores themselves
-  (`preconditions`: Google's index past the trailing season's window close, this release's
-  `--list watcher` without SEASON_WIDE_FIELDS, the tick wrote the index last) and moves the record
-  to `switching` at `prepared`. A precondition that is false changes nothing and fails the step.
+  and, under `watcher` from a settled tick, checks the precondition from the record
+  (`preconditions`: the tick wrote the index last), prints what the switch starts from
+  (`starting`: the trailing season Google's index still names, whose window close the grant then
+  queues, and whether this release writes the old fields embedded or left out) and moves the
+  record to `switching` at `prepared`. A precondition that is false changes nothing and fails the
+  step.
 - `--switch`, from `prepared`: `refusing` (the roll turned the server's refusal on), `paused` (the
   five scheduler jobs), `drained` (no run open by its record, `run_window.run_open`, and no Cloud
   Run execution running but the adoption's), `adopted` (the adoption job), `holder` (the API
@@ -41,7 +43,6 @@ the tests' world in test_writer_switch.py). The clock is `_now` and `_sleep`, wh
 """
 import argparse
 import collections
-import importlib.util
 import json
 import os
 import re
@@ -62,9 +63,10 @@ import writer_state  # noqa: E402
 
 REPO = HERE.parents[3]
 CONTRACT = REPO / "backend" / "tests" / "data" / "watcher_production_contract.json"
-YEAR_PATH = REPO / "backend" / "src" / "google" / "year_path.py"
 CALENDAR_KEY = "watcher/calendar.json"
 TEAMS_RECORD_KEY = "state/row_store/main/teams.json"
+# Google's row store records, its ledger `owed.json` among them (backend record.owed_key).
+LEDGER_PREFIX = "state/row_store/main/"
 SEASON_WIDE = "SEASON_WIDE_FIELDS"
 USER_AGENT = "statbotics-rig/1 (writer-switch)"
 # The write right's lease (WATCHER_LEASE_S, backend/src/settings.py's TUNABLE_DEFAULTS): a watcher
@@ -76,9 +78,8 @@ WATCHER_LEASE_S = 60
 # of a watcher not ended 180 s after its stop (watcher-starter/src/grant.ts STAND_DOWN_STOP_MS),
 # then the next alarm's calendar and the ship's read.
 STAND_DOWN_S = 300
-# A calendar older than this names a grant that does not cycle (the failure check judges the
-# source `starter` late past the same age, `calendar-age`).
-CALENDAR_FRESH_S = 150
+# A calendar older than this names a grant that does not cycle (writer_state.py).
+CALENDAR_FRESH_S = writer_state.CALENDAR_FRESH_S
 # The requests a make target may ask through `--request` (the contract's `makers`); a stand-down
 # is not among them.
 MAKER_KINDS = ("past-season", "resync", "fill")
@@ -127,39 +128,46 @@ def _at(text):
     return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
-def _year_from_path():
-    spec = importlib.util.spec_from_file_location("year_path", YEAR_PATH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.year_from_path
+def preconditions(record):
+    """Step 0, read from the switch record: None, or Refused naming what is false: the record
+    is a settled tick whose index the tick wrote last.
 
-
-def preconditions(record, google_index, listed, curr_year):
-    """Step 0, read from the stores: None, or Refused naming the first that is false.
-
-    - Google's `manifest.json`, the index the adoption copies, is past the trailing season's
-      window close: `trailing_year` null and no entry of that season but its Parquet tables
-      (the design details, step 0; the dropped event `event/2026mnbt2` among the entries gone);
-    - this release's `python3 -m src.settings --list watcher` names no SEASON_WIDE_FIELDS (the
-      release is past season-file ship 3);
-    - the record is a settled tick whose index the tick wrote last."""
-    trailing = curr_year - 1
-    if google_index.get("trailing_year") is not None:
-        raise Refused(f"Google's manifest.json has trailing_year {google_index['trailing_year']}: "
-                      f"the window close of {trailing} has not run")
-    year_of = _year_from_path()
-    left = sorted(k for k in google_index.get("blobs", {}) if year_of(k) == trailing and not k.startswith("parquet/"))
-    if left:
-        raise Refused(f"Google's manifest.json still names {len(left)} entries of {trailing} beside its tables"
-                      f" ({', '.join(left[:3])}): the window close of {trailing} has not run")
-    if SEASON_WIDE in listed:
-        raise Refused(f"this release's `src.settings --list watcher` names {SEASON_WIDE}: season-file ship 3"
-                      " has not shipped")
+    The switch waits neither for the trailing season's window close nor for season-file ship 3
+    (the owner's decision of Fri 2026-12-25): a watcher started before the close keeps the
+    trailing season live until its close's result is installed, and the grant queues the close
+    (`past.ts` `closeDue`, from what the first ready watcher holds); a release that still lists
+    SEASON_WIDE_FIELDS writes the old fields embedded, as the tick does, production giving the
+    setting no value (`watcher_deploy.container_settings`). `starting` says which, in the log."""
     if (record["writer"], record["step"]) != ("tick", "settled"):
         raise Refused(f"the switch record is {record['writer']} {record['step']}, not a settled tick")
     if record["index_last_written_by"] != "tick":
         raise Refused(f"the switch record has the index last written by {record['index_last_written_by']}")
     return None
+
+
+def ledger_owes_nothing(owed):
+    """Google's row store ledger (`state/row_store/main/owed.json`'s entries) owes nothing, or
+    Refused naming each entry's rows (the review of pull request 207, M2). The adoption copies it
+    and no watcher pays a past season's debt, so a switch begins only from a ledger the tick has
+    paid: the daily sweep pays every entry, a season's publishes its own."""
+    if owed:
+        rows = sum(int(e["rows"]) for e in owed.values())
+        each = ", ".join(f"{k}: {int(e['rows'])}" for k, e in sorted(owed.items()))
+        raise Refused(f"Google's row store ledger owes {rows} rows ({each}); the daily sweep and the seasons'"
+                      " publishes pay them, and the switch waits for a ledger owing nothing")
+
+
+def starting(google_index, listed):
+    """The ship-log line of what a switch starts from: the trailing season Google's
+    `manifest.json` (the index the adoption copies) still names (`none` once its window close
+    has run; else the grant queues the close), and the mode this release's watcher writes live
+    seasons' files in: `embedded` while its `--list watcher` names SEASON_WIDE_FIELDS (the
+    release's default, which production never overrides), `left_out` once season-file ship 3
+    has removed the setting."""
+    trailing = google_index.get("trailing_year")
+    mode = "embedded" if SEASON_WIDE in listed else "left_out"
+    return (f"writer-switch: starting trailing_year={'none' if trailing is None else int(trailing)}"
+            f" season_wide_fields={mode}")
 
 
 def holder(api):
@@ -287,11 +295,12 @@ class Switch:
             self._return(rolled_by_ship=False)
         if data_writer == "watcher" and self.record["writer"] == "tick":
             try:
-                preconditions(self.record, self.ops.google_manifest(), self.ops.list_watcher(),
-                              self.ops.curr_year)
+                preconditions(self.record)
+                ledger_owes_nothing(self.ops.google_ledger())
             except Refused as e:
                 self.say(f"writer-switch: refused: {e}")
                 raise
+            self.say(starting(self.ops.google_manifest(), self.ops.list_watcher()))
             self._move("prepared")
 
     def switch(self, data_writer):
@@ -540,6 +549,20 @@ class CloudOps:
 
     def google_manifest(self):
         return json.loads(self._gcloud("storage", "cat", f"gs://{self.a.google_bucket}/manifest.json", timeout=300))
+
+    def google_ledger(self):
+        """The entries of Google's row store ledger (`record.read_owed`'s object): none when the
+        prefix lists no ledger (an absent ledger owes nothing, as the pipeline reads it); a
+        ledger not of the record's shape fails the step."""
+        prefix = f"gs://{self.a.google_bucket}/{LEDGER_PREFIX}"
+        url = prefix + "owed.json"
+        if url not in self._gcloud("storage", "ls", prefix, timeout=300).split():
+            return {}
+        obj = json.loads(self._gcloud("storage", "cat", url, timeout=300))
+        if not isinstance(obj, dict) or not isinstance(obj.get("owed"), dict) or not all(
+                isinstance(e, dict) and "rows" in e for e in obj["owed"].values()):
+            raise StepFailed(f"{url} is not a row store ledger")
+        return obj["owed"]
 
     def list_watcher(self):
         done = subprocess.run([sys.executable, "-m", "src.settings", "--list", "watcher"], cwd=self.a.backend_dir,

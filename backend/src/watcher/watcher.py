@@ -220,6 +220,12 @@ class Watcher:
         self._written: Dict[int, List[Dict[str, Any]]] = {}
         self._parts = 0  # the record's parts this process has flushed (`_flush_jsonl`)
         self._frozen_etags: Dict[str, Optional[str]] = {}
+        # The last freeze the grant asked (``POST /freeze``) and its state, which ``GET
+        # /freeze`` answers: ``{"night", "state"}`` with ``state`` asked, frozen (with
+        # ``written`` and ``freeze_s``) or refused (with ``detail``); none asked yet.
+        self._freeze_ask: Dict[str, Any] = {"night": None, "state": "none"}
+        # The last freeze's parts: seconds draining, digesting, encoding and writing, its bytes.
+        self.last_freeze: Dict[str, Any] = {}
         self._lost_own = False
         self._lock = threading.Lock()
         # A newer row takes a waiting one's place (in-place coalescing); a newer file is
@@ -386,6 +392,10 @@ class Watcher:
             held = [(r["year"], r["serial"]) for r in self.past_waiting] + [i.key for i in self.installs]
             if key not in held:
                 self.past_waiting.append(dict(result))
+                # A freeze made before this install is no freeze of what the pass would
+                # compare: the ask goes back to none, and the grant asks again once the install
+                # is done (the review of pull request 207, M1).
+                self._freeze_ask = {"night": None, "state": "none"}
         return None
 
     def _uninstallable(self, result: Dict[str, Any]) -> Optional[str]:
@@ -455,16 +465,23 @@ class Watcher:
         watcher does not hold the write right (the grant asks the one that does) or the
         write met another writer's version (``watcher-lease-lost``). Every write handed over
         is finished first, so the digests frozen are those of what is published (the cycle's
-        thread: no cycle runs meanwhile)."""
+        thread: no cycle runs meanwhile). Its parts' seconds and bytes are kept in
+        ``last_freeze`` and printed on one line, ``WATCHER freeze …``."""
         if not self.may_write():
             return None
+        began = self._monotonic()
+        parts = {"drain_s": 0.0, "digest_s": 0.0, "encode_s": 0.0, "write_s": 0.0, "bytes": 0}
         if self.rows_writer.pending_keys() or self.files_writer.pending_keys():
             self.drain()
+            parts["drain_s"] = self._monotonic() - began
             if not self.may_write():
                 return None
         out = []
+        mark = self._monotonic()
         file_digests = self.files.digests()
+        parts["digest_s"] += self._monotonic() - mark
         for year in self.years():
+            mark = self._monotonic()
             body = {
                 "cycle": self.cycle_n,
                 "year": year,
@@ -478,16 +495,60 @@ class Watcher:
                 "files": {p: d for p, d in sorted(file_digests.items()) if year_from_path(p) in (year, None)},
             }
             raw = zstandard.ZstdCompressor(level=3).compress(json.dumps(body, sort_keys=True).encode("utf-8"))
+            parts["encode_s"] += self._monotonic() - mark
+            parts["bytes"] += len(raw)
+            mark = self._monotonic()
             key = frozen_key(year)
             if key not in self._frozen_etags:
                 got = self.store.read(key)
                 self._frozen_etags[key] = None if got is None else got.etag
             etag = self._write_own(key, raw, self._frozen_etags[key], "watcher/frozen")
+            parts["write_s"] += self._monotonic() - mark
             if etag is None:
                 return None
             self._frozen_etags[key] = etag
             out.append(key)
+        self.last_freeze = {**{k: round(v, 3) for k, v in parts.items()}, "freeze_s": round(self._monotonic() - began, 3)}
+        print(f"WATCHER freeze: {self.last_freeze['freeze_s']} s (drain {self.last_freeze['drain_s']}, digests"
+              f" {self.last_freeze['digest_s']}, encode {self.last_freeze['encode_s']}, write"
+              f" {self.last_freeze['write_s']}), {parts['bytes']} bytes, {len(out)} seasons")
         return out
+
+    def ask_freeze(self, night: str) -> Tuple[Dict[str, Any], bool]:
+        """The grant asks a freeze for ``night`` (``POST /freeze``): the ask's state, and
+        whether it is a new ask, which the caller hands to the cycle's thread. An ask for the
+        night already asked is the same ask, whatever its state, but one refused, which is
+        asked anew."""
+        with self._lock:
+            same = self._freeze_ask["night"] == night and self._freeze_ask["state"] != "refused"
+            if not same:
+                self._freeze_ask = {"night": night, "state": "asked"}
+            return dict(self._freeze_ask), not same
+
+    def freeze_state(self) -> Dict[str, Any]:
+        """The last freeze asked and its state (``GET /freeze``)."""
+        with self._lock:
+            return dict(self._freeze_ask)
+
+    def freeze_for(self, night: str) -> None:
+        """The freeze asked for ``night``, on the cycle's thread between two cycles; its outcome
+        is the ask's state. An ask replaced meanwhile by another night's is left to that one."""
+        with self._lock:
+            if self._freeze_ask != {"night": night, "state": "asked"}:
+                return
+        if self.installing():
+            outcome: Dict[str, Any] = {"state": "refused", "detail": "a past-season result waits to be installed"}
+        else:
+            written = self.freeze()
+            if written is None:
+                # Not the holder of the write right, or it was found lost: the grant asks the
+                # watcher that holds it.
+                outcome = {"state": "refused", "detail": "this watcher does not hold the write right"}
+            else:
+                outcome = {"state": "frozen", "written": written, "freeze_s": float(self.last_freeze["freeze_s"])}
+        with self._lock:
+            if self._freeze_ask["night"] == night:
+                self._freeze_ask = {"night": night, **outcome}
 
     def finish(self) -> None:
         """The stop's last work before the right is given up (the loop, `__main__`, after its

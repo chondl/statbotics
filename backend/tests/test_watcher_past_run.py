@@ -105,6 +105,24 @@ def test_writes_only_its_own_keys(monkeypatch, tmp_path, row_store):
     assert str(SEASON) not in _index()["hist_epochs"] or _index()["hist_epochs"][str(SEASON)] != result["epoch"]
 
 
+def test_a_run_over_a_recorded_season_leaves_out_its_icons(monkeypatch, tmp_path, row_store, capsys):
+    """Over the rehearsal's stand-in (`nightly.recorded_match_day`) a run asks no avatar: no
+    recording holds team media (a past season's is made from the TBA cache archive, which
+    keeps only the ingest's paths), so the icons are left out as the nightly pass leaves them
+    out there, named on the run's line, and the run reaches its result."""
+    sl, w = _december(monkeypatch, tmp_path, row_store)
+
+    def asked(*a, **k):
+        raise AssertionError("the icons asked TBA for avatars over a recorded season")
+
+    monkeypatch.setattr(nightly, "recorded_match_day", lambda: True)
+    monkeypatch.setattr(nightly, "icons", asked)
+    result = _run()
+    assert result["year"] == SEASON
+    assert f"PAST RUN {SEASON} left_out=icons (TBA is a recording)" in capsys.readouterr().out
+    assert not [k for k in site_store.FAKE.objects if k.startswith(f"icons/{SEASON}/")]
+
+
 def test_changed_season_named_after_install(monkeypatch, tmp_path, row_store):
     """A changed season's run writes its files under the new epoch; once the watcher installs
     the result, its next index write names the epoch, holds none of the season's entries,
@@ -307,7 +325,7 @@ def test_a_result_handed_to_a_fresh_watcher_is_installed_whole_and_reported(monk
         assert not fresh.done(False)  # a result waits
         fresh.cycle()
         # Installed in the private bucket, its writes not yet all done: no freeze meanwhile.
-        assert server.answer(fresh, server.Calls(), "POST", "/freeze", b"")[0] == 409
+        assert server.answer(fresh, server.Calls(), "POST", "/freeze", b'{"night": "2026-12-28"}')[0] == 409
         fresh.drain()
         assert not fresh.installing()
         assert _season_entries(_index(), SEASON) == [] and _index()["trailing_year"] is None

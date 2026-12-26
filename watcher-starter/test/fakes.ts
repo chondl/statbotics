@@ -171,7 +171,22 @@ export class FakeMachine implements Machine {
     this.calls.push({ path, method, body });
     const status = this.answers.get(`${method} ${path}`) ?? this.answers.get(path);
     if (status === undefined) throw new Error("connection refused");
-    return new Response(JSON.stringify(this.bodies.get(`${method} ${path}`) ?? {}), { status });
+    return new Response(JSON.stringify(this.bodies.get(`${method} ${path}`) ?? this.defaultBody(method, path)), { status });
+  }
+
+  // The body a call answers when the test set none: a ready watcher's (the contract's
+  // `grant_to_container`) holding no season the window close reads; a freeze asked answered
+  // as asked, and read back as done at once (a watcher whose freeze is quick: the contract's
+  // `freeze` states); `{}` for every other call.
+  defaultBody(method: string, path: string): unknown {
+    if (method === "GET" && path === "/ready") return { ready: true, live_years: [] };
+    if (path === "/freeze") {
+      const asked = this.calls.filter((c) => c.method === "POST" && c.path === "/freeze").at(-1);
+      const night = (asked?.body as { night?: string } | null)?.night ?? null;
+      if (method === "POST") return { night, state: "asked" };
+      return night === null ? { night: null, state: "none" } : { night, state: "frozen", written: [], freeze_s: 0.1 };
+    }
+    return {};
   }
 
   monitor(): Promise<void> {

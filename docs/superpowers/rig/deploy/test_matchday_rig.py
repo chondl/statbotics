@@ -118,7 +118,7 @@ def config(**extra):
            "recording": "gs://statbotics-matchday-inputs/recordings/2026/",
            "production_bucket": "statbotics-staging-site",
            "stand_in_url": "https://statbotics-matchday-tba-x-uc.a.run.app",
-           "pipeline_url": "https://statbotics-matchday-x-uc.a.run.app"}
+           "pipeline_url": "https://statbotics-matchday-x-uc.a.run.app", "watcher_writes": False}
     cfg.update(extra)
     return cfg
 
@@ -209,9 +209,17 @@ class ServicesTest(unittest.TestCase):
             "BACKEND_URL": "https://statbotics-matchday-x-uc.a.run.app", "SENTRY_DSN": MATCHDAY_DSN,
             "CURRENT_SEASON": "2026", "CLOCK_PLAN": config()["plan_text"], "ROW_STORE_SEND_BUDGET_S": "30",
             "ROW_STORE_RECORDS": "google", "WATCHER_RUNS": "none", "SEASON_WIDE_FIELDS": "left_out"})
-        # A watcher pipeline's server judges the watcher's sources where that watcher runs.
+        # A watcher pipeline's server judges the watcher's sources where that watcher runs, from
+        # the start to the watcher's stop; before (the starting data) and after (the reference)
+        # the tick writes the rehearsal's data, and under `starter` every writing route and job
+        # entry refuses (409 watcher-writes: the morning's ticks, Fri 2026-12-25).
         for pipeline_name, runs in (("watcher", "plain"), ("watcher-cloudflare", "starter")):
-            self.assertEqual(mc.pipeline_settings(revision(), s, {**config(), "pipeline": pipeline_name})[0]["WATCHER_RUNS"], runs)
+            writing = {**config(), "pipeline": pipeline_name, "watcher_writes": True}
+            self.assertEqual(mc.pipeline_settings(revision(), s, writing)[0]["WATCHER_RUNS"], runs)
+            tick = {**config(), "pipeline": pipeline_name}
+            self.assertEqual(mc.pipeline_settings(revision(), s, tick)[0]["WATCHER_RUNS"], "none")
+            fill = [j for j in mc.jobs_spec(revision(), s, tick)["jobs"] if j["name"] == "statbotics-matchday-fill"][0]
+            self.assertEqual(fill["env"]["WATCHER_RUNS"], "none")
         self.assertEqual(secrets, {
             "TBA_AUTH_KEY": "matchday-tba-key:latest", "R2_ACCESS_KEY_ID": "matchday-r2-access-key-id:latest",
             "R2_SECRET_ACCESS_KEY": "matchday-r2-secret-access-key:latest",
@@ -226,6 +234,39 @@ class ServicesTest(unittest.TestCase):
         self.assertIn("--min-instances=1", other)
         self.assertIn("--cpu-throttling", other)
         self.assertIn("--cpu-boost", other)
+
+    def test_the_stand_in_is_given_the_past_recordings_matchday_env_names(self):
+        # matchday.env's MATCHDAY_PAST_SEASONS, each season's recording in the rehearsal bucket's
+        # recordings/ (backend matchday.record_past writes them there), or `none`.
+        s, cfg = settings(), config()
+        self.assertEqual(s["MATCHDAY_PAST_SEASONS"], "2025")
+        stand_in = mc.stand_in_spec(revision(), s, cfg)
+        self.assertEqual(stand_in["env"]["STAND_IN_PAST_RECORDINGS"], "gs://statbotics-matchday/recordings/2025/")
+        self.assertEqual(stand_in["env"]["STAND_IN_RECORDING"], cfg["recording"])
+        self.assertEqual(mc.past_recordings({**s, "MATCHDAY_PAST_SEASONS": "none"}, 2026), "none")
+        self.assertEqual(mc.past_recordings({**s, "MATCHDAY_PAST_SEASONS": "2024,2025"}, 2026),
+                         "gs://statbotics-matchday/recordings/2024/,gs://statbotics-matchday/recordings/2025/")
+        for bad in ("", "2026", "2027", "25", "2025,", "none,2025"):
+            with self.assertRaisesRegex(mc.Stop, "MATCHDAY_PAST_SEASONS"):
+                mc.past_recordings({**s, "MATCHDAY_PAST_SEASONS": bad}, 2026)
+        # The stand-in's past recordings are read by the running parts' account, never from the
+        # inputs bucket (read-only for the past-season recorder) nor production's bucket.
+        self.assertFalse(stand_in["env"]["STAND_IN_PAST_RECORDINGS"].startswith(
+            ("gs://" + s["MATCHDAY_INPUTS_BUCKET"] + "/", "gs://statbotics-staging-site/")))
+
+    def test_the_release_must_hold_the_two_season_stand_in(self):
+        self.assertIn(("backend/matchday/stand_in/__main__.py", "STAND_IN_PAST_RECORDINGS"), mc.RELEASE_HOLDS)
+
+    def test_the_read_back_names_a_stand_in_given_other_past_recordings(self):
+        s, cfg = settings(), config()
+        part = mc.stand_in_spec(revision(), s, cfg)
+        account = [f for f in part["flags"] if f.startswith("--service-account=")][0].split("=", 1)[1]
+        same = iso.part_differences(dict(part["env"]), dict(part["secrets"]), account, part, s, cfg)
+        self.assertEqual(same, [])
+        for plain in ({**part["env"], "STAND_IN_PAST_RECORDINGS": "none"},
+                      {k: v for k, v in part["env"].items() if k != "STAND_IN_PAST_RECORDINGS"}):
+            differs = iso.part_differences(plain, dict(part["secrets"]), account, part, s, cfg)
+            self.assertEqual(differs, ["STAND_IN_PAST_RECORDINGS"])
 
     def test_a_production_secret_the_table_does_not_name_stops_it(self):
         extra = [{"name": "COPY_TOKEN", "valueFrom": {"secretKeyRef": {"name": "copy-token", "key": "1"}}}]
@@ -658,6 +699,20 @@ class CommandTest(unittest.TestCase):
             self.assertIn(name, text)
         self.assertNotIn("owner", text)
 
+    def test_the_checks_stop_without_a_past_season_s_recording_naming_its_target(self):
+        asked = []
+
+        def call(argv, env):
+            asked.append(argv)
+            if argv[-1] == "gs://statbotics-matchday/recordings/2025/manifest.json":
+                return 1, "", "One or more URLs matched no objects."
+            return 0, "", ""
+        with self.assertRaises(mc.Stop) as stop:
+            mc.step_checks(self.command([], call))
+        self.assertIn("make matchday-record-past SEASON=2025", str(stop.exception))
+        self.assertIn(["gcloud", f"--project={PROJECT}", "storage", "ls",
+                       "gs://statbotics-matchday-inputs/recordings/2026/manifest.json"], asked)
+
     def test_the_clock_is_held_through_the_starting_data_and_a_late_start_refused(self):
         # The plan step holds the clock (its start a day ahead): the starting data is made with
         # the rehearsal clock at the window's start. The run is named at the step `start`.
@@ -710,7 +765,9 @@ class CommandTest(unittest.TestCase):
 # --------------------------------------------------------------------------- Google's project
 # The targets that run the rehearsal's code but reach nothing of Google, and why.
 LOCAL_ONLY = {"matchday-local": "reads matchday-fetch's local folder",
-              "season-file-volume": "reads matchday-fetch's local folder"}
+              "season-file-volume": "reads matchday-fetch's local folder",
+              "freeze-measure": "reads matchday-fetch's local folder",
+              "matchday-past-request": "writes the rehearsal's request list at R2 alone"}
 # Each target's required variables, set so that its first check passes.
 TARGET_VARS = ["DAY=2026-03-21", "RUN=r", "SEASON=2026", "FIRST=2026-03-21", "LAST=2026-03-21", "COMMIT=" + "c" * 40]
 
@@ -743,7 +800,8 @@ class GoogleProjectTest(unittest.TestCase):
         targets = {n: r for n, r in matchday_targets().items() if runs_rehearsal_code(r)}
         # The enumeration found the targets known today (a broken parse would check nothing).
         self.assertLessEqual({"matchday-traffic", "matchday-record", "matchday-fetch", "matchday-report", "matchday",
-                              "matchday-isolation", "matchday-calibrate", "matchday-local"}, set(targets))
+                              "matchday-isolation", "matchday-calibrate", "matchday-local", "matchday-record-past"},
+                             set(targets))
         for name, recipe in targets.items():
             text = "\n".join(recipe)
             if name in LOCAL_ONLY:
@@ -755,6 +813,18 @@ class GoogleProjectTest(unittest.TestCase):
             self.assertIsNotNone(guard, f"{name} does not check PROJECT_ID first")
             first_run = next(i for i, x in enumerate(recipe) if "$(MATCHDAY_PY)" in x or "python3 " in x)
             self.assertLess(guard, first_run, name)
+
+    def test_the_past_season_recorder_reads_production_and_writes_the_rehearsal_bucket(self):
+        # The target's command line, as make expands it: production's bucket read, the rehearsal
+        # bucket's recordings/<season>/ written (the one destination the module accepts).
+        out = subprocess.run(["make", "-s", "-n", "-C", str(HERE), "matchday-record-past", "SEASON=2025",
+                              "PROJECT_ID=p"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        line = out.stdout.replace("\\\n", " ")
+        self.assertIn("matchday.record_past", line)
+        self.assertIn("--season 2025 --production statbotics-staging-site", line)
+        self.assertIn("--into gs://statbotics-matchday/recordings/2025/", line)
+        self.assertNotIn("statbotics-matchday-inputs", line)
 
     def test_without_the_project_each_target_stops_naming_it(self):
         # Anything past the check would fail, never reach Google: the backend's modules are
@@ -1372,6 +1442,35 @@ class HolderTest(unittest.TestCase):
             seeded = [x for x in seen if x[0] == "job" and "src.watcher.seed_copy" in x[2]]
             self.assertEqual(len(seeded), 0 if pipeline == "google" else 1, pipeline)
             self.assertIn("--pipeline," + pipeline, [x[2] for x in seen if x[0] == "job"][0])
+
+    def test_the_watcher_s_writing_phase_runs_from_the_start_to_the_watcher_s_stop(self):
+        """The parts are deployed with WATCHER_RUNS=none until `start` (the starting data is the
+        tick's: under `starter` the morning's ticks answered 409 watcher-writes, Fri 2026-12-25),
+        with the pipeline's value from `start`, and the jobs again with `none` once the watcher
+        has stopped, so the reference publish (the fill job) is not refused."""
+        cmd = CommandTest.command(None, [])
+        self.assertIs(cmd.cfg["watcher_writes"], False)
+        seen, real = [], (mc.deploy_parts, mc.step_read_back, mc.deploy_starter)
+        mc.deploy_parts = lambda c: seen.append(("parts", c.cfg["watcher_writes"]))
+        mc.step_read_back = lambda c: seen.append(("read-back", c.cfg["watcher_writes"]))
+        mc.deploy_starter = lambda c, release: seen.append(("starter", c.cfg["watcher_writes"]))
+        try:
+            cmd.args.pipeline = "watcher-cloudflare"
+            cmd.cfg.update(watcher_config("watcher-cloudflare"))
+            mc.step_start(cmd)
+        finally:
+            mc.deploy_parts, mc.step_read_back, mc.deploy_starter = real
+        self.assertEqual(seen, [("parts", True), ("read-back", True), ("starter", True)])
+        cmd.revision = revision()
+        for short, redeployed in ((None, True), ("busy", False)):
+            calls = []
+            cmd.call = lambda argv, env: calls.append((argv, env)) or (0, "", "")
+            cmd.args.short = short
+            cmd.cfg["watcher_writes"] = True
+            mc.step_watcher_stop(cmd)
+            steps = [a[2] for a, _ in calls if a[0] == "bash"]
+            self.assertIs(cmd.cfg["watcher_writes"], False)
+            self.assertEqual(steps, ["watcher-remove", "matchday-jobs"] if redeployed else ["watcher-remove"], short)
 
     def test_the_row_store_is_emptied_after_the_setup_and_before_the_morning(self):
         """The setup empties the row store's records, not the row store: the previous run's rows

@@ -106,10 +106,13 @@ def main(argv=None):
     ap.add_argument("--bound-s", type=float, default=writer_state.BOUNDS["HANDOVER_CHECK_S"])
     ap.add_argument("--read-s", type=float, default=writer_state.BOUNDS["WRITER_SWITCH_READ_S"])
     ap.add_argument("--api", default=r2_api.API, help=argparse.SUPPRESS)  # tests point it at a local fake
+    # R2's S3 interface, where the switch record is read (r2_api.get_tagged); tests point it at
+    # a local fake.
+    ap.add_argument("--s3", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     import watcher_deploy as wd
 
-    api = r2_api.from_environment(a.bucket, a.api)
+    api = r2_api.from_environment(a.bucket, a.api, a.s3)
     try:
         check(api, a.release, a.bound_s, a.read_s, lambda: wd.present(wd.cloudflare(a.api), a.starter),
               say=lambda line: print(line, flush=True))

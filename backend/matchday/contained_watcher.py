@@ -601,8 +601,9 @@ def real_setup(rec: Recording, plan: Any, dist: Any, production: Path, clock: St
 
     # The reprocess job's copy of the past seasons, as production makes it before the day.
     with failures.run("job-reprocess", long=True):
-        seed_copy.copy_past_seasons()
-        seed_copy.copy_past_inputs()
+        index = seed_copy.pipeline_index()
+        seed_copy.copy_past_seasons(index)
+        seed_copy.copy_past_inputs(index)
 
     folder.mkdir(parents=True, exist_ok=True)
     comparison = cr.Comparison(rows, season, [] if plan is None else comparison_points(plan), plan, folder, log)

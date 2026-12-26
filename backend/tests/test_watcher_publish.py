@@ -653,8 +653,9 @@ def rich_past_seasons(sl) -> None:
             )
         parquet.write_parquet(year, (Year(year=year), team_years, {}, {}, {}, {}), list(teams.values()))
     with failures.run("job-reprocess", long=True):
-        seed_copy.copy_past_seasons()
-        seed_copy.copy_past_inputs()
+        index = seed_copy.pipeline_index()
+        seed_copy.copy_past_seasons(index)
+        seed_copy.copy_past_inputs(index)
 
 
 def past_as_objects(held):

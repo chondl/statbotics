@@ -155,6 +155,7 @@ class MakeCase(unittest.TestCase):
                 f"SHIP_LOG_DIR={self.logs}", f"SENTRY_DSN_SERVER={self.services.dsn('1')}",
                 f"SENTRY_DSN_PAGES={self.services.dsn('2')}", f"SENTRY_DSN_MATCHDAY={self.services.dsn('3')}",
                 f"CF_API={self.services.cf_api}", f"R2_S3={self.services.s3}",
+                f"WORKERS_DEV={self.services.workers_dev}",
                 f"API_URL={self.services.url}", "WRANGLER=wrangler", "SITE_STATIC=site_static",
                 "SHIP_CHECK_CMD=ship_check", "FILES_CHECK_CMD=files_check", "CHECK_PREPARED_CMD=check_prepared",
                 "PAGES_PRECONDITION_CMD=pages_precondition", "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe",
@@ -1850,6 +1851,7 @@ class WranglerToml(unittest.TestCase):
 
 
 import handover_check  # noqa: E402
+import matchday_watcher as mw  # noqa: E402
 import r2_api  # noqa: E402
 import watcher_deploy  # noqa: E402
 import writer_state  # noqa: E402
@@ -1881,13 +1883,15 @@ class WriterSwitchShip(MakeCase):
         self.assertNotIn("writer-switch: record", out)
         # Under watcher from a settled watcher: the holder required, no scheduler, job or holder
         # change, the record unwritten; the starter deployed at this release (the hand-over),
-        # and the hand-over waited for.
+        # and the hand-over waited for. This backend is a release before season-file ship 3 (it
+        # lists SEASON_WIDE_FIELDS), which a production starter is deployed with: its container
+        # is given no value, so the watcher writes the old fields embedded, as the tick does.
         cf.seed(PRIVATE, writer_state.KEY, fakes.writer_record("watcher", "settled"))
         cf.seed(PRIVATE, "watcher/calendar.json", {"written_ms": 1, "handing_over_from": None, "watcher": {
             "instance": "watcher-0123456789ab-1", "release": COMMIT, "ready": True}})
         cf.requests.clear()
         open(self.log, "w").close()
-        rc, out, err = self.make("ship", "DATA_WRITER=watcher", f"BACKEND_DIR={self.backend_after_ship_3()}")
+        rc, out, err = self.make("ship", "DATA_WRITER=watcher")
         self.assertEqual(rc, 0, out + err)
         self.assertIn("deploy-api-worker: ROW_STORE_HOLDER=required (the switch record)", out)
         deploy = [c["args"] for c in self.calls("yarn") if "deploy" in c["args"] and "--var" in c["args"]][0]
@@ -1900,30 +1904,61 @@ class WriterSwitchShip(MakeCase):
         starter = [c["args"] for c in self.calls("yarn") if "--config" in c["args"]]
         self.assertTrue(starter and starter[0][starter[0].index("wrangler") + 1] == "deploy", starter)
         self.assertIn(f"starter-deploy: statbotics-watcher deployed with release {COMMIT[:12]}", out)
+        # Armed once its secrets are set, at its workers.dev address, with the derived bearer
+        # token (never the deploy token itself).
+        self.assertLess(out.index("starter-deploy: secrets set"), out.index("starter-arm: the grant's alarm set at once"))
+        self.assertEqual(cf.armed, [("POST", "statbotics-watcher.planted-sub/arm",
+                                     f"Bearer {mw.arm_token(CF_TOKEN, 'statbotics-watcher')}")])
         self.assertIn(f"handover-check: {COMMIT[:12]} ready", out)
         roll = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "services", "update"]][0]
         self.assertIn("WATCHER_RUNS=starter", roll[roll.index("--update-env-vars") + 1].split(","))
 
-    def test_a_refused_switch_stops_the_ship_before_the_roll(self):
-        # DATA_WRITER=watcher before the trailing season's window close: writer-switch-prepare
-        # reads Google's index and refuses; the roll never runs.
-        self.answer("gcloud", ["storage", "cat"], json.dumps({"trailing_year": 2026, "blobs": {}}))
-        rc, out, _ = self.make("ship", "DATA_WRITER=watcher")
+    def test_a_record_saying_a_watcher_wrote_the_index_last_under_a_settled_tick_stops_the_ship_before_the_roll(self):
+        # The refusal that remains (the switch record must say the tick wrote the index last).
+        # The record's contract already refuses a settled tick whose index a watcher wrote
+        # last, so the ship meets it at its first read of the record, deploy-api-worker,
+        # before writer-switch-prepare and the roll: the reason printed, nothing changed.
+        cf = self.services.cloudflare
+        planted = fakes.writer_record("tick", "settled", index_last_written_by="watcher")
+        cf.seed(PRIVATE, writer_state.KEY, planted)
+        cf.requests.clear()
+        rc, out, err = self.make("ship", "DATA_WRITER=watcher")
         self.assertNotEqual(rc, 0)
-        self.assertIn("writer-switch: refused: Google's manifest.json has trailing_year 2026", out)
-        self.assertEqual(out.splitlines()[-1], "ship: failed (writer-switch-prepare)")
+        self.assertIn("a settled tick holds", out + err)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (deploy-api-worker)")
+        self.assertNotIn("writer-switch-prepare", self.steps(out))
         self.assertFalse([c for c in self.calls("gcloud") if c["args"][:3] == ["run", "services", "update"]])
-        self.assertEqual(self.record()["writer"], "tick")
+        self.assertEqual(cf.stored(PRIVATE, writer_state.KEY), planted)
+        self.assertFalse([r for r in cf.requests if r[0] in ("PUT", "PATCH", "DELETE")])
+
+    def test_a_switch_is_refused_while_google_s_ledger_owes_rows(self):
+        # The review of pull request 207 (M2): writer-switch-prepare reads Google's row store
+        # ledger beside its manifest and refuses while it owes anything; the ship ends at
+        # writer-switch-prepare with the record a settled tick, nothing rolled.
+        ledger = "gs://statbotics-staging-site/state/row_store/main/owed.json"
+        self.answer("gcloud", ["storage", "ls", "gs://statbotics-staging-site/state/row_store/main/"],
+                    f"gs://statbotics-staging-site/state/row_store/main/teams.json\n{ledger}\n")
+        self.answer("gcloud", ["storage", "cat", ledger], json.dumps(
+            {"schema": 1, "owed": {"2019": {"since": 1, "rows": 7, "changed": 0, "changed_since": None}}}))
+        rc, out, err = self.make("ship", "DATA_WRITER=watcher")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("writer-switch: refused: Google's row store ledger owes 7 rows (2019: 7)", out)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (writer-switch-prepare)")
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("tick", "settled"))
+        self.assertFalse([c for c in self.calls("gcloud") if c["args"][:3] == ["run", "services", "update"]])
 
     def test_a_failed_roll_after_the_switch_began_puts_the_tick_back_in_the_same_ship(self):
-        # DATA_WRITER=watcher: writer-switch-prepare begins the switch (the record `switching
-        # prepared`), then the ship's roll fails. The same ship puts the tick back (step
-        # put-back: the put-back's own roll with WATCHER_RUNS=none) and still fails; the record
-        # ends a settled tick, so the server is never left refusing with no writer.
-        self.answer("gcloud", ["storage", "cat"], json.dumps({"trailing_year": None, "blobs": {}}))
+        # DATA_WRITER=watcher before the trailing season's window close and before season-file
+        # ship 3 (this backend lists SEASON_WIDE_FIELDS): writer-switch-prepare begins the switch
+        # (the record `switching prepared`), saying what it starts from, then the ship's roll
+        # fails. The same ship puts the tick back (step put-back: the put-back's own roll with
+        # WATCHER_RUNS=none) and still fails; the record ends a settled tick, so the server is
+        # never left refusing with no writer.
+        self.answer("gcloud", ["storage", "cat"], json.dumps({"trailing_year": 2026, "blobs": {}}))
         self.answer("gcloud", ["--update-env-vars"], "", 1)
-        rc, out, err = self.make("ship", "DATA_WRITER=watcher", f"BACKEND_DIR={self.backend_after_ship_3()}")
+        rc, out, err = self.make("ship", "DATA_WRITER=watcher")
         self.assertNotEqual(rc, 0)
+        self.assertIn("writer-switch: starting trailing_year=2026 season_wide_fields=embedded", out)
         steps = self.steps(out)
         self.assertEqual(steps[steps.index("writer-switch-prepare"):],
                          ["writer-switch-prepare", "failure-init", "roll", "put-back"], out + err)
@@ -1979,27 +2014,6 @@ class WriterSwitchShip(MakeCase):
     def setUp(self):
         super().setUp()
         fakes.fake_bin(self.bin, "smoke_fake")
-
-    def backend_after_ship_3(self):
-        """This backend as a release after season-file ship 3 (the only release a production
-        starter is deployed with): every file linked, settings.py's WATCHER_PASSED without
-        SEASON_WIDE_FIELDS. When season-file ship 3 has merged, this is the backend itself."""
-        root = os.path.join(self.tmp, "backend")
-        os.makedirs(os.path.join(root, "src"))
-        for name in os.listdir(BACKEND):
-            if name != "src":
-                os.symlink(os.path.join(BACKEND, name), os.path.join(root, name))
-        for name in os.listdir(os.path.join(BACKEND, "src")):
-            if name != "settings.py":
-                os.symlink(os.path.join(BACKEND, "src", name), os.path.join(root, "src", name))
-        with open(os.path.join(BACKEND, "src", "settings.py")) as f:
-            text = f.read()
-        passed = 'WATCHER_PASSED: Tuple[str, ...] = REQUIRED_WATCHER + WATCHER_TUNABLES + ("SEASON_WIDE_FIELDS",)'
-        if passed in text:
-            text = text.replace(passed, "WATCHER_PASSED: Tuple[str, ...] = REQUIRED_WATCHER + WATCHER_TUNABLES")
-        with open(os.path.join(root, "src", "settings.py"), "w") as f:
-            f.write(text)
-        return root
 
 
 class HandoverCheck(unittest.TestCase):
@@ -2108,8 +2122,9 @@ class HandoverCheck(unittest.TestCase):
 
 
 def after_season_file_ship_3():
-    """`--list watcher` of a release after season-file ship 3, which removes SEASON_WIDE_FIELDS:
-    the only release the production starter is deployed with."""
+    """`--list watcher` of a release after season-file ship 3, which removes SEASON_WIDE_FIELDS.
+    A production starter is deployed with a release before it too (this backend's own list),
+    whose container is given no value: the old fields embedded, as the tick writes them."""
     return [n for n in settings_list("watcher") if n != "SEASON_WIDE_FIELDS"]
 
 
@@ -2122,7 +2137,8 @@ class ProductionWatcherDeploy(unittest.TestCase):
                  nightly_size="2x6144x8000", sentry_dsn="https://k@o1.ingest.sentry.io/2",
                  row_store_url="https://api-test-statbotics.popcornpenguins.com", send_budget="30", release=COMMIT,
                  image_file="/nonexistent", project="statbotics-staging", backend_dir=BACKEND, wrangler="wrangler",
-                 api="http://127.0.0.1:9/client/v4", tba_secret="tba-auth-key", row_store_secret="row-store-token")
+                 api="http://127.0.0.1:9/client/v4", tba_secret="tba-auth-key", row_store_secret="row-store-token",
+                 workers_dev="http://127.0.0.1:9/workers.dev/{starter}.{subdomain}")
         a.update(over)
         return argparse.Namespace(**a)
 
@@ -2136,12 +2152,21 @@ class ProductionWatcherDeploy(unittest.TestCase):
                 with self.assertRaises(watcher_deploy.Refused):
                     watcher_deploy.Config.from_args(self.args(**over))
         # The configuration wrangler deploys: production's names, the image by digest, the bucket
-        # bound as PRIVATE, no workers.dev address; the starter's own settings never passed on.
+        # bound as PRIVATE, its workers.dev address on (the deploy's arm reaches it there);
+        # the starter's own settings never passed on.
+        # A release before season-file ship 3 lists SEASON_WIDE_FIELDS: the container is given
+        # neither it nor its name, so the watcher writes as the tick does (its default,
+        # `embedded`); after ship 3 the release no longer lists it. Both pass the same names on.
         names = after_season_file_ship_3()
-        plain, secrets = watcher_deploy.container_settings(cfg, "ACCOUNT_ID", names)
-        variables = watcher_deploy.starter_vars(cfg, "ACCOUNT_ID", "zone1", plain, secrets)
+        before = settings_list("watcher")
+        self.assertIn("SEASON_WIDE_FIELDS", before)
+        for listed in (before, names):
+            plain, secrets = watcher_deploy.container_settings(cfg, "ACCOUNT_ID", listed)
+            variables = watcher_deploy.starter_vars(cfg, "ACCOUNT_ID", "zone1", plain, secrets)
+            self.assertNotIn("SEASON_WIDE_FIELDS", variables)
+            self.assertEqual(sorted(variables["WATCHER_SETTING_NAMES"].split(",")), sorted(names))
         config = watcher_deploy.starter_config(cfg, WATCHER_IMAGE, "ACCOUNT_ID", variables)
-        self.assertEqual((config["name"], config["workers_dev"]), ("statbotics-watcher", False))
+        self.assertEqual((config["name"], config["workers_dev"]), ("statbotics-watcher", True))
         self.assertEqual(config["r2_buckets"], [{"binding": "PRIVATE", "bucket_name": "statbotics-private"}])
         self.assertEqual(config["containers"][0]["images"]["watcher"]["image"], WATCHER_IMAGE)
         passed = variables["WATCHER_SETTING_NAMES"].split(",")
@@ -2194,7 +2219,7 @@ class ProductionWatcherDeploy(unittest.TestCase):
         services, env = self.services_and_env()
         services.cloudflare.fail[("GET", "/client/v4/accounts/ACCOUNT_ID/workers/scripts")] = 403
         a = vars(self.args(api=services.cf_api))
-        argv = ["deploy", "--bucket", PRIVATE]
+        argv = ["deploy", "--bucket", PRIVATE, "--s3", services.s3]
         for k, v in a.items():
             argv += [f"--{k.replace('_', '-')}", str(v)]
         with mock.patch.dict(os.environ, env):
@@ -2205,7 +2230,7 @@ class ProductionWatcherDeploy(unittest.TestCase):
                              r"/workers/scripts/statbotics-watcher/settings")
             with self.assertRaises(SystemExit) as e:
                 handover_check.main(["--bucket", PRIVATE, "--release", COMMIT, "--starter", "statbotics-watcher",
-                                     "--api", services.cf_api])
+                                     "--api", services.cf_api, "--s3", services.s3])
             self.assertRegex(str(e.exception.code),
                              r"^handover-check: failed: Cloudflare answered 403 to GET /workers/scripts/statbotics-watcher")
 
@@ -2226,13 +2251,23 @@ class ProductionWatcherDeploy(unittest.TestCase):
                         watcher_deploy.deploy_starter(cfg, say=lambda line: None)
                     self.assertIn(bad[0], str(e.exception))
             self.assertEqual(done, [])
-            # A release that still lists the season-wide setting deploys no production starter.
+            # A release that still lists the season-wide setting (before season-file ship 3) is
+            # deployed: its container's settings pass the release's own --check watcher, the
+            # setting given no value (production's, `embedded`), named nowhere in the config.
+            configs = []
             with mock.patch.dict(os.environ, env), \
-                    mock.patch.object(watcher_deploy, "listed", lambda cfg: after_season_file_ship_3() + ["SEASON_WIDE_FIELDS"]), \
-                    mock.patch.object(watcher_deploy, "wrangler", lambda *a, **k: done.append(a)):
-                with self.assertRaises(watcher_deploy.Refused) as e:
-                    watcher_deploy.deploy_starter(cfg, say=lambda line: None)
-                self.assertIn("season-file ship 3", str(e.exception))
+                    mock.patch.object(watcher_deploy, "listed", lambda cfg: settings_list("watcher")), \
+                    mock.patch.object(watcher_deploy, "cloudflare", lambda api: mock.Mock(zone_id=lambda: "zone1")), \
+                    mock.patch.object(watcher_deploy, "secret_values", lambda cfg, secrets: {n: "v" for n in secrets}), \
+                    mock.patch.object(watcher_deploy, "arm_starter", lambda cf, cfg, say, grant_age: configs.append("armed")), \
+                    mock.patch.object(watcher_deploy, "wrangler",
+                                      lambda cfg, args, input_text=None: configs.append(open(args[-1]).read())
+                                      if args[0] == "deploy" else None):
+                watcher_deploy.deploy_starter(cfg, say=lambda line: None)
+            # Deployed, then (after its secrets) armed.
+            self.assertEqual(len(configs), 2)
+            self.assertEqual(configs[1], "armed")
+            self.assertNotIn("SEASON_WIDE_FIELDS", configs[0])
             # A malformed production value is refused by the release's own --check watcher.
             with mock.patch.dict(os.environ, env), \
                     mock.patch.object(watcher_deploy, "listed", lambda cfg: after_season_file_ship_3()), \

@@ -24,7 +24,7 @@ TEST_MATCHDAY_API_WORKER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen
 TEST_MATCHDAY_RIG = python3 -m unittest discover -s $(RIG_DIR) -p "test_matchday_*.py"
 
 .PHONY: matchday-watcher
-.PHONY: test-matchday matchday-traffic matchday-record matchday-local matchday-fetch \
+.PHONY: test-matchday matchday-traffic matchday-record matchday-record-past matchday-local matchday-fetch \
   matchday-report matchday matchday-isolation matchday-calibrate watcher-measure watcher-measure-remove
 
 # The watcher's size and speed in a Cloudflare container (the watcher plan's unit 1): the figures'
@@ -51,6 +51,12 @@ matchday-record: ## Record TBA's answers for every path a cycle of SEASON asks i
 	@$(NEED_PROJECT)
 	$(MATCHDAY_PY) matchday.record --season $(SEASON) --project $(PROJECT_ID) --into $(MATCHDAY_INPUTS)/$(MATCHDAY_RECORDINGS_PREFIX)/$(SEASON)/
 
+matchday-record-past: ## Make a past season's recording from production's TBA cache archive tba-cache/SEASON.tar.gz (read only) into the rehearsal bucket's recordings/SEASON/, which the stand-in serves beside the run's (MATCHDAY_PAST_SEASONS); prints the paths a past-season run asks that the archive lacks. Usage: make matchday-record-past SEASON=2025
+	@test -n "$(SEASON)" || { echo "ERROR: set SEASON=<year>" >&2; exit 1; }
+	@$(NEED_PROJECT)
+	$(MATCHDAY_PY) matchday.record_past --season $(SEASON) --production $(BUCKET_NAME) --project $(PROJECT_ID) \
+	  --into gs://$(MATCHDAY_GCS_BUCKET)/$(MATCHDAY_RECORDINGS_PREFIX)/$(SEASON)/
+
 matchday-fetch: ## Copy the recording and production's past seasons' tables into a local folder, read-only (unit H). Usage: make matchday-fetch DAY=<day>
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
 	@$(NEED_PROJECT)
@@ -74,10 +80,21 @@ matchday-local: ## The whole day contained, from matchday-fetch's folder: the ti
 	esac
 
 .PHONY: season-file-volume
-season-file-volume: ## The season-file design's four write counts on matchday-fetch's folder: the real watcher under SEASON_WIDE_FIELDS=left_out, a process a case, each case's files and writes against the design's. Usage: make season-file-volume DAY=2026-03-21
+season-file-volume: ## The season-file design's four write counts on matchday-fetch's folder: the real watcher under SEASON_WIDE_FIELDS=left_out, a process a case, each case's files and writes against the design's; with SEASON_WIDE_FIELDS=embedded the same cases measured under production's writers before season-file ship 3, with purges and rows. Usage: make season-file-volume DAY=2026-03-21 [SEASON_WIDE_FIELDS=embedded]
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
 	$(MATCHDAY_PY) matchday.season_file_volume --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ \
-	  --production $(MATCHDAY_LOCAL)/$(DAY)/production/ --out $(MATCHDAY_LOCAL)/$(DAY)/season-file-volume
+	  --production $(MATCHDAY_LOCAL)/$(DAY)/production/ --out $(MATCHDAY_LOCAL)/$(DAY)/season-file-volume \
+	  $(if $(SEASON_WIDE_FIELDS),--value $(SEASON_WIDE_FIELDS))
+
+.PHONY: freeze-measure matchday-past-request
+freeze-measure: ## The freeze before the nightly pass over the whole 2026 season on matchday-fetch's folder: the real watcher rebuilt, cycled, the freeze asked, done and read back; its seconds, parts and bytes, and how long a call held open for it would wait. Usage: make freeze-measure DAY=2026-03-21
+	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
+	$(MATCHDAY_PY) matchday.freeze_measure --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ \
+	  --production $(MATCHDAY_LOCAL)/$(DAY)/production/ --out $(MATCHDAY_LOCAL)/$(DAY)/freeze-measure
+
+matchday-past-request: ## A past-season run asked of the rehearsal's grant (its request list in the rehearsal's private bucket), so a rehearsal can show a watcher, a nightly pass and a past-season run at once. Usage: make matchday-past-request YEAR=2025
+	@test -n "$(YEAR)" || { echo "ERROR: set YEAR=<past season>" >&2; exit 1; }
+	python3 $(RIG_DIR)/matchday_watcher.py past-request --year $(YEAR)
 
 matchday-report: ## Each pass rule's verdict and the reported figure of a run (unit R). Usage: make matchday-report RUN=<run>
 	@test -n "$(RUN)" || { echo "ERROR: set RUN=<run>, e.g. 2026-03-21-20270105T1600Z" >&2; exit 1; }
