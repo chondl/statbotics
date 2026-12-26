@@ -435,12 +435,18 @@ a nightly pass's false `watcher-differs`). So every exponential, logarithm, powe
 distribution function on the way to a published value is `fixed_math`'s: the rating code's
 sigmoids (`models/epa/math.py`), the win probability's `10 ** x` (`pow10`), Most improved's
 normal inverse (`site/records_teams.py`) and the table's fit objective, distribution function
-and inversion (`unitless.py`; scipy keeps only the fit's arithmetic start, the Nelder-Mead
-search and the exponential tail's closed form). Means, standard deviations and percentiles are
+and inversion (`unitless.py`; the Nelder-Mead search is scipy's step for step in our own code
+over Python floats, `nelder_mead`, ties kept in order; scipy keeps only the fit's arithmetic
+start and the exponential tail's closed form). Means, standard deviations and percentiles are
 already exact (`statistics` sums exactly; numpy's pairwise sum and `sqrt` are fixed IEEE
-operations). `tests/test_fixed_math.py` fails on any new transcendental call or float power in
-`backend/src`, and pins the bits of each function and of six planted tables; `make host-check`
-compares them on this machine, an x86 Google host and Cloudflare container starts.
+operations). Promised: the same bits on every host of ours. Not promised: the library's (and
+upstream's) fit: on a season whose fit is barely determined the search can land elsewhere and
+a shown `norm_epa` differ from upstream's in its last digit (none of production's 25 seasons
+so far; the design's "Choice: the fit, the same on every host or the library's").
+`tests/test_fixed_math.py` fails on any power, matrix product, transcendental or interpolating
+call of `math`, `cmath`, numpy, scipy or `statistics` in `backend/src` (by any alias), and pins
+the bits of each function and of eleven planted tables; `make host-check` compares them on this
+machine, an x86 Google host and Cloudflare container starts.
 
 **EPA dimensions** (for 2016+): `[total, auto, teleop, endgame, rp_1, rp_2, rp_3, tiebreaker, comp_0..comp_9]` — indices 0-17 (max). Pre-2016 only uses `total`.
 

@@ -6,6 +6,7 @@ write, no epoch moved."""
 
 import calendar
 import copy
+import math
 import zlib
 
 import orjson
@@ -200,6 +201,42 @@ def test_a_present_file_that_differs_is_named_and_left(bucket, mirror, tables, c
     with pytest.raises(fill.SeasonsNotReproduced):
         fill.fill([PAST], check_only=False)
     assert body(bucket.objects[path(1, PAST)]) == {"year": {}, "norm_epa": None}
+    assert f"season-figures-fill {PAST} present {path(1, PAST)} differs" in capsys.readouterr().out
+
+
+def test_a_present_file_from_an_earlier_release_s_maths_passes_and_stays(
+    bucket, mirror, tables, capsys  # noqa: F811
+):
+    """A file the fill wrote with the maths of an earlier release (scipy's, before the table
+    was computed the same on every machine) differs from today's computation in the table's
+    last bits until the season is recomputed. It shows what pages must show: the season's
+    ``year``, its EPA quantiles, and a table from which every stored ``norm_epa`` comes again.
+    So it passes, unchanged, and the run does not fail."""
+    seed_manifest(bucket, hist_epoch=1)
+    o = season(PAST)
+    stored(bucket, tables, o)
+    earlier = season_figures(o)
+    earlier["norm_epa"]["norm"] = [v + math.ulp(v) * (i % 3 - 1) for i, v in enumerate(earlier["norm_epa"]["norm"])]
+    assert earlier != season_figures(o)
+    bucket.objects[path(1, PAST)] = storage.compress(earlier)
+    before = dict(bucket.objects)
+    assert fill.main(["--year", str(PAST)]) == 0
+    assert bucket.objects == before and mirror.objects == {}
+    out = capsys.readouterr().out
+    assert f"season-figures-fill {PAST} present {path(1, PAST)}, from an earlier release's maths" in out
+
+
+def test_a_present_file_whose_table_does_not_give_the_stored_values_fails(
+    bucket, mirror, tables, capsys  # noqa: F811
+):
+    seed_manifest(bucket, hist_epoch=1)
+    o = season(PAST)
+    stored(bucket, tables, o)
+    wrong = season_figures(o)
+    wrong["norm_epa"]["norm"] = [v + 5.0 for v in wrong["norm_epa"]["norm"]]
+    bucket.objects[path(1, PAST)] = storage.compress(wrong)
+    with pytest.raises(fill.SeasonsNotReproduced):
+        fill.fill([PAST], check_only=False)
     assert f"season-figures-fill {PAST} present {path(1, PAST)} differs" in capsys.readouterr().out
 
 

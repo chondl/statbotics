@@ -50,8 +50,6 @@ LG6 = 1.531383769920937332e-01
 LG7 = 1.479819860511658591e-01
 SQRT_HALF = 7.07106781186547524401e-01
 
-LN10_HI = 2.302585092994046  # ln 10 as a double ...
-LN10_LO = -2.1707562233822494e-16  # ... and the rest
 
 # --- the normal distribution -----------------------------------------------------------------
 
@@ -122,11 +120,12 @@ def expm1(x: Any) -> np.ndarray:
     x = np.asarray(x, dtype=np.float64)
     small = np.abs(x) < 0.34657359027997264  # ln 2 / 2
     # Taylor to x**18 / 18!: below 1e-24 relative at the edge.
-    acc = np.ones_like(x)
-    for n in range(18, 1, -1):
-        acc = 1.0 + acc * x / float(n)
-    series = x * acc
-    return np.where(small, series, exp(x) - 1.0)
+    with np.errstate(over="ignore", invalid="ignore"):  # the branch not taken may overflow
+        acc = np.ones_like(x)
+        for n in range(18, 1, -1):
+            acc = 1.0 + acc * x / float(n)
+        series = x * acc
+        return np.where(small, series, exp(x) - 1.0)
 
 
 def _square(a: np.ndarray) -> "tuple[np.ndarray, np.ndarray]":
@@ -232,7 +231,7 @@ def fsum(x: Any) -> float:
 # --- scalar forms ----------------------------------------------------------------------------
 
 
-def exp1(x: float) -> float:
+def exp_scalar(x: float) -> float:
     x = float(x)
     if x != x:
         return x
@@ -250,7 +249,7 @@ def exp1(x: float) -> float:
     return math.ldexp(y, k)
 
 
-def log1(x: float) -> float:
+def log_scalar(x: float) -> float:
     x = float(x)
     if x != x or x < 0.0:
         return math.nan
@@ -274,24 +273,13 @@ def log1(x: float) -> float:
     return k * LN2_HI - ((hfsq - (s * (hfsq + r) + k * LN2_LO)) - f)
 
 
-_SPLITTER = 134217729.0  # 2**27 + 1, Dekker's split
-
-
-def _two_prod(a: float, b: float) -> "tuple[float, float]":
-    p = a * b
-    t = _SPLITTER * a
-    a_hi = t - (t - a)
-    a_lo = a - a_hi
-    t = _SPLITTER * b
-    b_hi = t - (t - b)
-    b_lo = b - b_hi
-    return p, ((a_hi * b_hi - p) + a_hi * b_lo + a_lo * b_hi) + a_lo * b_lo
+_SPLITTER = 134217729.0  # 2 to the 27th plus 1, Dekker's split
 
 
 def normal_inv_cdf(p: float) -> float:
     """The standard normal distribution's inverse: Wichura's AS241 (PPND16), the algorithm and
     coefficients of CPython's `statistics.NormalDist.inv_cdf` (whose C copy is compiled per
-    platform and calls the platform's log), with `log1`."""
+    platform and calls the platform's log), with `log_scalar`."""
     q = p - 0.5
     if abs(q) <= 0.425:
         r = 0.180625 - q * q
@@ -305,7 +293,7 @@ def normal_inv_cdf(p: float) -> float:
                 + 4.2313330701600911252e+1) * r + 1.0)
         return num / den
     r = p if q <= 0.0 else 1.0 - p
-    r = math.sqrt(-log1(r))
+    r = math.sqrt(-log_scalar(r))
     if r <= 5.0:
         r = r - 1.6
         num = (((((((7.74545014278341407640e-4 * r + 2.27238449892691845833e-2) * r
@@ -331,9 +319,29 @@ def normal_inv_cdf(p: float) -> float:
 
 
 def pow10(y: float) -> float:
-    """10 ** y: exp of y ln 10, with y ln 10 carried to twice a double's precision."""
+    """10 ** y correctly rounded: a whole y up to 22 exactly (10 ** 22 is the largest power of
+    ten a double holds exactly), any other in decimal arithmetic at 40 significant digits
+    (`decimal`, whose power is computed from its correctly rounded exp and ln, by the same
+    integer arithmetic on every machine), then rounded once to a double. inf gives inf, -inf
+    0.0; not a number stays not a number, as `10 ** y` gave."""
+    from decimal import Decimal, localcontext
+
     y = float(y)
-    hi, lo = _two_prod(y, LN10_HI)
-    lo = lo + y * LN10_LO
-    s = hi + lo
-    return exp1(s) * (1.0 + ((hi - s) + lo))
+    if y != y:
+        return y
+    if y == math.inf:
+        return math.inf
+    if y == -math.inf:
+        return 0.0
+    if y == int(y) and abs(y) <= 22:
+        whole = int(y)
+        return float(POWERS_OF_TEN_EXACT[whole]) if whole >= 0 else 1.0 / POWERS_OF_TEN_EXACT[-whole]
+    with localcontext() as ctx:
+        ctx.prec = 40
+        ctx.Emax = 999999
+        ctx.Emin = -999999
+        return float(ctx.power(Decimal(10), Decimal(y)))
+
+
+# 10 ** k for k = 0 .. 22, whole numbers (each exact as a double).
+POWERS_OF_TEN_EXACT = tuple(int("1" + "0" * k) for k in range(23))

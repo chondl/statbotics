@@ -644,30 +644,50 @@ published value is computed by `src/models/epa/fixed_math.py`, which uses only I
 operations (`+ - * /`, square root) and exact ones (`frexp`, `ldexp`, rounding to an integer,
 selection), each one operation, with sums of many terms correctly rounded (`math.fsum`). Each
 of those operations has one correct result, so each function gives the same bits on every
-machine whatever its processor features, maths library or thread count. The table's fit is
-scipy's (its starting point, a mean, a variance and a square root; its Nelder-Mead search, which
-only compares and does arithmetic on the objective's values) over an objective in fixed maths,
-so its parameters are a function of the EPAs alone; the distribution functions are fixed
-maths; the inversion is a bisection to adjacent doubles. The rating code's sigmoids, the win
-probability's `10 ** x` and Most improved's normal inverse use the same module. Means,
-standard deviations and percentiles were already exact. A test fails on any new transcendental
-call or float power in `backend/src` and pins the bits of each function and of six planted
-tables.
+machine whatever its processor features, maths library or thread count. The table's fit keeps
+scipy's starting point (a mean, a variance and a square root) and runs scipy's Nelder-Mead
+search step for step in our own code over Python floats (`unitless.nelder_mead`), with one rule
+scipy leaves open stated: vertices of equal value keep their order (numpy's `argsort` promises
+none and has a separate AVX-512 path). Over an objective in fixed maths its parameters are a
+function of the EPAs alone. The distribution functions are fixed maths; the inversion is a
+bisection to adjacent doubles. The rating code's sigmoids, the win probability's `10 ** x`
+(correctly rounded) and Most improved's normal inverse use the same module. Means, standard
+deviations and percentiles were already exact. A test fails on any power, matrix product,
+transcendental or interpolating call of `math`, `cmath`, numpy, scipy or `statistics` in
+`backend/src` (by any alias), and pins the bits of each function and of eleven planted tables,
+five of them seasons whose fit is barely determined or whose search meets tied values.
 
-**Shown on real hosts** (`make host-check`, Sat 2026-12-26): the same digests (each function
-over a grid of 10,001 arguments, six planted tables, the tables of production's 24 past seasons)
-on an aarch64 Linux machine, an x86 Google host (Intel Xeon with AVX-512, the rehearsal's fill
-job) and three Cloudflare container starts on two kinds of processor (AMD EPYC 7713 without
-AVX-512, twice; AMD EPYC 9965 with it).
+**What is promised, and what is not.** Promised: the same table, and so the same files and
+rows, on every host of ours. Not promised: identity with the library's fit (scipy's, as the
+release before computed it and as upstream computes it). The library's objective rounds by the
+host; a last-bit difference can turn one of the search's comparisons, and on a population whose
+shape the data barely determine (a nearly normal one, as a season's start EPAs are) the search
+then ends at other parameters, the whole table moves by up to about 1e-2, and a shown `norm_epa`
+can differ from the library's in its last shown digit (the page suite's 2024 fixture: 97 of 101
+table values moved by up to 0.0139, 1 shown value of 334 by 0.01). The library's own result
+depends on the host in the same way, so it is not a fixed reference either (below).
 
-**What it moved.** Against scipy's table on the aarch64 machine, over production's 24 past
-seasons' stored EPAs and the whole 2026 season as the rehearsal froze it: the fit's parameters
-bit for bit in every season; quantiles 0 to 99 within 4 units in the last place; the top
-quantile, the season's highest EPA, where the inversion is least well conditioned, within 78
-units (3.5e-11, 2017); no normalised EPA a page or the API shows (rounded to two decimals)
-moved, of 186,000 team years and team events. On the recorded slice every file but the season
-figures file, and every row, is byte-equal before and after. The table takes 0.10 to 0.22 s
-on that machine (scipy's: 0.05 s), once for each computation of a season whose EPAs changed.
+**Shown on real hosts** (`make host-check`, Sat 2026-12-26, with our search): the same digests
+(each function over a grid of 10,001 arguments, eleven planted and tied tables, the tables of
+production's 23 past seasons) on an aarch64 Linux machine, an x86 Google host (the rehearsal's
+fill job; AMD EPYC 7B13 at this run, an Intel Xeon with AVX-512 at the run before) and three
+Cloudflare container starts on two kinds of processor (AMD EPYC 7713 without AVX-512, twice;
+AMD EPYC 9684X with it; an EPYC 9965 at the run before). The library's own tables, computed in
+the same runs: equal between the EPYC 7713 and 7B13 hosts, different between the EPYC 7713 and
+the 9684X in all 23 past seasons and all eleven planted ones, and different again on the
+aarch64 machine.
+
+**What it moved, measured** (read-only, Sat 2026-12-26): the fixed maths against the library
+on the aarch64 machine, over production's 23 past seasons as copied and 2026 and 2027 as
+production's tables are now: the fit's parameters equal in all 25 seasons; quantiles 0 to 99
+within 4 units in the last place; the top quantile, the season's highest EPA, where the
+inversion is least well conditioned, within 78 units (3.5e-11, 2017); of 180,623 shown
+normalised EPAs (team years and team events), none differs from the library's here, and none
+from the value production stored. On the recorded slice every file but the season figures
+file, and every row, is byte-equal before and after. Our search gives scipy's `fmin`
+parameters on all 25 seasons, the planted ones and the 2024 and 2027 fixtures. The table
+takes 0.10 to 0.22 s on that machine (scipy's: 0.05 s), once for each computation of a season
+whose EPAs changed; `10 ** x` takes 18 µs, once a match.
 
 **What a ship of it does.** Each live season's season figures file is rewritten at its
 season's next publish (its live copy with it, a purge of that copy under the watcher); no event,
@@ -675,8 +695,39 @@ team or other file and no row changes bytes (rows whose input digests moved are 
 their bytes the same, not sent). Past seasons' season figures files stay as the fill wrote them
 until a season is recomputed; a recomputed season then differs from its stored file in these
 bits, so its year epoch advances, as for any change (no page is affected). `make
-fill-season-figures` writes only absent files and checks rounded values, which hold. Nothing
-mails the owner.
+fill-season-figures` writes only absent files; a file already there passes when it shows what
+today's would (the same `year` and EPA quantiles, and a table that gives every stored
+`norm_epa`), which the stored files do. Nothing mails the owner.
+
+## Choice: the fit, the same on every host or the library's
+
+**What it is.** The normalised EPA of every team year and team event (`norm_epa`, shown on the
+team, event and team-list pages and in the API, rounded to two decimals) is read from the
+season's table, whose first step fits an exponentially modified normal distribution to the
+season teams' EPAs by a Nelder-Mead search.
+
+**What the code does** (above): the search runs over an objective in fixed maths, so every
+host of ours computes the same table; on the seasons there are, it is also the library's fit
+(25 of 25 seasons, no shown value of 180,623 different). Where a population's fit is barely
+determined the search can end elsewhere than the library's on some host: one shown value of
+334 in the 2024 fixture. The library itself differs between our hosts: its table differed
+between our two Cloudflare processor kinds (EPYC 7713, EPYC 9684X) in all 23 past seasons and
+all eleven planted ones (Sat 2026-12-26, `make host-check`), in last bits.
+
+| | (a) Fixed maths throughout, as built | (b) The library's fit, the inversion and distribution functions fixed |
+|---|---|---|
+| The same bytes on the tick, the watcher and the nightly pass | always | only where the library's fit lands alike on both hosts; its table's bits differ between our two Cloudflare processor kinds on every season measured, so a fixed inversion would still meet differing fit parameters wherever the search's comparisons turn |
+| The fit equal to upstream's | where the search lands alike (every season so far) | where upstream's host and ours round alike |
+| What a client sees | a shown `norm_epa` equal to upstream's on every season so far; on a barely determined season, possibly one off in its last shown digit for a few teams | the same for upstream's host kind; on another host kind the same last-digit risk |
+| What the owner sees | nothing | a false `watcher-differs` whenever the pass and the watcher land on unlike hosts and the fit lands apart |
+
+**Recommendation: (a)**, as built: after the writer switch the computing host is a Cloudflare
+container of one of two processor kinds, so the library's agreement with upstream is the luck of
+a host either way, while only (a) makes the tick, the watcher and the nightly pass agree.
+**Not known:** how often a real season's fit is barely determined enough for the search to land
+apart (none of 25 so far); whether the library's last-bit differences between our processor
+kinds ever reach its fit's parameters on a real season (the host check compares tables, not
+parameters, for the library).
 
 ## Cost
 
@@ -1015,6 +1066,12 @@ Changed after the second observation run of Sat 2026-12-26:
   `measure_watcher.py hostcheck` and `hostcheck-google`; the measuring Worker's address is
   taken as answering after five answers in a row (a secret set just before reaches its copies
   one by one).
+- After the review of pull request 209: the fit's search is our own (`nelder_mead`, scipy's
+  step for step, ties kept in order) where it was `optimize.fmin`; `10 ** x` is correctly
+  rounded; the inversion raises on a probability that is not a number and answers the ends as
+  -inf and +inf before its search; the guard sees every power, alias and scipy call; the fill
+  passes a stored file that shows what today's would; a return run again keeps each debt's
+  age; the record claims identity on every host of ours, not with the library's fit.
 - The return job writes each returned season's fixed-name files (its record files and Events
   order files) from its returned tables with the tick's builders, keeping the seasons owed in
   `state/return_fixed_owed.json` from before the index write until they are written, and

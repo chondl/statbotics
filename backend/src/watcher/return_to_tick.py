@@ -177,11 +177,13 @@ def return_ledger(bucket: Any, index: Manifest, returned: Dict[str, int]) -> Non
         kept = {e: dict(v, since=now, changed_since=None if v.get("changed_since") is None else now)
                 for e, v in sorted(adopted.items()) if e not in live}
         # What an earlier run of this return owed (Google's ledger owed nothing at the switch,
-        # `writer_switch.ledger_owes_nothing`): a run again after the index write finds those
-        # tables returned already and must not drop their debt.
+        # `writer_switch.ledger_owes_nothing`): a run again finds those entries in Google's
+        # ledger and keeps them as written, their age and rows with them, over the adopted
+        # entry rebuilt above (which would date the debt again and count the adopted rows).
+        # An entry equal to the adopted one is the switch's own, not an earlier run's.
         for e, v in ({} if got is None else json.loads(got[0])["owed"]).items():
-            if e not in live:
-                kept.setdefault(e, v)
+            if e not in live and v != adopted.get(e):
+                kept[e] = v
     for season, rows in sorted(returned.items()):
         # A debt the entry already had keeps its age.
         before = kept.get(season, {"since": now, "rows": 0, "changed": 0, "changed_since": None})

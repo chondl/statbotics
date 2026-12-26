@@ -356,6 +356,24 @@ def test_a_return_that_fails_after_the_ledger_owes_the_season_when_run_again(sto
     assert str(PAST) in record.read_owed("main")
 
 
+def test_a_return_run_again_keeps_each_debt_s_age_and_rows(stores, capsys, monkeypatch):
+    """A return run a second time (a way back resumed by the next ship) keeps the debts the first
+    run wrote as written: the 26 h bound is not started again and no count falls back to the
+    adopted one."""
+    from src.row_store import record, send
+
+    gcs, _ = stores
+    _plant(gcs, "2026-12-26T10:00:00Z", "2026-12-26T10:05:00Z")
+    writer_fakes.seed_record("returning", "starter-removed")
+    monkeypatch.setattr(send, "_now", lambda: 5_000_000.0)
+    assert run_return(capsys)[0] == 0
+    first = record.read_owed("main")
+    assert {"2019", str(PAST)} <= set(first)
+    monkeypatch.setattr(send, "_now", lambda: 5_090_000.0)
+    assert run_return(capsys)[0] == 0
+    assert record.read_owed("main") == first
+
+
 def test_return_leaves_the_pages_index_and_returns_the_record_summaries(stores, capsys):
     """The return job writes Google's ``manifest.json`` and nothing pages read: the index in the
     site bucket (``manifest.bin``, its team parts, the live copies) stays the watcher's, newer

@@ -559,8 +559,13 @@ def hostcheck_compare(folder, out):
             agree = agree and seasons == "equal"
         agree = agree and same_core
         host = d["host"]
+        # The library's own tables (scipy, the release before): shown, not promised.
+        library = "not computed" if "library" not in d else (
+            "equal" if d["library"] == first.get("library") else "differs from " + first_name)
         out.write(f"hostcheck: {name}: {host['machine']} cpu={host['cpu']!r} avx512f={host['avx512f']}"
-                  f" core={d['core']} ({'equal' if same_core else 'DIFFERS from ' + first_name}) seasons {seasons}\n")
+                  f" core={d['core']} ({'equal' if same_core else 'DIFFERS from ' + first_name}) seasons {seasons};"
+                  f" the library's tables: {library}"
+                  + (f", seasons {d['seasons_library']}" if "seasons_library" in d else "") + "\n")
     out.write(f"hostcheck: {'every host agrees' if agree else 'the hosts DIFFER'}\n")
     return agree
 

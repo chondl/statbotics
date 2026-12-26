@@ -34,13 +34,13 @@ class EPARating:
 # used for 2018 switch/scale power
 # -2 instead of -4 since both alliances contribute
 def zero_sigmoid(x: float) -> float:
-    return 1 / (1 + fixed_math.exp1(-2 * x))
+    return 1 / (1 + fixed_math.exp_scalar(-2 * x))
 
 
 # used for ranking point system
 def unit_sigmoid(x: float) -> float:
-    return 1 / (1 + fixed_math.exp1(-4 * (x - 0.5)))
+    return 1 / (1 + fixed_math.exp_scalar(-4 * (x - 0.5)))
 
 
 def inv_unit_sigmoid(x: float) -> float:
-    return 0.5 + fixed_math.log1(x / (1 - x)) / 4
+    return 0.5 + fixed_math.log_scalar(x / (1 - x)) / 4

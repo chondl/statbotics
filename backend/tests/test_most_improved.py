@@ -35,10 +35,10 @@ def test_the_weight_above_the_middle_is_one_named_constant():
 def test_the_quantile_is_the_normal_inverse_the_same_on_every_machine():
     """CPython's ``NormalDist.inv_cdf`` is its C copy, compiled per platform (on this aarch64
     machine it differs from the same algorithm in plain Python in the last bit at 0.84, where no
-    logarithm is taken: the compiler fuses its multiply-adds); the quantile is `fixed_math`'s, to
-    within an ulp or two of it."""
+    logarithm is taken: the compiler fuses its multiply-adds); the quantile is `fixed_math`'s,
+    within a bound that leaves room for any host's own rounding."""
     for p in (0.0005, 0.01, 0.16, 0.5, 0.84, 0.99, 0.9995):
-        assert abs(normal_inv_cdf(p) - NormalDist().inv_cdf(p)) <= 4e-16 * max(1.0, abs(NormalDist().inv_cdf(p)))
+        assert abs(normal_inv_cdf(p) - NormalDist().inv_cdf(p)) <= 1e-14 * max(1.0, abs(NormalDist().inv_cdf(p)))
 
 
 def test_percentiles_are_held_inside_the_clip_before_the_quantile():

@@ -20,7 +20,8 @@ def get_acc(pred: Any, actual: Any) -> float:
 
 
 def get_mse(pred: Any, actual: Any) -> float:
-    return np.mean((pred - actual) ** 2)  # type: ignore
+    d = pred - actual  # a product, not a power: the same bits on every host
+    return np.mean(d * d)  # type: ignore
 
 
 def get_error(pred: Any, actual: Any) -> float:

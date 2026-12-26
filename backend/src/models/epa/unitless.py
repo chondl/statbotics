@@ -5,7 +5,6 @@ from bisect import bisect_left
 from typing import Callable, Dict, List
 
 import numpy as np
-from scipy import optimize
 from scipy.stats import expon, exponnorm
 
 from src.models.epa import fixed_math as fm
@@ -30,11 +29,11 @@ DISTRIB_K, DISTRIB_LOC, DISTRIB_SCALE = 1.6, -0.3, 0.2
 # The table's bits are the same on every machine (the tick, the watcher and the nightly pass
 # publish and compare its full doubles): every step that rounds differently by host (the
 # maths library, numpy's processor-dependent loops, each platform's compiled scipy) is done
-# with `fixed_math`, whose functions use IEEE-754 basic operations only. What stays scipy's
-# is arithmetic alone: the fit's starting point (`_fitstart`: a mean, a variance, a square
-# root), the Nelder-Mead search (`optimize.fmin`: comparisons and arithmetic on small arrays
-# of the objective's values) and the exponential tail's closed-form fit (a minimum and a mean).
-_LOGXMAX = fm.log1(np.finfo(float).max)
+# with `fixed_math`, whose functions use IEEE-754 basic operations only, and the Nelder-Mead
+# search is our own over Python floats (`nelder_mead`, scipy's step for step with a stated tie
+# rule). What stays scipy's is arithmetic alone: the fit's starting point (`_fitstart`: a mean,
+# a variance, a square root) and the exponential tail's closed-form fit (a minimum and a mean).
+_LOGXMAX = fm.log_scalar(np.finfo(float).max)
 
 
 def exponnorm_logpdf(x: np.ndarray, k: float) -> np.ndarray:
@@ -42,7 +41,7 @@ def exponnorm_logpdf(x: np.ndarray, k: float) -> np.ndarray:
     inv_k = 1.0 / k
     exparg = inv_k * (0.5 * inv_k - x)
     exparg = exparg + fm.log_ndtr(x - inv_k)
-    return exparg - fm.log1(k)
+    return exparg - fm.log_scalar(k)
 
 
 def exponnorm_cdf(x: np.ndarray, k: float) -> np.ndarray:
@@ -64,15 +63,111 @@ def penalized_nnlf(theta: np.ndarray, data: np.ndarray) -> float:
     finite = np.isfinite(logpdf)
     n_bad = int(np.count_nonzero(~finite))
     total = fm.fsum(logpdf[finite])
-    return (-total + n_bad * _LOGXMAX * 100) + len(data) * fm.log1(scale)
+    return (-total + n_bad * _LOGXMAX * 100) + len(data) * fm.log_scalar(scale)
+
+
+class _OutOfCalls(Exception):
+    pass
+
+
+def nelder_mead(f: Callable[[List[float]], float], x0: List[float], xatol: float = 1e-4, fatol: float = 1e-4) -> List[float]:
+    """scipy 1.13's `optimize.fmin` (`_minimize_neldermead` with its defaults: no bounds, not
+    adaptive, at most 200 iterations and 200 calls a parameter), step for step, over Python
+    floats: the same initial simplex, the same reflection, expansion, contractions and shrink
+    with the same operations in the same order, the same tests to stop. One rule is stated
+    where scipy's is not: the vertices are ordered by value, ties by their place before the
+    sort (a stable sort; numpy's `argsort` promises no order for ties and has a separate
+    AVX-512 path). A value that is not a number stops the search loudly."""
+    n = len(x0)
+    max_calls = max_iter = n * 200
+    calls = [0]
+
+    def call(x: List[float]) -> float:
+        if calls[0] >= max_calls:
+            raise _OutOfCalls()
+        calls[0] += 1
+        v = float(f(list(x)))
+        if v != v:
+            raise ValueError(f"the objective is not a number at {x}")
+        return v
+
+    sim = [list(map(float, x0))]
+    for k in range(n):
+        y = list(sim[0])
+        y[k] = (1 + 0.05) * y[k] if y[k] != 0 else 0.00025
+        sim.append(y)
+    fsim = [math.inf] * (n + 1)
+
+    def order() -> None:
+        ranked = sorted(range(n + 1), key=lambda i: fsim[i])  # stable: ties keep their place
+        sim[:] = [sim[i] for i in ranked]
+        fsim[:] = [fsim[i] for i in ranked]
+
+    try:
+        for k in range(n + 1):
+            fsim[k] = call(sim[k])
+    except _OutOfCalls:
+        pass
+    order()
+    iterations = 1
+    while calls[0] < max_calls and iterations < max_iter:
+        try:
+            if (max(abs(sim[j][i] - sim[0][i]) for j in range(1, n + 1) for i in range(n)) <= xatol
+                    and max(abs(fsim[0] - fsim[j]) for j in range(1, n + 1)) <= fatol):
+                break
+            # numpy's add.reduce over the first axis: the rows added in turn.
+            xbar = list(sim[0])
+            for j in range(1, n):
+                xbar = [a + b for a, b in zip(xbar, sim[j])]
+            xbar = [a / n for a in xbar]
+            worst = sim[-1]
+            xr = [2 * b - w for b, w in zip(xbar, worst)]
+            fxr = call(xr)
+            shrink = False
+            if fxr < fsim[0]:
+                xe = [3 * b - 2 * w for b, w in zip(xbar, worst)]
+                fxe = call(xe)
+                if fxe < fxr:
+                    sim[-1], fsim[-1] = xe, fxe
+                else:
+                    sim[-1], fsim[-1] = xr, fxr
+            elif fxr < fsim[-2]:
+                sim[-1], fsim[-1] = xr, fxr
+            else:
+                if fxr < fsim[-1]:
+                    xc = [1.5 * b - 0.5 * w for b, w in zip(xbar, worst)]
+                    fxc = call(xc)
+                    if fxc <= fxr:
+                        sim[-1], fsim[-1] = xc, fxc
+                    else:
+                        shrink = True
+                else:
+                    xcc = [0.5 * b + 0.5 * w for b, w in zip(xbar, worst)]
+                    fxcc = call(xcc)
+                    if fxcc < fsim[-1]:
+                        sim[-1], fsim[-1] = xcc, fxcc
+                    else:
+                        shrink = True
+                if shrink:
+                    for j in range(1, n + 1):
+                        sim[j] = [s0 + 0.5 * (sj - s0) for s0, sj in zip(sim[0], sim[j])]
+                        fsim[j] = call(sim[j])
+            iterations += 1
+        except _OutOfCalls:
+            pass
+        order()
+    return sim[0]
 
 
 def fit_exponnorm(desc_sorted_epas: List[float]) -> "tuple[float, float, float]":
-    """(K, loc, scale): scipy's `exponnorm.fit` (its start, Nelder-Mead with its defaults)
-    over `penalized_nnlf`."""
+    """(K, loc, scale): scipy's `exponnorm.fit`, its start (`_fitstart`: a mean, a variance,
+    a square root) and its search (`nelder_mead`, scipy's step for step) over
+    `penalized_nnlf`. The parameters are a function of the EPAs alone, the same on every
+    machine; they are not promised equal to scipy's own fit, whose objective rounds by the
+    host (a last-bit difference can turn one of the search's comparisons)."""
     data = np.asarray(desc_sorted_epas, dtype=np.float64)
-    x0 = exponnorm._fitstart(data)
-    vals = optimize.fmin(penalized_nnlf, x0, args=(data,), disp=0)
+    x0 = [float(v) for v in exponnorm._fitstart(data)]
+    vals = nelder_mead(lambda theta: penalized_nnlf(theta, data), x0)
     if not (vals[0] > 0 and vals[2] > 0):  # scipy's own check after its fit
         raise RuntimeError("the normalised-EPA fit converged outside the distribution's parameters")
     return float(vals[0]), float(vals[1]), float(vals[2])
@@ -82,8 +177,20 @@ def distrib_ppf(p: np.ndarray) -> np.ndarray:
     """The inverse of the fixed distribution's function at each probability: the double z at
     which `exponnorm_cdf(z, DISTRIB_K)` reaches p, by bisection between adjacent doubles (the
     lower end unless the upper one's value is nearer p), then z * scale + loc as scipy's
-    `ppf` scales it."""
+    `ppf` scales it. Its domain is 0 < p < 1; p of 0 or less is -inf and 1 or more +inf, as
+    scipy's `ppf` answers at its support's ends (`r()` refuses either, so the cycle stops);
+    a probability that is not a number raises (it was 925, a normalised EPA no one would see
+    as wrong)."""
     p = np.asarray(p, dtype=np.float64)
+    if np.isnan(p).any():
+        raise ValueError("a normalised-EPA probability is not a number")
+    inside = (p > 0.0) & (p < 1.0)
+    ends = np.where(p >= 1.0, np.inf, -np.inf)
+    if not inside.all():
+        out = ends.copy()
+        if inside.any():
+            out[inside] = distrib_ppf(p[inside])
+        return out
     lo = np.full_like(p, -10.0)
     hi = np.full_like(p, 10.0)
     for _ in range(64):  # widen until every bracket holds its p
@@ -107,7 +214,6 @@ def distrib_ppf(p: np.ndarray) -> np.ndarray:
         raise RuntimeError("the bisection did not reach adjacent doubles")
     nearer_hi = np.abs(exponnorm_cdf(hi, DISTRIB_K) - p) < np.abs(exponnorm_cdf(lo, DISTRIB_K) - p)
     z = np.where(nearer_hi, hi, lo)
-    z = np.where(p >= 1.0, np.inf, np.where(p <= 0.0, -np.inf, z))
     return z * DISTRIB_SCALE + DISTRIB_LOC
 
 

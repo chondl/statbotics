@@ -31,4 +31,10 @@ def get_match_name(key: str) -> str:
 
 
 def r(x: float, n: int = 0) -> float:
-    return int(x * (10**n) + 0.5) / (10**n)
+    scale = POWERS_OF_TEN[n]  # a whole number, exact as a double up to 10 ** 15
+    return int(x * scale + 0.5) / scale
+
+
+# 10 ** n as whole numbers written out, so no power is computed (the guard in
+# tests/test_fixed_math.py refuses every power but of two whole-number constants).
+POWERS_OF_TEN = (1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000)
