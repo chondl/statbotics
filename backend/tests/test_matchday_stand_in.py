@@ -148,14 +148,15 @@ class Wall:
         return self.at
 
 
-def stand_in(rec, at, dist=None):
+def stand_in(rec, at, dist=None, past=()):
     plan = Plan(at, (Segment(at, at + timedelta(days=400), 1),))
     waits = []
 
     async def sleep(s):
         waits.append(s)
 
-    s = StandIn("stand-in-key", plan, dist or quiet(), opener=lambda: rec, wall=Wall(at), sleep=sleep)
+    s = StandIn("stand-in-key", plan, dist or quiet(), opener=lambda: rec, past_opener=lambda: tuple(past),
+                wall=Wall(at), sleep=sleep)
     return s, waits
 
 
@@ -311,3 +312,155 @@ def test_postings_read_back_and_list_their_appearances(rec):
     with pytest.raises(BadSetting, match="posts its schedule before its team list"):
         timeline.parse_disturbances(json.dumps(bad))
     assert timeline.next_week_events(rec, date(2026, 3, 21)) == [POSTED]
+
+
+# -- a past season's recording beside the main one (a past-season run's ingest) --
+
+NOON = datetime(2026, 3, 21, 18, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def past(tmp_path):
+    """The planted 2025 archive made into a recording by the past-season recorder."""
+    from matchday import record_past
+    from tests import past_archive
+
+    raw = past_archive.pack(tmp_path / "cache", past_archive.answers())
+    got = record_past.convert(raw, 2025, "2026-12-20T09:30:05Z", "rec")
+    return Recording(got.manifest, got.bodies)
+
+
+def with_paths(rec, extra):
+    """`rec` with more recorded answers (path to body, each a 200)."""
+    from matchday import recording
+
+    bodies = {p: rec.answer(p)[1] for p in rec.paths()}
+    statuses = {p: rec.answer(p)[0] for p in rec.paths()}
+    bodies.update(extra)
+    m = rec.manifest
+    answers = {p: (statuses[p] if p in statuses else 200, b) for p, b in bodies.items()}
+    return Recording(recording.manifest_of(m.season, m.fetched_at, m.recorder, m.answer_ms, answers), bodies)
+
+
+def test_a_past_season_s_paths_are_answered_from_its_recording(rec, past):
+    s, _ = stand_in(rec, NOON, past=[past])
+    with TestClient(make_app(s)) as client:
+        for path in past.paths():
+            r = client.get(f"/api/v3/{path}", headers=KEY)
+            assert (r.status_code, r.content) == past.answer(path), path
+        # Every other path as before, from the main recording.
+        for path in ("events/2026", "teams/0", "event/2026txwac/teams/simple"):
+            r = client.get(f"/api/v3/{path}", headers=KEY)
+            assert r.status_code == 200 and r.content == timeline.answer(rec, path, NOON, quiet()).body
+        assert client.get("/_stand-in/unrecorded").json() == []
+
+
+def test_a_past_season_is_settled_its_final_answers_at_every_time(rec, past):
+    path = "event/2025aaa/matches"
+    # The current season's rules cannot place a scored match with no post_result_time, which
+    # many matches of a past season are: so a past season does not go through them.
+    with pytest.raises(timeline.Unposted):
+        timeline.answer(past, path, NOON, quiet())
+    corrected = Disturbances(1, Clump(datetime(2025, 3, 6, tzinfo=timezone.utc), datetime(2025, 3, 9, tzinfo=timezone.utc),
+                                      900), quiet().slow, Corrections(1.0, 600))
+    for at in (NOON, datetime(2025, 3, 7, 12, tzinfo=timezone.utc), datetime(2024, 1, 1, tzinfo=timezone.utc),
+               datetime(2027, 1, 1, tzinfo=timezone.utc)):
+        for p in past.paths():
+            got = timeline.past_answer(past, p, at, corrected, rec.manifest.answer_ms)
+            assert (got.status, got.body) == past.answer(p), (p, at)
+
+
+def test_each_path_has_one_owner_and_none_falls_back(rec, past):
+    # The main recording given a 2025 path the past recording lacks: still not recorded,
+    # because a 2025 path is the 2025 recording's alone.
+    main = with_paths(rec, {"event/2025zzz/matches": b"[]"})
+    s, _ = stand_in(main, NOON, past=[past])
+    with TestClient(make_app(s)) as client:
+        for path in ("event/2025zzz/matches", "events/2024", "district/2024xx/teams"):
+            assert client.get(f"/api/v3/{path}", headers=KEY).status_code == 422, path
+        assert client.get("/_stand-in/unrecorded").json() == ["district/2024xx/teams", "event/2025zzz/matches",
+                                                              "events/2024"]
+    # With no past recording a 2025 path is the main recording's, as before.
+    s, _ = stand_in(main, NOON)
+    with TestClient(make_app(s)) as client:
+        assert client.get("/api/v3/event/2025zzz/matches", headers=KEY).content == b"[]"
+        assert client.get("/api/v3/events/2025", headers=KEY).status_code == 422
+
+
+def test_a_past_season_s_waits_are_drawn_from_the_main_recording_s_answer_times(rec, past):
+    assert past.manifest.answer_ms == ()
+    s, waits = stand_in(rec, NOON, past=[past])
+    with TestClient(make_app(s)) as client:
+        for path in past.paths():
+            client.get(f"/api/v3/{path}", headers=KEY)
+    assert len(waits) == len(past.paths()) and all(round(w * 1000) in rec.manifest.answer_ms for w in waits)
+
+
+def test_a_past_season_answers_no_one_in_the_slow_hour_s_share(rec, past):
+    slow = Slow(NOON - timedelta(hours=1), NOON + timedelta(hours=1), 500, 3000, 1.0)
+    s, waits = stand_in(rec, NOON, Disturbances(1, quiet().clump, slow, quiet().corrections), past=[past])
+    with TestClient(make_app(s)) as client:
+        assert client.get("/api/v3/events/2025", headers=KEY).status_code == 504
+    assert waits[-1] > 30
+
+
+def test_health_names_both_recordings(rec, past):
+    s, _ = stand_in(rec, NOON, past=[past])
+    with TestClient(make_app(s)) as client:
+        got = client.get("/_stand-in/health").json()
+    assert got["paths"] == len(rec.paths()) and got["fetched_at"] == rec.manifest.fetched_at
+    assert got["recordings"] == [
+        {"season": 2026, "paths": len(rec.paths()), "fetched_at": rec.manifest.fetched_at, "recorder": rec.manifest.recorder},
+        {"season": 2025, "paths": len(past.paths()), "fetched_at": "2026-12-20T09:30:05Z", "recorder": "rec"}]
+
+
+@pytest.mark.parametrize("seasons", [(2026,), (2027,), (2025, 2025)])
+def test_open_refuses_a_past_recording_not_of_an_earlier_season_or_twice_one_season(rec, past, seasons):
+    import asyncio
+    from dataclasses import replace
+
+    bodies = {p: past.answer(p)[1] for p in past.paths()}
+    pasts = [Recording(replace(past.manifest, season=y), bodies) for y in seasons]
+    s, _ = stand_in(rec, NOON, past=pasts)
+    with pytest.raises(ValueError, match="past recording"):
+        asyncio.run(s.open())
+
+
+def test_a_path_s_season_is_the_cache_archive_s():
+    from matchday.recording import season_of
+    from src.tba.cache import archive_for
+
+    for path in ("events/2025", "districts/2025", "event/2025aaa/matches", "event/2025aaa/teams/simple",
+                 "district/2025xx/teams", "events/2026", "event/2026txwac/rankings", "teams/0", "teams/49"):
+        archive = archive_for(path)
+        assert season_of(path) == (None if archive == "global" else int(archive)), path
+    for path in ("team/frc254/media/2025", "status", "events/abcd", "event/x/matches"):
+        assert season_of(path) is None, path
+
+
+def test_the_past_recordings_setting_is_explicit():
+    from matchday.stand_in import __main__ as main
+
+    assert "STAND_IN_PAST_RECORDINGS" in main.NAMES
+    assert main.past_locations("none") == ()
+    assert main.past_locations("gs://statbotics-matchday/recordings/2025/") == (
+        "gs://statbotics-matchday/recordings/2025/",)
+    assert main.past_locations("gs://b/recordings/2024/,gs://b/recordings/2025/") == (
+        "gs://b/recordings/2024/", "gs://b/recordings/2025/")
+    for bad in ("none,gs://b/recordings/2025/", "gs://b/recordings/2025/,", " ", "None"):
+        with pytest.raises(BadSetting, match="STAND_IN_PAST_RECORDINGS"):
+            main.past_locations(bad)
+
+
+def test_the_stand_in_stops_without_the_past_recordings_setting(monkeypatch):
+    from matchday.stand_in import __main__ as main
+    from src.settings import MissingSetting
+
+    for name in main.NAMES:
+        monkeypatch.setenv(name, "x")
+    monkeypatch.delenv("STAND_IN_PAST_RECORDINGS")
+    with pytest.raises(MissingSetting, match="STAND_IN_PAST_RECORDINGS"):
+        main.main()
+    monkeypatch.setenv("STAND_IN_PAST_RECORDINGS", "")
+    with pytest.raises(MissingSetting, match="STAND_IN_PAST_RECORDINGS"):
+        main.main()

@@ -24,6 +24,7 @@ The rules, for an event of the recording, at the rehearsal time `t` less the edg
   stand-in's posting scenario"): a posted event's `teams/simple` is `[]` until its team list
   is posted, then as recorded; its `matches` is `[]` until its schedule is posted, then its
   qualification matches unscored until its start.
+- A path of a past season's recording (`past_answer`): as recorded, at every time.
 
 The stand-in's own rules, where the recording says nothing, are listed as believed in
 `app.py`'s docstring.
@@ -31,7 +32,7 @@ The stand-in's own rules, where the recording says nothing, are listed as believ
 import json
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
 from matchday.recording import Recording, sha256
@@ -501,7 +502,26 @@ def answer(rec: Recording, path: str, at: datetime, dist: Disturbances) -> Optio
     status, raw = recorded
     seen = at - timedelta(seconds=disturb.edge_age_s(dist.seed, path, at))
     body = _body_at(rec, path, status, raw, seen, dist)
-    wait = disturb.answer_ms(dist.seed, rec.manifest.answer_ms, path, at)
+    return _sent(status, body, path, at, dist, rec.manifest.answer_ms)
+
+
+def past_answer(rec: Recording, path: str, at: datetime, dist: Disturbances,
+                measured: Sequence[int]) -> Optional[Answer]:
+    """The answer to `GET /api/v3/{path}` from a past season's recording: a past season is
+    settled, so its recorded answer at every rehearsal time, none of the rules above applied
+    (they place a score at its `post_result_time`, which many matches of a past season lack:
+    `Unposted`). Only the transport is as for every path: the wait drawn from `measured`, the
+    main recording's answer times (a past recording made from the TBA cache holds none), and
+    the slow hour. None when the recording does not hold `path`."""
+    recorded = rec.answer(path)
+    if recorded is None:
+        return None
+    status, body = recorded
+    return _sent(status, body, path, at, dist, measured)
+
+
+def _sent(status: int, body: bytes, path: str, at: datetime, dist: Disturbances, measured: Sequence[int]) -> Answer:
+    wait = disturb.answer_ms(dist.seed, measured, path, at)
     no_answer = False
     s = dist.slow
     if s.start <= at < s.end:

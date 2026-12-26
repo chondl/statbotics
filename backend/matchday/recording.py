@@ -1,8 +1,9 @@
 """The recording of a season (the match-day rehearsal's design, "The recording"): TBA's
 answers for every path the pipeline asks, byte for byte with their status.
 
-Its form, under a location (`gs://statbotics-matchday-inputs/recordings/{season}/` or a
-local folder such as `backend/tests/data/matchday/2026-03-21/`):
+Its form, under a location (`gs://statbotics-matchday-inputs/recordings/{season}/`, a past
+season's made from production's TBA cache archive at `gs://statbotics-matchday/recordings/{season}/`
+(`matchday.record_past`), or a local folder such as `backend/tests/data/matchday/2026-03-21/`):
 
 - `manifest.json`: `{"season", "fetched_at", "recorder", "answer_ms": [...],
   "paths": {path: {"status", "sha256"}}}`;
@@ -13,6 +14,7 @@ of megabytes), and each body is checked against its SHA-256 then.
 """
 import hashlib
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,6 +66,22 @@ class Manifest:
 
 def sha256(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
+
+
+_YEAR = re.compile(r"\d{4}")
+
+
+def season_of(path: str) -> Optional[int]:
+    """The season a path belongs to, by the TBA cache's own rule (`src.tba.cache.archive_for`,
+    which a test holds this to): `events/{season}`, `districts/{season}`, and `event/{key}/…`,
+    `district/{key}/…` by the key's four-digit year; None for every other path (TBA's team
+    pages `teams/{page}` are no season's, as they are in the cache's global archive)."""
+    parts = path.strip("/").split("/")
+    if len(parts) == 2 and parts[0] in ("events", "districts") and _YEAR.fullmatch(parts[1]):
+        return int(parts[1])
+    if len(parts) >= 2 and parts[0] in ("event", "district") and _YEAR.match(parts[1]):
+        return int(parts[1][:4])
+    return None
 
 
 def object_name(path: str) -> str:

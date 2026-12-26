@@ -61,7 +61,7 @@ def config():
            "disturbances_text": '{"seed":1}', "image": DIGEST, "release": "c" * 40,
            "recording": "gs://statbotics-matchday-inputs/recordings/2026/",
            "production_bucket": "statbotics-staging-site", "pipeline": "google",
-           "stand_in_url": "https://statbotics-matchday-tba-x.a.run.app"}
+           "stand_in_url": "https://statbotics-matchday-tba-x.a.run.app", "watcher_writes": False}
     cfg["pipeline_url"] = mc.pipeline_url(names(), cfg)
     return cfg
 

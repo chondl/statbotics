@@ -24,7 +24,7 @@ TEST_MATCHDAY_API_WORKER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen
 TEST_MATCHDAY_RIG = python3 -m unittest discover -s $(RIG_DIR) -p "test_matchday_*.py"
 
 .PHONY: matchday-watcher
-.PHONY: test-matchday matchday-traffic matchday-record matchday-local matchday-fetch \
+.PHONY: test-matchday matchday-traffic matchday-record matchday-record-past matchday-local matchday-fetch \
   matchday-report matchday matchday-isolation matchday-calibrate watcher-measure watcher-measure-remove
 
 # The watcher's size and speed in a Cloudflare container (the watcher plan's unit 1): the figures'
@@ -50,6 +50,12 @@ matchday-record: ## Record TBA's answers for every path a cycle of SEASON asks i
 	@test -n "$(SEASON)" || { echo "ERROR: set SEASON=<year>" >&2; exit 1; }
 	@$(NEED_PROJECT)
 	$(MATCHDAY_PY) matchday.record --season $(SEASON) --project $(PROJECT_ID) --into $(MATCHDAY_INPUTS)/$(MATCHDAY_RECORDINGS_PREFIX)/$(SEASON)/
+
+matchday-record-past: ## Make a past season's recording from production's TBA cache archive tba-cache/SEASON.tar.gz (read only) into the rehearsal bucket's recordings/SEASON/, which the stand-in serves beside the run's (MATCHDAY_PAST_SEASONS); prints the paths a past-season run asks that the archive lacks. Usage: make matchday-record-past SEASON=2025
+	@test -n "$(SEASON)" || { echo "ERROR: set SEASON=<year>" >&2; exit 1; }
+	@$(NEED_PROJECT)
+	$(MATCHDAY_PY) matchday.record_past --season $(SEASON) --production $(BUCKET_NAME) --project $(PROJECT_ID) \
+	  --into gs://$(MATCHDAY_GCS_BUCKET)/$(MATCHDAY_RECORDINGS_PREFIX)/$(SEASON)/
 
 matchday-fetch: ## Copy the recording and production's past seasons' tables into a local folder, read-only (unit H). Usage: make matchday-fetch DAY=<day>
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }

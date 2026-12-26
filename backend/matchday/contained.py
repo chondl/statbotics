@@ -677,7 +677,9 @@ class Rig:
             return s
 
         rc.new_session = row_store_session
-        self.stand_in = StandIn(STAND_IN_KEY, self.plan, dist, opener=lambda: rec, wall=self.wall_now)
+        # The contained day runs the tick over the rehearsed season alone: no past recording.
+        self.stand_in = StandIn(STAND_IN_KEY, self.plan, dist, opener=lambda: rec, past_opener=lambda: (),
+                                wall=self.wall_now)
         self.transport = StandInTransport(self, make_app(self.stand_in))
         self.stand_in.sleep = self.transport.wait
         asyncio.run(self.stand_in.open())
