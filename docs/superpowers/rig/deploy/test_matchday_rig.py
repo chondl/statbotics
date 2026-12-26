@@ -1415,19 +1415,22 @@ class DataAddressAndReadyTest(unittest.TestCase):
                                    "/client/v4/accounts/acct/containers/applications/app1"])
         self.assertEqual(said[0], "watcher-remove: Worker statbotics-watcher-matchday deleted")
 
-    def test_the_starter_is_retired_before_it_is_removed(self):
+    def test_the_starter_stands_down_before_it_is_removed(self):
         """A deleted starter's watcher went on cycling and billing 10.5 and 15 minutes (the short
-        measurement): `watcher-remove` first puts a `retire` request on the rehearsal's request
-        list and waits for a calendar written after it that says `retired`, then deletes."""
+        measurement): `watcher-remove` first puts a `stand-down` request on the rehearsal's
+        request list and waits for a calendar written after it that says `stood_down`, then
+        deletes."""
         class Bucket:
             def __init__(self):
                 self.objects, self.written, self.now_ms = {}, [], 0
 
             def get(self, key):
-                if key == "watcher/calendar.json" and self.written:
+                if key != "watcher/calendar.json":
+                    return None
+                if self.written:
                     # The grant took the request at its next alarm and its watcher exited.
-                    return json.dumps({"written_ms": self.now_ms, "retired": True, "watcher": None}).encode()
-                return None
+                    return json.dumps({"written_ms": self.now_ms, "stood_down": True, "watcher": None}).encode()
+                return json.dumps({"written_ms": self.now_ms, "stood_down": False}).encode()
 
             def get_tagged(self, key):
                 return None if key not in self.objects else (self.objects[key], "e1")
@@ -1439,17 +1442,41 @@ class DataAddressAndReadyTest(unittest.TestCase):
         fake, said, bucket = FakeCloudflare(), [], Bucket()
         cf = mw.Cloudflare("CFTOKEN", "acct", fake, api="https://cf.invalid/client/v4")
         now = [0.0]
-        mw.retire(cf, bucket, settings(), 300, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s),
-                  wall_ms=lambda: 0, say=said.append)
+        mw.stand_down(cf, bucket, settings(), 300, clock=lambda: now[0],
+                      sleep=lambda s: now.__setitem__(0, now[0] + s), wall_ms=lambda: 0, say=said.append)
         [listed] = bucket.written
-        self.assertEqual([(r["kind"], r["by"]) for r in listed["requests"]], [("retire", "watcher-remove")])
+        self.assertEqual([(r["kind"], r["by"]) for r in listed["requests"]], [("stand-down", "watcher-remove")])
         self.assertEqual([r for r in fake.requests if r[0] == "DELETE"], [])
-        self.assertIn("retired", said[-1])
+        self.assertIn("stood down", said[-1])
 
-    def test_a_starter_that_does_not_retire_is_not_removed(self):
+    def test_no_grant_that_can_answer_is_not_waited_for(self):
+        """A calendar older than CALENDAR_FRESH_S (a starter deployed without its secrets, whose
+        grant cannot cycle) or none: nothing is asked and nothing waits."""
+        class Stale:
+            def __init__(self, body):
+                self.body, self.put = body, []
+
+            def get(self, key):
+                return self.body
+
+            def get_tagged(self, key):
+                return None
+
+            def put_conditional(self, key, data, etag, content_type="application/json"):
+                self.put.append(data)
+
+        for body in (None, json.dumps({"written_ms": 0, "stood_down": False}).encode()):
+            bucket, said = Stale(body), []
+            cf = mw.Cloudflare("CFTOKEN", "acct", FakeCloudflare(), api="https://cf.invalid/client/v4")
+            mw.stand_down(cf, bucket, settings(), 300, clock=lambda: 0.0, sleep=lambda s: self.fail("waited"),
+                          wall_ms=lambda: (mw.CALENDAR_FRESH_S + 1) * 1000, say=said.append)
+            self.assertEqual(bucket.put, [])
+            self.assertIn("no grant can answer", said[-1])
+
+    def test_a_starter_that_does_not_stand_down_is_not_removed(self):
         class Silent:
             def get(self, key):
-                return json.dumps({"written_ms": 5, "retired": False}).encode() if key.endswith("calendar.json") else None
+                return json.dumps({"written_ms": 5, "stood_down": False}).encode() if key.endswith("calendar.json") else None
 
             def get_tagged(self, key):
                 return None
@@ -1460,9 +1487,9 @@ class DataAddressAndReadyTest(unittest.TestCase):
         fake = FakeCloudflare()
         cf = mw.Cloudflare("CFTOKEN", "acct", fake, api="https://cf.invalid/client/v4")
         now = [0.0]
-        with self.assertRaisesRegex(mw.Refused, "did not retire"):
-            mw.retire(cf, Silent(), settings(), 60, clock=lambda: now[0],
-                      sleep=lambda s: now.__setitem__(0, now[0] + s), wall_ms=lambda: 0, say=lambda _: None)
+        with self.assertRaisesRegex(mw.Refused, "did not stand down"):
+            mw.stand_down(cf, Silent(), settings(), 60, clock=lambda: now[0],
+                          sleep=lambda s: now.__setitem__(0, now[0] + s), wall_ms=lambda: 0, say=lambda _: None)
         self.assertEqual([r for r in fake.requests if r[0] == "DELETE"], [])
 
     def test_ready_is_the_grant_s_calendar_naming_a_ready_watcher(self):

@@ -2,8 +2,8 @@
 // backend/tests/data/watcher_requests_contract.json, which the rig's adder
 // docs/superpowers/rig/deploy/requests_list.py is held to as well). `watcher/requests.json` in the
 // private bucket is how a make target or writer-switch asks the production grant for a past-season
-// run or a resynchronisation, and how writer-switch asks it to retire (grant.ts, `retire`) before
-// the starter is removed. The grant takes every entry at an alarm into its own storage and
+// run or a resynchronisation, and how writer-switch (or the rehearsal's watcher-remove) asks it to
+// stand down (grant.ts, `standDown`) before the starter is removed. The grant takes every entry at an alarm into its own storage and
 // writes the list back without them, over the ETag it read (grant.ts, `takeRequests`). A list or
 // an entry that breaks the contract is refused whole, never read in part.
 
@@ -16,7 +16,7 @@ const ISO = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
 
 export type Request = {
   id: string;
-  kind: "past-season" | "resync" | "retire";
+  kind: "past-season" | "resync" | "stand-down";
   year: number | null;
   close: boolean;
   rows_only: boolean;
@@ -38,11 +38,14 @@ function entryProblem(e: unknown): string | null {
   }
   const r = e as Record<string, unknown>;
   if (typeof r.id !== "string" || !UUID.test(r.id)) return `id ${JSON.stringify(r.id)} is not a UUID`;
-  if (r.kind !== "past-season" && r.kind !== "resync" && r.kind !== "retire") {
-    return `kind ${JSON.stringify(r.kind)} is not past-season, resync or retire`;
+  if (r.kind !== "past-season" && r.kind !== "resync" && r.kind !== "stand-down") {
+    return `kind ${JSON.stringify(r.kind)} is not past-season, resync or stand-down`;
   }
   if (typeof r.close !== "boolean" || typeof r.rows_only !== "boolean") return "close and rows_only must be true or false";
-  if ((r.kind === "resync" || r.kind === "retire") && (r.year !== null || r.close || r.rows_only)) {
+  if (r.kind === "stand-down" && r.by !== "writer-switch" && r.by !== "watcher-remove") {
+    return `a stand-down is asked only by writer-switch or watcher-remove, not ${JSON.stringify(r.by)}`;
+  }
+  if ((r.kind === "resync" || r.kind === "stand-down") && (r.year !== null || r.close || r.rows_only)) {
     return `a ${r.kind} has no year, close or rows_only`;
   }
   if (r.kind === "past-season") {

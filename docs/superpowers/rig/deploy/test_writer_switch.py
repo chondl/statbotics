@@ -56,6 +56,9 @@ class Clock:
         self.world.due(self.t)
 
 
+READS = ("starter-present", "starter-script-present")
+
+
 class World:
     """What the switch acts on outside the private bucket: the server (its WATCHER_RUNS), the
     five scheduler jobs, the Cloud Run executions, the production API Worker's holder, the
@@ -88,52 +91,82 @@ class World:
         self._removed_at = None
         # The starter's watcher process. Deleting the starter does not stop it: it went on
         # cycling 10.5 and 15 minutes after its container application was deleted (SEEN in
-        # the short measurement, Fri 2026-12-25). A retire request makes the grant ask it to
-        # stop and confirm in the calendar, which takes `retire_takes_s`.
+        # the short measurement, Fri 2026-12-25), but its renewals went unanswered and it wrote
+        # nothing: it starts no write with under half the lease (30 s) left after its last
+        # answered renewal. A stand-down request makes a grant that cycles ask it to stop and
+        # confirm in the calendar, which takes `stand_down_takes_s`.
         self.watcher_running = False
         self.linger_s = 15 * 60
-        self.retire_takes_s = 40
-        self.retire_confirms = True
+        self.stand_down_takes_s = 40
+        self.stand_down_confirms = True
+        # The grant cycles (its alarm runs, its calendar is written every 30 s). A starter
+        # deployed part way (its script without its secrets) has a grant that cannot run: no
+        # alarm cycle, no calendar, no renewal (settingsOf throws for each).
+        self.grant_runs = True
+        self.deploy_cut = False
+        self.app_only = False
+        self.calendar = None
+        self._calendar_at = None
+        self._renewals_stopped = None
         self.while_watcher_runs = []
+        self.while_watcher_can_write = []
 
     # -------------------------------------------------------------- plumbing
     def due(self, t):
-        self._grant_takes_requests()
+        self._grant_cycles()
         for at, fn in [s for s in self._scheduled if s[0] <= t]:
             self._scheduled.remove((at, fn))
             fn()
 
-    def _grant_takes_requests(self):
-        """The deployed starter's grant takes the request list at its alarm; a retire request
-        stops its instances (the watcher finishes its writes and exits) and the calendar then
-        says `retired`, written after the request."""
-        if self.starter != "deployed" or self._removed_at is not None:
-            return
-        raw = self.model.stored(BUCKET, requests_list.KEY)
-        if not raw or not raw["requests"]:
-            return
-        left = [r for r in raw["requests"] if r["kind"] != "retire"]
-        if len(left) == len(raw["requests"]):
-            return
-        self.model.seed(BUCKET, requests_list.KEY, {"schema": 1, "requests": left})
-        if self.retire_confirms:
-            self.later(self.retire_takes_s, self._retired)
+    def _grant_live(self):
+        return self.starter == "deployed" and self._removed_at is None and not self.app_only
 
-    def _retired(self):
+    def _grant_cycles(self):
+        """A grant that runs cycles every 30 s: it takes the request list (a stand-down stops its
+        instances, the watcher finishing its writes and exiting, after `stand_down_takes_s`)
+        and writes its calendar."""
+        if not (self._grant_live() and self.grant_runs):
+            return
+        if self._calendar_at is not None and self.clock.t < self._calendar_at + timedelta(seconds=30):
+            return
+        self._calendar_at = self.clock.t
+        raw = self.model.stored(BUCKET, requests_list.KEY)
+        if raw and raw["requests"]:
+            left = [r for r in raw["requests"] if r["kind"] != "stand-down"]
+            if len(left) != len(raw["requests"]):
+                self.model.seed(BUCKET, requests_list.KEY, {"schema": 1, "requests": left})
+                if self.stand_down_confirms and not self.calendar.get("standing_down"):
+                    self.later(self.stand_down_takes_s, self._stood_down)
+                self.calendar["standing_down"] = True
+        self.model.seed(BUCKET, ws.CALENDAR_KEY, dict(self.calendar, written_ms=int(self.clock.t.timestamp() * 1000)))
+
+    def _stood_down(self):
         self.watcher_running = False
-        self.model.seed(BUCKET, ws.CALENDAR_KEY, {"written_ms": int(self.clock.t.timestamp() * 1000), "watcher": None,
-                                                  "handing_over_from": None, "holder": None, "retired": True})
+        self.calendar.update(watcher=None, holder=None, stood_down=True)
 
     def _linger_ends(self):
         self.watcher_running = False
+
+    def watcher_can_write(self):
+        """A watcher may start a write while it runs and its renewals are answered: while its
+        grant is live and runs, or within half the lease after that stopped."""
+        if not self.watcher_running:
+            return False
+        if self._grant_live() and self.grant_runs:
+            return True
+        stopped = self._removed_at if self._removed_at is not None else self._renewals_stopped
+        return stopped is not None and self.clock.t < stopped + timedelta(seconds=30)
 
     def later(self, s, fn):
         self._scheduled.append((self.clock.t + timedelta(seconds=s), fn))
 
     def _op(self, name):
         self.calls.append(name)
-        if self.watcher_running and name in ("return", "holder:none", "roll-tick", "full-cycle", "resume"):
-            self.while_watcher_runs.append(name)
+        if name in ("return", "holder:none", "roll-tick", "full-cycle", "resume"):
+            if self.watcher_running:
+                self.while_watcher_runs.append(name)
+            if self.watcher_can_write():
+                self.while_watcher_can_write.append(name)
         if name in self.fail:
             raise ws.StepFailed(f"{name} failed (made to fail by the test)")
         if name in self.slow:
@@ -205,22 +238,41 @@ class World:
         self._check_sends()
 
     def deploy_starter(self):
+        if self.deploy_cut:
+            # `wrangler deploy` uploaded the script; a `secret put` failed: the script exists,
+            # its grant cannot read its settings, so it never cycles and starts nothing.
+            self.calls.append("starter-deploy")
+            self.starter = "deployed"
+            self.grant_runs = False
+            raise ws.StepFailed("starter-deploy failed part way (made to fail by the test)")
         self._op("starter-deploy")
         self.starter = "deployed"
         self.watcher_running = True
+        self._renewals_stopped = None
+        self.calendar = {"watcher": None, "handing_over_from": None, "holder": None, "stood_down": False}
+        self._calendar_at = None
+        self._grant_cycles()
         if not self.watcher_never_ready:
             self.later(self.watcher_ready_after_s, self._first_cycle)
 
     def _first_cycle(self):
         at = iso(self.clock.t)
-        self.model.seed(BUCKET, ws.CALENDAR_KEY, {"written_ms": 1, "watcher": {
-            "instance": "watcher-0123456789ab-1", "release": RELEASE, "ready": True}, "handing_over_from": None})
+        self.calendar["watcher"] = {"instance": "watcher-0123456789ab-1", "release": RELEASE, "ready": True}
+        self._calendar_at = None
+        self._grant_cycles()
         self.model.seed(BUCKET, "failures/watcher.json", {"source": "watcher", "last_started": at, "last_finished": at,
                                                          "failures": [], "notes": []})
 
+    def grant_stops_answering(self):
+        """The grant's settings become unreadable: no cycle, no calendar, no renewal from now."""
+        self.grant_runs = False
+        self._renewals_stopped = self.clock.t
+
     def remove_starter(self):
         self._op("starter-remove")
-        self._removed_at = self.clock.t
+        if self._removed_at is None:  # deleting what is already deleted changes nothing
+            self._removed_at = self.clock.t
+        self.app_only = False
         if self.watcher_running:
             self.later(self.linger_s, self._linger_ends)
 
@@ -232,6 +284,12 @@ class World:
         if gone:
             self.starter = "absent"
         return not gone
+
+    def starter_script_present(self):
+        """Whether the starter's script, and so a grant, exists (a container application left
+        alone has none)."""
+        self.calls.append("starter-script-present")
+        return self.starter == "deployed" and self._removed_at is None and not self.app_only
 
     def full_cycle(self, timeout_s):
         self._op("full-cycle")
@@ -494,7 +552,7 @@ class PutBack(SwitchCase):
         self.assertEqual(self.world.holder, "required")
         self.switch().prepare("tick")
         self.assert_tick_writes()
-        calls = [c for c in self.world.calls if c not in ("starter-present",)]
+        calls = [c for c in self.world.calls if c not in READS]
         self.assertEqual(calls, ["deploy-api-worker:required", "starter-remove", "return", "holder:none", "roll-tick",
                                  "full-cycle", "resume", "judged-since:tick"])
 
@@ -517,7 +575,7 @@ class PutBack(SwitchCase):
         self.world.deploy_api_worker(self.api)
         self.switch().prepare("tick")
         self.assert_tick_writes()
-        calls = [c for c in self.world.calls if c not in ("starter-present",)]
+        calls = [c for c in self.world.calls if c not in READS]
         self.assertEqual(calls, ["deploy-api-worker:required", "starter-remove", "return", "holder:none", "roll-tick",
                                  "full-cycle", "resume", "judged-since:tick"])
         steps = [line.split()[2:4] for line in self.record_lines()]
@@ -596,7 +654,7 @@ class WayBack(SwitchCase):
         self.world.calls.clear()
         self.lines.clear()
         self.assertIsNone(self.ship("tick"))
-        calls = [c for c in self.world.calls if c not in ("starter-present",)]
+        calls = [c for c in self.world.calls if c not in READS]
         # The ship's own roll keeps the refusal on while the record names a watcher
         # (`roll_runs`); the refusal goes off at the step `rolled`, its own roll, only after the
         # starter is removed and its writes returned, so no writing route of the server writes
@@ -621,10 +679,10 @@ class WayBack(SwitchCase):
 
     def test_a_watcher_that_outlives_its_removal_never_writes_beside_the_tick(self):
         """Deleting the starter does not stop its watcher (it cycled 15 minutes after, SEEN): the
-        way back asks the grant to retire first, and removes the starter only once the calendar,
-        written after the request, says no instance runs and no right is held. Nothing of the
-        tick's return (the return job, the holder `none`, the roll, the full cycle, the jobs)
-        runs while the watcher does, and the watcher had stopped before the removal."""
+        way back asks the grant to stand down first, and removes the starter only once the
+        calendar, written after the request, says no instance runs and no right is held. Nothing
+        of the tick's return (the return job, the holder `none`, the roll, the full cycle, the
+        jobs) runs while the watcher does, and the watcher had stopped before the removal."""
         self.assertIsNone(self.ship("watcher"))
         self.world.calls.clear()
         self.assertIsNone(self.ship("tick"))
@@ -634,7 +692,7 @@ class WayBack(SwitchCase):
 
     def test_a_put_back_waits_for_the_watcher_to_stop_too(self):
         """A switch whose first cycle never came (the watcher runs, its line never read) puts the
-        tick back the same way: retired, then removed, then the return."""
+        tick back the same way: stood down, then removed, then the return."""
         self.world.figures = None
         self.world.cycle_figures = lambda release, since: None
         e = self.ship("watcher")
@@ -642,17 +700,66 @@ class WayBack(SwitchCase):
         self.assertEqual(self.world.while_watcher_runs, [])
         self.assert_tick_writes()
 
-    def test_a_starter_that_does_not_confirm_its_retirement_is_not_removed(self):
-        """No sleep stands in for the evidence: a grant that never says `retired` leaves the
-        step at its bound, the starter in place, the holder `required` and nothing returned."""
+    def test_a_grant_that_cycles_and_never_confirms_is_removed_after_its_bound_and_the_tick_returns(self):
+        """A grant that cycles but never says `stood_down` (a watcher that will not end): after
+        the stand-down's own bound the starter is removed without the confirmation, and the
+        return waits until the watcher's right has lapsed (its renewals cannot be answered once
+        the grant is gone). The tick then writes; no part of the return runs while the watcher
+        can write; and the ship fails, naming it, so the fault shows."""
         self.assertIsNone(self.ship("watcher"))
-        self.world.retire_confirms = False
+        self.world.stand_down_confirms = False
+        started = self.world.clock.t
         e = self.ship("tick")
         self.assertIsInstance(e, ws.StepFailed)
-        self.assertNotIn("starter-remove", self.world.calls)
-        self.assertNotIn("holder:none", self.world.calls)
-        rec = self.record()
-        self.assertEqual((rec["writer"], rec["step"]), ("returning", "begun"))
+        self.assertIn("did not stand down", str(e))
+        self.assert_tick_writes()
+        self.assertEqual(self.world.while_watcher_can_write, [])
+        self.assertIn("starter-remove", self.world.calls)
+        took = (self.world.clock.t - started).total_seconds()
+        self.assertLess(took, writer_state.BOUNDS["WRITER_SWITCH_STARTER_GONE_S"] + 600)
+        # The next ship is an ordinary settled tick.
+        self.assertIsNone(self.ship("tick"))
+
+    def test_a_put_back_from_a_starter_deployed_part_way_waits_on_no_grant(self):
+        """`wrangler deploy` uploaded the script and a `secret put` failed: the grant cannot read
+        its settings, so it never cycles, writes no calendar and answers no renewal. The put-back
+        does not wait for a stand-down that cannot come: it removes the starter at once and the
+        tick returns in the same ship."""
+        self.world.deploy_cut = True
+        started = self.world.clock.t
+        e = self.ship("watcher")
+        self.assertIsInstance(e, ws.PutBack)
+        self.assert_tick_writes()
+        self.assertEqual(self.world.while_watcher_can_write, [])
+        self.assertLess((self.world.clock.t - started).total_seconds(), 300)
+        self.assertNotIn("stand-down", [r["kind"] for r in (self.model.stored(BUCKET, requests_list.KEY) or
+                                                          {"requests": []})["requests"]])
+
+    def test_a_container_application_left_alone_is_removed_without_a_wait_for_a_grant(self):
+        """Only the container application listed, no script: there is no grant to answer, so the
+        removal does not wait for one; any watcher it ran can renew nothing, and the return waits
+        until half its lease has passed since its renewals stopped."""
+        self.assertIsNone(self.ship("watcher"))
+        self.world.app_only = True
+        self.world.grant_stops_answering()
+        e = self.ship("tick")
+        self.assertIsNone(e)
+        self.assert_tick_writes()
+        self.assertEqual(self.world.while_watcher_can_write, [])
+
+    def test_a_way_back_left_past_its_bound_is_finished_by_the_next_ship(self):
+        """The review's probe: a first way back fails at `returning begun` past its bound (the
+        starter not gone in time); the next ship takes the step up again with a bound of its own,
+        counted from now, and ends at a settled tick with no hand."""
+        self.assertIsNone(self.ship("watcher"))
+        self.world.instances_gone_after_s = writer_state.BOUNDS["WRITER_SWITCH_STARTER_GONE_S"] + 60
+        e = self.ship("tick")
+        self.assertIsInstance(e, ws.StepFailed)
+        self.assertEqual(self.record()["step"], "begun")
+        self.world.clock.advance(3600)  # the starter is gone by now; the old bound long past
+        self.assertIsNone(self.ship("tick"))
+        self.assert_tick_writes()
+        self.assertTrue([line for line in self.lines if line.startswith("writer-switch: resumed returning begun")])
 
     def test_the_starter_s_instances_not_gone_in_their_bound_fail_the_way_back(self):
         self.assertIsNone(self.ship("watcher"))
@@ -691,6 +798,27 @@ class RollRuns(unittest.TestCase):
 
 
 class Mirrors(unittest.TestCase):
+    def test_the_lease_is_the_backend_s_default(self):
+        """WATCHER_LEASE_S copies backend/src/settings.py's TUNABLE_DEFAULTS (read as text: the rig
+        imports nothing of the backend's)."""
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "backend", "src",
+                            "settings.py")
+        with open(path) as f:
+            m = re.search(r'^\s*"WATCHER_LEASE_S": "(\d+)",', f.read(), re.M)
+        self.assertEqual(ws.WATCHER_LEASE_S, int(m.group(1)))
+
+    def test_a_make_target_cannot_ask_a_stand_down(self):
+        """Only writer-switch's way back and the rehearsal's watcher-remove ask the grant to stand
+        down; `--request` refuses it whatever the record, so one command cannot stop production's
+        watcher with the record still `watcher`."""
+        model = fakes.CloudflareModel(buckets=[BUCKET])
+        api = r2_api.R2Api(BUCKET, "planted-token", "ACCOUNT", opener=fakes.opener(model))
+        model.seed(BUCKET, writer_state.KEY, fakes.writer_record("watcher", "settled"))
+        with self.assertRaisesRegex(ws.Refused, "stand-down is asked only by"):
+            ws.request(api, "stand-down", None, False, "make reprocess-curr-year", curr_year=2027)
+        self.assertIsNone(model.stored(BUCKET, requests_list.KEY))
+        self.assertNotIn("stand-down", ws.MAKER_KINDS)
+
     def test_the_rehearsal_s_jobs_are_matchday_env_s(self):
         self.assertEqual(ws.rehearsal_jobs(), {"statbotics-matchday-run", "statbotics-matchday-setup",
                                                "statbotics-matchday-fill", "statbotics-matchday-watcher"})

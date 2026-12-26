@@ -48,7 +48,7 @@ BOUNDS = {
     "WRITER_SWITCH_READ_S": 15,
     "WRITER_SWITCH_DRAIN_S": 3615,
     "WRITER_SWITCH_FIRST_CYCLE_S": 900,
-    "WRITER_SWITCH_STARTER_GONE_S": 300,
+    "WRITER_SWITCH_STARTER_GONE_S": 600,
     "WRITER_SWITCH_ROLL_S": 900,
     "WRITER_SWITCH_STEP_S": 600,
     "WRITER_SWITCH_ADOPT_S": 1800,
@@ -207,6 +207,19 @@ def advance(record, step, now, release, bounds):
         to = writer
     moved = dict(record, **EFFECTS.get(step, {}))
     moved.update(writer=to, step=step, release=release, at=iso(now.timestamp()))
+    nxt = _next_after(moved)
+    moved["bound_at"] = None if nxt is None else iso(now.timestamp() + bounds[STEP_BOUND[nxt]])
+    return moved
+
+
+def resume(record, now, release, bounds):
+    """A way back taken up again by a later ship: the same step, with the next step's bound
+    counted from now. The bound an earlier ship set has passed (that ship failed at it), and
+    left as it is it would fail every later ship at once; `BadMove` for any record but a
+    `returning` one."""
+    if record["writer"] != "returning":
+        raise BadMove(f"only a way back is resumed, not {record['writer']} {record['step']}")
+    moved = dict(record, release=release, at=iso(now.timestamp()))
     nxt = _next_after(moved)
     moved["bound_at"] = None if nxt is None else iso(now.timestamp() + bounds[STEP_BOUND[nxt]])
     return moved

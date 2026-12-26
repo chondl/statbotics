@@ -544,27 +544,45 @@ next starts, and a step that does not apply to the record as it stands (see "The
 record") is passed over. `deploy-api-worker`, earlier in the
 same ship, has deployed `required` (the record is `watcher`).
 
-1. **Retire, then remove, the production starter.** Deleting a starter does not stop its
-   containers: a watcher went on cycling 10.5 and 15 minutes after its container application
-   was deleted (seen, the short measurement). So nothing here waits on the deletion. The ship
-   adds a `retire` request to the request list (`writer-switch`). At its next alarm the grant
-   takes it and, from then on, gives the write right to no instance and starts nothing (no
-   watcher, nightly pass, past-season run or successor). It asks each watcher to stop (`POST
-   /stop`): the watcher hands over the cycle in progress, finishes its writes, freezes and
-   exits, renewing its right until then. A nightly pass or a past-season run is stopped at
-   once; each writes only its own keys, and a past-season request stopped so is dropped with
-   the starter, logged. When no instance runs and no right is held, the grant's calendar says
-   `retired: true`. The ship waits for a calendar written after its request that says so,
-   then deletes the starter's script and container application and waits until neither is
-   listed. The bound is 300 s (`WRITER_SWITCH_STARTER_GONE_S`) for the whole step. A starter
-   that does not confirm (a grant whose alarm cannot run, a watcher that never exits) leaves
-   the step at its bound. The starter stays, the holder stays `required`, nothing is returned,
-   and the failure check answers 503 (`returning` past its bound) until a ship completes the
-   way back. A starter that is already absent when the step begins ran nothing that can still
-   write: a watcher it left can renew nothing, so its right ends within the lease. Seen: the
-   lingering watcher wrote no row and no file. Until here every row send of the watcher was
-   accepted. `test_writer_switch.WayBack` (a watcher that would outlive its removal by 15
-   minutes never runs beside the return), `watcher-starter/test/retire.test.ts`.
+1. **The stand-down, then the removal of the production starter.** Deleting a starter does
+   not stop its containers: a watcher went on cycling 10.5 and 15 minutes after its container
+   application was deleted (seen, the short measurement). So nothing here waits on the
+   deletion. The bound is 600 s (`WRITER_SWITCH_STARTER_GONE_S`) for the whole step. What
+   happens depends on what can answer:
+   - **A grant that cycles** (its script exists and its calendar is under 150 s old, the
+     failure check's `calendar-age`). The ship adds a `stand-down` request to the request list
+     (`writer-switch`; only it and the rehearsal's `watcher-remove` may ask one). At its next
+     alarm the grant takes it and, from then on, gives the write right to no instance and
+     starts nothing (no watcher, nightly pass, past-season run or successor). It asks each
+     watcher to stop (`POST /stop`): the watcher hands over the cycle in progress, finishes its
+     writes, freezes and exits, renewing its right until then. A watcher not ended 180 s after
+     its stop was asked, or that refuses the stop that long, is destroyed, as a host restart
+     ends one. A nightly pass or a past-season run is stopped at once; each writes only its own
+     keys, and a past-season request stopped so is dropped with the starter, logged. When no
+     instance runs and no right is held, the grant's calendar says `stood_down: true`. The ship
+     waits up to 300 s for a calendar written after its request that says so, then deletes the
+     starter's script and container application and waits until neither is listed.
+   - **No grant that can answer**: no script (nothing, or a container application left
+     alone), or a script whose grant writes no calendar (one deployed without its secrets,
+     whose settings cannot be read for a cycle or for a renewal). Nothing waits for a
+     stand-down that cannot come: the starter is deleted at once.
+   - **A stand-down not confirmed within 300 s** (a grant that cycles but whose calendar never
+     says so). The starter is deleted all the same ([Choice: a stand-down that is not
+     confirmed](2026-12-24-watcher-in-production-design.md#choice-a-stand-down-that-is-not-confirmed)).
+   - In the last two cases the return waits the watcher's lease (60 s) after the starter is
+     gone. A watcher it left can renew nothing, so its right has ended by then, and it started
+     no write in the lease's second half. Seen: the lingering watcher wrote no row and no file.
+     A starter deleted by hand within the last 60 s before a ship is covered by the same wait.
+   - An unconfirmed stand-down fails the step once the way back has ended: `ship: failed
+     (writer-switch)`, the tick writing and the record a settled tick, so the next ship is an
+     ordinary one.
+   Until here every row send of the watcher was accepted. A way back an earlier ship left past
+   its bound (the step failed: the starter not gone in time, an operation refused) is taken up
+   by the next ship with a bound of its own, counted from then (`writer_state.resume`), so no
+   hand is needed. Tests: `test_writer_switch.WayBack` (a watcher that would outlive its
+   removal by 15 minutes never runs beside the return; a grant that never confirms; a starter
+   deployed part way; a container application left alone; a way back left past its bound),
+   `watcher-starter/test/stand_down.test.ts`.
 2. **The return job** (Cloud Run job, `python -m src.watcher.return_to_tick`):
    - every object under `state/row_store/main/` from the private bucket to Google's storage
      (the watcher's records are newer than Google's);
@@ -669,7 +687,7 @@ as the listed 8 GiB size, the year is $73 more. The first month's bill shows it.
 | R2 | `site_store.FakeMirror` with ETag preconditions | conditional puts on an ETag (production's live copy record, `sync_live_copies`, every tick) | — |
 | R2 through the rig (`r2_api.py`): the v4 object interface for reads and plain writes, R2's S3 interface for conditional writes | `test_fakes.CloudflareModel` | the v4 interface ignores `If-Match` and `If-None-Match` (a stale `If-Match` and `If-None-Match: *` over an existing object answered 200 and wrote; Thu 2026-12-24, `testdata/r2/conditional-*.json`); the S3 interface, signed with the key derived from the deploy token, refuses with 412 and writes nothing for `If-None-Match: *` over an existing object, a stale `If-Match` and `If-Match` on an absent object, and writes over the ETag the v4 GET answered (Thu 2026-12-24, `testdata/r2/s3-conditional-*.json`, `make r2-conditional-calibration`) | — (a request signed with a key id that is not the account's answers 401 `Unauthorized`: seen Fri 2026-12-25, `testdata/r2/s3-get-other-key-id.json`; it fails visibly as `R2Error`) |
 | The Workers R2 binding's `onlyIf` (the grant's write-back of the request list) | Cloudflare's local runtime | — | a `put` whose `etagMatches` does not hold returns `null` and stores nothing (Cloudflare's Workers R2 reference, read Thu 2026-12-24). If wrong, a rig request added between the grant's read and its write-back is lost. It becomes seen when a rehearsal starter's write-back meets a list the rig changed since its read: the request survives, the grant's next alarm takes it |
-| Cloudflare containers | the starter's suite's machine fakes | starts of 1×6, 2×8, 1×2/4/8, 2×4 GiB; a deploy leaves running instances (Wed 2026-12-16); 2×6 GiB starts and reaches a ready watcher, five starts over two rehearsal runs, and a 2×6 GiB watcher and a 1×6 GiB nightly pass ran at once with no refusal from the account (Fri 2026-12-25, the short measurement) | a container may run as long as a nightly pass or a past-season run of the largest season takes (the short measurement's nightly pass ended after 165 s on answers the rehearsal's recording lacks, so its run time over production-sized seasons is still unseen); the account allows two 6 GiB watchers at a handover and a watcher, a nightly pass and a past-season run at once (only a watcher with a nightly pass was seen); a past-season run fits 6 GiB. Each becomes seen by the observations before W2; a limit met is found there, on rehearsal-named resources |
+| Cloudflare containers | the starter's suite's machine fakes | starts of 1×6, 2×8, 1×2/4/8, 2×4 GiB; a deploy leaves running instances (Wed 2026-12-16); 2×6 GiB starts and reaches a ready watcher, five starts over two rehearsal runs, and a 2×6 GiB watcher and a 1×6 GiB nightly pass ran at once with no refusal from the account (Fri 2026-12-25, the short measurement) | a container may run as long as a nightly pass or a past-season run of the largest season takes (the short measurement's nightly pass ended after 165 s on answers the rehearsal's recording lacks, so its run time over production-sized seasons is still unseen); the account allows two 6 GiB watchers at a handover and a watcher, a nightly pass and a past-season run at once (only a watcher with a nightly pass was seen); a past-season run fits 6 GiB. Each becomes seen by the observations before W2; a limit met is found there, on rehearsal-named resources. The rehearsal's nightly pass over a recorded match day leaves out the icons and the past season's recheck (no match day's recording holds their paths), so a rehearsal run shows the pass's run time without them; the run time with both, over production-sized seasons, is seen only by a pass at TBA's own address (believed until then) |
 | Durable Objects | Cloudflare's local runtime | alarm re-armed and calendar written each alarm (rehearsal) | — |
 | Cloudflare's Workers interface (`starter-deploy` and `handover-check` ask whether the production starter exists) | `test_fakes.CloudflareModel`, answering from the record | a settings GET of a script that does not exist answers 404 with the one error code 10007; the container applications list answers 200 with `result: []` when there is none (Fri 2026-12-25, read-only, `testdata/cloudflare/`); deleting a container application stops its running instance, but not at once: after the rehearsal's watcher-remove deleted the Worker and the application at about 10:04 UTC on Fri 2026-12-25, the instance went on cycling (its cycle lines) and billing (the account's container analytics, a 6 GiB instance a minute) until 10:15:10 UTC, about 10.5 minutes; after the second run's deletion at about 13:02 UTC, until 13:16:59 UTC, about 15 minutes. The lingering instance's cycle lines show 0 rows and 0 files written: its renewals went unanswered and its right ran out | the way back and the put-back no longer wait on the deletion: the grant retires first and its calendar is the evidence (the way back, step 1). How long a deletion can lag is not known from two cases; that the starter's `KEEP_MS` of 10 minutes (how long a container runs once its Durable Object is quiet) bounds it is believed |
 | Cloud Run executions (the drain) | the deploy suite's fake gcloud | an execution's job is its label `run.googleapis.com/job`, its name the job's, a dash and five characters (Fri 2026-12-25, `testdata/gcloud/cloud-run-executions.json`) | — |

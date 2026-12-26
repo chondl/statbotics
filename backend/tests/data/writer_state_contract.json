@@ -48,7 +48,7 @@
       "WRITER_SWITCH_READ_S": {"default": 15, "basis": "seen: the drain's read interval of the design"},
       "WRITER_SWITCH_DRAIN_S": {"default": 3615, "basis": "derived: the longest open window of a source the drain judges by its record (sources.json open_s, 3600: the service's request limit) plus one read"},
       "WRITER_SWITCH_FIRST_CYCLE_S": {"default": 900, "basis": "the design: 108.5 s measured from start to ready on a slow host, plus TBA's asks, plus margin"},
-      "WRITER_SWITCH_STARTER_GONE_S": {"default": 300, "basis": "the design"},
+      "WRITER_SWITCH_STARTER_GONE_S": {"default": 600, "basis": "the design: the stand-down's own 300 s (the grant destroys a watcher not ended 180 s after its stop, then its next alarms), the removal until neither script nor application is listed, and half the lease after it when the stand-down was not confirmed"},
       "WRITER_SWITCH_ROLL_S": {"default": 900, "basis": "believed"},
       "WRITER_SWITCH_STEP_S": {"default": 600, "basis": "believed: a pause, a resume, a holder setting, a starter deploy, a record write"},
       "WRITER_SWITCH_ADOPT_S": {"default": 1800, "basis": "believed until the fourth observation before W2 times the adoption"},

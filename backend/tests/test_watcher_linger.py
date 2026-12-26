@@ -39,11 +39,13 @@ def _live(monkeypatch, clock, model):
     return w, tba, s
 
 
-def _cycles(w, tba, clock, s, seconds, writes_seen):
-    """Cycles every 30 s, the keeper renewing every WATCHER_RENEW_S, a new score each cycle;
-    each batch handed to a sink is noted with the test clock's time it was written."""
-    n = 100
-    for _ in range(int(seconds // 30)):
+def _cycles(w, tba, clock, s, seconds, writes_seen, step_s=None):
+    """A cycle every `step_s` (the renewal interval unless given), the keeper renewing once
+    after each, a new score each cycle; each cycle whose batches reached a sink is noted with
+    the test clock's time."""
+    step_s = step_s or s.renew_s
+    n = 100 + len(writes_seen) * 1000
+    for _ in range(int(seconds // step_s)):
         n += 1
         _score(tba, n)
         before = (len(w.rows.batches), len(w.files.batches))
@@ -51,12 +53,14 @@ def _cycles(w, tba, clock, s, seconds, writes_seen):
         w.drain()
         if (len(w.rows.batches), len(w.files.batches)) != before:
             writes_seen.append(clock.ms())
-        for _ in range(3):
-            clock.move(s.renew_s)
-            w.keeper.step()
+        clock.move(step_s)
+        w.keeper.step()
 
 
 def test_a_watcher_whose_starter_was_deleted_writes_nothing_for_15_minutes(monkeypatch, failures_seen):
+    """Cycles every 7 s, off the half-lease boundary: the last write is the last cycle with more
+    than half the lease left after the last answered renewal (at 28 s), none at 35 s or after;
+    with the guard removed (`WRITE_GUARD_SHARE` 0) cycles at 35 to 56 s would write."""
     clock = wf.Clock(monkeypatch, T0.timestamp())
     model = LeaseModel(clock.ms)
     w, tba, s = _live(monkeypatch, clock, model)
@@ -65,14 +69,36 @@ def test_a_watcher_whose_starter_was_deleted_writes_nothing_for_15_minutes(monke
         w.rebuild()
         _cycles(w, tba, clock, s, 60, writes)
         assert writes, "it wrote while its starter answered"
-        model.silent = True  # the starter deleted: no call is answered again
-        removed_ms = clock.ms()
-        last_answered_ms = removed_ms  # the keeper's last renewal was answered just before
-        _cycles(w, tba, clock, s, FIFTEEN_MINUTES_S, writes)
+        # The keeper's renewal just made was answered; the starter is deleted at once after it:
+        # no call is answered again.
+        last_answered_ms = clock.ms()
+        model.silent = True
+        _cycles(w, tba, clock, s, FIFTEEN_MINUTES_S, writes, step_s=7)
     window_ms = s.lease_s * 1000 / 2
-    assert [t for t in writes if t > last_answered_ms + window_ms] == []
+    after = [t - last_answered_ms for t in writes if t >= last_answered_ms]
+    assert after == [0, 7_000, 14_000, 21_000, 28_000]
+    assert max(after) < window_ms < max(after) + 7_000
     assert w.grant.holder() is None or not w.grant.writable()
     assert ("watcher", "fail", "watcher-blind", "starter/lease") in failures_seen
+
+
+def test_the_linger_test_sees_the_half_lease_guard(monkeypatch, failures_seen):
+    """The same watcher with the guard removed writes past the half lease: the test above holds
+    the guard, not only the lease's end."""
+    from src.watcher import grant as grant_mod
+
+    monkeypatch.setattr(grant_mod, "WRITE_GUARD_SHARE", 0.0)
+    clock = wf.Clock(monkeypatch, T0.timestamp())
+    model = LeaseModel(clock.ms)
+    w, tba, s = _live(monkeypatch, clock, model)
+    writes = []
+    with wf.running(w):
+        w.rebuild()
+        _cycles(w, tba, clock, s, 60, writes)
+        last_answered_ms = clock.ms()
+        model.silent = True
+        _cycles(w, tba, clock, s, 120, writes, step_s=7)
+    assert [t - last_answered_ms for t in writes if t - last_answered_ms > s.lease_s * 1000 / 2]
 
 
 def test_a_watcher_let_go_by_the_grant_starts_no_write_after_its_next_renewal(monkeypatch):

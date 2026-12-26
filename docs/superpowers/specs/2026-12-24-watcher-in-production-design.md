@@ -44,6 +44,11 @@ The owner is asked once more only before the Google project is deleted.
   it.
 - **The put-back**: what `writer-switch` does when a writer switch cannot complete: it
   makes the tick the writer again inside the same step.
+- **The stand-down**: what the grant does on a `stand-down` request, which only the put-back,
+  the way back and the rehearsal's removal ask just before the starter is removed. It stops
+  every instance it runs, gives no right and starts nothing, and its calendar then says
+  `stood_down`. (The word "retire" is kept for the retirement below and for a season's window
+  close.)
 - **The adoption**: a one-off job, run by the ship at the writer switch, that copies
   production's state from Google's storage into R2's private bucket, so that the watcher's
   first start writes only what really differs.
@@ -87,8 +92,10 @@ flowchart TB
   containers: one went on cycling 15 minutes after, seen. With no answered renewal it starts
   no write once half the lease is gone. A watcher whose right the grant gave to another starts
   no write after its next renewal, within 10 s. So the way back and the put-back never wait on
-  a deletion. The grant retires first: it stops every instance and confirms in its calendar,
-  and only then is the starter removed (the way back, below).
+  a deletion. A grant that cycles stands down first: it stops every instance and confirms in
+  its calendar, and only then is the starter removed (the way back, below). Where no grant can
+  answer, or none confirms within 300 s, the return waits the watcher's lease after the
+  starter is gone.
 - **The state of the switch is recorded, never inferred.** The switch record holds the
   writer (`tick`, `watcher`, `switching` or `returning`), the last step completed, the
   writer that last wrote the index, the holder and whether a starter is deployed, each set
@@ -268,11 +275,17 @@ read from its own records and written into the details' table of outside systems
 ## The way back, and the point of no return
 
 **The way back**, while Google exists: set `DATA_WRITER=tick` and ship. The ship asks the
-grant to retire (a `retire` request on the request list). The grant then gives the right to
-no one, asks its watcher to stop and stops any nightly pass or past-season run. The watcher
-finishes its writes and exits. The ship waits until the grant's calendar says `retired` (no
-instance running, no right held), then removes the starter. A grant that cannot confirm fails
-the step at its bound, with the starter and the holder left as they were. Then the ship runs
+grant to stand down (a `stand-down` request on the request list, which only the ship and the
+rehearsal's removal may add). The grant then gives the right to no one, asks its watcher to
+stop and stops any nightly pass or past-season run. The watcher finishes its writes and exits;
+one not ended 180 s after its stop is destroyed. The ship waits until the grant's calendar
+says `stood_down` (no instance running, no right held), then removes the starter. A starter
+whose grant cannot answer (no script, or a grant that writes no calendar, as one deployed
+without its secrets) is removed at once; one whose stand-down is not confirmed within 300 s is
+removed all the same and the ship fails at the end ([Choice: a stand-down that is not
+confirmed](#choice-a-stand-down-that-is-not-confirmed)). In both, the return waits the
+watcher's lease (60 s) after the starter is gone. A way back left past its bound by one ship
+is taken up by the next with a bound of its own. Then the ship runs
 **the return job**, which copies into
 Google what the watcher wrote that the tick reads (the row store's records, the past
 seasons' record summaries, tables and epochs from past-season runs) and writes Google's
@@ -354,7 +367,9 @@ cycle in progress, reads the records again and hands that cycle's work over. No 
 left without a writer (`test_watcher_deploy_gap.py`, counted in cycles of the test's
 clock). What a ship adds is believed, not measured: the old watcher's last drain and freeze,
 and a new watcher's first writing cycle, which renders every file again after reading the
-records (10.8 s against 3.3 s, measured at the restarted watcher's first cycle). That comes
+records (10.8 s against 3.3 s: the restarted watcher's first cycle line, `render_s` 10.83 at
+Fri 2026-12-25 04:55 PT, read from Sentry's cycle lines, against the busy Saturday's median
+`render_s` in the findings). That comes
 to about 10 to 20 s on a change's lateness, inside the 5 minutes at the slowest steady figure
 measured (211 s to the API). The measurement saw no hand-over, since its restarts stop the
 old instance first. A rehearsal run that redeploys the starter with a new release mid-run
@@ -363,7 +378,8 @@ would measure one.
 ## Choice: a host restart during play
 
 **What it is.** Cloudflare restarts the host under a container at irregular times and
-documents no rate; none was seen in about 7 hours of watcher containers. The watcher then
+documents no rate; none was seen in about 5 hours of watcher containers (Thu 12-24 23:26 to
+Fri 12-25 02:04 PT and 02:43 to 05:02 PT). The watcher then
 ends. The grant starts a new one, which rebuilds before it writes.
 
 **Today.** As measured above: 192 s without a writer. Changes posted in that gap reach the
@@ -374,7 +390,7 @@ restart. Nothing is lost: the new watcher reads the records and writes every dif
 |---|---|---|---|
 | A change in a restart's gap | up to about 6 minutes to the API, 7 inside a visit | seconds later | about 30 s sooner than (a), believed: the grant starts the new instance as soon as the old one's end is reported, not at its next alarm; still over 5 minutes |
 | Cost a year | $0 | $178 to $251 more ([the watcher's Choice 3](2026-12-23-match-day-watcher-design.md#choice-3-a-second-watcher-on-standby)): the high end $735, $61 a month, over $50 | $0 |
-| What a visitor sees | after a restart, scores of those minutes late by a minute or two more than usual | nothing | as (a), a little less |
+| What a visitor sees | after a restart, scores of those minutes late by about 3 minutes more than usual (2.5 to 3.5 measured: 361 s to the API against 151 s median and 211 s slowest in steady running; a page loaded 376 s against 211 s; inside a visit 436 s against 271 s) | nothing | as (a), about 30 s less |
 
 **Recommendation: (a)**, and count restarts in weeks 1 and 2 of 2027 (each is an
 `instance-ended` line of the grant and a gap in the source `watcher`). Option (b) breaks the
@@ -382,6 +398,36 @@ $50-a-month requirement at the high end. Option (c) does not reach the 5 minutes
 measured figures, so it is not built. Not known: the restart rate, and the start time on the
 faster kind of host (54 to 63 s measured earlier on fast hosts, which would bring (a) near
 the 5 minutes).
+
+## Choice: a stand-down that is not confirmed
+
+**What it is.** On the way back and on a put-back, the ship asks the grant to stand down and
+waits for its calendar to say `stood_down` before it removes the starter. The grant destroys a
+watcher that has not ended 180 s after its stop, so a grant that cycles normally confirms
+within its next alarms. What is left is a grant that cycles but never confirms. Its calendar is
+fresh, but it never says `stood_down`. The causes are not known; none has been seen. One
+example would be a calendar write that keeps failing while the alarm runs.
+
+**Today, as built.** After 300 s without the confirmation the ship deletes the starter all the
+same. It waits until neither the script nor the application is listed, then waits the watcher's
+lease (60 s). It then returns the tick (the return job, the holder `none`, the roll, the full
+cycle, the jobs) and ends `ship: failed (writer-switch)` with the record a settled tick. The
+step's bound is 600 s.
+
+| | (a) Remove without the confirmation, as built | (b) Stop and wait for a person |
+|---|---|---|
+| Who writes after the ship | the tick | nobody: the grant gives no right after the stand-down, and the tick stays off |
+| Two writers | no, provided a deleted grant answers no renewal; seen once, when the lingering watcher wrote no row and no file | no |
+| The failure check | the tick's group, healthy once the full cycle has run | 503 (`returning` past its bound) until someone acts |
+| What the owner does | reads why the ship failed | deletes the starter by hand, then ships |
+| What a visitor sees | data current again within the tick's cycle | data frozen until someone acts |
+
+**Recommendation: (a)**, as built. It is the safe default the requirements ask for: the tick
+is put back, there are never two writers on the evidence there is, and there is never a
+writerless state behind a healthy check. **Not known:** whether a deleted grant always stops
+answering renewals at once. One deletion was seen, in which the lingering watcher wrote
+nothing. If that ever fails, the row store refuses the older holder, and the index and
+records are written only over their ETag.
 
 ## Cost
 
@@ -403,9 +449,10 @@ A deleted starter's container keeps running, and billing, for 10.5 to 15 minutes
 6 GiB instance billed each minute after both of the measurement's removals. At 2 processors
 and 6 GiB that is about $0.01 of memory and at most $0.04 of processor time a removal, under
 $0.05, derived from the list prices. Production removes its starter only on a put-back or a
-way back, and only after the grant has retired, when the watcher has already exited, so it
-bills no lingering container. The rehearsal's removal (`watcher-remove`) retires its starter
-the same way first, so a rehearsal run bills none either.
+way back. It removes it after the grant has stood down, when the watcher has already exited,
+so a lingering container bills only when no grant could answer or none confirmed: under $0.05
+each time. The rehearsal's removal (`watcher-remove`) stands its starter down the same way
+first, so a rehearsal run bills none either.
 
 ## Risks
 
@@ -598,19 +645,28 @@ Built by units 1 to 5 and joined on Thu 2026-12-24; the second review's fixes th
   `past_runs.report`).
 - `storage.update_manifest` takes `index=False`, used by the return job alone; under
   `DATA_WRITER=tick` every write publishes the R2 index as before.
-Changed before W2, after the short measurement (Fri 2026-12-25):
 
-- The way back's step 1: the starter retired before its removal (a `retire` request in
-  `watcher_requests_contract.json`, `requests_list.py`, `requests.ts`, the nightly pass's
-  `sweep.py`; the grant's `retire` and its calendar's `retired`, `watcher_grant_contract.json`;
-  `writer_switch.py` `_remove_starter` waits for the calendar, not for 60 s after the
-  deletion; its `WATCHER_LEASE_S` is gone).
+Changed before W2, after the short measurement (Fri 2026-12-25) and the review of its pull
+request:
+
+- The way back's step 1: the stand-down before the starter's removal (a `stand-down` request,
+  asked only by `writer-switch` and `watcher-remove`, in `watcher_requests_contract.json`,
+  `requests_list.py`, `requests.ts`, the nightly pass's `sweep.py`; `--request` refuses it; the
+  grant's `standDown`, which destroys a watcher not ended 180 s after its stop, and its
+  calendar's `stood_down`, `watcher_grant_contract.json`). `writer_switch.py`
+  `_remove_starter` waits for the calendar when a grant cycles. It removes the starter at once
+  when none can answer, and after 300 s without confirmation, failing the ship at the end. In
+  both of those cases it waits the watcher's lease after the starter is gone. The step's bound
+  is 600 s (`WRITER_SWITCH_STARTER_GONE_S`, was 300).
+- A way back left past its bound is resumed by the next ship with a bound of its own
+  (`writer_state.resume`).
 - The watcher's cycle: a `/stop` during a cycle takes effect after it, and a cycle that began
   without the right takes it before its hand-over if it came free (`watcher.cycle`).
 - The nightly pass over a recorded match day leaves out the icons and the recheck
   (`nightly.recorded_match_day`).
-- The rehearsal's removal of its starter retires it first (`matchday_watcher.py` `retire`,
-  before `remove`; a starter that does not retire within 300 s is not removed).
+- The rehearsal's removal of its starter stands it down first (`matchday_watcher.py`
+  `stand_down`, before `remove`). A starter whose grant cycles and does not stand down within
+  300 s is not removed. One whose grant cannot answer is removed at once.
 - The rehearsal's starting data empties the row store's seasons without tables and its teams
   after the setup and before the morning (`matchday.row_store_empty`, run as the fill job):
   the setup empties the row store's records but not the row store, so the morning's checks

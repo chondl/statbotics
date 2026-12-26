@@ -80,7 +80,23 @@ export type { Note };
 
 // Why a watcher runs: kept through a watch day, or started for a change on another day.
 export type Reason = "watch" | "change";
-type Running = { name: string; release: string; ready: boolean; reason: Reason; stop_asked: boolean; starting?: boolean };
+type Running = {
+  name: string;
+  release: string;
+  ready: boolean;
+  reason: Reason;
+  stop_asked: boolean;
+  starting?: boolean;
+  // When its stop was asked (the stand-down destroys one not ended STAND_DOWN_STOP_MS after),
+  // and whether the stand-down has destroyed it.
+  stop_asked_ms?: number;
+  destroying?: boolean;
+};
+
+// How long the stand-down lets a watcher take to end after its stop was asked: its cycle in
+// progress (55 s at most measured) and its writes, its freeze and its exit, with room; then it is
+// destroyed.
+export const STAND_DOWN_STOP_MS = 180_000;
 
 export type GrantState = {
   lease: LeaseState;
@@ -95,8 +111,9 @@ export type GrantState = {
   record: Record<string, Note>;
   // Past-season runs: the queue, the run in progress, results waiting for the watcher (past.ts).
   past: PastState;
-  // A `retire` request was taken: the starter is about to be removed (`retire`).
-  retiring: boolean;
+  // When a `stand-down` request was taken (the starter is about to be removed, `standDown`), or
+  // null.
+  standing_down_since: number | null;
 };
 
 export type ContainerReply = { status: number; body: unknown };
@@ -118,7 +135,7 @@ const fresh = (): GrantState => ({
   nightly: { date: null, name: null, frozen: false },
   record: {},
   past: freshPast(),
-  retiring: false,
+  standing_down_since: null,
 });
 
 // The role an instance's notes are kept under: a watcher's names change at every start, so a
@@ -154,8 +171,8 @@ export class Grant extends DurableObject<Env> {
     const stored = await this.ctx.storage.get<GrantState>("state");
     if (stored === undefined) return fresh();
     if (!("past" in stored)) (stored as GrantState).past = freshPast();
-    // A state stored by a release before the retirement has taken no `retire` request.
-    if (!("retiring" in stored)) (stored as GrantState).retiring = false;
+    // A state stored by a release before the stand-down has taken no `stand-down` request.
+    if (!("standing_down_since" in stored)) (stored as GrantState).standing_down_since = null;
     return stored;
   }
 
@@ -220,7 +237,7 @@ export class Grant extends DurableObject<Env> {
       await this.ctx.storage.put({ state, kept, ...events });
       await this.takeRequests(state, now);
       await this.refresh(state, now);
-      if (state.retiring) await this.retire(state, now);
+      if (state.standing_down_since !== null) await this.standDown(state, now);
       else {
         await this.keepWatcher(state, s, watch, now);
         await this.nightly(state, s, cal, now);
@@ -278,9 +295,9 @@ export class Grant extends DurableObject<Env> {
     const run = state.past.running!;
     state.past.running = null;
     if (run.done) return;
-    if (state.retiring) {
-      // Stopped by the retirement: the starter is being removed, with its queue.
-      line({ instance: run.name, year: run.year, ended: "stopped: the starter retired", request: run.id });
+    if (state.standing_down_since !== null) {
+      // Stopped by the stand-down: the starter is being removed, with its queue.
+      line({ instance: run.name, year: run.year, ended: "stopped: the starter stood down", request: run.id });
       return;
     }
     const q = state.past.queue.find((x) => x.id === run.id)!;
@@ -405,50 +422,63 @@ export class Grant extends DurableObject<Env> {
     if (w?.ready && !w.stop_asked && state.old === null) await this.deliver(state, watch, now);
   }
 
-  // The starter is about to be removed (a `retire` request; the watcher-in-production details,
-  // "The way back, as steps", step 1). Deleting it does not stop its containers (a watcher cycled
-  // 10.5 and 15 minutes after its container application was deleted, seen in the short
-  // measurement of Fri 2026-12-25), so the grant stops them first and the ship waits for its
-  // calendar to say `retired`: no right is given to anyone from now (renewals of the right held
-  // are still answered, so the watcher finishes its writes), each watcher is asked to stop (it
-  // finishes its cycle and writes, freezes and exits), a nightly pass or past-season run is
-  // stopped at once (each writes only its own keys), and nothing new starts.
-  private async retire(state: GrantState, now: number): Promise<void> {
+  // The stand-down: the starter is about to be removed (a `stand-down` request, which only the
+  // ship's writer-switch and the rehearsal's watcher-remove add; the watcher-in-production
+  // details, "The way back, as steps", step 1). Deleting a starter does not stop its containers
+  // (a watcher cycled 10.5 and 15 minutes after its container application was deleted, seen in
+  // the short measurement of Fri 2026-12-25), so the grant stops them first and the ship waits
+  // for its calendar to say `stood_down`: no right is given to anyone from now (renewals of the
+  // right held are still answered, so the watcher finishes its writes), each watcher is asked to
+  // stop (it finishes its cycle and writes, freezes and exits), a nightly pass or past-season run
+  // is stopped at once (each writes only its own keys), and nothing new starts. A watcher that
+  // has not ended STAND_DOWN_STOP_MS after it was asked to stop, or that refuses the stop for
+  // as long, is destroyed, as a host restart ends one: its writes end with its container.
+  private async standDown(state: GrantState, now: number): Promise<void> {
     state.lease.designated = null;
+    state.standing_down_since ??= now;
     for (const r of [state.old, state.watcher]) {
       if (r === null) continue;
       if (r.starting) {
         // Named and saved, its start not done: whatever container it began is stopped.
-        await this.instance(r.name).destroy("the starter is retiring");
+        await this.instance(r.name).destroy("the starter is standing down");
         delete r.starting;
-      } else if (!r.stop_asked) await this.askStop(state, r, now);
+        continue;
+      }
+      if (!r.stop_asked) await this.askStop(state, r, now);
+      const since = r.stop_asked_ms ?? state.standing_down_since;
+      if (!r.destroying && now - since >= STAND_DOWN_STOP_MS) {
+        r.destroying = true;
+        await this.instance(r.name).destroy(`did not end within ${STAND_DOWN_STOP_MS / 1000} s of the stand-down`);
+        line({ instance: r.name, stopped: `destroyed: not ended ${STAND_DOWN_STOP_MS / 1000} s into the stand-down` });
+      }
     }
     if (state.nightly.name !== null && !state.nightly.stopping) {
-      await this.instance(state.nightly.name).destroy("the starter is retiring");
+      await this.instance(state.nightly.name).destroy("the starter is standing down");
       state.nightly.stopping = true;
       delete state.nightly.starting;
-      line({ instance: state.nightly.name, stopped: "the starter is retiring" });
+      line({ instance: state.nightly.name, stopped: "the starter is standing down" });
     }
     const run = state.past.running;
     if (run !== null && !run.stopping) {
-      await this.instance(run.name).destroy("the starter is retiring");
+      await this.instance(run.name).destroy("the starter is standing down");
       run.stopping = true;
       delete run.starting;
-      line({ instance: run.name, stopped: "the starter is retiring" });
+      line({ instance: run.name, stopped: "the starter is standing down" });
     }
   }
 
-  // Retired: asked to retire, no instance running and no right held (the ship's evidence that
-  // nothing it started can still write; writer_switch.py `_retired`).
-  private retired(state: GrantState): boolean {
+  // Stood down: asked to stand down, no instance running and no right held (the ship's evidence
+  // that nothing it started can still write; writer_switch.py `_stood_down`).
+  private stoodDown(state: GrantState): boolean {
     const p = state.past;
-    return state.retiring && state.watcher === null && state.old === null && state.nightly.name === null && p.running === null && state.lease.right === null;
+    return state.standing_down_since !== null && state.watcher === null && state.old === null && state.nightly.name === null && p.running === null && state.lease.right === null;
   }
 
   private async askStop(state: GrantState, r: Running, now: number): Promise<void> {
     const reply = await this.instance(r.name).call("POST", "/stop");
     if (reply.status === 200) {
       r.stop_asked = true;
+      r.stop_asked_ms = now;
       this.clear(state, "stop-refused", "watcher");
       line({ instance: r.name, stop: "asked" });
     } else this.note(state, "stop-refused", "watcher", `${r.name}: status ${reply.status}: ${reply.body.slice(0, 200)}`, now);
@@ -567,7 +597,7 @@ export class Grant extends DurableObject<Env> {
     for (const r of read.list.requests) {
       if (taken.has(r.id)) continue;
       taken.add(r.id);
-      if (r.kind === "retire") state.retiring = true;
+      if (r.kind === "stand-down") state.standing_down_since ??= now;
       else if (r.kind === "resync") state.pending.resync = true;
       else if (sameAsQueued(state.past, r)) {
         line({ request: r.id, kind: r.kind, year: r.year, by: r.by, at: r.at, dropped: "the same as a request queued" });
@@ -673,7 +703,7 @@ export class Grant extends DurableObject<Env> {
       pending_paths: Object.keys(state.pending.paths).length,
       pending_resync: state.pending.resync,
       nightly: { date: state.nightly.date, name: state.nightly.name, frozen: state.nightly.frozen },
-      retired: this.retired(state),
+      stood_down: this.stoodDown(state),
     };
     await this.env.PRIVATE.put(CALENDAR_KEY, JSON.stringify(body), { httpMetadata: { contentType: "application/json" } });
     // The source `starter`'s record, written when it changed (a note's `last` moves with
