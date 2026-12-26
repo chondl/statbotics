@@ -99,7 +99,10 @@ export function isPast(year: number, current: number, cal: number): boolean {
 }
 
 // The trailing season whose window close the grant queues now, or null. At the grant's first
-// cycle a window already closed is recorded as done (production's 2026 was closed by the tick).
+// cycle a window already closed is recorded as done (the tick closed it, as it closes 2026 when
+// the writer switch comes after Mon 2026-12-28 00:00 PT); the first ready watcher corrects that
+// when it still holds the season (`closeOwedByWatcher`). A grant whose first cycle comes before
+// the instant queues the close at it.
 export function closeDue(state: PastState, current: number, cal: number): number | null {
   const trailing = current - 1;
   const closedNow = cal >= trailingCloseMs(trailing);
@@ -108,6 +111,36 @@ export function closeDue(state: PastState, current: number, cal: number): number
     return null;
   }
   return closedNow && state.closed < trailing ? trailing : null;
+}
+
+// The seasons a ready watcher computes, from its `GET /ready` answer (`{"ready": true,
+// "live_years": [...]}`, the contract's `grant_to_container`; the watcher's `past.live_years`,
+// read from its past copy): null for an answer of another shape.
+export function readyYears(body: string): number[] | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  const years = (parsed as { live_years?: unknown } | null)?.live_years;
+  if (!Array.isArray(years) || !years.every((y) => Number.isInteger(y))) return null;
+  return years as number[];
+}
+
+// A ready watcher that still computes the trailing season after its window's close instant
+// holds it unretired: its past copy lacks the season, so no window close was installed (the
+// grant's first cycle came after the instant and took the close as the tick's, while the tick,
+// paused by a writer switch, never ran it). The grant then owes the close, which `closeDue`
+// queues at once. Nothing changes while a close is queued, running, kept or owed, or when the
+// watcher holds only the current season. True when it changed the record.
+export function closeOwedByWatcher(state: PastState, liveYears: number[], current: number, cal: number): boolean {
+  const trailing = current - 1;
+  if (cal < trailingCloseMs(trailing) || !liveYears.includes(trailing)) return false;
+  if (state.closed !== null && state.closed < trailing) return false;
+  if (closePending(state) || state.close_owed === trailing) return false;
+  state.closed = trailing - 1;
+  return true;
 }
 
 // Whether a waiting result may be handed to the watcher now. A window close's result goes as

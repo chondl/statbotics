@@ -15,6 +15,7 @@ import pytest
 import src.constants as constants
 from src import failures, settings
 from src.google import site_store, storage
+from src.google.publish import Manifest
 from src.row_store import record
 from src.watcher import seed_copy, store
 from tests.fake_gcs import FakeBucket
@@ -194,18 +195,21 @@ def tables(tmp_path, monkeypatch):
     from src.db_duckdb import main as db_duckdb
 
     monkeypatch.setattr(constants, "CURR_YEAR", 2006)
-    monkeypatch.setattr(seed_copy.trailing, "is_live_year", lambda y: y >= 2005)
     base = str(tmp_path)
     monkeypatch.setattr(db_duckdb, "snapshot", lambda: (base, 1))
     _season(base, 2002, [1, 2])
     _season(base, 2003, [1, 3], {"epa": [1.5, 2.5]})
     _season(base, 2004, [4])
-    _season(base, 2005, [5])  # the trailing season, live: the watcher computes it
+    _season(base, 2005, [5])  # the trailing season the index names: the watcher computes it
     return base
 
 
+# The index the copy is made from: it names 2005 as the trailing season.
+INDEX = Manifest(trailing_year=2005)
+
+
 def test_seed_copy_writes_each_past_season_and_all_of_them(tables, failures_seen):
-    assert seed_copy.copy_past_seasons() == {"written": 4, "unchanged": 0}
+    assert seed_copy.copy_past_seasons(INDEX) == {"written": 4, "unchanged": 0}
     bucket = site_store.PRIVATE_FAKE
     for year in (2002, 2003, 2004):
         with open(os.path.join(tables, "parquet", str(year), "team_years.parquet"), "rb") as f:
@@ -218,14 +222,14 @@ def test_seed_copy_writes_each_past_season_and_all_of_them(tables, failures_seen
 
 
 def test_seed_copy_again_keeps_each_etag_and_rewrites_a_changed_season(tables, failures_seen):
-    seed_copy.copy_past_seasons()
+    seed_copy.copy_past_seasons(INDEX)
     bucket = site_store.PRIVATE_FAKE
     before = {k: bucket.etag(k) for k in bucket.objects}
     puts = len(bucket.puts)
-    assert seed_copy.copy_past_seasons() == {"written": 0, "unchanged": 4}
+    assert seed_copy.copy_past_seasons(INDEX) == {"written": 0, "unchanged": 4}
     assert len(bucket.puts) == puts
     _season(tables, 2004, [4, 6])
-    assert seed_copy.copy_past_seasons() == {"written": 2, "unchanged": 2}
+    assert seed_copy.copy_past_seasons(INDEX) == {"written": 2, "unchanged": 2}
     after = {k: bucket.etag(k) for k in bucket.objects}
     changed = {k for k in after if after[k] != before[k]}
     assert changed == {seed_copy.seed_key(2004), seed_copy.PAST_KEY}
@@ -235,7 +239,7 @@ def test_seed_copy_stops_on_a_season_without_team_years(tables, failures_seen):
     os.remove(os.path.join(tables, "parquet", "2003", "team_years.parquet"))
     with failures.run("job-reprocess"):
         with pytest.raises(seed_copy.SeedTableMissing):
-            seed_copy.copy_past_seasons()
+            seed_copy.copy_past_seasons(INDEX)
     assert _fails(failures_seen, "read-failed") == ["parquet/2003/team_years.parquet"]
     assert seed_copy.PAST_KEY not in site_store.PRIVATE_FAKE.objects
 
@@ -252,7 +256,7 @@ def test_seed_copy_conflict_is_recorded(tables, monkeypatch, failures_seen):
     monkeypatch.setattr(store, "read", read_then_another_writes)
     with failures.run("job-reprocess"):
         with pytest.raises(store.StoreConflict):
-            seed_copy.copy_past_seasons()
+            seed_copy.copy_past_seasons(INDEX)
     assert _fails(failures_seen, "write-failed") == [seed_copy.seed_key(2002)]
 
 

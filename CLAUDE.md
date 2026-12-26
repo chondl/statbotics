@@ -294,7 +294,9 @@ directions must hold for every prepared file:
   1 writes them beside the old fields and the fill writes past seasons', ship 2 moves the
   pages, and ship 3 drops the old fields from live seasons' files 7 days later (DEPLOY.md §1,
   "The season-file ships"). The rehearsal already writes as after ship 3
-  (`SEASON_WIDE_FIELDS=left_out`, refused outside a rehearsal process).
+  (`SEASON_WIDE_FIELDS=left_out`, refused outside a rehearsal process); production's writers,
+  the tick and a production watcher alike, are given no value and write what their release
+  writes (the writer switch may come before ship 3).
 
 ## Fallbacks
 

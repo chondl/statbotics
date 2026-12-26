@@ -382,7 +382,7 @@ starts a new one: 30 + 108.5 s, about 140 s on a slow host (measured restart), a
 a fast one. The short measurement of Fri 2026-12-25 measured more for a whole restart at the
 production image: 192 s from the restart to the first write (about 70 s to the rebuild's
 start, the rebuild 83.5 s, the first cycle about 38 s to its rows), and the changes of that gap
-361 s to the API, over the 5 minutes ([the watcher-in-production design](2026-12-24-watcher-in-production-design.md#choice-a-host-restart-during-play)).
+361 s to the API, over the 5 minutes, accepted by the owner ([the watcher-in-production design](2026-12-24-watcher-in-production-design.md#a-host-restart-during-play-accepted)).
 The ended watcher froze nothing, so the grant queues a resynchronisation for the
 new one. No restart was seen in 85 minutes
 of measurement; Cloudflare documents restarts at an irregular cadence and no rate.
@@ -457,7 +457,9 @@ store's records when the process is the watcher), `watcher/parquet/{year}/{table
 `watcher/calendar.json` (the grant's).
 
 **The watcher and the starter** (units 4 and 6): the container answers on port 8080
-`GET /ready` (200 once rebuilt), `POST /stop`, `POST /freeze` (409 while an install's
+`GET /ready` (200 once rebuilt, `{"ready": true, "live_years": [...]}`: the seasons it
+computes whole, from which the grant learns whether a trailing season's window close is still
+owed after its instant), `POST /stop`, `POST /freeze` (409 while an install's
 writes are not done), `POST /resync` (read the
 records again and write every difference), `POST /changed` (`{"paths": {path: sha256}}`),
 `POST /past` (a past-season run's result `{"year", "serial", "epoch", "close", "rows"}`,

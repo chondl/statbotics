@@ -171,7 +171,13 @@ export class FakeMachine implements Machine {
     this.calls.push({ path, method, body });
     const status = this.answers.get(`${method} ${path}`) ?? this.answers.get(path);
     if (status === undefined) throw new Error("connection refused");
-    return new Response(JSON.stringify(this.bodies.get(`${method} ${path}`) ?? {}), { status });
+    return new Response(JSON.stringify(this.bodies.get(`${method} ${path}`) ?? FakeMachine.defaultBody(method, path)), { status });
+  }
+
+  // The body a call answers when the test set none: a ready watcher's (the contract's
+  // `grant_to_container`) holding no season the window close reads; `{}` for every other call.
+  static defaultBody(method: string, path: string): unknown {
+    return method === "GET" && path === "/ready" ? { ready: true, live_years: [] } : {};
   }
 
   monitor(): Promise<void> {

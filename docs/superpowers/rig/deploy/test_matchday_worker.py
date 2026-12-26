@@ -328,6 +328,14 @@ class ShipTarget(test_ship_target.MakeCase):
         self.assertTrue(pairs["--recording"].endswith("/2026-03-21/recording/"))
         self.assertTrue(pairs["--production"].endswith("/2026-03-21/production/"))
         self.assertNotIn("--case", pairs)
+        self.assertNotIn("--value", pairs)
+        # Under the writers before season-file ship 3 (production's until then): measured, with
+        # purges and rows.
+        open(self.log, "w").close()
+        rc, out, err = self.make("season-file-volume", "DAY=2026-03-21", "MATCHDAY_PY=probe", "SEASON_WIDE_FIELDS=embedded")
+        self.assertEqual(rc, 0, out + err)
+        [args] = [c["args"] for c in fakes.read_log(self.log) if c["cmd"] == "probe"]
+        self.assertEqual(dict(zip(args[1::2], args[2::2]))["--value"], "embedded")
         rc, out, err = self.make("season-file-volume", "MATCHDAY_PY=probe")
         self.assertNotEqual(rc, 0)
         self.assertIn("DAY", err)

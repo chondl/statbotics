@@ -107,7 +107,7 @@ Nothing reads the starter's presence or the live revision to learn the state.
 ### The writer switch, step by step (`make ship` steps `writer-switch-prepare` and `writer-switch`)
 
 Two ship steps carry it. `writer-switch-prepare` runs directly before `roll`: it finishes a
-record left in progress, checks the preconditions (step 0) and moves the record to
+record left in progress, checks the precondition (step 0) and moves the record to
 `switching`, step `prepared`, so that the roll that turns the refusal on is already inside
 a recorded switch. `writer-switch` runs directly after `roll`, with no step between, and
 before the page upload; a failure there skips the upload, which is right, since a ship that
@@ -124,14 +124,16 @@ back; then the declared state is pursued from a settled record.
 
 From `tick` to `watcher` (W2):
 
-0. **Preconditions, read from the stores**, before anything changes: Google's
-   `manifest.json` (the index the adoption copies) has `trailing_year` null and no
-   non-Parquet 2026 entry in `blobs` (window close of 2026 has run; `event/2026mnbt2` among
-   the entries gone); `python -m src.settings --list watcher` of this release does not name
-   `SEASON_WIDE_FIELDS` (the release is past season-file ship 3); the switch record is
-   `tick` with the index last written by the tick. Any of them false:
-   `writer-switch-prepare` fails having changed nothing, naming it. All true: the record
-   becomes `switching`, step `prepared`.
+0. **The precondition, read from the switch record**, before anything changes: the record is
+   `tick` with the index last written by the tick; false, `writer-switch-prepare` fails having
+   changed nothing, naming it. The step then prints what the switch starts from,
+   `writer-switch: starting trailing_year=<year|none> season_wide_fields=<embedded|left_out>`:
+   the trailing season Google's `manifest.json` (the index the adoption copies) still names
+   (2026 before its window close, whose close the grant then queues, the design's "2026's
+   window close in either order"), and whether this release's `python -m src.settings --list
+   watcher` names `SEASON_WIDE_FIELDS` (`embedded`: before season-file ship 3, the old fields
+   written as the tick writes them; `left_out`: after it). Neither stops the switch (the
+   owner's decision of Fri 2026-12-25). The record becomes `switching`, step `prepared`.
 1. `roll` (the existing step) has rolled the server with `WATCHER_RUNS=starter`: the refusal
    is on. `writer-switch` records step `refusing`.
 2. Pause the five Cloud Scheduler jobs, by name, with no pause window.
@@ -268,9 +270,9 @@ starter's removal. Every ship under a settled `tick` deploys `none`, as today.
 - **The season figures fill** (SFD). It wrote every past season's file and its marker
   `state/season_figures_filled` before season-file ship 2, whose `pages-precondition` reads
   every season's season figures file and passed on Thu 2026-12-24 (seen: release `bbcd0dc2`
-  shipped). 2026's file is written under 2026's new epoch by window close
-  (`render_site_blobs`, called for the retired season; derived), later seasons' by the
-  past-season run with `close`, which renders as `render_site_blobs` does. So the fill has no
+  shipped). 2026's file is written under 2026's new epoch by its window close, the tick's
+  (`render_site_blobs`, called for the retired season; derived) or a past-season run's with
+  `close`, which renders as `render_site_blobs` does, as later seasons' are. So the fill has no
   work left: it stays refused under `watcher` and leaves with Google's code at G2.
 - **Health checks.** `run_invariants` runs inside every tick cycle (`src/data/main.py`
   l.282); the watcher calls none (grep of `src/watcher/`; derived). The nightly pass runs
@@ -279,15 +281,17 @@ starter's removal. Every ship under a settled `tick` deploys `none`, as today.
   every 30 s: the checks find faults in TBA's data, whose repair is a person's, and every
   second of a cycle counts against the 5-minute bound. `make health-check-live`, which reads
   Google's snapshots, is retired at G1.
-- **The dropped event.** `year_epoch.publish_past_year`, called by window close, removes
-  every non-Parquet `manifest.blobs` entry of the season in its manifest write
-  (`_shadowing_keys`; derived), and window close renders only the events the season holds,
-  so `event/2026mnbt2`, which TBA dropped, is named nowhere after Mon 2026-12-28. The blob
-  collection's grace counts from its first nightly run that sees a file unnamed
-  (`unnamed_since`; derived), so the object goes at the run after, by Wed 2026-12-30, while
-  the collection still runs. The owner decided on Thu 2026-12-24 that such a file is
-  dropped; pages show its status line for an old link. Step 0 of the switch confirms the
-  index names no non-Parquet 2026 entry.
+- **The dropped event.** `year_epoch.publish_past_year`, called by the tick's window close,
+  removes every non-Parquet `manifest.blobs` entry of the season in its manifest write
+  (`_shadowing_keys`; derived), and window close renders only the events the season holds;
+  a past-season run's close result does the same in the watcher's install (the index write
+  that drops the season's entries; `test_close_equals_tick_window_close` compares the two
+  indexes). So `event/2026mnbt2`, which TBA dropped, is named nowhere after 2026's window
+  close, whichever writer runs it. The blob collection's grace counts from its first nightly
+  run that sees a file unnamed (`unnamed_since`; derived), so the object goes at the run
+  after, by Wed 2026-12-30, while the collection still runs; after the writer switch it is
+  kept, unnamed, until G1's removal. The owner decided on Thu 2026-12-24 that such a file is
+  dropped; pages show its status line for an old link.
 - **The blob collection.** It lists Google's `v2/` and R2's team parts
   (`storage.gc_versioned_blobs`; derived); after the switch nothing writes Google's `v2/`,
   so it stops with the other jobs. From W2 to G1 nothing deletes superseded files in R2: the
@@ -386,11 +390,27 @@ partial files it wrote are under names nothing reads (`hist/{e+1}` before an ins
 own prefix), and the next run overwrites them, as `publish_past_year` does after a crashed
 advance.
 
-**Window close from 2027's on.** At Dec 28 00:00 PT the trailing window closes, and the
-grant queues `past_run --year Y --close`. The watcher keeps computing the trailing season as
-a live season until the past copy holds it (`past.live_years`): so a watcher started between
-the close's date and the install of its result (on a day without play, which Dec 28 is; at a
-deploy; after a restart) holds what a watcher already running holds, never dropping the
+**Window close by a past-season run** (every trailing season's from 2027's on, and 2026's
+when the writer switch comes before the tick has closed it). At Dec 28 00:00 PT the trailing
+window closes, and the grant queues `past_run --year Y --close` (`past.ts` `closeDue`). A grant
+whose first cycle comes after that moment records the close as done, then corrects that from
+its first ready watcher: `GET /ready` answers `{"ready": true, "live_years": [...]}`
+(`Watcher.years`, `past.live_years`, from the past copy), and a watcher that still computes
+the trailing season holds it unretired, so the grant owes the close and queues it at once
+(`closeOwedByWatcher`; nothing changes while a close is queued, running, kept or owed). A
+ready answer without `live_years` is not taken as ready, and stands as the note
+`ready-refused` of the source `starter` until a ready answer is. What the watcher holds rests
+on one source, the index: the adoption copies as past every season before the current one
+but the trailing season the adopted index names (`seed_copy.past_seasons`), whatever the
+clock; the clock-based rule it replaces copied a season past its close instant whose close
+had not run, so the watcher held it as past and nothing owed its close (the review of pull
+request 206, H1). So a switch whose adoption and starter come after 00:00 PT while the tick,
+paused, never ran the close still gets it, once (`test_watcher_window_close.py`, seen in the
+contained run; `watcher-starter/test/past.test.ts`, "the trailing season's window close", over
+the same contract answers `window_close`). The watcher keeps computing the trailing season
+as a live season until the past copy holds it (`past.live_years`): so a watcher started
+between the close's date and the install of its result (on a day without play, which Dec 28
+is; at a deploy; after a restart) holds what a watcher already running holds, never dropping the
 season's rows or its teams from the teams table and files, and the nightly pass, which reads
 the seasons by the same rule, computes them too. The index keeps the season's
 `manifest.blobs` entries and its `trailing_year` until the install: the close's result
@@ -499,17 +519,45 @@ What the first cycle writes is expected near zero (equivalence: the watcher's fi
 equal the tick's for the same answers; measured at 16 points and 5 week-1 cycles, ARCH §1),
 except the clock's files (home, Upcoming) and whatever TBA changed since the last tick. The
 row code version can differ between the server's image (Cloud Build) and the watcher's
-(`watcher_image.py`, packages by `uv`) if their Python or package versions differ; the rows
-are then sent once more (about 40,000 for 2027, under a minute at 800 rows a second and
-about 3 minutes at 226; believed), not a failure.
+(`watcher_image.py`, packages by `uv`) if their Python or package versions differ; every row
+is then built again (about 40,000 for 2027) and sent only where its bytes differ from the
+record's (`Rows.build` keeps a row only where its hash differs): none when the two codes make
+the same bytes, at most every row once (under a minute at 800 rows a second and about 3
+minutes at 226; believed), not a failure. Every later ship of a new release, season-file ship
+3 among them, builds every row again the same way (`test_watcher_ship_3.py`: a new code
+version, every row built, none sent).
 
-**What it writes per score.** Season-file ship 3 removes `SEASON_WIDE_FIELDS` and makes
-every writer write as under `left_out` (DEP §1, "The season-file ships"); step 0 refuses
-W2 before it. So the production watcher writes 45 files and 61 writes for one
-qualification score of the recorded season (`make season-file-volume`; measured), the
-rehearsal's figure, and never the embedded set (2,200 files and 2,264 writes; measured).
-The starter's refusal of `left_out` outside a rehearsal (`watcher-starter/src/settings.ts`
-l.185-193; derived) is then moot, the setting being gone.
+**What it writes per score.** The release decides, in one place: every writer of the tick
+and the watcher reads `settings.season_wide_left_out()` at call time (`storage`,
+`site/event.py`, `site/team.py`, `watcher/files.py`; derived), whose value is the release's
+default, `embedded`, in every production process: the roll, the jobs and the production
+watcher's container are given no `SEASON_WIDE_FIELDS` (`watcher_deploy.container_settings`
+leaves it out though `--list watcher` names it; `test_ship_target.py`,
+`ProductionWatcherDeploy`). Season-file ship 3 removes the setting and makes every writer
+write as under `left_out` (DEP §1, "The season-file ships"); the rehearsal is given
+`left_out` (`matchday.env`) and keeps writing as after ship 3; the starter refuses `left_out`
+outside a rehearsal (`watcher-starter/src/settings.ts`). Before ship 3 the production
+watcher writes the embedded set, byte-equal to the tick's: the equivalence tests run under
+the release's default, `embedded`, everywhere but where they name a value
+(`test_watcher_equivalence.py`'s slice test and `test_watcher_render_gates.py` run both values;
+`test_watcher_past_run.py`, `test_watcher_live_copies.py`, `test_watcher_adopt.py`,
+`test_watcher_restart.py`, `test_watcher_nightly.py`, `test_watcher_deploy_gap.py` run
+`embedded`; `test_watcher_volume.py`'s forced set runs `left_out`).
+
+| One qualification score of the recorded season (Sat 2026-03-21 20:29:29 UTC) | Embedded (before season-file ship 3) | Left out (after it) |
+|---|---|---|
+| Files written | 2,212 | 45 |
+| Class A writes (files, index, team part files, live copies) | 2,267 | 60 |
+| Purge addresses, requests | 60 in 2 | 20 in 2 |
+| Rows written | 2,658 | 2,658 |
+
+Measured Fri 2026-12-25 on an aarch64 Linux machine, `make season-file-volume DAY=2026-03-21`
+with and without `SEASON_WIDE_FIELDS=embedded` (the real watcher over the whole recording,
+the second cycle of the case; 2.5 GB resident, 49 s a case). At R2's $4.50 a million Class A
+writes the embedded set costs about $0.01 a score more; the season-file design's estimate of
+its lateness on a loaded page is about 143 s against 118 s (weeks 2 to 8, slow host), inside
+the 5 minutes. No score is played before ship 3 (the design, "What the production watcher
+writes per score").
 
 ### Secrets and settings of the production starter
 
@@ -595,7 +643,12 @@ same ship, has deployed `required` (the record is `watcher`).
      `manifest.json`'s `hist_epochs` (the higher of the two), through `update_manifest` with
      `index=False`: Google's index only. The index pages read (`manifest.bin`, its team
      parts, the live copies) stays the watcher's, newer than Google's of the switch, until
-     the full cycle (step 5) publishes the tick's own;
+     the full cycle (step 5) publishes the tick's own. In the same write, a trailing season
+     the watcher retired (its window close installed: the watcher's index names no trailing
+     year where Google's does) is retired in Google's index as the tick's window close retires
+     it (no trailing year or windows, no entry of the season but its tables), so the tick,
+     resumed, finds no close to run and closes no season twice (`test_watcher_window_close.py`).
+     The past seasons are the watcher's index's (`seed_copy.past_seasons`), as at the adoption;
    - one line per object.
    Every file Google's index names is still in R2, since nothing deletes superseded files
    before G1.
@@ -635,12 +688,23 @@ What does not wait for the rehearsal: W1, W2 and W3.
   and checks the production container's settings (the image build is proven every ship);
   `writer-switch` writes the switch record `tick` if absent; `starter-deploy` checks that no
   production starter exists; `handover-check` checks the same.
-- **Before W2**, each read by the step itself where the ship can read it (step 0), the rest
-  from their own records: window close of 2026 in Google's index (step 0); season-file ship
-  3 shipped (step 0, by the setting's absence); the routing switch in force 24 h, through a
-  daily sweep, with `make cutover-report` meeting its bounds; the four observations (the
+- **Before W2**, each read from its own records: the routing switch in force 24 h, through
+  a daily sweep, with `make cutover-report` meeting its bounds; the four observations (the
   design, "The observations made before W2"); the failure check answers 200; the calendar of
-  2027 shows no event window that day.
+  2027 shows no event window that day. Neither 2026's window close nor season-file ship 3 is
+  waited for (the owner's decision of Fri 2026-12-25); step 0 prints which of them came first.
+- **Season-file ship 3 after W2** is a hand-over to a watcher of the release that leaves the
+  old fields out (the design, "Season-file ship 3 under the watcher"). Its first cycle, on the
+  recorded slice, under a new code version, builds all 624 rows again and sends none, and
+  rewrites exactly the live season's 5 event files, its 128
+  team files and its season figures file, with 3 live copies, the index and the home file
+  whose stamp moved; every row and file then equals the tick's own publish under `left_out`,
+  with no failure and no note recorded (`test_watcher_ship_3.py`). On production's index of
+  Sun 2026-12-20 (13,173 names; 224 event files of 2027, 8,597 team files) that is about
+  8,820 files and Class A writes after 2026's window close (derived), each purged only where
+  it has a fixed address: the index's, the season figures file's live copy and the home
+  files'. No live copy of a 2027 event exists in January (the first window opens Fri
+  2027-02-19 02:00 PT, 14 h before 2027mnbt's start date at 00:00 UTC).
 - **W3** carries the API Worker's failure check and `/info`. It has no date; any ship after
   W2 is a production handover of the write right, so whichever comes first (W3 or the game
   breakdown's ship after kickoff, Sat 2027-01-09) is the first.
@@ -733,14 +797,15 @@ The documents corrected at the plan's unit 8, each to say what follows:
 - WD "Cost through the year" and the server overview's watcher cost
   ([the overview](../plans/2026-12-17-server-on-cloudflare-overview.md)): ARCH §4's figures at
   6 GiB, as tabled here. Their lateness tables: ARCH §5's.
-- WD "Terms" and backend CLAUDE.md "The match-day watcher": 61 writes a score, measured
-  (`make season-file-volume`).
+- WD "Terms" and backend CLAUDE.md "The match-day watcher": 60 writes a score, measured Fri
+  2026-12-25 (`make season-file-volume`).
 - WDD "Running beside production until the cutover" and the docstring of
   `src/watcher/seed_copy.py`: the past copy is made by the adoption and installed by the
   watcher from each past-season run's result. `src/watcher/store.py`'s docstring:
   `watcher/{year}/published.json` is named but nothing writes or reads it (grep); the
   manifest object is the record of what was published.
-- DEP §1, "The season-file ships": season-file ship 3 precedes W2.
+- DEP §1, "The season-file ships": season-file ship 3 and W2 come in either order; under the
+  watcher season-file ship 3 is a hand-over.
 
 ## Adversarial review (folded in)
 
@@ -793,8 +858,9 @@ replaced by the put-back (H1).
   and that the next ship converges with no hand step.
 - **M1. The first check before W2 can never be true.** Verified: `trailing.trailing_year()`
   returns `CURR_YEAR - 1` (`src/data/trailing.py` l.45-46), and `/info` shows it
-  (`backend/main.py` l.168). Now step 0 reads Google's `manifest.json`: `trailing_year` null
-  and no non-Parquet 2026 entry.
+  (`backend/main.py` l.168). Now step 0 reads Google's `manifest.json`'s own `trailing_year`,
+  never `CURR_YEAR - 1`; since the owner's decision of Fri 2026-12-25 it prints it rather than
+  refusing on it (the design's "Differences from the code as built").
 - **M2. The way back raises false alerts.** Verified: `no-finish` counts from the last finish
   when there is one (l.1529-1532). Now every rule counts from the later of the last finish
   (or the calendar's time) and the judging start, which each move of the record sets for the
@@ -818,9 +884,11 @@ replaced by the put-back (H1).
   before G1; the return job's restore branch goes. The removal's rules are recorded under
   "Where each job goes" as G1's input.
 - **M7. The season-file ships are not in the design.** Verified for the volume: production
-  under `embedded` writes about 2,200 files a score against the rehearsal's 45, and the
-  starter refuses `left_out` on a production starter (`settings.ts` l.185-193). Now W2 waits
-  for season-file ship 3, enforced by step 0. **Rejected in part**: the evidence that the
+  under `embedded` writes 2,212 files a score against the rehearsal's 45, and the
+  starter refuses `left_out` on a production starter (`settings.ts` l.185-193). Now the
+  season-file ships are placed in the timeline; the owner decided on Fri 2026-12-25 that W2
+  may come before season-file ship 3, the watcher then writing the embedded set as the tick
+  does (the design's "Differences from the code as built"). **Rejected in part**: the evidence that the
   season figures fill and its marker are still to come is out of date. Season-file ship 2
   went live Thu 2026-12-24 15:27 PT (release `bbcd0dc2`) after its `pages-precondition`,
   which reads every season's season figures file, so the fill ran and no past-season run
@@ -929,7 +997,8 @@ before its fix (a watcher started fresh, a night with no watcher), named here.
    limits are believed until the calibration run and the observations.
 6. **Succession**: the tick, the daily jobs, the blob collection, the Python failure check,
    `health-check-live`, the rehearsal's Google parts and the Google code each have their end
-   (W2, W3, G1, G2); the season-file ships are placed before W2.
+   (W2, W3, G1, G2); the season-file ships are placed beside W2, season-file ship 3 before
+   or after it.
 7. **Vocabulary**: "the routing switch" and "the writer switch" replace "the cutover"'s
    senses; this design's ships are W1 to W3, the season-file ships named in full;
    "past-season run" is distinct from "reprocess" (the Google job); "the put-back" and "the

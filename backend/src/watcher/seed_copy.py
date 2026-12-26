@@ -14,8 +14,10 @@ The watcher reads two things from it:
   watcher reads it at its start (the rebuild) and the nightly pass each night; a change
   reaches a running watcher at its next start.
 
-A past season is every season before the current one that is not live (the trailing season
-is live while its window is open, and the watcher computes it). The tables are read from one
+A past season is every season before the current one but the trailing season the index
+copied from names (``past_seasons``): the index alone says which seasons are past, never the
+clock, so a trailing season whose window close has not run stays out of the copy and the
+watcher computes it until its close's result is installed. The tables are read from one
 table directory taken at a fresh check of the table index (``db_duckdb.snapshot``). A season
 the index holds no table of has no rows; a season with tables but no ``team_years`` is
 ``read-failed`` and stops the copy, as in the API (``db_duckdb.TableMissing``). An object
@@ -36,14 +38,13 @@ bucket's ``watcher/`` keys, which nothing in production reads before the adoptio
 
 import io
 import os
-from typing import Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 import src.constants as constants
 from src import failures
-from src.data import trailing
 from src.db_duckdb.schema import PARQUET_PREFIX
 from src.google import store_calls
 from src.watcher import store
@@ -55,9 +56,14 @@ def seed_key(year: int) -> str:
     return f"watcher/parquet/{year}/team_years.parquet"
 
 
-def past_seasons() -> List[int]:
-    """Every season before the current one that is not live."""
-    return [y for y in range(2002, constants.CURR_YEAR) if not trailing.is_live_year(y)]
+def past_seasons(index: Any) -> List[int]:
+    """Every season before the current one but the one ``index`` (the pipeline's index, a
+    ``Manifest``: the one copied from, or the watcher's own) names as trailing. The index
+    alone decides, never the clock: the index names the trailing season from its bootstrap
+    until the index write of its window close, so a season past its close instant whose close
+    has not run is not past, and a watcher over the copy computes it until its close's result
+    is installed (``past.live_years``; the grant owes the close, ``closeOwedByWatcher``)."""
+    return [y for y in range(2002, constants.CURR_YEAR) if y != index.trailing_year]
 
 
 class SeedTableMissing(Exception):
@@ -103,18 +109,19 @@ def combined(tables: List[pa.Table]) -> bytes:
 Write = Callable[[str, bytes], bool]
 
 
-def copy_past_seasons(base: Optional[str] = None, write: Write = _put) -> Dict[str, int]:
+def copy_past_seasons(index: Any, base: Optional[str] = None, write: Write = _put) -> Dict[str, int]:
     """Copy each past season's team years table, then the combined table; returns the
-    counts ``written`` and ``unchanged`` (objects). ``base``: the table directory to read
-    (one taken now when None); ``write``: how each object is written (``_put``; the
-    adoption's prints its own line per object)."""
+    counts ``written`` and ``unchanged`` (objects). ``index``: the pipeline's index the copy
+    is made from, which says which seasons are past (``past_seasons``); ``base``: the table
+    directory to read (one taken now when None); ``write``: how each object is written
+    (``_put``; the adoption's prints its own line per object)."""
     from src.db_duckdb import main as db_duckdb
 
     if base is None:
         base, _ = db_duckdb.snapshot()
     counts = {"written": 0, "unchanged": 0}
     tables: List[pa.Table] = []
-    for year in past_seasons():
+    for year in past_seasons(index):
         path = _season_table(base, year)
         if path is None:
             continue
@@ -177,16 +184,16 @@ def _table_path(base: str, year: int, table: str) -> Optional[str]:
     return path
 
 
-def copy_past_inputs(base: Optional[str] = None, write: Write = _put) -> Dict[str, int]:
+def copy_past_inputs(index: Any, base: Optional[str] = None, write: Write = _put) -> Dict[str, int]:
     """Copy the past inputs above; returns the counts ``written`` and ``unchanged``.
-    ``base`` and ``write`` as ``copy_past_seasons``'s."""
+    ``index``, ``base`` and ``write`` as ``copy_past_seasons``'s; the index header is
+    ``index``'s."""
     import json
 
     import orjson
 
     from src.db_duckdb import main as db_duckdb
     from src.google import storage
-    from src.google.publish import Manifest
     from src.site import home
     from src.site.records_files import summary_key
     from src.site.records_publish import ALL_TIME_STARTED
@@ -200,7 +207,7 @@ def copy_past_inputs(base: Optional[str] = None, write: Write = _put) -> Dict[st
 
     events: List[pa.Table] = []
     teams: set = set()
-    for year in past_seasons():
+    for year in past_seasons(index):
         path = _table_path(base, year, "events")
         if path is not None:
             events.append(pq.read_table(path))
@@ -216,7 +223,7 @@ def copy_past_inputs(base: Optional[str] = None, write: Write = _put) -> Dict[st
         put(PAST_EVENTS_KEY, parquet.table_bytes(parquet.arrow_table([], EventORM)))
     put(TEAM_EVENT_TEAMS_KEY, json.dumps(sorted(teams)).encode("utf-8"))
     bucket = storage._bucket()
-    for year in past_seasons():
+    for year in past_seasons(index):
         blob = bucket.get_blob(summary_key(year))
         if blob is not None:
             put(records_key(year), blob.download_as_bytes())
@@ -224,10 +231,7 @@ def copy_past_inputs(base: Optional[str] = None, write: Write = _put) -> Dict[st
     if marker is not None:
         put(ALL_TIME_STARTED_KEY, marker.download_as_bytes())
     put(PREV_SEASON_KEY, orjson.dumps(home.prev_season(constants.CURR_YEAR)))
-    # A pipeline that has never published has no manifest: its first write starts from
-    # the empty one (``storage.update_manifest``), as this header does.
-    manifest = storage.read_manifest() or Manifest()
-    header = {"hist_epoch": manifest.hist_epoch, "hist_epochs": manifest.hist_epochs}
+    header = {"hist_epoch": index.hist_epoch, "hist_epochs": index.hist_epochs}
     put(INDEX_HEADER_KEY, json.dumps(header, sort_keys=True).encode("utf-8"))
     print(f"SEED COPY past inputs written={counts['written']} unchanged={counts['unchanged']}")
     return counts
@@ -238,8 +242,20 @@ def main() -> None:
 
     sentry.init()
     with failures.run("job-reprocess", long=True):
-        copy_past_seasons()
-        copy_past_inputs()
+        index = pipeline_index()
+        copy_past_seasons(index)
+        copy_past_inputs(index)
+
+
+def pipeline_index() -> Any:
+    """The pipeline's index in Google's storage, which the copy is made from. A pipeline that
+    has never published has no manifest: its first write starts from the empty one
+    (``storage.update_manifest``), as the copy does then (no season trailing, the global
+    epoch)."""
+    from src.google import storage
+    from src.google.publish import Manifest
+
+    return storage.read_manifest() or Manifest()
 
 
 if __name__ == "__main__":

@@ -17,10 +17,12 @@ production is brought from the second to the first:
 
 - `--prepare` first finishes a record a ship left in progress (a `switching` record is put back,
   a `returning` one taken to the end of the way back), writes the record `tick` if there is none,
-  and, under `watcher` from a settled tick, checks the preconditions from the stores themselves
-  (`preconditions`: Google's index past the trailing season's window close, this release's
-  `--list watcher` without SEASON_WIDE_FIELDS, the tick wrote the index last) and moves the record
-  to `switching` at `prepared`. A precondition that is false changes nothing and fails the step.
+  and, under `watcher` from a settled tick, checks the precondition from the record
+  (`preconditions`: the tick wrote the index last), prints what the switch starts from
+  (`starting`: the trailing season Google's index still names, whose window close the grant then
+  queues, and whether this release writes the old fields embedded or left out) and moves the
+  record to `switching` at `prepared`. A precondition that is false changes nothing and fails the
+  step.
 - `--switch`, from `prepared`: `refusing` (the roll turned the server's refusal on), `paused` (the
   five scheduler jobs), `drained` (no run open by its record, `run_window.run_open`, and no Cloud
   Run execution running but the adoption's), `adopted` (the adoption job), `holder` (the API
@@ -41,7 +43,6 @@ the tests' world in test_writer_switch.py). The clock is `_now` and `_sleep`, wh
 """
 import argparse
 import collections
-import importlib.util
 import json
 import os
 import re
@@ -62,7 +63,6 @@ import writer_state  # noqa: E402
 
 REPO = HERE.parents[3]
 CONTRACT = REPO / "backend" / "tests" / "data" / "watcher_production_contract.json"
-YEAR_PATH = REPO / "backend" / "src" / "google" / "year_path.py"
 CALENDAR_KEY = "watcher/calendar.json"
 TEAMS_RECORD_KEY = "state/row_store/main/teams.json"
 SEASON_WIDE = "SEASON_WIDE_FIELDS"
@@ -127,39 +127,34 @@ def _at(text):
     return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
-def _year_from_path():
-    spec = importlib.util.spec_from_file_location("year_path", YEAR_PATH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.year_from_path
+def preconditions(record):
+    """Step 0, read from the switch record: None, or Refused naming what is false: the record
+    is a settled tick whose index the tick wrote last.
 
-
-def preconditions(record, google_index, listed, curr_year):
-    """Step 0, read from the stores: None, or Refused naming the first that is false.
-
-    - Google's `manifest.json`, the index the adoption copies, is past the trailing season's
-      window close: `trailing_year` null and no entry of that season but its Parquet tables
-      (the design details, step 0; the dropped event `event/2026mnbt2` among the entries gone);
-    - this release's `python3 -m src.settings --list watcher` names no SEASON_WIDE_FIELDS (the
-      release is past season-file ship 3);
-    - the record is a settled tick whose index the tick wrote last."""
-    trailing = curr_year - 1
-    if google_index.get("trailing_year") is not None:
-        raise Refused(f"Google's manifest.json has trailing_year {google_index['trailing_year']}: "
-                      f"the window close of {trailing} has not run")
-    year_of = _year_from_path()
-    left = sorted(k for k in google_index.get("blobs", {}) if year_of(k) == trailing and not k.startswith("parquet/"))
-    if left:
-        raise Refused(f"Google's manifest.json still names {len(left)} entries of {trailing} beside its tables"
-                      f" ({', '.join(left[:3])}): the window close of {trailing} has not run")
-    if SEASON_WIDE in listed:
-        raise Refused(f"this release's `src.settings --list watcher` names {SEASON_WIDE}: season-file ship 3"
-                      " has not shipped")
+    The switch waits neither for the trailing season's window close nor for season-file ship 3
+    (the owner's decision of Fri 2026-12-25): a watcher started before the close keeps the
+    trailing season live until its close's result is installed, and the grant queues the close
+    (`past.ts` `closeDue`, from what the first ready watcher holds); a release that still lists
+    SEASON_WIDE_FIELDS writes the old fields embedded, as the tick does, production giving the
+    setting no value (`watcher_deploy.container_settings`). `starting` says which, in the log."""
     if (record["writer"], record["step"]) != ("tick", "settled"):
         raise Refused(f"the switch record is {record['writer']} {record['step']}, not a settled tick")
     if record["index_last_written_by"] != "tick":
         raise Refused(f"the switch record has the index last written by {record['index_last_written_by']}")
     return None
+
+
+def starting(google_index, listed):
+    """The ship-log line of what a switch starts from: the trailing season Google's
+    `manifest.json` (the index the adoption copies) still names (`none` once its window close
+    has run; else the grant queues the close), and the mode this release's watcher writes live
+    seasons' files in: `embedded` while its `--list watcher` names SEASON_WIDE_FIELDS (the
+    release's default, which production never overrides), `left_out` once season-file ship 3
+    has removed the setting."""
+    trailing = google_index.get("trailing_year")
+    mode = "embedded" if SEASON_WIDE in listed else "left_out"
+    return (f"writer-switch: starting trailing_year={'none' if trailing is None else int(trailing)}"
+            f" season_wide_fields={mode}")
 
 
 def holder(api):
@@ -287,11 +282,11 @@ class Switch:
             self._return(rolled_by_ship=False)
         if data_writer == "watcher" and self.record["writer"] == "tick":
             try:
-                preconditions(self.record, self.ops.google_manifest(), self.ops.list_watcher(),
-                              self.ops.curr_year)
+                preconditions(self.record)
             except Refused as e:
                 self.say(f"writer-switch: refused: {e}")
                 raise
+            self.say(starting(self.ops.google_manifest(), self.ops.list_watcher()))
             self._move("prepared")
 
     def switch(self, data_writer):

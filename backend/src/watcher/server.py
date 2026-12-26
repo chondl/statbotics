@@ -1,5 +1,6 @@
 """The calls the grant makes to the watcher's container, on port 8080 (the interface of
-units 4 and 6): ``GET /ready`` (200 once rebuilt), ``POST /stop``, ``POST /freeze``,
+units 4 and 6): ``GET /ready`` (200 once rebuilt, ``{"ready": true, "live_years": [...]}``,
+the seasons computed whole), ``POST /stop``, ``POST /freeze``,
 ``POST /resync``, ``POST /changed`` (``{"paths": {path: sha256}}``), ``POST /past`` (a
 past-season run's result, ``{"year", "serial", "epoch", "close", "rows"}``) and ``GET /past``
 (the installs of those results: ``{"finished": [{"year", "serial"}], "installing": […]}``).
@@ -62,7 +63,9 @@ def answer(watcher: Any, calls: Calls, method: str, path: str, body: bytes, wait
         if not watcher.ready:
             return 503, {"ready": False}
         watcher.ready_seen()
-        return 200, {"ready": True}
+        # The seasons computed whole (`Watcher.years`, from the past copy): the grant reads
+        # whether a trailing season past its window's close is still held, so its close owed.
+        return 200, {"ready": True, "live_years": watcher.years()}
     if method == "GET" and path == "/past":
         # The installs of the results handed over: those finished (rows sent, index written,
         # files settled), which the grant then lets go, and those still installing.

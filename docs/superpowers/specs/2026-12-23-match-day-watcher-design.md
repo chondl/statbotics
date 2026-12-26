@@ -50,7 +50,7 @@ build proceeds on the option recommended for each.
   changes about 2,440 more rows. In prepared files they are kept in files of their own, the
   season figures file and the team figures parts of
   [the season-file design](2026-12-23-season-file-design.md), so one score writes 45 files
-  (61 writes with the index, team part files and live copies; measured, `make
+  (60 writes with the index, team part files and live copies; measured Fri 2026-12-25, `make
   season-file-volume`).
 - **The starter** is a small Cloudflare Worker that asks TBA when the watcher is not
   running, starts and stops the watcher, purges Cloudflare's copies of changed files, and
@@ -296,8 +296,9 @@ take over in seconds. **As built** the tick runs again from its last snapshot.
 **Recommendation (a)** until the rehearsal and the first weeks of 2027 show how often hosts
 restart; none was seen in 85 minutes of measurement. **The build proceeds on (a).** The short
 measurement of Fri 2026-12-25 measured a whole restart at 192 s to the first write and its
-changes up to 361 s to the API: the restart's choice, with those figures, is
-[the watcher-in-production design's](2026-12-24-watcher-in-production-design.md#choice-a-host-restart-during-play).
+changes up to 361 s to the API: the owner accepted that lateness on Fri 2026-12-25, with
+restarts counted in weeks 1 and 2 of 2027
+([the watcher-in-production design](2026-12-24-watcher-in-production-design.md#a-host-restart-during-play-accepted)).
 
 ### Choice 4: how often events further away are asked
 

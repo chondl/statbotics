@@ -119,6 +119,9 @@ class _Watcher:
     def ready_seen(self):
         pass
 
+    def years(self):
+        return [2026, 2027]
+
     def stop(self):
         pass
 
@@ -147,8 +150,10 @@ class _Calls(server.Calls):
 def test_the_watcher_answers_the_grants_calls_as_written():
     for call in GRANT["grant_to_container"]:
         body = b"" if call["body"] is None else json.dumps(call["body"]).encode()
-        status, _ = server.answer(_Watcher(), _Calls(), call["method"], call["path"], body)
+        status, answer = server.answer(_Watcher(), _Calls(), call["method"], call["path"], body)
         assert status == call["status"], call
+        if "answer" in call:
+            assert answer == call["answer"], call
 
 
 class _PastWatcher(_Watcher):
