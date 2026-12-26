@@ -70,7 +70,26 @@ type Report =
   | { error: unknown; kind: "uncaught-error" | "caught-error"; page: string }
   | { path: string; status: string; page: string; read?: ReadNote }
   | { recovered: RecoveredRead; kind: "stale-index-recovered"; page: string }
-  | { silent: StoreSilent; kind: "store-silent"; page: string };
+  | { silent: StoreSilent; kind: "store-silent"; page: string }
+  | { mismatch: FiguresMismatch; kind: "season-figures-mismatch"; page: string };
+
+// An event file and a season figures file of two publishes that a page read again to match
+// (the season-file design's Choice 3), as the note's maker gives it with its log line's title
+// and first step (core/seasonFigures.ts mismatchNote: the texts live with the event pages'
+// code, not in the scripts every page loads). One line a browser a day, keyed whatever the
+// file; MISMATCHES_KEY counts every pair the browser met since its last line, which the line
+// carries as `mismatches`, so the lines give how often visitors waited, not only how many
+// browsers did.
+export type FiguresMismatch = {
+  path: string;
+  waitedMs: number;
+  reread: "season-figures" | "both";
+  outcome: "data" | "status-line";
+  read: "page" | "intent";
+  title: string;
+  firstStep: string;
+};
+export const MISMATCHES_KEY = "statbotics.errors.v1:figures-mismatches";
 
 // A page read past a browser store that had not answered within STORE_SILENT_MS, and how the
 // read ended (core/store.ts StoreSilent, repeated here).
@@ -394,6 +413,7 @@ function fingerprintOf(r: Report, u: Uncaught | null): string[] {
   if ("path" in r) return ["status-line", fileKind(r.path), r.status];
   if ("recovered" in r) return RECOVERED_FINGERPRINT;
   if ("silent" in r) return STORE_SILENT_FINGERPRINT;
+  if ("mismatch" in r) return [r.kind];
   const v = u === null ? formatted(r) : u;
   return "error" in v ? ["error", describe(v.error)] : v.fingerprint;
 }
@@ -498,6 +518,13 @@ export function makeErrorReports(deps: ErrorReportDeps) {
     if (!sentry) return;
     const u = "error" in r ? formatted(r) : null;
     const fingerprint = fingerprintOf(r, u);
+    // Every pair of two publishes met is counted, sent or not; a line carries the count.
+    let mismatches = 0;
+    if ("mismatch" in r) {
+      const stored = readStored(MISMATCHES_KEY);
+      mismatches = (typeof stored === "number" && stored >= 0 ? stored : 0) + 1;
+      writeStored(MISMATCHES_KEY, mismatches);
+    }
     // The daily limit counts each file of a status line apart, though they share an issue.
     if (!allowed("path" in r ? ["status-line", r.path, r.status] : fingerprint)) return;
     if ("path" in r) {
@@ -552,6 +579,24 @@ export function makeErrorReports(deps: ErrorReportDeps) {
         outcome: s.outcome,
         read: s.read,
       });
+      void sentry.flush();
+      return;
+    }
+    if ("mismatch" in r) {
+      const m = r.mismatch;
+      sentry.logger.warn(m.title, {
+        part: "pages",
+        kind: r.kind,
+        subject: cap(m.path, TAG_MAX),
+        page: r.page,
+        first_step: m.firstStep,
+        waited_ms: String(Math.round(m.waitedMs)),
+        reread: m.reread,
+        outcome: m.outcome,
+        read: m.read,
+        mismatches: String(mismatches),
+      });
+      writeStored(MISMATCHES_KEY, 0);
       void sentry.flush();
       return;
     }
@@ -647,6 +692,11 @@ export function makeErrorReports(deps: ErrorReportDeps) {
     reportStoreSilent(silent: StoreSilent): void {
       offer({ silent, kind: "store-silent", page: pagePath() });
     },
+    // A pair of two publishes read again to match: kept until reports start, then sent
+    // under the same limits, and counted (MISMATCHES_KEY) whether sent or not.
+    reportFiguresMismatch(mismatch: FiguresMismatch): void {
+      offer({ mismatch, kind: "season-figures-mismatch", page: pagePath() });
+    },
     start,
   };
 }
@@ -695,6 +745,12 @@ export function reportRecoveredRead(recovered: RecoveredRead): void {
 // (the store calls it, wired in storage.tsx).
 export function reportStoreSilent(silent: StoreSilent): void {
   collector().reportStoreSilent(silent);
+}
+
+// A pair of two publishes an event or match page read again to match (core/seasonFigures.ts,
+// wired in api/rejoin.ts): kept until reports start, then sent.
+export function reportFiguresMismatch(mismatch: FiguresMismatch): void {
+  collector().reportFiguresMismatch(mismatch);
 }
 
 // Called by _app.tsx once the page's content is drawn: loads Sentry's library and sends what

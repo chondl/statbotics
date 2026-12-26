@@ -21,13 +21,18 @@
   },
   "$defs": {
     "season_figures_file": {
-      "description": "season_figures/{year}: year exactly as _read_event embeds it (Year.to_dict()), and the normalised-EPA table, null for a season with no season team.",
+      "description": "season_figures/{year}: year exactly as _read_event embeds it (Year.to_dict()), and the normalised-EPA table, null for a season with no season team. A live season's file also names event_digests: each event file of the season, by event key, by the digest the same publish's index names it by (the first 12 hex digits of the SHA-256 of its compressed bytes); a page joins an event file only with the file naming its digest (Choice 3). A past season's file names none.",
       "type": "object",
       "required": ["year", "norm_epa"],
       "additionalProperties": false,
       "properties": {
         "year": { "$ref": "#/$defs/year" },
-        "norm_epa": { "$ref": "#/$defs/norm_epa_table" }
+        "norm_epa": { "$ref": "#/$defs/norm_epa_table" },
+        "event_digests": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": { "^\\d{4}[a-z0-9]+$": { "type": "string" } }
+        }
       }
     },
     "norm_epa_table": {

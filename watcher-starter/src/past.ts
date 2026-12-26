@@ -10,7 +10,12 @@
 //   the same body): on a watch day only once a nightly pass that began after the result came
 //   has ended, so the nightly check and the running watcher always read the same past copy and
 //   no match day's cycle carries a whole render; on a day without play at once when no pass
-//   runs.
+//   runs. Handed, it is kept until the watcher reports its install finished (`GET /past`: the
+//   season's rows sent, the index written, the files settled), and handed again to the next
+//   watcher if the one it was handed to ends first; no run of its season starts meanwhile.
+// - A request equal to one already queued and not running is dropped; one run of a window
+//   close the grant had to drop makes the season's next run a window close; a run past
+//   PAST_RUN_LIMIT_MS is stopped, as a run that ended without a result.
 // - A run whose container ends without a result is the failure `past-run-ended` of the source
 //   `past-season-run` (subject the season), in failures/past-season-run.json: its request runs
 //   once more, then is dropped. A result of the season clears it.
@@ -21,15 +26,22 @@ import type { Request } from "./requests";
 export const PAST_ENTRYPOINT = ["python", "-m", "src.watcher.past_run"];
 // How many runs of one request end without a result before it is dropped.
 export const PAST_TRIES = 2;
+// How long a run may take before the grant stops its container, which then counts as a run
+// ended without a result: the reprocess job's hour, which its run lines are judged against.
+export const PAST_RUN_LIMIT_MS = 3_600_000;
 const INSTANCE = /^past-([0-9]{4})-([1-9][0-9]*)$/;
 
 export type Queued = { id: string; year: number; close: boolean; rows_only: boolean; by: string; at: string; ended: number };
-export type PastRun = { name: string; id: string; year: number; serial: number; done: boolean; starting?: boolean };
+// `started_ms`: when its container was started (the time limit counts from it); `stopping`:
+// the grant stopped it at its limit.
+export type PastRun = { name: string; id: string; year: number; serial: number; done: boolean; starting?: boolean; started_ms?: number; stopping?: boolean };
 export type PastResult = { year: number; serial: number; epoch: number; close: boolean; rows: true | "whole" };
-// A result waiting for the watcher, with the nightly pass it must wait for on a watch day: the
+// A result kept for the watcher, with the nightly pass it must wait for on a watch day: the
 // date of the last pass begun when it came, and whether that pass was still running then (its
-// end is then enough).
-export type Waiting = { result: PastResult; night: string | null; during_pass: boolean };
+// end is then enough). `handed`: the watcher instance it was handed to, which keeps it until
+// that watcher reports its install finished (`GET /past`); absent, it is still to hand (never
+// handed, or the instance it was handed to ended first).
+export type Waiting = { result: PastResult; night: string | null; during_pass: boolean; handed?: string };
 
 export type PastState = {
   queue: Queued[];
@@ -42,11 +54,28 @@ export type PastState = {
   // The last trailing season whose window close was queued, or known done (null before the
   // grant's first cycle).
   closed: number | null;
+  // A trailing season whose window close was dropped after PAST_TRIES runs ended without a
+  // result: the next past-season run of that season is a window close (absent in a state saved
+  // before it was kept: none).
+  close_owed?: number | null;
   // The source `past-season-run`'s record: its failures stand until a result of the season.
   record: Record<string, Note>;
 };
 
-export const freshPast = (): PastState => ({ queue: [], running: null, serial: 0, results: [], taken: [], closed: null, record: {} });
+export const freshPast = (): PastState => ({ queue: [], running: null, serial: 0, results: [], taken: [], closed: null, close_owed: null, record: {} });
+
+// Whether a result of `year` is kept for the watcher (handed or not, not yet reported
+// installed): no run of the season starts meanwhile, so a second run never reads the season's
+// epoch before the first's result is installed and writes files under an epoch pages read.
+export function resultKept(state: PastState, year: number): boolean {
+  return state.results.some((w) => w.result.year === year);
+}
+
+// Whether `r` asks what a request already queued and not running asks (the same season, close
+// and rows-only): it would run whole a second time for nothing.
+export function sameAsQueued(state: PastState, r: { year: number | null; close: boolean; rows_only: boolean }): boolean {
+  return state.queue.some((q) => q.id !== state.running?.id && q.year === r.year && q.close === r.close && q.rows_only === r.rows_only);
+}
 
 export function queued(r: Request): Queued {
   return { id: r.id, year: r.year as number, close: r.close, rows_only: r.rows_only, by: r.by, at: r.at, ended: 0 };
@@ -91,13 +120,30 @@ export function handable(w: Waiting, watch: boolean, nightly: { date: string | n
   return w.during_pass || nightly.date !== w.night;
 }
 
-// Whether a window close is queued, running or its result not yet handed: no nightly pass
-// starts meanwhile (the watcher's `/freeze` answers 409 until the handed result is installed).
+// Whether a window close is queued, running or its result not yet reported installed: no
+// nightly pass starts meanwhile.
 export function closePending(state: PastState): boolean {
   return state.queue.some((q) => q.close) || state.results.some((w) => w.result.close);
 }
 
 export type Reply = { status: number; body: unknown };
+
+// The results a watcher's `GET /past` answer reports finished, or null when the answer is not
+// of the contract's shape (`{"finished": [{"year", "serial"}], "installing": [...]}`).
+export function finishedOf(text: string): { year: number; serial: number }[] | null {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const finished = (obj as { finished?: unknown } | null)?.finished;
+  const installing = (obj as { installing?: unknown } | null)?.installing;
+  const shaped = (xs: unknown) =>
+    Array.isArray(xs) && xs.every((x) => typeof x === "object" && x !== null && Number.isInteger((x as PastResult).year) && Number.isInteger((x as PastResult).serial));
+  if (!shaped(finished) || !shaped(installing)) return null;
+  return (finished as { year: number; serial: number }[]).map((x) => ({ year: x.year, serial: x.serial }));
+}
 
 // A run's result, checked: null when it is accepted, else the answer refusing it.
 export function refusal(state: PastState, instance: string, body: unknown, current: number, cal: number): Reply | null {

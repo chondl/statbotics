@@ -43,8 +43,18 @@ cases), and the counts were measured with it kept.
 
 ```json
 {"year": { "...": "Year.to_dict(), as _read_event embeds it" },
- "norm_epa": {"epa": [101 numbers], "norm": [101 numbers]}}
+ "norm_epa": {"epa": [101 numbers], "norm": [101 numbers]},
+ "event_digests": {"2027casj": "3f9a0c1b2d4e", "...": "a live season's every event file"}}
 ```
+
+- `event_digests` (Choice 3, a live season's file only): `season_figures.event_digests`, for
+  every event of the season with a file, the digest the publish's index names it by
+  (`publish.content_hash` of the bytes built in the same publish, else of the version the
+  writer publishes over: the tick's `Manifest.hash_for` of the index it read, the watcher's
+  `Files.planned`). Built after the event files in `write_objs`, `render_site_blobs`
+  (`digest_of`) and `files.render_current`, whose gate also builds it whenever an event file
+  is built. Past seasons' files (the fill's, a reprocess's, window close's) have none, so
+  their bytes are unchanged.
 
 - `year` is `Year.to_dict()` (`backend/src/db/models/year.py`). `norm_epa` is the table of
   `get_epa_to_norm_epa_func` (`backend/src/models/epa/unitless.py`), `null` for a season with
@@ -213,7 +223,40 @@ the open case, and only for an event file without the old fields.
 
 ### Mixed publishes (Choice 3)
 
-Measured by joining each case's later event files with the earlier season figures file:
+Decided Thu 2026-12-24: a page joins only matching files. What a page does:
+
+- **The digest of what it holds.** The reader (`core/reader.ts`, `digest` dependency, Web
+  Crypto's SHA-256 in `storage.tsx`) takes the digest of the bytes of every event file
+  without the old fields (no `year`; one with them is never joined and costs none), wherever
+  read (live copy, index, probe, the head script's early read), as `digest` on the read's
+  result; the store keeps it in the record (`digest` beside `address`) and gives it with a
+  stored copy. A copy stored by an earlier build has none and matches nothing.
+- **The check** (`matching` in `core/seasonFigures.ts`): the season figures file's
+  `event_digests` names the event file's digest. Only an event file without the old fields
+  is joined, so only it is checked.
+- **The read again** (`rejoined`): `store.readCurrent` over `reader.readCurrent`: the index
+  at `manifest.bin?fresh=<ms>` (shared while in flight, then the held index), and in one stage
+  after it the season figures file and, unless that index names the event file in hand by
+  its digest (`digestOfUrl` of the versioned key), the event file. Each file read is kept and
+  made the memo's copy. Through one index they match; should they not, the status line names
+  the season figures file (`httpStatus` 200), and nothing of the two publishes is drawn. Intent
+  reads do the same (`readIntentEventFile`).
+- **The note** `season-figures-mismatch` (`errorReports.ts`): a log line, level warn, at most
+  one a browser a UTC day (fingerprint `["season-figures-mismatch"]`), one of the page load's
+  five reports; attributes `subject`, `page`, `first_step`, `waited_ms`, `reread`
+  (`season-figures` or `both`), `outcome` (`data` or `status-line`), `read` (`page` or
+  `intent`), `mismatches` (the count kept at `statbotics.errors.v1:figures-mismatches`, every
+  pair since the browser's previous line, reset when a line is sent). `make figures-mismatch
+  [DAYS=7]` (`sentry_setup.py figures-mismatch`) prints, by Pacific day, the browsers, the
+  pairs, the wait's median, 90th percentile and maximum, and the lines that ended in the
+  status line.
+- **The watcher's index** (`files.held_together`, `watcher.own_keys`): every event file of a
+  season the cycle changed rides in the batch with its season figures file, and a failed
+  upload of either holds the season's season figures file and event files of the batch out
+  of that index write, to be handed over again.
+
+Measured by joining each case's later event files with the earlier season figures file
+(what a page would have drawn without the check):
 
 | Case | Team-event normalised EPA values differing | By at most | Percentiles moved |
 |---|---|---|---|
@@ -389,13 +432,11 @@ addresses a cycle to about 20.
 - **Choice 2**: the copy is `get_norm_epa`'s interpolation and `r()`. Under (b) the event page
   reads a 41.5 KB list (measured, 2026) changing every score; under (c) 258 event files keep
   changing with every score (measured).
-- **Choice 3**: the measurements are in "Mixed publishes". Under (b) each event file carries
-  `written`, the publish number of its last write (it changes only when the file does, so no
-  extra writes), and the season figures file a map of each event's last publish number
-  (about 343 entries, about 2 KB compressed, estimated); the page compares them after both
-  arrive and reads the older at an address no cache holds (as the reader reads the index
-  after a 404), one R2 read; a publish caught between its event files and its season figures
-  file needs a rule (read again, or show the status line), to be designed with it.
+- **Choice 3** (decided: join only matching files): how it is built is in "Mixed
+  publishes". A publish is told by the event file's digest, which the index already names
+  and both writers compute alike, so the watcher's files stay equal to the tick's and no
+  field is added to event files; the event digests are about 4.3 KB compressed (estimated
+  over 343 made-up keys).
 
 ## Adversarial review (folded in)
 

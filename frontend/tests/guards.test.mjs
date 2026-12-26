@@ -400,13 +400,21 @@ test("no page reads an old field but from a file that carries them: other event 
   const eventReads = files.find((f) => f.rel === "api/core/seasonFigures.ts").text;
   assert.match(
     eventReads,
-    /export async function readEventFile[\s\S]*?if \(e\.status === "ok" && carriesSeasonFigures\(e\.data\)\) return e;\s*return joinSeasonFigures\(e, await figures\);/
+    /export async function readEventFile[\s\S]*?if \(e\.status === "ok" && carriesSeasonFigures\(e\.data\)\) return e;\s*const f = await figures;\s*if \(e\.status !== "ok" \|\| f\.status !== "ok" \|\| matching\(key, e, f\)\) return joinSeasonFigures\(e, f\);\s*return rejoined\(key, e, rejoin\);/
   );
+  // Choice 3: a pair read again is joined only when it matches; otherwise the status line.
+  assert.match(eventReads, /const apart = [^;]*!matching\(key, event, figures\);[\s\S]*?apart\s*\?\s*\{ status: "missing"/);
   const teamYear = files.find((f) => f.rel === "api/core/teamYear.ts").text;
   assert.doesNotMatch(teamYear, /\.norm\b|event\.year\b|\bevents?\[[^\]]*\]\.year\b/);
   // Every event page and match page reads through getEvent, whose data is readEventFile's;
-  // an intent read toward one is given it (pageReads.ts's readPageFirst).
-  assert.deepEqual(where(/\breadEventFile!?\(/), ["api/core/pageReads.ts", "api/core/seasonFigures.ts", "api/event.tsx"]);
+  // an intent read toward one is given it (pageReads.ts's readPageFirst, from
+  // intentPageReads.ts).
+  assert.deepEqual(where(/\breadEventFile!?\(/), [
+    "api/core/pageReads.ts",
+    "api/core/seasonFigures.ts",
+    "api/event.tsx",
+    "api/intentPageReads.ts",
+  ]);
   assert.deepEqual(where(/\bgetEvent\(/).filter((f) => f.startsWith("api/")), ["api/event.tsx", "api/match.tsx"]);
   // team.norm_epa: read by no page.
   assert.deepEqual(where(/\bteam\??\.norm_epa\b/), []);
@@ -447,7 +455,7 @@ test("every read of an event file goes through an entry point that installs the 
     "api/core/teamYear.ts",
   ]);
   const outside = files.filter((f) => !f.rel.startsWith("api/core/") && new RegExp(EVENT_FILE_READERS.source).test(f.text));
-  assert.deepEqual(outside.map((f) => f.rel).sort(), ["api/event.tsx", "api/storage.tsx", "api/team.tsx"]);
+  assert.deepEqual(outside.map((f) => f.rel).sort(), ["api/event.tsx", "api/intentPageReads.ts", "api/storage.tsx", "api/team.tsx"]);
   assert.deepEqual(outside.flatMap(readsWithoutInstall), []);
   // The rule sees what it must: a new fetcher reading an event file with no install.
   const breach = {

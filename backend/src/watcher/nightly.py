@@ -65,7 +65,7 @@ from src.watcher import grant as grant_mod
 from src.watcher import sweep as sweep_mod
 from src.watcher.answers import Answers, Held, body_sha
 from src.watcher.asking import Ask
-from src.watcher.past import Past
+from src.watcher.past import Past, live_years
 from src.watcher.rows import names
 from src.watcher.watcher import frozen_key
 
@@ -309,8 +309,9 @@ def keep_frozen(store: Any, frozen: List[Frozen], night: str) -> List[str]:
 
 def keep_index(store: Any, night: str) -> Optional[str]:
     """The watcher's manifest object under the night's date; the key, or None when the key
-    already holds it. An absent manifest object is an error: the pass runs only beside a
-    watcher that has written one."""
+    already holds it. An absent manifest object is an error: the adoption writes it at the
+    writer switch and every watcher keeps it, so it exists every night after (a watcher
+    running or not)."""
     source = files_mod.manifest_key()
     got = store.read(source)
     if got is None:
@@ -417,6 +418,28 @@ class SheetBucket:
         return None
 
 
+LAST_FULL_TRIES = 5
+
+
+def _record_full_fetch(store: Any, year: int, night: str) -> None:
+    """``year``'s full fetch on ``night`` into ``watcher/avatars/last_full``, read just before
+    and written over the ETag read: a past-season run and a nightly pass may each record a
+    season's at once (each its own season), so a write that lost to the other is read again
+    and made again, ``LAST_FULL_TRIES`` in all, then raised."""
+    from src.watcher.store import StoreConflict
+
+    for _ in range(LAST_FULL_TRIES):
+        state, etag = _read_state(store, LAST_FULL_KEY)
+        state = dict(state or {})
+        state[str(year)] = night
+        try:
+            _write_state(store, LAST_FULL_KEY, state, etag)
+            return
+        except StoreConflict:
+            continue
+    raise StoreConflict(f"{LAST_FULL_KEY}: changed under each of {LAST_FULL_TRIES} tries; {year}'s full fetch not recorded")
+
+
 def _media(path: str, etag: Optional[str]) -> Any:
     from src.tba.read_tba import get_media
 
@@ -441,7 +464,7 @@ def icons(
     (a past-season run's own season, as the reprocess job's `avatars.write_past_icons`)."""
     fetch = fetch or _media
     bucket = SheetBucket()
-    last_full, last_full_etag = _read_state(store, LAST_FULL_KEY)
+    last_full, _ = _read_state(store, LAST_FULL_KEY)
     last_full = last_full or {}
     out: Dict[str, Any] = {"years": []}
     forced = full
@@ -490,7 +513,7 @@ def icons(
         _write_state(store, avatars_key(year), {"paths": new_paths}, etag)
         if full:
             last_full[str(year)] = night
-            last_full_etag = _write_state(store, LAST_FULL_KEY, last_full, last_full_etag)
+            _record_full_fetch(store, year, night)
         failures.count("avatars_read", len(found))
         failures.count("avatar_paths_failed", failed)
         failures.count("icon_files_written", len(written))
@@ -512,15 +535,16 @@ def icons(
 # --- the whole pass ----------------------------------------------------------------------
 
 
-def run_pass(
-    store: Any, years: List[int], curr: int, now: datetime, post: Optional[Callable[..., Any]] = None
-) -> Result:
+def run_pass(store: Any, curr: int, now: datetime, post: Optional[Callable[..., Any]] = None) -> Result:
     """The nightly pass, inside its run (source ``watcher-nightly``): the check, the health
     checks, the dated copies, TBA asked afresh, the tables, the report to the grant, the icons
-    and the recheck of one past season. ``now``: the calendar time of the pass (its night is
-    its UTC date)."""
+    and the recheck of one past season. The seasons it computes are the watcher's
+    (`past.live_years`, from the past copy). ``now``: the calendar time of the pass (its night
+    is its UTC date). On a night with no watcher running, the frozen answers are those the
+    last watcher wrote when it stopped (`Watcher.finish`), after its last writes."""
     night = now.astimezone(timezone.utc).date().isoformat()
     with failures.run("watcher-nightly", long=True):
+        years = live_years(curr, Past.read(store))
         result, computed, teams, answers = check(store, years, curr)
         health(computed)
         keep_frozen(store, result.frozen, night)

@@ -46,7 +46,6 @@ import zstandard
 
 import src.constants as constants
 from src import clock, failures
-from src.data import trailing
 from src.data.utils import objs_type
 from src.db.models import Team
 from src.google import storage
@@ -57,8 +56,15 @@ from src.watcher.answers import Answers
 from src.watcher.asking import Ask
 from src.watcher.config import Settings
 from src.watcher.grant import Keeper
-from src.watcher.lines import CycleLines
+from src.watcher.lines import CycleLines, process_memory_mb
+from src.watcher.past import live_years
 from src.watcher.writers import OWN, SEASON, Batch, Outcome, Writer
+
+# The cycle's steps timed on its line (`lines.FIELDS`).
+STEPS = ("ask_s", "compute_s", "plan_s", "build_s", "render_s", "handover_s")
+# Which of them each step of `handover.order` counts toward.
+STEP_OF = {handover.PLAN: "plan_s", handover.BUILD: "build_s", handover.RENDER: "render_s",
+           handover.HAND_ROWS: "handover_s", handover.HAND_FILES: "handover_s"}
 
 
 def frozen_key(year: int) -> str:
@@ -112,6 +118,31 @@ class Pending:
     rows_ms: Optional[int] = None
     files_ms: Optional[int] = None
     reported: Set[str] = field(default_factory=set)
+
+
+@dataclass
+class Installing:
+    """A past-season result taken from ``past_waiting``: installed in the private bucket (a
+    recomputed season) or not needing it (``rows: "whole"``), and what its install still owes:
+    the season's rows (``rows``: the keys handed over and not yet written; None, to hand over
+    at the next cycle), its index write and fixed-name files (``index_due``: to hand over;
+    ``files``: handed over and not yet written; the season's entries leave the index in that
+    write, `Files.dropping`). ``finished`` once it owes nothing; ``reported`` once the grant
+    was told (``GET /past``), after which the grant lets the result go. Until then the grant
+    keeps the result and hands it to every new watcher, whose install of it writes only what
+    differs."""
+
+    result: Dict[str, Any]
+    fixed: Dict[str, bytes] = field(default_factory=dict)
+    index_due: bool = False
+    rows: Optional[Set[Any]] = None
+    files: Set[str] = field(default_factory=set)
+    finished: bool = False
+    reported: bool = False
+
+    @property
+    def key(self) -> Tuple[int, int]:
+        return (self.result["year"], self.result["serial"])
 
 
 class Watcher:
@@ -168,6 +199,12 @@ class Watcher:
         self.stopped = False
         self.resync_next = False
         self.cycle_n = 0
+        # The rebuild's seconds (on every cycle line) and this cycle's steps' seconds.
+        self.rebuild_s = 0.0
+        self._steps: Dict[str, float] = {k: 0.0 for k in STEPS}
+        # The writers' totals at the last cycle line (`_written_totals`): the next line gives
+        # what was written since.
+        self._line_totals = self._written_totals()
         self._had_right = False
         self._grant_blind = False
         # Renews the right from its own thread (started by the loop, `__main__`).
@@ -201,10 +238,15 @@ class Watcher:
         # Past-season results the grant handed over (``POST /past``), installed in order at
         # the next cycles holding the right; one leaves the list only once installed.
         self.past_waiting: List[Dict[str, Any]] = []
-        # What the installs of this cycle hand the writers: (season, whole) row sends, and
-        # the fixed-name files written after the index write that names the new epoch.
-        self._past_rows: List[Tuple[int, bool]] = []
-        self._past_files: Optional[Dict[str, bytes]] = None
+        # Results taken from ``past_waiting`` and installed in the private bucket whose writes
+        # (the season's rows, the index write that names the epoch, the settled fixed-name
+        # files) are not yet all done, or done and not yet reported to the grant (`Installing`).
+        self.installs: List[Installing] = []
+        # The cycle in which the grant first saw this watcher ready (``GET /ready`` answered
+        # 200): a watcher started for a change or a result stops by itself only after a cycle
+        # that began after it, so whatever the grant hands it at once (in the same alarm) is
+        # taken first.
+        self.ready_cycle: Optional[int] = None
 
     # --- the seasons --------------------------------------------------------------
 
@@ -214,8 +256,13 @@ class Watcher:
         return self.run
 
     def years(self) -> List[int]:
-        curr = constants.CURR_YEAR
-        return [curr - 1, curr] if trailing.is_live_year(curr - 1) else [curr]
+        """The seasons computed whole (`past.live_years`): the trailing season stays one after
+        its window's end until the past copy holds it, so a watcher started between a window
+        close's date and the install of its result never drops the retiring season's rows or
+        files."""
+        if self.past is None:
+            raise RuntimeError("the seasons are known once the past copy is read (the rebuild)")
+        return live_years(constants.CURR_YEAR, self.past)
 
     def _events(self, year: int) -> List[Dict[str, Any]]:
         data = self.answers.data(asking.events_path(year))
@@ -249,6 +296,7 @@ class Watcher:
 
     def rebuild(self) -> None:
         """Everything read and computed afresh; nothing written."""
+        started = self._monotonic()
         now_ms = clock.now_ms()
         self.past = self._past_loader()
         self._by_team = None
@@ -267,6 +315,7 @@ class Watcher:
         # What the watcher holds from here for its life (the past seasons, the answers, the
         # records) is walked by no collector pass in a cycle.
         self._hold_frozen()
+        self.rebuild_s = round(self._monotonic() - started, 1)
         self.ready = True
 
     def _load_records(self) -> None:
@@ -274,6 +323,17 @@ class Watcher:
             self.rows.load(year, self._tables(year))
         self.files.load(self.years())
         self.rendered_from = {y: None for y in self.years()}
+
+    def _read_again(self) -> None:
+        """The records read again (a right newly given, a resynchronisation), which forgets
+        the writes the files and rows held unwritten: each install not finished hands its rows
+        and its index write over again."""
+        self._load_records()
+        with self._lock:
+            for i in self.installs:
+                if not i.finished:
+                    i.rows = None
+                    i.index_due = bool(i.files)
 
     def _tables(self, year: int) -> List[str]:
         from src.watcher.rows import names
@@ -312,16 +372,76 @@ class Watcher:
     def resync(self) -> None:
         self.resync_next = True
 
-    def past_result(self, result: Dict[str, Any]) -> None:
+    def past_result(self, result: Dict[str, Any]) -> Optional[str]:
         """A past-season run's result (``server.is_past_result``), to install at the next
-        cycle holding the right."""
+        cycle holding the right; None when taken, else why it cannot be installed (an object
+        the install reads is absent), and it is not taken: the grant keeps it and records
+        ``past-refused``. A result already held (the grant hands a result again to every new
+        watcher until one reports it finished) is taken once."""
+        problem = self._uninstallable(result)
+        if problem is not None:
+            return problem
+        key = (result["year"], result["serial"])
         with self._lock:
-            self.past_waiting.append(dict(result))
+            held = [(r["year"], r["serial"]) for r in self.past_waiting] + [i.key for i in self.installs]
+            if key not in held:
+                self.past_waiting.append(dict(result))
+        return None
+
+    def _uninstallable(self, result: Dict[str, Any]) -> Optional[str]:
+        """Why ``result`` cannot be installed, or None: every object its install reads is
+        present (for a ``rows: "whole"`` result, the season's installed tables)."""
+        from src.row_store import rows as rs
+        from src.watcher import past_run
+
+        year = result["year"]
+        if result["rows"] == "whole":
+            prefix = f"watcher/parquet/{year}/"
+            want = [f"{prefix}{table}.parquet" for table in ["year", *rs.OBJS_INDEX]]
+        else:
+            prefix = past_run.prefix(year, result["serial"])
+            got = self.store.read(prefix + "part.json")
+            if got is None:
+                return f"{prefix}part.json is absent"
+            part = json.loads(got.body)
+            if (part["year"], part["serial"], part["epoch"], part["close"]) != (
+                year, result["serial"], result["epoch"], result["close"]
+            ):
+                return f"{prefix}part.json does not match the result handed over"
+            tables = set(part["tables"])
+            if not {"team_years.parquet", "events.parquet"} <= tables:
+                return f"{prefix}part.json names no team years or events table"
+            want = [prefix + "tables/" + name for name in sorted(tables)]
+            want += [prefix + "answers.json", prefix + "records"] + [prefix + "fixed/" + p for p in part["fixed"]]
+        held = self.store.keys(prefix)
+        missing = [k for k in want if k not in held]
+        return None if not missing else f"absent: {', '.join(missing[:3])}"
 
     def installing(self) -> bool:
-        """Whether a past-season result was taken and is not yet installed."""
+        """Whether a past-season result was taken and its install's writes are not all done."""
         with self._lock:
-            return bool(self.past_waiting)
+            return bool(self.past_waiting) or any(not i.finished for i in self.installs)
+
+    def past_report(self) -> Dict[str, List[Dict[str, int]]]:
+        """The answer to the grant's ``GET /past``: the results whose install is finished
+        (rows sent, index written, files settled), at every call while this process lives (an
+        answer the grant did not get is given again), after which the grant lets each go; and
+        those still installing."""
+        with self._lock:
+            finished = [i for i in self.installs if i.finished]
+            for i in finished:
+                i.reported = True
+            installing = [(r["year"], r["serial"]) for r in self.past_waiting] + [i.key for i in self.installs if not i.finished]
+        return {
+            "finished": [{"year": i.key[0], "serial": i.key[1]} for i in finished],
+            "installing": [{"year": y, "serial": s} for y, s in installing],
+        }
+
+    def ready_seen(self) -> None:
+        """The grant saw this watcher ready (``GET /ready`` answered 200)."""
+        with self._lock:
+            if self.ready_cycle is None:
+                self.ready_cycle = self.cycle_n
 
     def changed_paths(self, paths: Dict[str, str]) -> None:
         with self._lock:
@@ -333,9 +453,15 @@ class Watcher:
         """The answers held and the digests of every row and file computed for them, per
         season, to ``watcher/{year}/frozen.json.zst``; the keys written. None when this
         watcher does not hold the write right (the grant asks the one that does) or the
-        write met another writer's version (``watcher-lease-lost``)."""
+        write met another writer's version (``watcher-lease-lost``). Every write handed over
+        is finished first, so the digests frozen are those of what is published (the cycle's
+        thread: no cycle runs meanwhile)."""
         if not self.may_write():
             return None
+        if self.rows_writer.pending_keys() or self.files_writer.pending_keys():
+            self.drain()
+            if not self.may_write():
+                return None
         out = []
         file_digests = self.files.digests()
         for year in self.years():
@@ -363,6 +489,18 @@ class Watcher:
             out.append(key)
         return out
 
+    def finish(self) -> None:
+        """The stop's last work before the right is given up (the loop, `__main__`, after its
+        drain): holding the right with no install half done, the answers held and the digests
+        of what is published frozen (`freeze` finishes any write still handed over first), so
+        the nightly pass of a
+        night with no watcher running compares the state this watcher last wrote (the match-day
+        watcher's details: "the frozen set is the one it wrote when it last stopped"). A
+        watcher that lost the right, or stops with an install half done (the grant hands that
+        result to the next watcher, which freezes at its own stop), freezes nothing."""
+        if self.may_write() and not self.installing():
+            self.freeze()
+
     # --- a cycle ---------------------------------------------------------------------
 
     def cycle(self) -> Dict[str, Any]:
@@ -372,18 +510,19 @@ class Watcher:
         started = self._monotonic()
         self.cycle_n += 1
         now_ms = clock.now_ms()
-        rows_before, written_before = self.rows.upserted, self.rows.rows_written
-        files_before, class_a_before = self.files.files_written, self.files.class_a
         behind_s = self._collect(now_ms)
         holds = self._keep_right()
         if holds and not self.stopping:
             self._sync_live(now_ms)
+        self._steps = {k: 0.0 for k in STEPS}
+        step_from = self._monotonic()
         changed, scores = self._ask(now_ms)
+        self._steps["ask_s"] = self._monotonic() - step_from
         touched = {y for y in (year_of(p) for p in changed) if y is not None}
         if any(not p.startswith(("event/", "events/")) for p in changed):
             touched |= set(self.years())
         if self.resync_next and holds:
-            self._load_records()
+            self._read_again()
             self.resync_next = False
             touched |= set(self.years())
         if holds and not self.stopping and self._install_past():
@@ -391,31 +530,59 @@ class Watcher:
             # team file: each live season is computed again and the current one rendered
             # whole, as the tick's chained full cycle after a reprocess does.
             touched |= set(self.years())
+        step_from = self._monotonic()
         for year in sorted(touched & set(self.years())):
             self._compute_year(year)
         if touched & set(self.years()):
             self._publish_teams()
+        self._steps["compute_s"] = self._monotonic() - step_from
         if holds and not self.stopping:
             self._hand_over(changed, scores, now_ms)
         self._judge(now_ms)
         if holds:
             self._flush_jsonl()
+        # The writers write beside the cycles, between them too: what they wrote since the
+        # line before, so every write is on exactly one line.
+        written = self._written_totals()
+        since = {k: written[k] - self._line_totals[k] for k in written}
+        self._line_totals = written
         figures = {
             "cycle_s": round(self._monotonic() - started, 3),
             "changes": len(changed),
             "scores_seen": len(scores),
-            "rows_upserted": self.rows.upserted - rows_before,
-            "rows_written": self.rows.rows_written - written_before,
-            "files_written": self.files.files_written - files_before,
-            "class_a": self.files.class_a - class_a_before,
+            "rows_upserted": since["rows_upserted"],
+            "rows_written": since["rows_written"],
+            "files_written": since["files_written"],
+            "class_a": since["class_a"],
             "behind_s": behind_s,
             "slowest_put_s": self.files.take_slowest_put(),
             "upload_queue": len(self.files_writer.pending_keys()),
+            **{k: round(v, 3) for k, v in self._steps.items()},
+            "rows_send_s": round(since["rows_send_s"], 3),
+            "rebuild_s": self.rebuild_s,
+            **self._memory(),
         }
         self.lines.send(self.cycle_n, figures, clock.wall_now())
         self._the_run().checkpoint()
         self.last_cycle = figures
         return figures
+
+    def _written_totals(self) -> Dict[str, float]:
+        """The writers' totals of this process, which the cycle line gives as differences."""
+        return {"rows_upserted": self.rows.upserted, "rows_written": self.rows.rows_written,
+                "files_written": self.files.files_written, "class_a": self.files.class_a,
+                "rows_send_s": self.rows.send_s}
+
+    def _memory(self) -> Dict[str, float]:
+        """The cycle line's memory figures: the watcher's, and the upload process's while it
+        runs in a process of its own (`lines.UPLOAD_FIELDS`)."""
+        mine = process_memory_mb("self")
+        out = {"watcher_rss_mb": mine["rss"], "watcher_peak_mb": mine["peak"]}
+        pid = self.files.upload_pid()
+        if pid is not None:
+            theirs = process_memory_mb(str(pid))
+            out.update(upload_rss_mb=theirs["rss"], upload_peak_mb=theirs["peak"])
+        return out
 
     def _keep_right(self) -> bool:
         """Ask for the right when none is held (its renewal is the keeper's, on its own
@@ -433,8 +600,9 @@ class Watcher:
         elif given or not self._had_right:
             # A right newly given (the start, a handover, or a right that ran out and was
             # given again): what was published is read again before the first write,
-            # which writes every difference.
-            self._load_records()
+            # which writes every difference; an install's writes dropped with the right are
+            # handed over again.
+            self._read_again()
         self._had_right = holds
         return holds
 
@@ -534,6 +702,7 @@ class Watcher:
         # The order is `handover.order`'s: every row handed over before the render starts.
         for step in handover.order(self.years()):
             year = step.year
+            step_from = self._monotonic()
             if step.kind == handover.PLAN:
                 objs = self.objs[year]
                 plans[year] = self.rows.plan(year, objs, self.teams if year == constants.CURR_YEAR else None)
@@ -581,26 +750,55 @@ class Watcher:
                 own_files = own[year][1]
                 files = {k: v for k, v in rendered[year].items() if (k in own_files) == (which == OWN)}
                 self.files_writer.submit(Batch(which, n, files, {k: t for k, t in file_appeared.items() if k in files}))
+            self._steps[STEP_OF[step.kind]] += self._monotonic() - step_from
         self.rendered_teams = list(self.teams)
         self._hand_over_past(n)
 
     def _hand_over_past(self, n: int) -> None:
-        """What this cycle's installs hand the writers, behind its own batches: an index write
+        """What the installs hand the writers, behind the cycle's own batches: an index write
         (the new epoch named, the season's entries gone, even when no file changed) with the
-        fixed-name files window close writes after it, then each installed season's rows."""
-        if self._past_files is not None:
-            self.files_writer.submit(Batch(SEASON, n, self.files.index_batch(self._past_files)))
-            self._past_files = None
+        fixed-name files window close writes after it, then each installed season's rows. Each
+        install keeps what it handed over until the writers report it written (`_take`)."""
+        with self._lock:
+            due = [i for i in self.installs if i.index_due]
+            for i in due:
+                i.index_due = False
+        if due:
+            fixed: Dict[str, bytes] = {}
+            for i in due:
+                fixed.update(i.fixed)
+            items = self.files.index_batch(fixed)
+            with self._lock:
+                for i in due:
+                    i.files = {files_mod.INDEX_ONLY, *i.fixed}
+            self.files_writer.submit(Batch(SEASON, n, items))
         else:
             # An index batch whose write failed, again at every cycle until written.
             left = self.files.unwritten_index()
             if left:
                 self.files_writer.submit(Batch(SEASON, n, left))
-        for year, whole in self._past_rows:
+        with self._lock:
+            sends = [i for i in self.installs if i.rows is None]
+        for i in sends:
+            year, whole = i.key[0], i.result["rows"] == "whole"
             items = self.rows.past_season(year, self.store, whole)
+            with self._lock:
+                i.rows = set(items)
             if items:
                 self.rows_writer.submit(Batch(SEASON, n, items))
-        self._past_rows = []
+        self._settle_installs()
+
+    def _settle_installs(self) -> None:
+        """An install is finished once its rows are written, its index write (the season's
+        entries dropped, its epoch named) made and its fixed-name files written."""
+        with self._lock:
+            for i in self.installs:
+                if i.finished or i.rows is None or i.rows or i.files or i.index_due:
+                    continue
+                if i.result["rows"] != "whole" and i.key[0] in self.files.dropping():
+                    continue
+                i.finished = True
+                print(f"WATCHER PAST {i.key[0]} {i.key[1]} finished")
 
     # --- installing a past-season result -------------------------------------------
 
@@ -616,22 +814,25 @@ class Watcher:
                     break
                 result = self.past_waiting[0]
             if result["rows"] == "whole":
-                self._past_rows.append((result["year"], True))
+                installing = Installing(result)
                 print(f"WATCHER PAST {result['year']} {result['serial']} rows=whole")
-            elif self._install(result):
-                recomputed = True
             else:
-                break
+                fixed = self._install(result)
+                if fixed is None:
+                    break
+                installing = Installing(result, fixed=fixed, index_due=True)
+                recomputed = True
             with self._lock:
                 self.past_waiting.pop(0)
+                self.installs.append(installing)
         return recomputed
 
-    def _install(self, result: Dict[str, Any]) -> bool:
+    def _install(self, result: Dict[str, Any]) -> Optional[Dict[str, bytes]]:
         """One recomputed season's result: its tables, stored answers and record summary to
         their keys, its season merged into the past copy and its epoch into the index header,
         the copy read again; its entries leave the index at the next write, which is made even
-        when no file changed; its rows are sent from its tables. False when a write met another
-        writer's version."""
+        when no file changed; its rows are sent from its tables. The fixed-name files to write
+        after that index write; None when a write met another writer's version."""
         from src.watcher import past as past_mod, past_run, seed_copy, sweep
 
         year, serial, epoch = result["year"], result["serial"], result["epoch"]
@@ -661,7 +862,7 @@ class Watcher:
             if got is not None and got.body == bodies[key]:
                 continue
             if self._write_own(key, bodies[key], None if got is None else got.etag, "watcher/past") is None:
-                return False
+                return None
         self.past = self._past_loader()
         self._by_team = None
         # A season retired at its window's end was kept as computed until now (its team years
@@ -671,11 +872,9 @@ class Watcher:
             held.pop(year, None)
         self.files.drop_season(year)
         fixed = {path: self._required(own + "fixed/" + path) for path in part["fixed"]}
-        self._past_files = {**(self._past_files or {}), **fixed}
-        self._past_rows.append((year, False))
         self.rendered_from[constants.CURR_YEAR] = None
         print(f"WATCHER PAST {year} {serial} installed epoch={epoch} close={str(result['close']).lower()}")
-        return True
+        return fixed
 
     def _required(self, key: str) -> bytes:
         got = self.store.read(key)
@@ -730,7 +929,27 @@ class Watcher:
                     self._behind(k, p, "files", o.done_ms - p.appeared_ms > self.s.files_behind_s * 1000)
         for k in [k for k, p in self.pending.items() if p.rows_ms is not None and p.files_ms is not None]:
             del self.pending[k]
+        self._installs_written(rows_done, files_done)
         return round(worst, 3)
+
+    def _installs_written(self, rows_done: List[Outcome], files_done: List[Outcome]) -> None:
+        """What the writers wrote of each install's rows and index batch; a row of an install
+        not written hands the install's rows over again at the next cycle (built against the
+        record as the row store now holds it). An index item not written is handed over again
+        by the files (`Files.unwritten_index`) and stays owed until written."""
+        with self._lock:
+            for i in self.installs:
+                if i.finished:
+                    continue
+                for o in rows_done:
+                    if i.rows is None:
+                        break
+                    i.rows -= set(o.written)
+                    if i.rows & set(o.failed):
+                        i.rows = None
+                for o in files_done:
+                    i.files -= set(o.written)
+        self._settle_installs()
 
     def _behind(self, match: str, p: Pending, what: str, late: bool) -> None:
         if late and what not in p.reported:
@@ -795,9 +1014,16 @@ class Watcher:
 
     def done(self, watch_day: bool) -> bool:
         """A watcher started on a day without play stops once the paths it was started for
-        are seen and written, and a cycle found nothing new."""
+        are seen and written, every past-season result it was handed is installed whole and
+        reported to the grant, and a cycle found nothing new; never before a cycle that began
+        after the grant saw it ready (what the grant hands it at once is taken first)."""
+        with self._lock:
+            unreported = bool(self.past_waiting) or any(not i.reported for i in self.installs)
+            heard = self.ready_cycle is not None and self.cycle_n > self.ready_cycle
         return (
             not watch_day
+            and heard
+            and not unreported
             and not self.followed
             and self.last_cycle.get("changes", 1) == 0
             and not self.rows_writer.pending_keys()
@@ -822,14 +1048,19 @@ def own_keys(year: int, objs: objs_type, own_events: Set[str]) -> Tuple[Set[Any]
     same batch, and so the same index write, as the event file. Left in the season-wide
     batch, it would wait behind every other event and team file a score rewrites under
     ``embedded`` (about 2,000), and the score's event page would join its new event file with
-    an older season figures file for that long."""
+    an older season figures file for that long.
+
+    Every event file of the season the cycle changed goes in that batch too: the season
+    figures file names the digest of each (Choice 3, a page joins only matching files), so
+    an index naming it must name them at those digests. Under ``left_out`` they are the
+    forced set's few (the score's event and its teams' other events)."""
     teams = {te.team for te in objs[3].values() if te.event in own_events}
     rows: Set[Any] = set()
     rows |= {(year, "events", e) for e in own_events if e in objs[2]}
     rows |= {(year, "matches", m.key) for m in objs[4].values() if m.event in own_events}
     rows |= {(year, "team_events", te.pk()) for te in objs[3].values() if te.event in own_events}
     rows |= {(year, "team_years", ty.pk()) for ty in objs[1].values() if ty.team in teams}
-    paths: Set[str] = {f"event/{e}" for e in own_events}
+    paths: Set[str] = {f"event/{e}" for e in set(own_events) | set(objs[2])}
     paths |= {f"team/{n}" for n in teams}
     paths.add(season_figures_path(year))
     if year == constants.CURR_YEAR:

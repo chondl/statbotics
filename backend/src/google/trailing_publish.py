@@ -65,7 +65,9 @@ def trailing_publish(
     # A ManifestReadError stops the cycle (recorded) before any upload.
     prev = storage._read_prev_manifest()
     out = storage.Rendered(prev)
-    rendered = storage.render_site_blobs(year, objs, teams, live=True, out=out)
+    rendered = storage.render_site_blobs(
+        year, objs, teams, live=True, out=out, digest_of=(prev or Manifest()).hash_for
+    )
     # The four Upcoming files hold the live seasons' matches together (leftover
     # 5.2): this season's from its objects, the current season's from its
     # published files. ``rendered`` is ``out.files``, so they join the plan.

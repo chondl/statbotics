@@ -3,6 +3,7 @@
 // The fake fetch serves only the bucket origin; any other origin is recorded and
 // throws, and every test checks that none was asked.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { deflateSync, inflateSync } from "node:zlib";
@@ -40,6 +41,16 @@ const TEAM = 1678;
 const START = 1000;
 
 const zip = (obj) => deflateSync(Buffer.from(JSON.stringify(obj)));
+// The reader's digest (the backend's content_hash): the first 12 hex digits of the SHA-256.
+const digest12 = async (bytes) => createHash("sha256").update(Buffer.from(bytes)).digest("hex").slice(0, 12);
+// An ok result without an event file's digest, for tests about other things than it.
+const undigested = (result) => {
+  if (result.status !== "ok" || !("digest" in result)) return result;
+  const { digest, ...rest } = result;
+  void digest;
+  return rest;
+};
+const undigestedRead = (r) => ({ ...r, result: undigested(r.result) });
 // A result without what the read asked for (`read`), which the stale-index tests below check.
 const bare = (result) => {
   const { read, ...rest } = result;
@@ -181,6 +192,7 @@ function fakeWorld() {
     now: () => clock,
     resolvePath,
     recovered: (r) => recovered.push(r),
+    digest: digest12,
   });
   return {
     reader,
@@ -212,7 +224,7 @@ test("every declared file reads from the bucket alone, for every season kind", a
     }
     const result =
       c.how === "fixed" ? await w.reader.readFixed(c.path) : await w.reader.read(c.path);
-    assert.deepEqual(result, { status: "ok", data: { path: c.path } }, `${c.kind} ${c.path}`);
+    assert.deepEqual(undigested(result), { status: "ok", data: { path: c.path } }, `${c.kind} ${c.path}`);
   }
   assert.deepEqual(w.foreign, []);
 });
@@ -378,7 +390,7 @@ test("readLive asks with cache no-cache at live/{path}.bin", async () => {
   const event = await w.reader.readLive("event/2027casj");
   const part = await w.reader.readLive(`team_years/2027.part=${START}`);
   const home = await w.reader.readLive("home/live");
-  assert.deepEqual(event, { status: "ok", data: { path: "event/2027casj" } });
+  assert.deepEqual(undigested(event), { status: "ok", data: { path: "event/2027casj" } });
   assert.deepEqual(part, { status: "ok", data: { path: `team_years/2027.part=${START}` } });
   assert.deepEqual(home, { status: "ok", data: { path: "home/live" } });
   assert.deepEqual(w.calls.map((c) => [c.key, c.init]), [
@@ -414,7 +426,7 @@ test("a probe that gets 404 asks for the versioned file as soon as the index is 
     ["manifest.bin", LIVE_EVENT, VERSIONED_EVENT]
   );
   release();
-  assert.deepEqual(await p, {
+  assert.deepEqual(undigestedRead(await p), {
     result: { status: "ok", data: { path: EVENT } },
     address: `${BUCKET}/${VERSIONED_EVENT}`,
   });
@@ -443,7 +455,7 @@ test("a probe whose live copy answers 200 first draws it and asks nothing throug
   const p = w.reader.readProbe(EVENT);
   await tick();
   releaseIndex();
-  assert.deepEqual(await p, { result: { status: "ok", data: { path: EVENT } }, address: null });
+  assert.deepEqual(undigestedRead(await p), { result: { status: "ok", data: { path: EVENT } }, address: null });
   assert.ok(!w.calls.some((c) => c.key === VERSIONED_EVENT));
 });
 
@@ -455,7 +467,7 @@ test("a probe whose live copy answers 200 after the versioned request started dr
   await tick();
   assert.ok(w.calls.some((c) => c.key === VERSIONED_EVENT));
   release();
-  assert.deepEqual(await p, { result: { status: "ok", data: { path: EVENT } }, address: null });
+  assert.deepEqual(undigestedRead(await p), { result: { status: "ok", data: { path: EVENT } }, address: null });
   await tick();
   assert.ok(!w.bodies.includes(VERSIONED_EVENT), "the dropped versioned body was read");
 });
@@ -548,6 +560,7 @@ test("the index unreadable during a background check: resolve answers unknown (n
       throw new TypeError("an index of an unknown shape");
     },
     recovered: () => assert.fail("nothing is recovered here"),
+    digest: digest12,
   });
   assert.equal(await broken.resolve("team_years/2027"), null);
   w.offline.delete("manifest.bin");
@@ -1059,7 +1072,7 @@ test("a probe whose versioned file answers 404 reads the file the fresh index na
   const w = staleWorld([EVENT]);
   w.fail(LIVE_EVENT, 404);
   const probe = await w.reader.readProbe(EVENT);
-  assert.deepEqual(probe.result, { status: "ok", data: { path: EVENT } });
+  assert.deepEqual(undigested(probe.result), { status: "ok", data: { path: EVENT } });
   assert.equal(probe.address, `${BUCKET}/${VERSIONED_EVENT}`);
   assert.deepEqual(
     w.calls.map((c) => c.key + (c.search ?? "")),
@@ -1124,4 +1137,72 @@ test("a live copy or a fixed address that fails says its address and no index", 
     retried: false,
   });
   assert.equal(indexCalls(w).length, 0);
+});
+
+// --- Choice 3: event files' digests and the index read now --------------------------------
+
+const hex12 = (body) => createHash("sha256").update(body).digest("hex").slice(0, 12);
+
+test("an event file read anywhere carries the digest of its bytes; no other file does", async () => {
+  const w = fakeWorld();
+  const want = hex12(w.objects.get(LIVE_EVENT));
+  assert.equal((await w.reader.readLive(EVENT)).digest, want);
+  assert.equal((await w.reader.read(EVENT)).digest, want);
+  assert.equal((await w.reader.readProbe(EVENT)).result.digest, want);
+  assert.equal("digest" in (await w.reader.read(`team_years/2027.part=${START}`)), false);
+  assert.equal("digest" in (await w.reader.readFixed("home/live")), false);
+});
+
+// The world after a newer publish: the event file and the season figures file at new
+// versioned keys whose names end with their digests, named by the current index.
+function republished(w) {
+  const sf = "season_figures/2027";
+  const event = zip({ path: EVENT, publish: 2 });
+  const figures = zip({ path: sf, publish: 2 });
+  const keys = { [EVENT]: `v2/${EVENT}.${hex12(event)}`, [sf]: `v2/${sf}.${hex12(figures)}` };
+  w.objects.set(`${keys[EVENT]}.bin`, event);
+  w.objects.set(`${keys[sf]}.bin`, figures);
+  w.manifest.blobs = { ...w.manifest.blobs, ...keys };
+  w.manifest.cycle = "2027-03-20T17:36:00+00:00";
+  w.objects.set("manifest.bin", zip(w.manifest));
+  return { keys, digests: { event: hex12(event), figures: hex12(figures) } };
+}
+
+test("readCurrent reads one index at an address no cache holds, then the files it names in one stage", async () => {
+  const w = fakeWorld();
+  await w.reader.manifest(); // the index of the minute, about to be stale
+  const { keys, digests } = republished(w);
+  const before = w.calls.length;
+  const [event, figures] = await w.reader.readCurrent([{ path: EVENT }, { path: "season_figures/2027" }]);
+  const asked = w.calls.slice(before).map((c) => c.key + (c.search ?? ""));
+  assert.equal(asked.length, 3);
+  assert.match(asked[0], /^manifest\.bin\?fresh=\d+$/);
+  assert.deepEqual(asked.slice(1).sort(), [`${keys[EVENT]}.bin`, `${keys["season_figures/2027"]}.bin`].sort());
+  assert.deepEqual(event.result, { status: "ok", data: { path: EVENT, publish: 2 }, digest: digests.event });
+  assert.equal(event.address, `${BUCKET}/${keys[EVENT]}.bin`);
+  assert.deepEqual(figures.result, { status: "ok", data: { path: "season_figures/2027", publish: 2 } });
+  // The index read now replaced the held one: a read after it resolves through it.
+  assert.deepEqual(undigested(await w.reader.read(EVENT)), { status: "ok", data: { path: EVENT, publish: 2 } });
+  assert.equal(indexCalls(w).length, 2);
+});
+
+test("readCurrent leaves out a file whose copy in hand the index read now names by its digest", async () => {
+  const w = fakeWorld();
+  const { keys, digests } = republished(w);
+  const [event, figures] = await w.reader.readCurrent([
+    { path: EVENT, unless: digests.event },
+    { path: "season_figures/2027" },
+  ]);
+  assert.equal(event, null);
+  assert.equal(figures.result.status, "ok");
+  assert.ok(!w.calls.some((c) => c.key === `${keys[EVENT]}.bin`));
+});
+
+test("readCurrent with an index that cannot be read is missing for each file, with its read said", async () => {
+  const w = fakeWorld();
+  w.offline.add("manifest.bin");
+  const [event] = await w.reader.readCurrent([{ path: EVENT }]);
+  assert.equal(event.result.status, "missing");
+  assert.equal(event.result.read.retried, true);
+  assert.equal(event.result.read.index.from, "fresh-address");
 });

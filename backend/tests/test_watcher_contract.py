@@ -116,6 +116,9 @@ def test_the_conductor_s_controls_are_sent_and_read_as_written():
 class _Watcher:
     ready = True
 
+    def ready_seen(self):
+        pass
+
     def stop(self):
         pass
 
@@ -154,9 +157,13 @@ class _PastWatcher(_Watcher):
 
     def past_result(self, result):
         self.results.append(result)
+        return None
 
     def installing(self):
         return bool(self.results)
+
+    def past_report(self):
+        return GRANT["past_runs"]["report"]["answer"]
 
 
 def test_no_freeze_while_a_past_season_result_waits_to_be_installed():
@@ -188,6 +195,26 @@ def test_the_watcher_answers_the_grants_past_calls_as_written():
         status, _ = server.answer(w, _Calls(), "POST", "/past", json.dumps(bad).encode())
         assert status == 400, bad
     assert len(w.results) == len(p["grant_to_container"])
+
+
+def test_the_watcher_reports_its_installs_as_written(monkeypatch, tmp_path, row_store):
+    """``GET /past`` answers the installs of the results handed over in the contract's shape:
+    each finished (rows sent, index written, files settled) by season and serial, and each
+    still installing; a finished one is answered at every call while the process lives."""
+    from tests.watcher_harness import Slice
+
+    p = GRANT["past_runs"]["report"]
+    sl = Slice(monkeypatch, tmp_path, row_store)
+    w = sl.watcher()
+    from src.watcher.watcher import Installing
+
+    (done,) = p["answer"]["finished"]
+    (left,) = p["answer"]["installing"]
+    w.installs = [Installing({"year": done["year"], "serial": done["serial"], "rows": True}, finished=True),
+                  Installing({"year": left["year"], "serial": left["serial"], "rows": "whole"})]
+    for _ in range(2):
+        status, body = server.answer(w, _Calls(), p["method"], p["path"], b"")
+        assert (status, body) == (p["status"], p["answer"])
 
 
 def test_a_past_season_run_reports_its_result_as_written(monkeypatch):

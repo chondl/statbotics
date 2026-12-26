@@ -52,6 +52,30 @@ def test_same_inputs_difference_recorded_and_repaired(monkeypatch, tmp_path, row
     assert differences(mine_rows, theirs_rows) == [] and differences(mine_files, theirs_files) == []
 
 
+def test_a_night_with_no_watcher_finds_the_last_watcher_equal(monkeypatch, tmp_path, row_store, failures_seen):
+    """On a night with no watcher running (every night from the writer switch to the first
+    watch day: the grant asks no freeze), the pass compares what the last watcher froze when
+    it stopped, after its last writes, and finds it equal; every job of the pass runs. The
+    watcher is stopped through its loop, as a watcher started for a change stops."""
+    from src.watcher import __main__ as main_mod
+    from src.watcher import store, sweep
+    from src.watcher.server import Calls
+
+    sl = Slice(monkeypatch, tmp_path, row_store)
+    start, _ = sl.day_window()
+    sl.at(start + timedelta(hours=3))
+    w = sl.watcher()
+    main_mod.loop(w, Calls(), w.s, lambda seconds: w.stop())
+    sl.move(12 * 3600)
+    monkeypatch.setattr(nightly, "_media", lambda path, etag: (False, None))
+    reports = []
+    result = nightly.run_pass(store, SEASON, sl.now, post=lambda p, b: (reports.append(p), (200, {}))[1])
+    assert result.differs == []
+    assert not [f for f in failures_seen if f[2] == "watcher-differs"]
+    assert store.read(nightly.index_dated_key(sl.now.date().isoformat())) is not None
+    assert store.read(sweep.CURSOR_KEY) is not None  # the recheck ran
+
+
 def test_computed_right_never_written_is_found(monkeypatch, tmp_path, row_store, failures_seen):
     """A file the watcher computed right whose writes all failed differs from what is
     published (the site bucket), though its frozen digest is the nightly pass's own; a file
@@ -79,7 +103,14 @@ def test_computed_right_never_written_is_found(monkeypatch, tmp_path, row_store,
         w.freeze()
     with failures.run("watcher-nightly", long=True):
         result, _, _, _ = nightly.check(w.store, [SEASON], SEASON)
-    assert result.differs == ["event/2026arli"]
+    # The failed event file held back its season's season figures file and event files from
+    # the index (Choice 3: they are named together or not at all), so all of them differ.
+    held = sorted(
+        p for p in w.files.planned
+        if (p.startswith("event/2026") or p == "season_figures/2026") and p != "event/2026gone"
+    )
+    assert "event/2026arli" in held and len(held) > 2
+    assert result.differs == held
 
 
 def test_team_list_change_found_at_night_reaches_the_cycle(monkeypatch, tmp_path, row_store, failures_seen):
@@ -271,6 +302,23 @@ def test_changed_season_queued(failures_seen):
     assert [r["year"] for r in _requests()] == [None, 2019, 2020]
 
 
+def test_a_season_whose_request_could_not_be_written_is_visited_again(failures_seen):
+    """A changed season whose past-season request could not be written (the request list
+    refused whole) fails the pass and keeps the cursor on the season: the next night visits it
+    again, rather than a round of every past season later."""
+    import pytest
+
+    from src.watcher import store, sweep
+
+    store.write(sweep.REQUESTS_KEY, b'{"schema": 1, "requests": "broken"}', None)
+    _seed_cursor(2019)
+    _seed_answers(2019, {"event/2019casj/matches": ('"m"', [1])})
+    with pytest.raises(sweep.BadRequests):
+        with failures.run("watcher-nightly", long=True):
+            sweep.recheck(store, NOW, get=SerialTBA({"event/2019casj/matches": [1, 2]}))
+    assert sweep.cursor(store) == 2019
+
+
 def test_a_refused_key_ends_the_visit(failures_seen):
     from src.watcher import store, sweep
 
@@ -417,6 +465,37 @@ def test_icons_written(mirror, private, failures_seen):
     assert not [f for f in failures_seen if f[1] == "fail"]
 
 
+def test_a_past_season_run_and_a_pass_at_once_keep_each_others_full_fetch(mirror, private, failures_seen):
+    """A past-season run and a nightly pass write ``watcher/avatars/last_full`` at once (the
+    design lets them overlap): each records its own season's full fetch over the other's,
+    and neither fails after its work."""
+    import zlib
+
+    import orjson
+
+    from src.watcher import store
+
+    tba = MediaTBA({"event/2026casj/team_media": [], "team/frc604/media/2026": [], "event/2019casj/team_media": []})
+    real_write = nightly._write_state
+    done = []
+
+    def other_writer_first(st, key, data, etag):
+        if key == nightly.LAST_FULL_KEY and not done:
+            done.append(key)  # the run of 2019 records its full fetch meanwhile
+            got = st.read(key)
+            st.write(key, zlib.compress(orjson.dumps({"2019": "2026-12-30"})), None if got is None else got.etag)
+        return real_write(st, key, data, etag)
+
+    nightly._write_state = other_writer_first
+    try:
+        with failures.run("watcher-nightly", long=True):
+            nightly.icons(store, {2026: _season_objs(2026, {"2026casj": [254]}, lone=[604])}, NIGHT, fetch=tba)
+    finally:
+        nightly._write_state = real_write
+    last = orjson.loads(zlib.decompress(private.objects[nightly.LAST_FULL_KEY]))
+    assert last == {"2019": "2026-12-30", "2026": NIGHT}
+
+
 def test_an_unnamed_sheet_image_goes_after_its_grace(mirror, private):
     """The icon update's deletion of sheet images no index names moves with it: in R2, once
     the image and the index that replaced it are 48 hours old; the image the index names
@@ -532,7 +611,9 @@ def test_pass_runs_every_part_in_order(monkeypatch, failures_seen):
     monkeypatch.setattr(nightly, "tables", lambda st, c, t: order.append("tables") or [])
     monkeypatch.setattr(nightly, "icons", lambda st, c, d: order.append(("icons", d)))
     monkeypatch.setattr(sweep, "recheck", lambda st, now: order.append("recheck") or sweep.Visit(year=2019))
-    result = nightly.run_pass(store, [2026], 2026, NOW, post=lambda p, b: (order.append(("report", p)), (200, {}))[1])
+    monkeypatch.setattr(nightly, "live_years", lambda curr, past: [2026])
+    monkeypatch.setattr(nightly.Past, "read", classmethod(lambda cls, st: None))
+    result = nightly.run_pass(store, 2026, NOW, post=lambda p, b: (order.append(("report", p)), (200, {}))[1])
     assert order == [
         "check", "health", ("frozen", NIGHT, True), ("index", NIGHT), "new_answers", "tables",
         ("report", "/changed"), ("report", "/resync"), ("icons", NIGHT), "recheck",
@@ -552,5 +633,5 @@ def test_the_nightly_entry_point_runs_the_whole_pass(monkeypatch):
     calls = []
     monkeypatch.setattr(nightly, "run_pass", lambda *a, **kw: calls.append((a, kw)))
     assert main_mod.main(["--nightly"]) == 0
-    # On Thu 2026-12-31 the trailing window of 2026 has closed: 2027 alone is live.
-    assert calls == [((store, [2027], 2027, NOW), {})]
+    # The pass reads which seasons are live from the past copy itself (`past.live_years`).
+    assert calls == [((store, 2027, NOW), {})]

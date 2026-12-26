@@ -6,6 +6,8 @@ import vm from "node:vm";
 
 import * as Sentry from "@sentry/browser";
 
+import { mismatchNote } from "../src/api/core/seasonFigures.ts";
+
 import {
   KEEPER_MAX_BYTES,
   VALUE_MAX,
@@ -746,6 +748,45 @@ test("a read past a silent store whose network read failed says the visitor saw 
   );
   assert.equal(line.attributes.outcome, "status-line");
   assert.equal(line.attributes.read, "intent");
+});
+
+test("a pair of two publishes read again is one warning log line a day, no issue, with the wait and the count since the last line", async () => {
+  const storage = memoryStorage();
+  const mismatch = { path: "event/2027aaa", waitedMs: 183, reread: "season-figures", outcome: "data", read: "page" };
+  const p = pageLoad({ storage, page: "/event/2027aaa" });
+  p.reports.reportFiguresMismatch(mismatchNote(mismatch)); // kept until the start
+  await p.reports.start();
+  p.reports.reportFiguresMismatch(mismatchNote({ ...mismatch, path: "event/2027bbb", waitedMs: 90 })); // counted, not sent
+  assert.deepEqual(await p.events(), []);
+  const [line, ...rest] = p.logs();
+  assert.equal(rest.length, 0);
+  assert.equal(line.level, "warn");
+  assert.equal(line.body, "Page read a matching season figures file again: event/2027aaa");
+  assert.deepEqual(line.attributes, {
+    part: "pages",
+    kind: "season-figures-mismatch",
+    subject: "event/2027aaa",
+    page: "/event/2027aaa",
+    first_step:
+      "First step: none for one line: the visitor saw the data, after waiting waited_ms for the read again. " +
+      "The lines are one a browser a day; mismatches counts every pair this browser met since its last line " +
+      "(`make figures-mismatch`). A growing count is more visitors waiting for it.",
+    waited_ms: "183",
+    reread: "season-figures",
+    outcome: "data",
+    read: "page",
+    mismatches: "1",
+  });
+  // The next day's line counts the one met after the first line, and itself.
+  const next = pageLoad({ storage, clock: { t: T + 24 * 3600 * 1000 }, page: "/match/2027aaa_qm1" });
+  await next.reports.start();
+  next.reports.reportFiguresMismatch(mismatchNote({ ...mismatch, reread: "both", outcome: "status-line" }));
+  await next.events();
+  const [later] = next.logs();
+  assert.equal(later.attributes.mismatches, "2");
+  assert.equal(later.attributes.reread, "both");
+  assert.equal(later.attributes.outcome, "status-line");
+  assert.match(later.attributes.first_step, /the status line/);
 });
 
 test("a note is sent at once, not after the library's idle wait for more log lines", async () => {

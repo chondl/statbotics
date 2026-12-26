@@ -46,6 +46,7 @@ from src.site.season_figures import (
     CURRENT_ROW_KEPT,
     TEAM_EVENT_EPA_KEYS_LEFT_OUT,
     TEAM_KEYS_LEFT_OUT,
+    event_digests,
     season_figures,
     season_figures_path,
     team_figures_parts,
@@ -224,7 +225,7 @@ def _read_manifest_pinned(bucket: Any) -> Optional[Tuple[Manifest, int]]:
 
 
 def update_manifest(
-    mutate: Callable[[Manifest], None], bucket: Any = None
+    mutate: Callable[[Manifest], None], bucket: Any = None, index: bool = True
 ) -> Manifest:
     """The only way manifest.json is written. Reads one pinned generation,
     applies ``mutate`` (must be idempotent: it is re-applied to a fresh copy
@@ -271,8 +272,11 @@ def update_manifest(
         state_objects.wrote(MANIFEST_OBJECT, blob.generation)
         # The R2 index (manifest.bin and its team parts) follows the Google
         # index it is built from, so it never names an object R2 lacks; the
-        # live copies follow manifest.bin.
-        site_store.publish_index(manifest, bucket)
+        # live copies follow manifest.bin. Not with ``index=False`` (the way
+        # back's return job: the R2 index is the watcher's, newer than this one
+        # until the tick's full cycle publishes its own).
+        if index:
+            site_store.publish_index(manifest, bucket)
         failures.gauge("index_entries", len(manifest.blobs))
         return manifest
     else:
@@ -678,10 +682,6 @@ def write_objs(
         ),
     )
 
-    # season_figures/{CURR_YEAR}: its `year` and normalised-EPA table (the digest skip
-    # uploads it only when a figure changed)
-    out.one(season_figures_path(year), lambda: season_figures(objs))
-
     # events/all, from the API's tables: retried, then the cycle stops.
     all_events = read_tables("events/all", get_events_db)
     out.one("events/all", lambda: _read_all_events(all_events))
@@ -724,6 +724,14 @@ def write_objs(
                     event_to_team_events.get(event.key, []),
                 ),
             )
+
+    # season_figures/{CURR_YEAR}: its `year`, normalised-EPA table and the digest of every
+    # event file this publish's index names, so built after the event files (the digest
+    # skip uploads it only when one of them changed)
+    out.one(
+        season_figures_path(year),
+        lambda: season_figures(objs, event_digests([e.key for e in events], out.files, (prev or Manifest()).hash_for)),
+    )
 
     # team_to_events, with the windows of events/{CURR_YEAR} (the Events page)
     out.one(
@@ -1046,6 +1054,7 @@ def render_site_blobs(
     teams: List[Team],
     live: bool = False,
     out: Optional[Rendered] = None,
+    digest_of: Optional[Callable[[str], Optional[str]]] = None,
 ) -> Dict[str, bytes]:
     """Render one past year's site blobs from in-memory pipeline objects:
     logical path -> compressed payload. Render only, no GCS access;
@@ -1081,6 +1090,11 @@ def render_site_blobs(
     ``out`` (the trailing publish): files are built through it, so one that
     cannot be built keeps its last copy (F1.9); without it a builder that
     raises stops the render.
+
+    ``digest_of`` (``live`` only): the digest of the version of a logical path the
+    render publishes over (``season_figures.event_digests``), which the season
+    figures file names for an event file that could not be built and keeps its last
+    copy.
     """
     # Input lists in the objs dicts' natural order, never sorted here:
     # renderers that need a specific order sort internally
@@ -1132,10 +1146,6 @@ def render_site_blobs(
             [f"noteworthy_matches/{year}"],
             lambda: {f"noteworthy_matches/{year}": render_noteworthy(objs, live=live)},
         ),
-        # The season figures file goes where its event files go: through the index while
-        # the season is live, under its year epoch once it is past (so window close and
-        # every reprocess write it there with them).
-        ([season_figures_path(year)], lambda: {season_figures_path(year): season_figures(objs)}),
     ]
     if live:
         # The team figures parts exist for live seasons only (the trailing season's, so a
@@ -1157,6 +1167,21 @@ def render_site_blobs(
             )
         )
     events_by_key = {e.key: e for e in events}
+
+    # The season figures file goes where its event files go: through the index while the
+    # season is live, under its year epoch once it is past (so window close and every
+    # reprocess write it there with them). While live it names the digest of every event
+    # file (`season_figures.event_digests`), so it is built after them: from the bytes built
+    # here, else (an event file that could not be built keeps its last copy) the copy
+    # `published` names. A past season's names none, so its bytes do not move.
+    built: Dict[str, bytes] = {}
+
+    def figures_file() -> Dict[str, Any]:
+        files = out.files if out is not None else built
+        digests = event_digests(list(events_by_key), files, digest_of or (lambda path: None)) if live else None
+        return {season_figures_path(year): season_figures(objs, digests)}
+
+    builds.append(([season_figures_path(year)], figures_file))
 
     def team_year_file(ty: Any, team_obj: Team) -> Dict[str, Any]:
         own_events = team_events_by_team.get(ty.team, [])
@@ -1184,7 +1209,9 @@ def render_site_blobs(
     if out is None:
         # A past season publishes whole under its year epoch: a file that
         # cannot be built stops the reprocess (no epoch may lack a page).
-        return {path: compress(data) for _, build in builds for path, data in build().items()}
+        for _, build in builds:
+            built.update({path: compress(data) for path, data in build().items()})
+        return built
     for paths, build in builds:
         out.many(paths, build)
     return out.files

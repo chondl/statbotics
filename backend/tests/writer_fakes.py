@@ -38,8 +38,8 @@ _RETURN_FACTS = {
     "returned": ("required", "absent", "watcher"),
     "holder-none": ("none", "absent", "watcher"),
     "rolled": ("none", "absent", "watcher"),
-    "resumed": ("none", "absent", "watcher"),
     "full-cycle": ("none", "absent", "tick"),
+    "resumed": ("none", "absent", "tick"),
 }
 
 

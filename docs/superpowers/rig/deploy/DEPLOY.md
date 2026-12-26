@@ -425,13 +425,15 @@ The season figures file `season_figures/{year}` and the team figures parts
 [backend/CLAUDE.md](../../../../backend/CLAUDE.md), "Publishing to R2") reach production in
 three ships, by the rule that prepared files change only by adding (the root
 [CLAUDE.md](../../../../CLAUDE.md#prepared-files-change-only-by-adding)). Each is an ordinary
-`make ship`; what differs is what must be true before it and what follows it.
+`make ship`; what differs is what must be true before it and what follows it. A fourth, the
+matching ship (the design's Choice 3), goes out between ship 2 and ship 3.
 
 | Ship | Contains | Must be true before |
 |---|---|---|
 | 1, writers | both families written by the tick, the watcher and its nightly pass; the old fields still written; the declared list (both families with `until_marker`), path grammar, live set and the ship's check with them; the fill and its marker; `pages-precondition` | `make test`; the contained day under `embedded` prints every publish equal |
 | 2, pages | the event, match, Summary view and Compare reads of the new files; the head script's season figures read; `until_marker` removed from both families in the declared list | `make page-load-contained` passing; the files being there is the ship's own `pages-precondition` |
-| 3, the old fields leave | `_read_event`, `_read_team` and the render gate as under `SEASON_WIDE_FIELDS=left_out`; the setting, its guard and `matchday.env`'s line removed | 7 days from ship 2's `shipped` line with no ship of pages reading the old fields since |
+| matching (Choice 3) | the writers' event digests in live seasons' season figures files (an added field); the pages join only matching files, read a pair of two publishes again through the index read at a fresh address, and send the note `season-figures-mismatch`; the ship's check of the digests (below) | `make test`; `make page-load-contained` passing; before ship 3, since the first event file a page must check is written by ship 3's writer, which adds the digests (ship 3 at least 7 days after this ship's `shipped` line leaves no tab of ship 2's build joining without the check) |
+| 3, the old fields leave | `_read_event`, `_read_team` and the render gate as under `SEASON_WIDE_FIELDS=left_out`; the setting, its guard and `matchday.env`'s line removed | 7 days from ship 2's `shipped` line with no ship of pages reading the old fields since; 7 days from the matching ship's `shipped` line; `make check-prepared` names each live season's season figures file as naming the index's digest of each of its event files, none waiting for `event_digests` |
 
 **How the ship's check reads the two families.** Both entries of the declared list carry
 `"until_marker": "state/season_figures_filled"`, the marker the fill writes in the site bucket
@@ -442,6 +444,24 @@ live season's season figures file and 11 team figures parts once the index names
 them. From the marker on, it requires every season's file, and a missing one is a real
 miss. Ship 2 removes `until_marker` from both entries: its pages read the files, so they
 are required whatever the marker says.
+
+**How the ship's check reads the digests** (from the matching ship). For each live season
+whose season figures file it read, `check-prepared` reads the season figures file the index
+names (its versioned key, so the pair is one publish's even when a publish lands between two
+reads) and requires its `event_digests` to name every event file of the season the index
+names, by the digest the index names it by (the end of the versioned key): a page joins an
+event file only with the season figures file naming its digest. A miss names the file and up
+to five events with both digests (`event 2026casj: the file names 'aaa…', the index 'bbb…'`).
+A file naming no `event_digests` was written before the matching ship's writers: it is printed
+as `season_figures/<year>: names no event_digests yet …` with the command whose publish writes
+them (`make reprocess-curr-year`, or `make reprocess-year YEAR=<trailing season>`), not a miss,
+since this release's pages join only event files without the old fields, which only those
+writers write. Every publish of a live season after the matching ship writes the digests (an
+event file rewritten moves its digest, so the season figures file is rewritten with it). From
+the trailing close instant the check reads the trailing season's season figures file through
+the index, as pages do (`isLiveYearAt`): the writers' live set drops its live copy by the same
+clock rule, while the index names the season until window close retires it.
+`pages-precondition` (`--only`) does not read the digests.
 
 **Ship 1.** Before it: `make test`, and the contained whole day under `embedded`, `make
 matchday-local DAY=2026-03-21 PIPELINE=watcher SEASON_WIDE_FIELDS=embedded`, printing
@@ -620,11 +640,14 @@ record `returning` at the last step completed; the next ship finishes it first.
 removes the starter and its container application and waits until none is listed and the
 watcher's write right has lapsed (`starter-removed`, bounded by 300 s); runs the return job
 `statbotics-return` (`python -m src.watcher.return_to_tick`, source `writer-switch-jobs`;
-`returned`); sets the holder `none` (`holder-none`); rolls the server with `WATCHER_RUNS=none`
-(`rolled`: the refusal goes off only now, after the starter is gone, so no writing route
-writes while a watcher may); resumes the five jobs (`resumed`); runs `reprocess-curr-year`'s
-full cycle at the server's own address and waits for it (`full-cycle`); writes the tick's
-judging starts and settles at `tick`. Until the starter is gone every row send of the running
+`returned`: the records, the past seasons' record summaries, tables and epochs into Google's
+storage, and Google's `manifest.json` only, the index pages read left as the watcher wrote it);
+sets the holder `none` (`holder-none`); rolls the server with `WATCHER_RUNS=none` (`rolled`:
+the refusal goes off only now, after the starter is gone, so no writing route writes while a
+watcher may); runs `reprocess-curr-year`'s full cycle at the server's own address and waits
+for it (`full-cycle`), the jobs still paused, so no tick publishes from Google's state of the
+switch first; resumes the five jobs (`resumed`); writes the tick's judging starts and settles
+at `tick`. Until the starter is gone every row send of the running
 watcher is accepted.
 
 **Every later ship under the watcher** hands the write right over: `starter-deploy` deploys
@@ -785,6 +808,7 @@ the mail alone, by one rule, **the report rule**:
 | Page collector | a report whose making or sending threw | `Report that could not be sent: uncaught-error` (the report's kind) | `kind` `unsendable`, `report_kind`, `page` | — |
 | Page collector | a note, not an issue: a read that worked only through the index read again at a fresh address (a log line at level `warn`: the visitor saw the data; the first step in the attribute `first_step`) | `Page read through a stale index: event/2026laman recovered` | `kind` `stale-index-recovered`, `subject` (the prepared file's path), `page`, `index_cycle`, `index_age` and `index_from` of the stale index, `address` (the key that answered 404: the file or its team part file), `fresh_address`, `fresh_cycle` | find what served an index older than its files (`index_age`, `index_from`) |
 | Page collector | a note, not an issue: a page read past a browser store that had not answered within `STORE_SILENT_MS` (2 s; the network read started after the file's head start, 20 ms to 150 ms by its kind), sent once the read has ended (a log line at level `warn`; the first step in the attribute `first_step`) | `Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa` | `kind` `store-silent`, `subject` (the prepared file's path), `page`, `waited_ms`, `outcome` (`data`: the visitor saw the data, from the network; `status-line`: the network read failed too), `read` (`page` or `intent`) | the count is of browsers a day, not page loads: a growing count is more browsers whose store stops answering; an `outcome` `status-line` has its own status-line report |
+| Page collector | a note, not an issue: an event or match page met an event file and a season figures file of two publishes and read the matching pair again through the index read at a fresh address (the season-file design's Choice 3; a log line at level `warn`, sent once the pair is in hand) | `Page read a matching season figures file again: event/2026laman` | `kind` `season-figures-mismatch`, `subject` (the event file's path), `page`, `waited_ms`, `reread` (`season-figures` or `both`), `outcome` (`data`; `status-line` when even the current index named two publishes), `read` (`page` or `intent`), `mismatches` (every pair the browser met since its previous line) | none for one line: `make figures-mismatch [DAYS=7]` gives the browsers, the pairs and the wait by Pacific day; an `outcome` `status-line` is a writer defect: find why the index names a season figures file without the event file's digest |
 | Server | error no route caught | `<type>: API request failed: /v3/team/254 — <text>` | `subject` (the request's path) | — |
 | Pipeline | failure first recorded | `<type>: Update stopped: could not write manifest.json (cycle-current) — <text>`; with no error, e.g. `Health check failed: season 2026 (cycle-trailing)` | `source`, `kind`, `subject` | `make health-check-live` for `health-check-failed` |
 | Pipeline | files that could not be built, one fault | `<type>: File not rebuilt: could not build 3000 files, team/1 among them (cycle-current) — <text>` | `source`, `kind` | — |
@@ -2457,6 +2481,44 @@ state; either way it then removes the starter and its container application. It 
 from The Blue Alliance again and compares each, byte for byte, with what the stand-in
 serves after the day. It is done when the stand-in is extended or evidence disagrees
 with it; nothing runs it on a schedule.
+
+### The short measurement
+
+`make matchday DAY=<day> PIPELINE=watcher-cloudflare SHORT=<plan> WATCHER_COMMIT=<full commit>`
+runs the containers' watcher, its image built at `WATCHER_COMMIT`, through a short plan
+(`matchday.plan.short_segments`): the day's window at rate 6 but for 48 real-pace minutes. The
+conductor stops the watcher through their first 12 and restarts it at their 42nd, so the
+watcher runs about 30 minutes of the chosen stretch at real pace and starts three times (the
+starter's deploy, after the stopped stretch, the restart). `SHORT=busy` places the running
+stretch on the day's densest 30 minutes of appearances; `SHORT=<UTC time>`
+(`2026-03-07T14:03:00Z`) starts it there. The plan spans the whole window because the
+conductor places every appearance of the day on the wall clock.
+
+- **The volume hold first.** `checks` refuses a short plan until `python -m
+  matchday.contained_watcher --day <day> --short <plan> --production … --season-wide-fields
+  left_out` held the same plan for the watcher's code at `WATCHER_COMMIT`: it writes
+  `held-short-<plan>-<tree>.json` beside `make matchday-fetch`'s folder, named by the git tree
+  of `backend/src`, with each cycle's rows, files, purge addresses and requests and the
+  stand-in's asks (median, 90th percentile, largest). A cycle past the purge bound fails the
+  hold: 100 addresses, one purge request (Cloudflare takes at most 100 addresses a request
+  below Enterprise, 800 a second on the free plan; the starter sends a longer list as several
+  requests).
+- **The day.** The conductor's execution runs asynchronously and is cancelled 3 minutes after
+  the real pace, also when the command stops earlier. The reference and the comparison are not
+  made (they compare at the plan's end), so rule 4 has no verdict; the watcher's lines are
+  copied and the report runs.
+- **What the first runs met** (Fri 2026-12-25). An instance went on running and billing 10.5
+  and 15 minutes after `watcher-remove` deleted its application, so "nothing keeps running" is
+  confirmed from Cloudflare's container analytics a quarter of an hour after a run, not from the
+  removal's answer. A plan that covers 03:00 Pacific of the rehearsal calendar starts the
+  nightly pass, whose icons ask `/event/{key}/team_media`, which the recording lacks: the
+  conductor stops ("asked a path it has not recorded"); week 1's first Saturday covers it, the
+  recorded busy Saturday does not.
+- **The report's cycle lines.** For a `watcher-cloudflare` run the report adds the watcher's
+  cycle lines from Sentry (`matchday.cycle_lines`), per start (a start is told by its cycle
+  numbers and its rebuild's seconds): each step's seconds (asking, computing, finding changed
+  rows, building them, rendering, handing over), rows and files, the rows writer's rows a
+  second, and the peaks of the watcher's and the upload process's memory.
 
 ### The watcher's measurement in Cloudflare containers
 

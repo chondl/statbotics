@@ -64,6 +64,15 @@ function send(url: string, init?: { cache?: "no-cache" }): Promise<Response> {
   return handover.take(url, init) ?? fetch(url, init);
 }
 
+// The first 12 hex digits of the SHA-256 of a file's bytes (the reader's `digest`), by the
+// browser's own Web Crypto: every page is served over https, where it exists.
+async function sha256First12(bytes: ArrayBuffer): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  let hex = "";
+  for (let i = 0; i < 6; i++) hex += hash[i].toString(16).padStart(2, "0");
+  return hex;
+}
+
 let reader: Reader | null = null;
 
 function getReader(): Reader {
@@ -77,6 +86,7 @@ function getReader(): Reader {
       now: () => Date.now(),
       resolvePath,
       recovered: reportRecoveredRead,
+      digest: sha256First12,
     });
   }
   return reader;
@@ -158,7 +168,7 @@ export function startIntentRead(destination: Destination, gate: Gate): Promise<u
   if (isHeader(destination)) return readPageFirst(destination, deps);
   return prepareIntentReads().then((m) => {
     m.installSeasonFigures();
-    return readPageFirst(destination, { ...deps, readEventFile: m.readEventFile });
+    return readPageFirst(destination, { ...deps, readEventFile: m.readIntentEventFile });
   });
 }
 
@@ -185,6 +195,15 @@ export function headStart(f: FileRead): Promise<void> {
 // The file as the data address gives it now: no memo, no stored copy, nothing written.
 export function readNow<T>(path: string): Promise<Fetched<T>> {
   return getStore().readNow<T>(path);
+}
+
+// Files as the index read now at an address no cache can hold names them, each kept and
+// made the memo's copy (core/store.ts readCurrent): an event or match page's read of a
+// matching pair (the season-file design's Choice 3).
+export function readCurrent(
+  files: Parameters<Store["readCurrent"]>[0]
+): ReturnType<Store["readCurrent"]> {
+  return track(getStore().readCurrent(files));
 }
 
 // Writes the hint of a file the page holds in memory again under the given freshness.

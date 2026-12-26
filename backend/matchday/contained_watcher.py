@@ -90,6 +90,9 @@ LIVE_BEFORE = timedelta(hours=14)
 LIVE_AFTER = timedelta(hours=84)
 NEAR_DAYS = 7  # `WATCHER_NEAR_DAYS`
 LOCAL_ROOT = Path.home() / ".cache" / "statbotics-matchday"
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+# The conductor's stop reason at a short plan's planned end (`run`, `short_held`).
+SHORT_END = "the short measurement's end"
 
 
 def zjson(data: Any) -> bytes:
@@ -376,12 +379,15 @@ class ContainedHttp:
 # --- the run -------------------------------------------------------------------------------
 
 
-def plan_and_disturbances(rec: Recording, day: date, fast: bool) -> Tuple[Any, Any]:
-    """The run's plan (the day's own, or with `fast` the suite's) and its disturbances with the
-    posting scenario; the same for the same day, so the comparison's processes make them again."""
+def plan_and_disturbances(rec: Recording, day: date, fast: bool, short: Optional[str] = None) -> Tuple[Any, Any]:
+    """The run's plan (the day's own, with `fast` the suite's, with `short` a short plan,
+    `matchday.plan.short_segments`) and its disturbances with the posting scenario; the same
+    for the same day, so the comparison's processes make them again."""
     from matchday import contained, plan as mp
 
-    plan, dist = mp.make_plan(rec, day, START_WALL, watcher=True)
+    if fast and short is not None:
+        raise ValueError("--fast and --short are two different plans: give one")
+    plan, dist = mp.make_plan(rec, day, START_WALL, watcher=True, short=short)
     if fast:
         plan = contained.fast_plan(plan)
     real_pace = mp.real_pace_hours(plan)
@@ -398,7 +404,7 @@ def quiet() -> Any:
 
 
 def run(day: date, recording: str, pipeline: str, fast: bool, production: Optional[str] = None,
-        log: Any = print, out: Optional[Path] = None) -> Dict[str, Any]:
+        log: Any = print, out: Optional[Path] = None, short: Optional[str] = None) -> Dict[str, Any]:
     """One contained watcher run; `fast` the suite's plan (`contained.fast_plan`), else the
     day's own. With `production` (production's past seasons, `make matchday-fetch`'s folder)
     the real watcher (`matchday.contained_real`), compared with the tick's publish at
@@ -411,7 +417,7 @@ def run(day: date, recording: str, pipeline: str, fast: bool, production: Option
     started = time.monotonic()
     rec = Recording.open(recording)
     season = rec.manifest.season
-    plan, dist = plan_and_disturbances(rec, day, fast)
+    plan, dist = plan_and_disturbances(rec, day, fast, short)
     real_pace = mp.real_pace_hours(plan)
     stopped, restart = mp.watcher_stretches(real_pace)
 
@@ -456,6 +462,12 @@ def run(day: date, recording: str, pipeline: str, fast: bool, production: Option
                                     StubControl(watcher, clock)))
     inputs = FakeBucket()
     conductor = Conductor(cfg, http=http, clock=clock, bucket=inputs, sources=[], threads=False)
+    if short is not None:
+        # The short measurement ends a few minutes after its real pace, as the real run is
+        # ended there (DEPLOY.md §12, "The short measurement"): the conductor stops with this
+        # reason, and the hold reads it as the planned end.
+        conductor.at(wall_time(plan, real_pace[1]).timestamp() + mp.SHORT_AFTER.total_seconds(),
+                     lambda: conductor.stop(SHORT_END))
     # The watcher cycles a minute before the plan's start, so it is ready when the day begins.
     clock.wait(60, threading.Event())
     status = conductor.run([], timeline.appearances(rec, day, dist), left_out_later_season=0)
@@ -470,7 +482,8 @@ def run(day: date, recording: str, pipeline: str, fast: bool, production: Option
         real_record["seen"] = len(got.seen) if isinstance(got.seen, list) else None
         real_record["written"] = len(got.written) if isinstance(got.written, list) else None
     return {
-        "day": day.isoformat(), "pipeline": pipeline, "conductor": status, "copied": copied,
+        "day": day.isoformat(), "pipeline": pipeline, "conductor": status, "stopped_reason": conductor.stopped,
+        "copied": copied,
         "after_setup": sorted(after_setup),
         "stopped": [iso(wall_time(plan, t).timestamp()) for t in stopped],
         "restart": iso(wall_time(plan, restart).timestamp()),
@@ -636,13 +649,17 @@ def real_finish(parts: Dict[str, Any], clock: SteppedClock, plan: Any, status: i
         log(f"cycles {name}: {values}")
     season_file = cr.season_file_line([figures.cycles[n] for n in sorted(figures.cycles)])
     log(season_file)
+    volume, over_bound = cr.volume_line([figures.cycles[n] for n in sorted(figures.cycles)])
+    log(volume)
+    for line in over_bound:
+        log(f"volume: past the purge bound: {line}")
     titles: Dict[str, int] = {}
     for e in parts["events"]:
         title = str(e.get("message") or e.get("title") or e.get("exception") or e)[:160]
         titles[title] = titles.get(title, 0) + 1
     return {
         "equivalence": "not compared yet: run --compare", "season_figures": "not compared yet: run --compare",
-        "season_file": season_file, "saved": comparison.saved, "points": len(comparison.points), "table": table,
+        "season_file": season_file, "volume": volume, "over_purge_bound": over_bound, "saved": comparison.saved, "points": len(comparison.points), "table": table,
         "cycles": [figures.cycles[n] for n in sorted(figures.cycles)],
         "rebuild_s": figures.rebuilds, "rss_after_cycles_mb": round(max(figures.rss), 1) if figures.rss else None,
         "peak_mb": round(cr.peak_mb(), 1), "stand_in_asks": parts["tba"].asks,
@@ -669,6 +686,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--pipeline", choices=("watcher", "watcher-cloudflare"), default="watcher")
     ap.add_argument("--out", help="where run.json is written (default: a new folder)")
     ap.add_argument("--fast", action="store_true", help="the suite's plan: one real-pace hour, rate 6 elsewhere")
+    ap.add_argument("--short", help="a short plan (matchday.plan.short_segments: busy, or a UTC time), with"
+                                    " --production: its volume figures held, a record written for `make matchday`")
     ap.add_argument("--production", help="production's past seasons (make matchday-fetch's folder): run the real"
                     " watcher, compared with the tick's publish; without it, the stub")
     ap.add_argument("--week1", help="the week-1 scenario at this UTC time (e.g. 2026-03-07T17:00:00Z), with --production")
@@ -709,22 +728,69 @@ def main(argv: Optional[List[str]] = None) -> int:
               f" {record['seconds']} s; compare with --compare {out}")
         return 0
     if a.production is None:
+        if a.short is not None:
+            ap.error("--short holds the real watcher's volume figures: give --production")
         # The stub writes files of its own shape: the setting changes nothing it writes.
         record = run(a.day, recording, a.pipeline, a.fast)
     else:
         record = run_real(recording, out, lambda log: run(a.day, recording, a.pipeline, a.fast,
-                                                          production=a.production, log=log, out=out),
+                                                          production=a.production, log=log, out=out, short=a.short),
                           a.season_wide_fields)
-        record["real"].update({"day": a.day.isoformat(), "fast": a.fast, "recording": recording,
+        record["real"].update({"day": a.day.isoformat(), "fast": a.fast, "short": a.short, "recording": recording,
                                "production": a.production, "season_wide_fields": a.season_wide_fields})
     (out / "run.json").write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
     for line in record["report"]:
         print(line)
     if "real" in record:
         print(record["real"]["season_file"])
+        print(record["real"]["volume"])
+        for line in record["real"]["over_purge_bound"]:
+            print(f"volume: past the purge bound: {line}")
         print(record["real"]["equivalence"])
+        if a.short is not None:
+            held = short_held(record, a.day, a.short)
+            print(f"matchday-contained-watcher: short plan {a.short}: " + (f"held, {held}" if held else "not held"))
+            if not held:
+                return 1
     print(f"matchday-contained-watcher: record {out / 'run.json'}; {record['seconds']} s")
     return 0
+
+
+def held_name(day: date, short: str, tree: str) -> Path:
+    """Where a short plan's held volume figures are kept for `make matchday`, by the git tree of
+    `backend/src` that ran (matchday_command's `short_held_path` names the same file from the
+    commit its image is built at)."""
+    return LOCAL_ROOT / day.isoformat() / f"held-short-{short.replace(':', '')}-{tree}.json"
+
+
+def short_held(record: Dict[str, Any], day: date, short: str) -> Optional[Path]:
+    """The short plan's volume hold: the conductor ran to its end, the watcher cycled, no
+    cycle passed the purge bound and the watcher's code is a committed tree (nothing
+    uncommitted under `backend/src`), the one a real run's image holds when built at a commit
+    with that tree. Then the cycles' volume figures (each one's median, 90th percentile and
+    largest, the expected figures the real run's stop rule reads) are written for `make
+    matchday`; else None and nothing written."""
+    import subprocess
+
+    real = record["real"]
+    if record["stopped_reason"] != SHORT_END or not real["ran_cycles"] or real["over_purge_bound"]:
+        return None
+    src = str(BACKEND_DIR / "src")
+    dirty = subprocess.run(["git", "-C", src, "status", "--porcelain", "--", "."],
+                           capture_output=True, text=True, check=True).stdout.strip()
+    if dirty:
+        print(f"matchday-contained-watcher: uncommitted changes under backend/src, so no tree names what ran:\n{dirty}")
+        return None
+    tree = subprocess.run(["git", "-C", src, "rev-parse", "HEAD:backend/src"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+    path = held_name(day, short, tree)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    table = real["table"]
+    path.write_text(json.dumps({"day": day.isoformat(), "short": short, "tree": tree, "volume": real["volume"],
+                                "expected": {k: table[k] for k in ("rows_sent", "files_written", "purge_addresses",
+                                                                   "purge_requests", "asks") if k in table},
+                                "cycles": table["cycles"]}, indent=1, sort_keys=True), encoding="utf-8")
+    return path
 
 
 def run_real(recording: str, out: Path, body: Any, season_wide_fields: str, log_name: str = "run.log") -> Dict[str, Any]:
@@ -824,7 +890,7 @@ def compare_point(real: Dict[str, Any], k: int, out: Path, log: Any) -> Dict[str
     if real.get("mode") == "week1":
         plan, dist = None, quiet()
     else:
-        plan, dist = plan_and_disturbances(rec, date.fromisoformat(real["day"]), real["fast"])
+        plan, dist = plan_and_disturbances(rec, date.fromisoformat(real["day"]), real["fast"], real["short"])
     wall = [0.0]
     parts = fakes(rec, plan, dist, Path(real["production"]), lambda: wall[0], log)
 

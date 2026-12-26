@@ -349,6 +349,61 @@ test("a stored event file without the old fields and no stored season figures fi
   }
 });
 
+// Choice 3 (decided Thu 2026-12-24): a page joins only matching files. The fake data address
+// serves two publishes at once: version B, with one live copy still A's at the edge. The
+// page reads the index once more at a fresh address and the current publish's files it
+// names in one stage, draws B's values, never A's beside B's, and sends one note (a log
+// line, no issue) with the wait. Only the real reader, store, head script and browser show
+// the digest taken from the bytes, the requests in their stages and what is drawn.
+test("a pair of two publishes is read once more through the index and drawn matching, with one note", async () => {
+  for (const [name, reread, rereadPaths] of [
+    ["figuresBehind", "season-figures", ["season_figures/2027"]],
+    ["eventBehind", "both", ["event/2027aaa", "season_figures/2027"]],
+  ]) {
+    const state = stateName(name, "left_out");
+    S.data.use(state);
+    const pg = await S.open();
+    try {
+      const mark = S.sentry.mark();
+      const cold = await pg.load("/event/2027aaa", { clock: T0 });
+      assert.deepEqual(
+        listed(cold.before),
+        ["live/event/2027aaa", SF, "manifest", "manifest?fresh", ...rereadPaths.map((p) => S.fx.keyOf(state, p))].sort(),
+        `${name}: the live copies, the index at a fresh address, the current publish's files`
+      );
+      const body = await pg.page.innerText("body");
+      assert.match(body, /Marker B/, `${name}: the current publish is drawn`);
+      assert.doesNotMatch(body, /Marker A|Could not load/, `${name}: the older publish or the status line drawn`);
+      const { event } = await S.sentry.received((e) => e.tags?.kind === "season-figures-mismatch", LIMIT_MS, mark);
+      assert.equal(event.type, "log");
+      assert.equal(event.level, "warn");
+      assert.equal(event.message, "Page read a matching season figures file again: event/2027aaa");
+      assert.equal(event.tags.reread, reread);
+      assert.equal(event.tags.outcome, "data");
+      assert.equal(event.tags.read, "page");
+      assert.equal(event.tags.mismatches, "1");
+      assert.match(event.tags.waited_ms, /^\d+$/);
+      // Inside the minute the matching pair is drawn from the store: no request.
+      const inside = await pg.load("/event/2027aaa", { clock: T0 + 30_000, how: "reload" });
+      assert.deepEqual(listed(inside.before), [], `${name}: inside the minute`);
+      assert.match(await lastText(pg), /Marker B/);
+    } finally {
+      await pg.close();
+    }
+  }
+  // Files with the old fields (written under `embedded`) are drawn from their own fields:
+  // the same two publishes cost no read.
+  S.data.use(stateName("figuresBehind", "embedded"));
+  const embedded = await S.open();
+  try {
+    const cold = await embedded.load("/event/2027aaa", { clock: T0 });
+    assert.deepEqual(listed(cold.before), ["live/event/2027aaa", SF, "manifest"].sort());
+    assert.match(await lastText(embedded), /Marker B/);
+  } finally {
+    await embedded.close();
+  }
+});
+
 test("offline, a stored event file with the old fields and no stored season figures file still draws", async () => {
   S.data.use(stateName("A", "embedded"));
   const pg = await S.open();
@@ -370,3 +425,33 @@ test("offline, a stored event file with the old fields and no stored season figu
     await pg.close();
   }
 });
+
+// Between the trailing close instant and the window close that retires the season, the index
+// still names the trailing season (`trailing_year`) while the writers' live set, by the same
+// clock rule as the pages' (`isLiveYearAt`, `desired_live_copies`), no longer holds its
+// season figures file or its events: their live copies are gone. A trailing event's page then
+// reads its event file and season figures file through the index's versioned keys and never
+// asks for a live copy of the season, so the dropped copy reaches no page.
+for (const value of SEASON_WIDE_VALUES) {
+  test(`trailing season after its close instant, index not yet retired (${value}): through the index, no live copy`, async () => {
+    const k = (path) => S.fx.keyOf(stateName("A", value), path);
+    S.data.use(stateName("A", value));
+    const pg = await S.open();
+    const liveAsked = [];
+    try {
+      await pg.context.route(`${DATA_ORIGIN}/live/**/2026*`, (route) => {
+        liveAsked.push(route.request().url());
+        return route.fulfill({ status: 404, contentType: "text/html", body: "Not Found" });
+      });
+      const cold = await pg.load("/event/2026ccc", { clock: T_CLOSED });
+      assert.deepEqual(listed(cold.before), ["manifest", k("event/2026ccc"), k("season_figures/2026")].sort());
+      assert.deepEqual(listed(cold.after), []);
+      assert.deepEqual(liveAsked, [], "a live copy of the trailing season was asked for");
+      const text = await lastText(pg);
+      assert.match(text, /Marker A/);
+      assert.doesNotMatch(await pg.page.innerText("body"), /Could not load this page's data/);
+    } finally {
+      await pg.close();
+    }
+  });
+}

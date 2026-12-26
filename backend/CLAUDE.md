@@ -105,7 +105,15 @@ Never add a `/v3/site` route for a page to read.
     `{"year": Year.to_dict(), "norm_epa": {"epa": [101], "norm": [101]} | null}`, the
     season object exactly as event files embed it and **the normalised-EPA table**, the
     101 quantiles of the season teams' EPAs and the normalised EPA at each (`null` for a
-    season with no season team). The table is `agg.norm_epa_table_of` (the season
+    season with no season team). A live season's file also names `event_digests`, each
+    event file of the season by the digest the same publish's index names it by
+    (`season_figures.event_digests`: the bytes built in that publish, else the version the
+    writer publishes over), so it is built after the event files; a page joins an event
+    file only with the season figures file naming its digest (the design's Choice 3). A past
+    season's file names none (its bytes stay the fill's). The watcher's index names a
+    season's new season figures file and event files together or none of them (they share a
+    batch, `watcher.own_keys`; a failed upload holds the rest back, `files.held_together`).
+    The table is `agg.norm_epa_table_of` (the season
     population's EPAs, `unitless.norm_epa_table`), the one every stored `norm_epa` is
     computed from (`get_epa_to_norm_epa_func` interpolates from it). Written by `write_objs`
     (the current season), `render_site_blobs` (the trailing season and every past season's
@@ -132,8 +140,14 @@ Never add a `/v3/site` route for a page to read.
     `team` and `compare`) and the path grammar (`year_path.py`); shapes in
     `tests/data/season_file_shapes.json`. A missing one is a defect: the page's status line
     names it, and `check_prepared.py` (in `make ship`) reads every season's season figures
-    file and each live season's 11 parts whole, and checks sampled past event files'
-    `year` and `epa.norm` against their season's file. Until ship 2 both entries carry
+    file and each live season's 11 parts whole, checks sampled past event files'
+    `year` and `epa.norm` against their season's file, and checks that each live season's
+    season figures file, as the index names it, names every event file of the season the
+    index names by the index's digest (a file naming no `event_digests`, written before the
+    writers that add them, is printed with the publish that writes them, not a miss). From
+    the trailing close instant it reads the trailing season's file through the index, as
+    pages do: the writers' live set drops its live copy by the clock rule while the index
+    names the season until window close. Until ship 2 both entries carry
     `until_marker`: until the fill's marker is at the data address no past season's file is
     required, and a live season's once the index names any of it (its first publish by ship
     1's code writes all 12).
@@ -1367,6 +1381,36 @@ the tick imports it (`tests/test_watcher_isolation.py`).
   adoption at the writer switch and installed by the watcher from each past-season run's
   result; in the rehearsal by `python -m src.watcher.seed_copy`. The
   slice tests compare all of it, and every table, with the tick's own `_update_curr_year_held`.
+- **The live seasons come from the past copy** (`past.live_years`): the current season, and
+  the trailing season while its window is open and after it until the past copy holds it
+  (its window close's result installed). `Watcher.years` and the nightly pass
+  (`nightly.run_pass`) both take it, so a watcher started after the close's date keeps the
+  retiring season and the pass computes what the watcher computes.
+- **A past-season result is kept until installed whole** (the rules in
+  [the watcher-in-production details](../docs/superpowers/specs/2026-12-24-watcher-in-production-design-details.md),
+  "Past-season runs"): `POST /past` refuses 409 a result an object of whose install is
+  absent (`Watcher._uninstallable`; the grant records `past-refused`); a taken result
+  becomes an `Installing` that owes its rows, its index write and its fixed-name files, and
+  is reported by `GET /past` (`Watcher.past_report`) once it owes nothing. The grant keeps
+  the result and hands it to every next watcher until a report names it finished, and
+  starts no run of that season meanwhile. An install's unwritten rows and index write are
+  handed over again after a right regained or a resynchronisation (`Watcher._read_again`).
+  `Watcher.done` stops a watcher by itself only once each result is installed and reported,
+  and only after a cycle that began after the grant saw it ready (`ready_seen`, at `GET
+  /ready`). A run stores only its own season's paths in `watcher/past/{year}/answers.json`,
+  and the grant stops a run still going after an hour (`PAST_RUN_LIMIT_MS`).
+- **A watcher freezes at its stop** (`Watcher.finish`, called by the loop in `__main__`
+  after its last drain, before the right is given up), so the nightly pass on a night with
+  no watcher compares what the last watcher published; it freezes nothing when it lost the
+  right or an install is half done. A watcher that ended uncleanly makes the grant queue a
+  resynchronisation, and that next watcher freezes at its own stop. `/freeze` drains the
+  writers before it computes the digests and answers 409 while an install's writes are not
+  done.
+- **`Rows.load` forgets only its own season's held records** (`state_objects.release_r2` on
+  each of the season's record keys): the copies held of another season's are the ETags its
+  next record write is made over, and forgetting every season's would make that write one
+  for an absent record, refused as another writer's (`watcher-lease-lost`).
+  `test_watcher_past_run.py::test_records_read_again_with_two_live_seasons_are_written_over_their_own_versions`.
 - **The past seasons' team years are held compactly** (`past.PastTeamYear`): only the
   columns the team files, the EPA seed and `post_process` read, read straight from the
   copy at the rebuild and the nightly pass. Every past season as `TeamYear` objects held

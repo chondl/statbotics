@@ -168,6 +168,18 @@ come "after the minute" sets the clock with `pg.later(61_000)` (the page's clock
 the minute), never the earlier load's clock time plus 61 s, which left one second of
 margin and failed under CPU load.
 
+Every page read races the browser store against its head start, a timer of the page's time
+(`storeHeadStartMs`), so on a loaded machine a main thread busy after a draw can run the
+timer before the store's answer, and the read goes to the network: through the index
+(`manifest`), the versioned file then from the browser's own cache, unseen by the fake. A
+step asserting that a load asks nothing (the current-season team page's reload inside the
+minute, whose team figures part is read four frames after content drawn) pauses the page's
+clock through the load and moves it a frame at a time, waiting between moves until the
+store has answered every look begun (`reloadStoreFirst` in `tests/pages/teamFigures.test.mjs`:
+a readwrite transaction on the store completes only after every earlier one). Left to run,
+that step failed in 2 of 12 runs of its file with ten processes busy on eight processors
+(Fri 2026-12-25), and in one of three whole suite runs before that.
+
 What a report says follows the report rule
 ([DEPLOY.md, "What a report says"](../docs/superpowers/rig/deploy/DEPLOY.md#what-a-report-says)),
 so that Sentry's mail alone says what went wrong and where:
@@ -180,6 +192,7 @@ so that Sentry's mail alone says what went wrong and where:
 | a value not caught that throws when read (a getter, a Proxy's trap, a revoked Proxy) | `Uncaught value that could not be read (<kind>)`: the event's kind, `unknown` for a value pushed in the keeper's place | `part`, `kind`, `page`, `event`, `value_type` `unreadable` | `["uncaught", "unreadable", <kind>]` |
 | a report whose making or sending threw (Sentry's library failing on it) | `Report that could not be sent: <kind>` | `part`, `kind` `unsendable`, `report_kind`, `page` | `["report", "unsendable", <kind>]` |
 | a note, never an issue: a page read past a browser store that had not answered within `STORE_SILENT_MS`, sent once the read has ended | a log line at level `warn`: `Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa`; attribute `first_step`: how the read ended (the data from the network, or the status line) and the wait; the count is of browsers a day, not page loads | attributes `part`, `kind` `store-silent`, `subject` (the path), `page`, `first_step`, `waited_ms`, `outcome` (`data` or `status-line`), `read` (`page` or `intent`) | none (a log line); the daily limit keys it `["store-silent"]`, one a browser a day whatever the file |
+| a note, never an issue: an event or match page met an event file and a season figures file of two publishes and read the matching pair again (the season-file design's Choice 3) | a log line at level `warn`: `Page read a matching season figures file again: event/2026laman`; attribute `first_step`: none for one line when the visitor saw the data, else find why the current index names two publishes | attributes `part`, `kind` `season-figures-mismatch`, `subject` (the event file's path), `page`, `first_step`, `waited_ms` (the mismatch seen to the pair in hand), `reread` (`season-figures` or `both`), `outcome` (`data` or `status-line`), `read` (`page` or `intent`), `mismatches` (every pair this browser met since its previous line, counted in localStorage at `statbotics.errors.v1:figures-mismatches`) | none (a log line); the daily limit keys it `["season-figures-mismatch"]`, one a browser a day whatever the file; `make figures-mismatch` sums the lines by Pacific day |
 | a note, never an issue: a read recovered through a stale index (the visitor saw the data) | a log line at level `warn`: `Page read through a stale index: event/2026laman recovered`; attribute `first_step`: find what served an index older than its files | attributes `part`, `kind` `stale-index-recovered`, `subject` (the path), `page`, `first_step`, `index_cycle`, `index_age`, `index_from` of the stale index, `address` (the key that answered 404), `fresh_address`, `fresh_cycle` | none (a log line); the daily limit keys it `["stale-index-recovered"]`, one a browser a day whatever the file |
 
 Reading or rendering a reported value never throws out of the collector: what arrived is
@@ -499,6 +512,27 @@ read from two families of files beside the files they complete, and no component
   read asked for in its stage is not waited for. No page reads those fields from any other
   file (`tests/guards.test.mjs`); they leave live seasons' event files at ship 3 (DEPLOY.md
   §1, "The season-file ships"), after which every live season's event page joins.
+- **A page joins only matching files** (the design's Choice 3, decided Thu 2026-12-24). A
+  live season's season figures file names each event file's digest (`event_digests`: the
+  first 12 hex digits of the SHA-256 of its compressed bytes, the end of its versioned key).
+  The reader takes the digest of every event file without the old fields (no `year`; a file
+  with them is never joined) from its bytes (`digest` on the read's result,
+  the reader's `digest` dependency: Web Crypto in `storage.tsx`), wherever it read it, and
+  the store keeps it in the record with the copy. `readEventFile` joins only when the season
+  figures file names the event file's digest (`matching`); otherwise (two live copies a
+  publish apart at the edge, a copy one publish older, a copy an earlier build stored with no
+  digest) it reads the index once more at a fresh address and, in one stage after it, the
+  current season figures file and, unless that index names the event file in hand by its
+  digest, the event file (`store.readCurrent` over `reader.readCurrent`), keeps both and
+  makes them the memo's copies, and joins them (its dependencies wired in `api/rejoin.ts`,
+  which only the event pages' fetcher and the intent reads' readers import: the team page's
+  scripts carry neither the join nor this). A pair that still does not match is the
+  status line naming the season figures file: the page never draws values of two publishes.
+  Each such read again is the note `season-figures-mismatch` ("Error reports"), counted by
+  `make figures-mismatch`. Tests: `tests/seasonFigures.test.mjs` (the rule), `store.test.mjs`
+  and `fetchers.test.mjs` (the digest and the read through the index read now),
+  `tests/pages/seasonFigures.test.mjs` (the fixture states `figuresBehind` and
+  `eventBehind`: version B with one live copy still A's).
 - **Its address and freshness follow the event file's.** The season figures file is the
   event file's companion (`companion` on `eventFreshness`; `seasonFiguresFreshness`, kind
   `of`; the rule in `core/seasonFiguresReads.ts`, the store's companion reads in

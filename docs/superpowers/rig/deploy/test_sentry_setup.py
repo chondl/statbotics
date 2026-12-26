@@ -1429,6 +1429,37 @@ class LogTests(Base):
         self.assertIn("  1 of them from clients with no client-limits line in the period (a line of the last five"
                       " minutes is not written yet), counted as real", out.splitlines())
 
+    def mismatch_line(self, timestamp, waited_ms, mismatches, reread="season-figures", outcome="data"):
+        """A pages' season-figures-mismatch note (frontend/src/api/errorReports.ts): its
+        attributes are text, as the collector sends them."""
+        self.fake.add_log_line("Page read a matching season figures file again: event/2026casj",
+                               project="statbotics-pages", timestamp=timestamp,
+                               kind="season-figures-mismatch", subject="event/2026casj", page="/event/2026casj",
+                               waited_ms=str(waited_ms), mismatches=str(mismatches), reread=reread,
+                               outcome=outcome, read="page")
+
+    def test_figures_mismatch_counts_browsers_pairs_and_waits_by_pacific_day(self):
+        # Mon 12-14 PT (two lines), Tue 12-15 PT (one, the visitor saw the status line); a
+        # store-silent note is not counted.
+        self.mismatch_line("2026-12-15T05:10:00+00:00", 120, 1)
+        self.mismatch_line("2026-12-15T06:00:00+00:00", 400, 3, reread="both")
+        self.mismatch_line("2026-12-15T19:00:00+00:00", 90, 2, outcome="status-line")
+        self.fake.add_log_line("Page read past a browser store that did not answer: event/2026casj",
+                               project="statbotics-pages", kind="store-silent", waited_ms="2000")
+        code, out = self.run_logs("figures-mismatch")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        self.assertTrue(lines[0].startswith("figures-mismatch: the last 7 days by Pacific day"), out)
+        self.assertEqual(lines[1].split(), ["day", "browsers", "mismatches", "wait", "median", "wait", "90%",
+                                            "wait", "max", "status", "line"])
+        self.assertEqual(lines[2].split(), ["Mon", "12-14", "2", "4", "120", "ms", "400", "ms", "400", "ms", "0"])
+        self.assertEqual(lines[3].split(), ["Tue", "12-15", "1", "2", "90", "ms", "90", "ms", "90", "ms", "1"])
+        self.assertEqual(len(lines), 4)
+
+    def test_figures_mismatch_with_none_says_so(self):
+        code, out = self.run_logs("figures-mismatch", "--days", "3")
+        self.assertEqual((code, out), (0, "figures-mismatch: no season-figures-mismatch lines in the last 3 days\n"))
+
     def test_limits_table_with_none_says_so(self):
         code, out = self.run_logs("limits-table")
         self.assertEqual((code, out), (0, "limits-table: no client-limits lines in the last 24 h\n"))

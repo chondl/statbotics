@@ -255,11 +255,11 @@ def test_the_root_claude_md_says_how_to_check_that_the_mirror_runs_well():
     )
     for named in ("`health-check-failed`", "`match_order`", "`MATCH ORDER <event> times_not_kept=<n>`"):
         assert named in paragraph, named
-    # The pages' two notes are log lines, no issue (the issue hygiene design, "Notes from
+    # The pages' three notes are log lines, no issue (the issue hygiene design, "Notes from
     # pages"), so they are heard only here too.
     collector = (ROOT_CLAUDE.parent / "frontend" / "src" / "api" / "errorReports.ts").read_text()
     assert "sentry.logger.warn(" in collector
-    for note in ("store-silent", "stale-index-recovered"):
+    for note in ("store-silent", "stale-index-recovered", "season-figures-mismatch"):
         assert f'kind: "{note}"' in collector, note
         assert f"`{note}`" in paragraph, note
     for command in ("make failure-check", "make info", "make sentry-open", "make runs",

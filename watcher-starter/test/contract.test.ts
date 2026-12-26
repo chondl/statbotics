@@ -67,6 +67,7 @@ const contract = contractJson as unknown as {
     command: string[];
     run_to_grant: { from: string; path: string; body: Record<string, unknown>; status: number; answer: unknown }[];
     grant_to_container: Call[];
+    report: { method: string; path: string; status: number; answer: { finished: { year: number; serial: number }[]; installing: { year: number; serial: number }[] } };
   };
   rehearsal_controls: {
     token: string;
@@ -224,11 +225,17 @@ describe("the contract with the watcher", () => {
       const w = (await grant().state()).watcher!.name;
       machines.of(w).answers.set("/ready", 200);
       for (const call of c.grant_to_container) machines.of(w).answers.set(call.path, call.status);
+      machines.of(w).answers.set(`${c.report.method} ${c.report.path}`, c.report.status);
+      machines.of(w).bodies.set(`${c.report.method} ${c.report.path}`, c.report.answer);
       advance(30_000);
       await cycle(PRODUCTION);
-      expect(machines.of(w).calls.filter((x) => x.path === "/past")).toEqual(
+      expect(machines.of(w).calls.filter((x) => x.path === "/past" && x.method === "POST")).toEqual(
         c.grant_to_container.map((call) => ({ method: call.method, path: call.path, body: call.body })),
       );
+      // The watcher's report: the finished result let go, the one still installing kept.
+      expect(machines.of(w).calls.filter((x) => x.method === c.report.method && x.path === c.report.path)).toHaveLength(1);
+      const kept = (await grant().state()).past.results.map((x) => ({ year: x.result.year, serial: x.result.serial }));
+      expect(kept).toEqual(c.report.answer.installing);
     } finally {
       await grantSettings(null);
     }

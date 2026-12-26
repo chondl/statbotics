@@ -54,6 +54,9 @@ PIPELINES = ("google", "watcher", "watcher-cloudflare")
 # Deletes in flight at once in the rehearsal's Google bucket (`empty`), as the blob
 # collection's `storage.GC_DELETE_WORKERS`.
 DELETE_WORKERS = 32
+# Keys a delete names in the rehearsal's R2 buckets, and deletes in flight at once (`empty`).
+R2_DELETE_BATCH = 100
+R2_DELETE_WORKERS = 16
 
 
 class Refused(Exception):
@@ -184,8 +187,12 @@ def empty(buckets: Buckets, keep: List[str], keep_private: Sequence[str] = (), g
         listed = [key for key, _ in mirror.list("")]
         keys = [key for key in listed if not key.startswith(prefixes)] if prefixes else listed
         held += len(listed) - len(keys)
-        if keys:
-            mirror.delete(keys)
+        # R2 answered a 1,000-key delete in over 20 s, the client's read time-out, five tries
+        # running (Fri 2026-12-25: the setup failed twice), while 100-key deletes, 16 at a
+        # time, emptied 62,433 keys in 24 s. So in small batches, in parallel.
+        batches = [keys[i:i + R2_DELETE_BATCH] for i in range(0, len(keys), R2_DELETE_BATCH)]
+        with ThreadPoolExecutor(max_workers=R2_DELETE_WORKERS) as executor:
+            list(executor.map(mirror.delete, batches))
     print(f"matchday-setup emptied {buckets.rehearsal.name}={len(gone)} "
           f"{buckets.site.bucket},{buckets.private.bucket}=all kept={len(kept)}"
           + (f" private kept={held} (the watcher's copy of past seasons)" if keep_private else ""))
