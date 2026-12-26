@@ -51,7 +51,7 @@ matchday-record: ## Record TBA's answers for every path a cycle of SEASON asks i
 	@$(NEED_PROJECT)
 	$(MATCHDAY_PY) matchday.record --season $(SEASON) --project $(PROJECT_ID) --into $(MATCHDAY_INPUTS)/$(MATCHDAY_RECORDINGS_PREFIX)/$(SEASON)/
 
-matchday-record-past: ## Make a past season's recording from production's TBA cache archive tba-cache/SEASON.tar.gz (read only) into the rehearsal bucket's recordings/SEASON/, which the stand-in serves beside the run's (MATCHDAY_PAST_SEASONS); prints the paths a past-season run asks that the archive lacks. Usage: make matchday-record-past SEASON=2025
+matchday-record-past: ## Make a past season's recording from production's TBA cache archive tba-cache/SEASON.tar.gz (read only) into the rehearsal bucket's recordings/SEASON/, which the stand-in serves beside the run's (MATCHDAY_PAST_SEASONS); the paths a past-season run asks that the archive lacks are asked of TBA (needs TBA_AUTH_KEY). Usage: make matchday-record-past SEASON=2025
 	@test -n "$(SEASON)" || { echo "ERROR: set SEASON=<year>" >&2; exit 1; }
 	@$(NEED_PROJECT)
 	$(MATCHDAY_PY) matchday.record_past --season $(SEASON) --production $(BUCKET_NAME) --project $(PROJECT_ID) \

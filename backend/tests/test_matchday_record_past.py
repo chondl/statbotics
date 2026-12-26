@@ -1,8 +1,8 @@
 """The past-season recorder (`matchday.record_past`): a recording of a past season made from
 production's TBA cache archive `tba-cache/{season}.tar.gz`, in exactly the recording's form,
-with nothing invented; the paths a past-season run's ingest asks and the archive lacks printed,
-never filled in; written only to the rehearsal bucket's `recordings/{season}/`. On the suite's
-fake buckets only."""
+with nothing invented; the paths a past-season run's ingest asks and the archive lacks asked of
+TBA and kept with TBA's own status and bytes; written only to the rehearsal bucket's
+`recordings/{season}/`. On the suite's fake buckets and a fake fetch only."""
 import io
 import json
 import pickle
@@ -103,26 +103,77 @@ def test_the_archive_is_read_by_generation_and_dated_by_it(tmp_path):
     assert prod.downloads == [(ARCHIVE, generation)]
 
 
-def test_main_writes_the_recording_to_the_rehearsal_bucket_and_prints_what_it_lacks(tmp_path, capsys, monkeypatch):
+def test_paths_the_archive_lacks_are_completed_with_tba_s_own_answers(tmp_path):
+    # The tick asks TBA's team list of an event only where its filters need it, so production's
+    # archive of 2025 lacks 217 events' `teams/simple` that a past-season run's ingest asks
+    # (and 27 events' four paths): a recording that left them out stopped the run at the first.
+    # Each is asked of TBA and kept with TBA's status and bytes, as the main recorder keeps them.
+    held = past_archive.answers()
+    gone = ["event/2025bbb/alliances", "district/2025xx/teams"]
+    raw = past_archive.pack(tmp_path / "cache", held, leave_out=gone)
+    got = record_past.convert(raw, 2025, "2026-12-20T09:30:05Z", "rec")
+    answers = {"event/2025bbb/alliances": (200, b'[{"picks":["frc1"]}]', 40), "district/2025xx/teams": (404, b'{"Errors":[]}', 30)}
+    asked = []
+
+    def fetch(path):
+        asked.append(path)
+        return answers[path]
+
+    done = record_past.complete(got, fetch, "2026-12-26T13:00:00Z")
+    assert sorted(asked) == sorted(gone)
+    assert done.lacking == [] and done.fetched == sorted(gone)
+    for path, (status, body, _) in answers.items():
+        assert done.manifest.paths[path].status == status
+        assert done.bodies[path] == body
+        assert done.manifest.paths[path].sha256 == sha256(body)
+    # The archive's answers are kept as they were, the recording dated by the archive.
+    for path in held:
+        if path not in gone:
+            assert done.bodies[path] == got.bodies[path]
+    assert done.manifest.fetched_at == "2026-12-20T09:30:05Z"
+    assert done.manifest.recorder == "rec; 2 paths from TBA at 2026-12-26T13:00:00Z"
+
+
+def test_a_status_the_recording_does_not_keep_stops_the_completion(tmp_path):
+    raw = past_archive.pack(tmp_path / "cache", past_archive.answers(), leave_out=["event/2025bbb/alliances"])
+    got = record_past.convert(raw, 2025, "2026-12-20T09:30:05Z", "rec")
+    with pytest.raises(record_past.Unrecordable, match="TBA answered 500 for event/2025bbb/alliances"):
+        record_past.complete(got, lambda path: (500, b"", 10), "2026-12-26T13:00:00Z")
+
+
+def test_main_writes_the_recording_to_the_rehearsal_bucket_completed_from_tba(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("RELEASE_COMMIT", "f" * 40)
     raw = past_archive.pack(tmp_path / "cache", past_archive.answers(), leave_out=["event/2025bbb/alliances"])
     prod, rehearsal = production_with(raw), bucket(REHEARSAL)
     opened = {PRODUCTION: prod, REHEARSAL: rehearsal}
     code = record_past.main(["--season", "2025", "--production", PRODUCTION, "--into", INTO, "--project", "p"],
-                            open_bucket=lambda name, project: opened[name])
+                            open_bucket=lambda name, project: opened[name],
+                            fetch=lambda path: (200, b"[]", 12), now=lambda: "2026-12-26T13:00:00Z")
     assert code == 0
     rec = Recording.open(INTO, bucket=rehearsal)
     m = rec.manifest
     assert m.season == 2025 and m.fetched_at == "2026-12-20T09:30:05Z"
     generation = prod.generation_of(ARCHIVE)
-    assert m.recorder == f"{'f' * 12} from gs://{PRODUCTION}/{ARCHIVE}#{generation}"
-    assert "event/2025bbb/alliances" not in rec.paths()
+    assert m.recorder == f"{'f' * 12} from gs://{PRODUCTION}/{ARCHIVE}#{generation}; 1 paths from TBA at 2026-12-26T13:00:00Z"
+    assert "event/2025bbb/alliances" in rec.paths()
     out = capsys.readouterr().out
-    assert "record-past: lacking event/2025bbb/alliances" in out
-    assert "record-past: 1 path the ingest asks is not in the archive" in out
+    assert "record-past: from TBA event/2025bbb/alliances 200" in out
+    assert "record-past: 1 path the ingest asks was not in the archive and was asked of TBA" in out
     assert f"into {INTO}" in out
     # Nothing written to production's bucket.
     assert prod.uploads == []
+
+
+def test_main_without_tba_s_key_names_it_and_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("RELEASE_COMMIT", "f" * 40)
+    monkeypatch.delenv("TBA_AUTH_KEY", raising=False)
+    raw = past_archive.pack(tmp_path / "cache", past_archive.answers(), leave_out=["event/2025bbb/alliances"])
+    prod, rehearsal = production_with(raw), bucket(REHEARSAL)
+    opened = {PRODUCTION: prod, REHEARSAL: rehearsal}
+    with pytest.raises(record_past.Refused, match="TBA_AUTH_KEY is not set"):
+        record_past.main(["--season", "2025", "--production", PRODUCTION, "--into", INTO, "--project", "p"],
+                         open_bucket=lambda name, project: opened[name])
+    assert rehearsal.uploads == [] and prod.uploads == []
 
 
 @pytest.mark.parametrize("into", [
