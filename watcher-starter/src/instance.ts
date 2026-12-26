@@ -93,8 +93,9 @@ export class WatcherInstance extends DurableObject<Env> {
     return state;
   }
 
-  // Stops the container at once (the rehearsal's deliberate restart); its monitor reports the
-  // end to the grant as it would a host restart's.
+  // Stops the container at once (the rehearsal's deliberate restart, a past-season run past its
+  // limit, the stand-down); its monitor reports the end to the grant as it would a host
+  // restart's.
   async destroy(reason: string): Promise<void> {
     await this.machineOf().destroy(reason);
   }

@@ -510,9 +510,13 @@ class Watcher:
         started = self._monotonic()
         self.cycle_n += 1
         now_ms = clock.now_ms()
+        # A `/stop` that arrives during this cycle takes effect after it: the cycle in
+        # progress hands over what it computed (a deploy's old watcher writes up to its last
+        # cycle, so the hand-over leaves no cycle without a writer).
+        stopping = self.stopping
         behind_s = self._collect(now_ms)
         holds = self._keep_right()
-        if holds and not self.stopping:
+        if holds and not stopping:
             self._sync_live(now_ms)
         self._steps = {k: 0.0 for k in STEPS}
         step_from = self._monotonic()
@@ -525,7 +529,7 @@ class Watcher:
             self._read_again()
             self.resync_next = False
             touched |= set(self.years())
-        if holds and not self.stopping and self._install_past():
+        if holds and not stopping and self._install_past():
             # A past season's team years seed the live seasons and are embedded in every
             # team file: each live season is computed again and the current one rendered
             # whole, as the tick's chained full cycle after a reprocess does.
@@ -536,7 +540,14 @@ class Watcher:
         if touched & set(self.years()):
             self._publish_teams()
         self._steps["compute_s"] = self._monotonic() - step_from
-        if holds and not self.stopping:
+        if not holds and not stopping:
+            # The right may have come free during this cycle (a deploy's old watcher ended):
+            # taken now, the records read again, the live copies brought in line, and this
+            # cycle's work handed over, not the next cycle's.
+            holds = self._keep_right()
+            if holds:
+                self._sync_live(now_ms)
+        if holds and not stopping:
             self._hand_over(changed, scores, now_ms)
         self._judge(now_ms)
         if holds:

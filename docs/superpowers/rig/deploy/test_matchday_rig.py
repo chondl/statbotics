@@ -775,7 +775,8 @@ class GoogleProjectTest(unittest.TestCase):
         self.assertEqual(source.count('"uv"'), 1)
         local = set(re.findall(r'cmd\.backend\("-m", "(matchday\.\w+)"', source))
         self.assertEqual(set(re.findall(r'"-m", "(matchday\.\w+)"', source)),
-                         local | {"matchday.compare", "matchday.watcher_lines", "matchday.reference"})
+                         local | {"matchday.compare", "matchday.watcher_lines", "matchday.reference",
+                                  "matchday.row_store_empty"})
         self.assertEqual(local, {"matchday.plan", "matchday.report"})
         seen = []
         args = SimpleNamespace(day="2026-03-21", pipeline="google", project=PROJECT, region="us-central1",
@@ -1372,6 +1373,25 @@ class HolderTest(unittest.TestCase):
             self.assertEqual(len(seeded), 0 if pipeline == "google" else 1, pipeline)
             self.assertIn("--pipeline," + pipeline, [x[2] for x in seen if x[0] == "job"][0])
 
+    def test_the_row_store_is_emptied_after_the_setup_and_before_the_morning(self):
+        """The setup empties the row store's records, not the row store: the previous run's rows
+        made the morning's checks answer row-store-differs (four 500s, Fri 2026-12-25). So the
+        fill job runs `matchday.row_store_empty` right after the setup, before the conductor's
+        morning makes its first call, and the fill reconciles the past seasons after it."""
+        calls = []
+        cmd = CommandTest.command(None, [], call=lambda argv, env: calls.append((argv, env)) or (0, "", ""))
+        cmd.cfg.update(pipeline_url=config()["pipeline_url"], stand_in_url=config()["stand_in_url"])
+        mc.step_starting_data(cmd)
+        jobs = [(a[a.index("execute") + 1], a[-1]) for a, _ in calls if a[0] != "bash"]
+        names = [j[0] for j in jobs]
+        setup = names.index("statbotics-matchday-setup")
+        empty = next(i for i, j in enumerate(jobs) if "matchday.row_store_empty" in j[1])
+        morning = next(i for i, j in enumerate(jobs) if j[0] == "statbotics-matchday-run" and "morning" in j[1])
+        fill = next(i for i, j in enumerate(jobs) if "src.row_store.fill" in j[1])
+        self.assertEqual(jobs[empty][0], "statbotics-matchday-fill")
+        self.assertEqual((setup + 1, empty + 1, morning + 1), (empty, morning, fill))
+        self.assertEqual(mc.EMPTY_ARGS, ["-m", "matchday.row_store_empty"])
+
 
 class DataAddressAndReadyTest(unittest.TestCase):
     def test_the_data_address_is_attached_once_to_the_rehearsal_s_site_bucket(self):
@@ -1394,6 +1414,83 @@ class DataAddressAndReadyTest(unittest.TestCase):
         self.assertEqual(deletes, ["/client/v4/accounts/acct/workers/scripts/statbotics-watcher-matchday",
                                    "/client/v4/accounts/acct/containers/applications/app1"])
         self.assertEqual(said[0], "watcher-remove: Worker statbotics-watcher-matchday deleted")
+
+    def test_the_starter_stands_down_before_it_is_removed(self):
+        """A deleted starter's watcher went on cycling and billing 10.5 and 15 minutes (the short
+        measurement): `watcher-remove` first puts a `stand-down` request on the rehearsal's
+        request list and waits for a calendar written after it that says `stood_down`, then
+        deletes."""
+        class Bucket:
+            def __init__(self):
+                self.objects, self.written, self.now_ms = {}, [], 0
+
+            def get(self, key):
+                if key != "watcher/calendar.json":
+                    return None
+                if self.written:
+                    # The grant took the request at its next alarm and its watcher exited.
+                    return json.dumps({"written_ms": self.now_ms, "stood_down": True, "watcher": None}).encode()
+                return json.dumps({"written_ms": self.now_ms, "stood_down": False}).encode()
+
+            def get_tagged(self, key):
+                return None if key not in self.objects else (self.objects[key], "e1")
+
+            def put_conditional(self, key, data, etag, content_type="application/json"):
+                self.objects[key] = data
+                self.written.append(json.loads(data))
+
+        fake, said, bucket = FakeCloudflare(), [], Bucket()
+        cf = mw.Cloudflare("CFTOKEN", "acct", fake, api="https://cf.invalid/client/v4")
+        now = [0.0]
+        mw.stand_down(cf, bucket, settings(), 300, clock=lambda: now[0],
+                      sleep=lambda s: now.__setitem__(0, now[0] + s), wall_ms=lambda: 0, say=said.append)
+        [listed] = bucket.written
+        self.assertEqual([(r["kind"], r["by"]) for r in listed["requests"]], [("stand-down", "watcher-remove")])
+        self.assertEqual([r for r in fake.requests if r[0] == "DELETE"], [])
+        self.assertIn("stood down", said[-1])
+
+    def test_no_grant_that_can_answer_is_not_waited_for(self):
+        """A calendar older than CALENDAR_FRESH_S (a starter deployed without its secrets, whose
+        grant cannot cycle) or none: nothing is asked and nothing waits."""
+        class Stale:
+            def __init__(self, body):
+                self.body, self.put = body, []
+
+            def get(self, key):
+                return self.body
+
+            def get_tagged(self, key):
+                return None
+
+            def put_conditional(self, key, data, etag, content_type="application/json"):
+                self.put.append(data)
+
+        for body in (None, json.dumps({"written_ms": 0, "stood_down": False}).encode()):
+            bucket, said = Stale(body), []
+            cf = mw.Cloudflare("CFTOKEN", "acct", FakeCloudflare(), api="https://cf.invalid/client/v4")
+            mw.stand_down(cf, bucket, settings(), 300, clock=lambda: 0.0, sleep=lambda s: self.fail("waited"),
+                          wall_ms=lambda: (mw.CALENDAR_FRESH_S + 1) * 1000, say=said.append)
+            self.assertEqual(bucket.put, [])
+            self.assertIn("no grant can answer", said[-1])
+
+    def test_a_starter_that_does_not_stand_down_is_not_removed(self):
+        class Silent:
+            def get(self, key):
+                return json.dumps({"written_ms": 5, "stood_down": False}).encode() if key.endswith("calendar.json") else None
+
+            def get_tagged(self, key):
+                return None
+
+            def put_conditional(self, key, data, etag, content_type="application/json"):
+                pass
+
+        fake = FakeCloudflare()
+        cf = mw.Cloudflare("CFTOKEN", "acct", fake, api="https://cf.invalid/client/v4")
+        now = [0.0]
+        with self.assertRaisesRegex(mw.Refused, "did not stand down"):
+            mw.stand_down(cf, Silent(), settings(), 60, clock=lambda: now[0],
+                          sleep=lambda s: now.__setitem__(0, now[0] + s), wall_ms=lambda: 0, say=lambda _: None)
+        self.assertEqual([r for r in fake.requests if r[0] == "DELETE"], [])
 
     def test_ready_is_the_grant_s_calendar_naming_a_ready_watcher(self):
         class Bucket:

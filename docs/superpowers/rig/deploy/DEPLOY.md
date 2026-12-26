@@ -640,8 +640,23 @@ record `returning` at the last step completed; the next ship finishes it first.
 **The way back** (`DATA_WRITER=tick` merged and shipped, while Google exists). The ship's
 `deploy-api-worker` deploys `required` (the record is `watcher`), its roll keeps the refusal on
 (`WATCHER_RUNS=starter`, read from the record), and `writer-switch` records `begun`, then:
-removes the starter and its container application and waits until none is listed and the
-watcher's write right has lapsed (`starter-removed`, bounded by 300 s); runs the return job
+stands the starter down, then removes it (`starter-removed`, bounded by 600 s). Deleting a
+starter does not stop its containers (a watcher went on cycling 15 minutes after, the short
+measurement), so the deletion is never the evidence. When the starter's grant cycles (its script
+exists and its calendar is under 150 s old), a `stand-down` request on the request list makes it
+give the right to no one, ask its watcher to stop (it finishes its writes and exits; one not
+ended 180 s after its stop is destroyed) and stop any nightly pass or past-season run; once none
+runs and no right is held its calendar says `stood_down: true`, and only after a calendar
+written after the request says so does the ship delete the starter and its container
+application and wait until neither is listed. When no grant can answer (no script, a container
+application alone, or a script whose grant writes no calendar, as one deployed without its
+secrets), nothing waits for one: the starter is deleted at once. When the stand-down is not
+confirmed within 300 s, the starter is deleted all the same. In both of the last two cases the
+return waits the watcher's lease (60 s) after the starter is gone: its renewals can no longer be
+answered, so it holds no right by then. An unconfirmed stand-down fails the ship at the end,
+`ship: failed (writer-switch)`, with the tick writing and the record a settled tick. A way back
+an earlier ship left past its bound is taken up again with a bound of its own (`writer-switch:
+resumed returning …`), so the next ship finishes it. Then it runs the return job
 `statbotics-return` (`python -m src.watcher.return_to_tick`, source `writer-switch-jobs`;
 `returned`: the records, the past seasons' record summaries, tables and epochs into Google's
 storage, and Google's `manifest.json` only, the index pages read left as the watcher wrote it);
@@ -2469,7 +2484,8 @@ taken as before. What a watcher run adds:
 - **Nothing keeps running.** From the step `start` on, the command's end stops what it started,
   whether the run ends, fails or is interrupted (SIGINT, SIGTERM): the plain process's running
   executions cancelled (`deploy.sh matchday-watcher-stop`), or the starter and its container
-  application deleted (`deploy.sh watcher-remove`; the image stays in the registry), after the
+  application deleted once it has stood down (`deploy.sh watcher-remove`; the image stays in the
+  registry), after the
   stand-in is scaled to zero and even when that fails. Every run's starting data also begins
   by stopping whatever watcher an earlier run may have left, whatever its own pipeline.
 
@@ -2513,10 +2529,27 @@ conductor places every appearance of the day on the wall clock.
 - **What the first runs met** (Fri 2026-12-25). An instance went on running and billing 10.5
   and 15 minutes after `watcher-remove` deleted its application, so "nothing keeps running" is
   confirmed from Cloudflare's container analytics a quarter of an hour after a run, not from the
-  removal's answer. A plan that covers 03:00 Pacific of the rehearsal calendar starts the
-  nightly pass, whose icons ask `/event/{key}/team_media`, which the recording lacks: the
-  conductor stops ("asked a path it has not recorded"); week 1's first Saturday covers it, the
-  recorded busy Saturday does not.
+  removal's answer. `watcher-remove` now stands the starter down first, as production's way
+  back does (§1, "The writer switch"): a `stand-down` request on the rehearsal's request list,
+  then the deletion only once the grant's calendar, written after it, says `stood_down`; a
+  starter whose grant cycles and does not stand down within 300 s is not removed and the step
+  fails; one whose grant cannot answer (no script, no recent calendar) is deleted at once. The same runs met four
+  `row-store-differs` 500s in the morning: the setup empties the row store's records but not
+  the row store, which held the previous run's rows. The starting data now runs
+  `matchday.row_store_empty` (as the fill job) right after the setup: every row of the seasons
+  without tables and the teams deleted, each table checked empty, so the morning's first calls
+  meet a row store that agrees with its records; the fill, which reconciles only seasons with
+  tables, could not do it before the morning, when the current season has none. A plan that covers 03:00 Pacific of the
+  rehearsal calendar starts the nightly pass. Its icons asked `/event/{key}/team_media`, which
+  the recording lacks, and the conductor stopped ("asked a path it has not recorded"); week 1's
+  first Saturday covers it, the recorded busy Saturday does not. The pass now leaves out its
+  icons and its past season's recheck when TBA is the stand-in (`TBA_URL` not TBA's own),
+  since no match day's recording holds team media or past seasons' paths. Every other path it
+  asks is one `make matchday-record` records, and one the recording lacks still stops the
+  conductor (`backend/tests/test_watcher_nightly_recorded.py`). Recording team media instead
+  would need the recorder to fetch it and a new recording written to
+  `statbotics-matchday-inputs` by an account that may write there, and would still leave the
+  recheck asking past seasons.
 - **The report's cycle lines.** For a `watcher-cloudflare` run the report adds the watcher's
   cycle lines from Sentry (`matchday.cycle_lines`), per start (a start is told by its cycle
   numbers and its rebuild's seconds): each step's seconds (asking, computing, finding changed

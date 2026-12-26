@@ -366,16 +366,24 @@ copies held of another season's carry the ETags its next record write is made ov
 
 **A deploy**, in four steps: the new release's grant starts a new instance, which rebuilds
 and then keeps cycling without writing; when it answers ready, the grant asks the old one
-to stop (`POST /stop`): it starts no new cycle, finishes its writes (at most one cycle),
-freezes (`Watcher.finish`, above, "The nightly pass"), releases the right and exits; the grant gives the right, with a higher number, to the new
-one; the new one reads the records and the private manifest again and writes the
-difference between its newest state and them. A deploy therefore adds at most the old
-watcher's last writes to the changes of that moment. Under the `durable_object` policy a
+to stop (`POST /stop`): the cycle in progress still hands over what it computed, then it
+starts no new cycle, finishes its writes, freezes (`Watcher.finish`, above, "The nightly
+pass"), releases the right and exits; the grant frees the right when its container ends and
+gives it, with a higher number, to the new one, which takes it during its cycle in progress,
+before that cycle's hand-over. The new one reads the records and the private manifest again
+and writes the difference between its newest state and them. So no cycle is left without a
+writer (`tests/test_watcher_deploy_gap.py`); a deploy adds the old watcher's last drain
+and freeze and the new one's first full render, about 10 to 20 s, believed (no hand-over has
+been measured). Under the `durable_object` policy a
 deploy does not replace running instances (measured Wed 2026-12-16).
 
 **A host restart**: the grant sees the instance gone at its next alarm (within 30 s) and
 starts a new one: 30 + 108.5 s, about 140 s on a slow host (measured restart), about 90 s on
-a fast one. The ended watcher froze nothing, so the grant queues a resynchronisation for the
+a fast one. The short measurement of Fri 2026-12-25 measured more for a whole restart at the
+production image: 192 s from the restart to the first write (about 70 s to the rebuild's
+start, the rebuild 83.5 s, the first cycle about 38 s to its rows), and the changes of that gap
+361 s to the API, over the 5 minutes ([the watcher-in-production design](2026-12-24-watcher-in-production-design.md#choice-a-host-restart-during-play)).
+The ended watcher froze nothing, so the grant queues a resynchronisation for the
 new one. No restart was seen in 85 minutes
 of measurement; Cloudflare documents restarts at an irregular cadence and no rate.
 

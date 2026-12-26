@@ -67,10 +67,21 @@ CALENDAR_KEY = "watcher/calendar.json"
 TEAMS_RECORD_KEY = "state/row_store/main/teams.json"
 SEASON_WIDE = "SEASON_WIDE_FIELDS"
 USER_AGENT = "statbotics-rig/1 (writer-switch)"
-# The longest a watcher may still write after its starter is gone: its write right ends within
-# the lease (WATCHER_LEASE_S, backend/src/settings.py's TUNABLE_DEFAULTS), and it starts no write
-# with less than half of it left (the details, "The way back, as steps", step 1).
+# The write right's lease (WATCHER_LEASE_S, backend/src/settings.py's TUNABLE_DEFAULTS): a watcher
+# whose renewals can no longer be answered has no right this long after (and starts no write in
+# its second half); the return waits it out when no stand-down was confirmed.
 WATCHER_LEASE_S = 60
+# How long the stand-down may take before the starter is removed without its confirmation: the
+# grant's next alarm (30 s), the watcher's cycle, writes, freeze and exit, or the grant's destroy
+# of a watcher not ended 180 s after its stop (watcher-starter/src/grant.ts STAND_DOWN_STOP_MS),
+# then the next alarm's calendar and the ship's read.
+STAND_DOWN_S = 300
+# A calendar older than this names a grant that does not cycle (the failure check judges the
+# source `starter` late past the same age, `calendar-age`).
+CALENDAR_FRESH_S = 150
+# The requests a make target may ask through `--request` (the contract's `makers`); a stand-down
+# is not among them.
+MAKER_KINDS = ("past-season", "resync", "fill")
 MATCHDAY_ENV = REPO / "backend" / "matchday" / "matchday.env"
 
 
@@ -196,6 +207,9 @@ def request(api, kind, year, rows_only, by, curr_year=None, store="main", check_
     has no request for. `fill` is make row-store-fill's: a resync for a live season, a rows-only
     past-season run for a past one. A past-season run of a live season is refused (a resync is
     what recomputes it)."""
+    if kind not in MAKER_KINDS:
+        raise Refused(f"{kind!r} is not a request a make target asks: a stand-down is asked only by"
+                      " writer-switch's way back and the rehearsal's watcher-remove, just before the starter's removal")
     record = writer_state.read(api)[0]
     if (record["writer"], record["step"]) == ("tick", "settled"):
         return "tick"
@@ -226,6 +240,8 @@ class Switch:
         self.record = None
         self.etag = None
         self.adopted_code = None
+        # Why the starter was removed without its stand-down confirmed, or None (`_remove_starter`).
+        self.unconfirmed = None
 
     # ------------------------------------------------------------------ the record
     def _load(self):
@@ -399,22 +415,81 @@ class Switch:
         self._return(rolled_by_ship)
 
     def _remove_starter(self):
+        """The starter stood down, then removed (the details, "The way back, as steps", step 1).
+
+        Deleting a starter does not stop its containers (a watcher cycled 10.5 and 15 minutes
+        after its container application was deleted, SEEN in the short measurement), so the
+        deletion is never the evidence. Three cases, by what can answer:
+
+        - a grant that cycles (its script exists and its calendar was written within
+          CALENDAR_FRESH_S): a `stand-down` request makes it stop every instance (the watcher
+          finishes its writes and exits; one not ended 180 s after its stop is destroyed), give
+          no right and start nothing; the starter is removed once a calendar written after the
+          request says `stood_down`. If none says so within STAND_DOWN_S, the starter is removed
+          all the same, the way back goes on as below, and the step fails at its end
+          (`self.unconfirmed`), so the ship ends `failed (writer-switch)` with the tick writing;
+        - no grant that can answer (no script: a container application alone, or nothing; or a
+          script whose grant writes no calendar, as one deployed without its secrets, whose
+          settings cannot be read for a cycle or a renewal): nothing waits for a stand-down that
+          cannot come;
+        - in both of the last, once the starter is gone the return waits WATCHER_LEASE_S: a
+          watcher it left can renew nothing (SEEN: the lingering watcher wrote no row and no
+          file), so its right has ended by then, and it started no write in the second half."""
+        confirmed = False
+        if self.ops.starter_script_present() and self._grant_cycles():
+            asked = _now()
+            requests_list.add(self.api, requests_list.request("stand-down", None, "writer-switch", asked))
+            confirmed = self._until(asked + timedelta(seconds=STAND_DOWN_S), lambda: self._stood_down(asked))
+            if not confirmed:
+                self.unconfirmed = (f"the starter did not stand down within {STAND_DOWN_S} s of the request"
+                                    " (no calendar written after it said stood_down): removed without its"
+                                    " confirmation; the tick was put back after the watcher's lease")
+                self.say(f"writer-switch: {self.unconfirmed}")
+        else:
+            self.say("writer-switch: no grant can answer a stand-down (no script, or no calendar written within"
+                     f" {CALENDAR_FRESH_S} s): the starter is removed without one")
+        # Whatever is left, a deploy cut part way among it (removal says what is absent).
         self.ops.remove_starter()
-        gone_at = []
+        self._wait("the starter gone", lambda: not self.ops.starter_present())
+        if not confirmed:
+            gone_at = _now()
+            self._wait(f"the lease of any watcher it left ({WATCHER_LEASE_S} s since the starter was gone)",
+                       lambda: _now() >= gone_at + timedelta(seconds=WATCHER_LEASE_S))
 
-        def gone():
-            if not gone_at:
-                if self.ops.starter_present():
-                    return False
-                gone_at.append(_now())
-            return _now() >= gone_at[0] + timedelta(seconds=WATCHER_LEASE_S)
+    def _grant_cycles(self):
+        """Whether the grant's calendar was written within CALENDAR_FRESH_S (the failure check
+        judges the source `starter` late past the same age)."""
+        raw = self.api.get(CALENDAR_KEY)
+        cal = json.loads(raw) if raw is not None else {}
+        return _now().timestamp() * 1000 - cal.get("written_ms", 0) <= CALENDAR_FRESH_S * 1000
 
-        self._wait("the starter's instances gone and the write right lapsed", gone)
+    def _until(self, deadline, done):
+        """Read every WRITER_SWITCH_READ_S until `done()` answers true (True), or until
+        `deadline` or the record's bound passes (False)."""
+        while True:
+            if done():
+                return True
+            if _now() >= deadline or self._late():
+                return False
+            _sleep(self.bounds["WRITER_SWITCH_READ_S"])
+
+    def _stood_down(self, asked):
+        """Whether the grant's calendar, written at or after `asked`, says it has stood down."""
+        raw = self.api.get(CALENDAR_KEY)
+        cal = json.loads(raw) if raw is not None else {}
+        return cal.get("stood_down") is True and cal.get("written_ms", 0) >= int(asked.timestamp() * 1000)
 
     def _return(self, rolled_by_ship):
         """The way back's steps that apply, from the step the record names, then the judging
         starts of the tick's group and the record `tick`. A step that fails leaves the record at
-        the last step completed and raises."""
+        the last step completed and raises. A way back an earlier ship left past its bound is
+        taken up again with a bound of its own (`writer_state.resume`). A stand-down that was
+        not confirmed fails the step once the tick writes again."""
+        if self.record["writer"] == "returning" and self._late():
+            self.record = writer_state.resume(self.record, _now(), self.release, self.bounds)
+            self.etag = writer_state.write(self.api, self.record, self.etag)
+            self.say(f"writer-switch: resumed returning {self.record['step']}: its bound passed in an earlier"
+                     f" ship; this one's is {self.record['bound_at']}")
         while True:
             left = writer_state.remaining(self.record)
             if not left:
@@ -439,6 +514,9 @@ class Switch:
             self._move(step)
         self.ops.judged_since("tick")
         self._move("settled")
+        if self.unconfirmed is not None:
+            unconfirmed, self.unconfirmed = self.unconfirmed, None
+            raise StepFailed(unconfirmed)
 
 
 # ---------------------------------------------------------------------- production's operations
@@ -558,6 +636,10 @@ class CloudOps:
         wd = self._watcher_deploy()
         return self._refused_is_failed(wd.present, self._cloudflare(), self.a.starter)
 
+    def starter_script_present(self):
+        wd = self._watcher_deploy()
+        return self._refused_is_failed(wd.script_present, self._cloudflare(), self.a.starter)
+
     def full_cycle(self, timeout_s):
         """reprocess-curr-year's full cycle at the server's own address, waited for."""
         req = urllib.request.Request(self._server_url() + "/v3/data/reset_curr_year",
@@ -636,7 +718,7 @@ def main(argv=None):
     group = ap.add_mutually_exclusive_group(required=True)
     for flag in ("--prepare", "--switch", "--holder", "--writer", "--roll-runs"):
         group.add_argument(flag, action="store_true")
-    group.add_argument("--request", choices=requests_list.KINDS + ("fill",))
+    group.add_argument("--request", choices=MAKER_KINDS)
     ap.add_argument("--year", type=int)
     ap.add_argument("--rows-only", action="store_true")
     ap.add_argument("--by")

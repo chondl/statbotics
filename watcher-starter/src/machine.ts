@@ -18,8 +18,8 @@ export interface Machine {
   fetch(path: string, init?: RequestInit): Promise<Response>;
   // Settles when the container stops: resolves on a clean exit, rejects otherwise.
   monitor(): Promise<void>;
-  // Stops the container at once, with no grace (the rehearsal's deliberate restart, which
-  // stands for a host restart).
+  // Stops the container at once, with no grace, as a host restart does: the rehearsal's
+  // deliberate restart, a past-season run past its limit, and the stand-down (grant.ts).
   destroy(reason: string): Promise<void>;
 }
 

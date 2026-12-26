@@ -1475,6 +1475,14 @@ the tick imports it (`tests/test_watcher_isolation.py`).
   (`send._collector_frozen`) leaves this one in place. `tests/test_watcher_collector.py`
   holds the mechanism; the fakes and the harness pass `hold_frozen=` a function that does
   nothing, since a freeze lasts the suite's process.
+- **A `/stop` takes effect after the cycle in progress**, which still hands over what it
+  computed, and a cycle that began without the right takes it before its hand-over if it came
+  free meanwhile (`Watcher.cycle`): a deploy's hand-over leaves no cycle without a writer
+  (`tests/test_watcher_deploy_gap.py`).
+- **The nightly pass over a recorded match day** (`TBA_URL` not TBA's own,
+  `nightly.recorded_match_day`) leaves out the icons and the past season's recheck, whose paths
+  no match day's recording holds; every other path it asks still fails when the recording lacks
+  it (`tests/test_watcher_nightly_recorded.py`).
 - `seen` and `written` are written a part per cycle (`src/watcher/journal.py`);
   `matchday/watcher_lines.py` joins the parts.
 

@@ -246,8 +246,8 @@ def _absent(e):
     return [x.get("code") for x in errors] == [10007]
 
 
-def present(cf, name):
-    """Whether the production starter's script or its container application exists."""
+def script_present(cf, name):
+    """Whether the production starter's script, and so its grant, exists."""
     name = production_name("starter", name)
     try:
         cf.call("GET", f"/workers/scripts/{name}/settings")
@@ -255,6 +255,14 @@ def present(cf, name):
     except mw.Refused as e:
         if not _absent(e):
             raise
+    return False
+
+
+def present(cf, name):
+    """Whether the production starter's script or its container application exists."""
+    if script_present(cf, name):
+        return True
+    name = production_name("starter", name)
     return any(a.get("name") == name for a in cf.call("GET", "/containers/applications"))
 
 
