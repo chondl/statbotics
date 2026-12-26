@@ -213,6 +213,39 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Fri 2026-12-25 night: PR #204 (before W2) shipped, writer switch `tick`
+
+PR #204 (`feature/pre-w2`: the stand-down of the starter before its removal, no cycle without a
+writer at a hand-over, the rehearsal's nightly pass over a recorded day) already held
+`origin/cph-staging` (`f23f7767`, with PR #203), so it merged as reviewed, with suites passing on
+its head `f64732ac`. Before the ship: failure check ok, `make sentry-open` empty, load 0.31 on 8
+CPUs, no rehearsal execution running, Sentry 94 of 5,000 for the mirror.
+
+**The ship** from release `4f3eb8e39beb`, log `20261226T060436Z-4f3eb8e39beb.log`, 22:04 to
+22:16 PT (716 s): `ship: live in 538 s` (the finding "over 5 minutes to live"), `site_static:
+build 5G4nDS_kRRat3MQIdontb shipped`, `watcher-settings: the production container's 27 settings
+pass`, `deploy-api-worker: ROW_STORE_HOLDER=none (the switch record)`, `writer-switch-prepare`
+and `writer-switch` printed nothing, `roll: WATCHER_RUNS=none (the switch record)`,
+`starter-deploy: no production starter`, `handover-check: no watcher`, `api-routes: … names
+statbotics-api-worker (unchanged)`, `api-worker-check` each API address serving the release
+after 0 s, `commit: 4f3eb8e39beb on the server after 12 s and the pages after 0 s`,
+`check-prepared: ok (10550 files)`, `failure-check: ok`, last line `ship: ok`.
+
+**After it**: the switch record still `tick` with holder `none`, and the service's `WATCHER_RUNS`
+is `none`. `make failure-check` ok, `/info` names the release, `make smoke` 10 of 10, `make
+verify-web` as wanted, `make site-route-show` `-> statbotics-site`. Eight API paths (a 404 among
+them) were byte-equal at both API addresses and the server's own address, with the release's
+header on both API addresses. A browser load of the home page, `/event/2026cmptx` and
+`/team/254/2026` drew content with no status line and no request to the server. The first
+publish of the new code was a current-season cycle at 22:16 PT. After it, `check-prepared` names
+`season_figures/2027` as naming the index's digest of each of its 224 event files, while
+`season_figures/2026` names no `event_digests` yet; the trailing season's next cycle writes them.
+Ticks ran as before (12 of 12 ok in the hour to 22:35 PT, `row_store_owed` 0). Watched to
+22:40 PT: `make sentry-open` empty, no warning or error log line, no alert. In that time another
+strand's observation ran the adoption job `statbotics-adopt` under the settled tick (source
+`writer-switch-jobs`, 22:34 to 22:38 PT, then a second execution) and started
+`statbotics-matchday-setup`. Neither came from the ship, and the switch record stayed `tick`.
+
 ## Fri 2026-12-25 night: PRs #197, #198 and #199 joined and shipped (PR #202), writer switch `tick`
 
 PR #202 (`feature/join-197-199`) joined #197 (a page joins only matching files: `event_digests`
