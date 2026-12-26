@@ -538,10 +538,13 @@ mark still on: `frontend/tests/guards.test.mjs` ("no page reads a family the dec
 still marks until_marker") fails it in the frontend suite (`make test-frontend`).
 
 **Ship 3** ships 7 days after ship 2's `shipped` line, provided no ship since has carried
-pages that read the old fields (a ship going back to such pages restarts the 7 days). Ship 2
-(release `bbcd0dc214ab`) shipped Thu 2026-12-24 15:27 PT (`site_static: build
-z_IEKvCJY4H73pYx1Xxia shipped`; `live_at` 2026-12-24T23:27:46Z), so ship 3's earliest date
-is Thu 2026-12-31 15:27 PT. Ship 3 precedes the writer switch (W2 of
+pages that read the old fields (a ship going back to such pages restarts the 7 days), and 7
+days after the matching ship's `shipped` line (a tab open on ship 2's build joins without the
+check until then). Ship 2 (release `bbcd0dc214ab`) shipped Thu 2026-12-24 15:27 PT
+(`site_static: build z_IEKvCJY4H73pYx1Xxia shipped`; `live_at` 2026-12-24T23:27:46Z). The
+matching ship (release `6e0356c3cf41`) shipped Fri 2026-12-25 20:13 PT (`site_static: build
+HNw1Cx5lEt_v9L0t-Cbce shipped`, `ship: live in 454 s` from its start at 2026-12-26T04:06:17Z),
+so ship 3's earliest time is Fri 2027-01-01 20:14 PT. Ship 3 precedes the writer switch (W2 of
 [the watcher-in-production design](../../specs/2026-12-24-watcher-in-production-design.md#the-ships-in-time)):
 it is an ordinary ship under `DATA_WRITER=tick`, and `writer-switch` refuses to begin while the
 release still has `SEASON_WIDE_FIELDS`, so the production watcher only ever writes the old

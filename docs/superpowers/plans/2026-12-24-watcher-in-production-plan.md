@@ -204,8 +204,8 @@ the rest are read from their own records.
 
 1. Window close of 2026 has run: Google's `manifest.json` has `trailing_year` null and no
    non-Parquet 2026 entry (Mon 2026-12-28 or later).
-2. Season-file ship 3 has shipped (earliest Thu 2026-12-31 15:27 PT, after the
-   matching-files change): this release's `--list watcher` names no `SEASON_WIDE_FIELDS`.
+2. Season-file ship 3 has shipped (earliest Fri 2027-01-01 20:14 PT, 7 days after the
+   matching-files change's `shipped` line): this release's `--list watcher` names no `SEASON_WIDE_FIELDS`.
 3. The routing switch in force for 24 h, through a daily sweep; `make cutover-report` meets
    2 s and 5 s; no `row-store-owed` or `row-store-differs` standing.
 4. The observations, on rehearsal-named resources, each recorded in the details' table of
