@@ -663,8 +663,9 @@ release before computed it and as upstream computes it). The library's objective
 host; a last-bit difference can turn one of the search's comparisons, and on a population whose
 shape the data barely determine (a nearly normal one, as a season's start EPAs are) the search
 then ends at other parameters, the whole table moves by up to about 1e-2, and a shown `norm_epa`
-can differ from the library's in its last shown digit (the page suite's 2024 fixture: 97 of 101
-table values moved by up to 0.0139, 1 shown value of 334 by 0.01). The library's own result
+can differ from the library's in its last shown digit, by one (shown values are whole numbers;
+the page suite's 2024 fixture: 97 of 101 table values moved by up to 0.0139, 1 shown value of
+334 by one). The library's own result
 depends on the host in the same way, so it is not a fixed reference either (below).
 
 **Shown on real hosts** (`make host-check`, Sat 2026-12-26, with our search): the same digests
@@ -702,7 +703,7 @@ today's would (the same `year` and EPA quantiles, and a table that gives every s
 ## Choice: the fit, the same on every host or the library's
 
 **What it is.** The normalised EPA of every team year and team event (`norm_epa`, shown on the
-team, event and team-list pages and in the API, rounded to two decimals) is read from the
+team, event and team-list pages and in the API, rounded to a whole number) is read from the
 season's table, whose first step fits an exponentially modified normal distribution to the
 season teams' EPAs by a Nelder-Mead search.
 
