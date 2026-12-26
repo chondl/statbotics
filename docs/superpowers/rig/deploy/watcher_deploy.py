@@ -164,7 +164,8 @@ def container_settings(cfg, account, names):
     plain = {n: v for n, v in plain.items() if n in names}
     secrets = {n: v for n, v in secrets.items() if n in names}
     # The season-wide setting is never given to a production part: unset is production's value,
-    # and no production starter is deployed while a release lists it (`deploy_starter`).
+    # the release's default, for the tick and the watcher alike. A release before season-file
+    # ship 3 lists it and writes the old fields embedded, as the tick does; ship 3 removes it.
     lacking = sorted(set(names) - set(plain) - set(secrets) - {SEASON_WIDE})
     if lacking:
         raise Refused(f"no production value for {', '.join(lacking)} (src.settings --list watcher)")
@@ -353,9 +354,6 @@ def deploy_starter(cfg, say=print):
     cf = cloudflare(cfg.api)
     ref = image_ref(cfg)
     names = listed(cfg)
-    if SEASON_WIDE in names:
-        raise Refused(f"this release's src.settings --list watcher names {SEASON_WIDE}: no production starter is"
-                      " deployed before season-file ship 3 has removed it")
     plain, secrets = check_settings(cfg, account, names, say)
     variables = starter_vars(cfg, account, cf.zone_id(), plain, secrets)
     config = starter_config(cfg, ref, account, variables)

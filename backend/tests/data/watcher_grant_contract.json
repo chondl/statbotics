@@ -75,7 +75,7 @@
     ]
   },
   "grant_to_container": [
-    {"method": "GET", "path": "/ready", "body": null, "status": 200},
+    {"method": "GET", "path": "/ready", "body": null, "status": 200, "answer": {"ready": true, "live_years": [2026, 2027]}},
     {"method": "POST", "path": "/freeze", "body": null, "status": 200},
     {"method": "POST", "path": "/changed", "body": {"paths": {"event/2026casj/matches": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}}, "status": 200},
     {"method": "POST", "path": "/resync", "body": null, "status": 200},

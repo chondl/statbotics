@@ -74,10 +74,11 @@ matchday-local: ## The whole day contained, from matchday-fetch's folder: the ti
 	esac
 
 .PHONY: season-file-volume
-season-file-volume: ## The season-file design's four write counts on matchday-fetch's folder: the real watcher under SEASON_WIDE_FIELDS=left_out, a process a case, each case's files and writes against the design's. Usage: make season-file-volume DAY=2026-03-21
+season-file-volume: ## The season-file design's four write counts on matchday-fetch's folder: the real watcher under SEASON_WIDE_FIELDS=left_out, a process a case, each case's files and writes against the design's; with SEASON_WIDE_FIELDS=embedded the same cases measured under production's writers before season-file ship 3, with purges and rows. Usage: make season-file-volume DAY=2026-03-21 [SEASON_WIDE_FIELDS=embedded]
 	@test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>" >&2; exit 1; }
 	$(MATCHDAY_PY) matchday.season_file_volume --recording $(MATCHDAY_LOCAL)/$(DAY)/recording/ \
-	  --production $(MATCHDAY_LOCAL)/$(DAY)/production/ --out $(MATCHDAY_LOCAL)/$(DAY)/season-file-volume
+	  --production $(MATCHDAY_LOCAL)/$(DAY)/production/ --out $(MATCHDAY_LOCAL)/$(DAY)/season-file-volume \
+	  $(if $(SEASON_WIDE_FIELDS),--value $(SEASON_WIDE_FIELDS))
 
 matchday-report: ## Each pass rule's verdict and the reported figure of a run (unit R). Usage: make matchday-report RUN=<run>
 	@test -n "$(RUN)" || { echo "ERROR: set RUN=<run>, e.g. 2026-03-21-20270105T1600Z" >&2; exit 1; }

@@ -50,7 +50,7 @@ function purgeUrls(x: Exchange): string[] {
     ...(x.fixed_paths ?? []).map((p) => `${at}/${p}.bin`),
   ];
 }
-type Call = { method: string; path: string; body: unknown; status: number };
+type Call = { method: string; path: string; body: unknown; status: number; answer?: unknown };
 const contract = contractJson as unknown as {
   watcher_instance: string;
   nightly_instance: string;
@@ -137,7 +137,10 @@ describe("the contract with the watcher", () => {
     await cycle();
     const w = contract.watcher_instance;
     const m = machines.of(w);
-    for (const call of contract.grant_to_container) m.answers.set(call.path, call.status);
+    for (const call of contract.grant_to_container) {
+      m.answers.set(call.path, call.status);
+      if (call.answer !== undefined) m.bodies.set(`${call.method} ${call.path}`, call.answer);
+    }
     advance(30_000); // 03:00 Pacific: the watcher freezes, the pass starts
     await cycle();
     const n = contract.nightly_instance;

@@ -43,6 +43,7 @@ import type { Ended, InstanceState, Kind, Reply } from "./instance";
 import { ended, lease, renew, type LeaseState } from "./lease";
 import {
   closeDue,
+  closeOwedByWatcher,
   closePending,
   finishedOf,
   freshPast,
@@ -53,6 +54,7 @@ import {
   PAST_RUN_LIMIT_MS,
   PAST_TRIES,
   queued,
+  readyYears,
   refusal,
   resultKept,
   sameAsQueued,
@@ -239,7 +241,7 @@ export class Grant extends DurableObject<Env> {
       await this.refresh(state, now);
       if (state.standing_down_since !== null) await this.standDown(state, now);
       else {
-        await this.keepWatcher(state, s, watch, now);
+        await this.keepWatcher(state, s, watch, cal, now);
         await this.nightly(state, s, cal, now);
         await this.pastRuns(state, s, cal, now);
       }
@@ -376,7 +378,7 @@ export class Grant extends DurableObject<Env> {
     return `watcher-${s.release.slice(0, 12)}-${state.serial}`;
   }
 
-  private async keepWatcher(state: GrantState, s: Settings, watch: boolean, now: number): Promise<void> {
+  private async keepWatcher(state: GrantState, s: Settings, watch: boolean, cal: number, now: number): Promise<void> {
     const handing = state.past.results.some((w) => w.handed === undefined && handable(w, watch, state.nightly));
     const wanted = watch || Object.keys(state.pending.paths).length > 0 || state.pending.resync || handing;
     if (state.watcher === null && wanted) {
@@ -404,10 +406,18 @@ export class Grant extends DurableObject<Env> {
     if (w !== null && watch) w.reason = "watch";
     if (w !== null && !w.ready) {
       const r = await this.instance(w.name).call("GET", "/ready");
-      if (r.status === 200) {
+      const years = r.status === 200 ? readyYears(r.body) : null;
+      if (r.status === 200 && years === null) {
+        // A ready answer that does not say what the watcher holds is not of the contract: the
+        // watcher is not taken as ready (no right, no hand-over), asked again next cycle.
+        line({ instance: w.name, ready: false, refused: r.body.slice(0, 200) });
+      } else if (years !== null) {
         w.ready = true;
         this.clear(state, "instance-ended", "watcher");
-        line({ instance: w.name, ready: true });
+        line({ instance: w.name, ready: true, live_years: years });
+        if (closeOwedByWatcher(state.past, years, s.currentSeason, cal)) {
+          line({ request: "window close owed", year: s.currentSeason - 1, by: w.name, live_years: years });
+        }
       }
     }
     // The day is no longer a watch day: a watcher kept for it is asked to stop, and the grant
@@ -824,7 +834,7 @@ export class Grant extends DurableObject<Env> {
             ? { status: 200, body: { stopped: w?.name ?? null } }
             : { status: 502, body: { detail: `${w.name} did not take /stop` } };
       } else {
-        await this.keepWatcher(state, s, true, now);
+        await this.keepWatcher(state, s, true, cal, now);
         reply = { status: 200, body: { watcher: state.watcher?.name ?? null } };
       }
       line({ rehearsal: action, ...reply.body });

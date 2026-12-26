@@ -423,7 +423,9 @@ def rehearsal_problems() -> Tuple[str, ...]:
 # --- SEASON_WIDE_FIELDS (the season-file design, "Steps to production and to the rehearsal")
 # Whether a live season's event and team files carry the old fields, the season-wide
 # figures that make one score rewrite files about other events and teams: ``embedded``
-# (production, as before) or ``left_out`` (the rehearsal until ship 3; the writers then
+# (production, as before: no production process is given the setting, the tick's and a
+# production watcher's alike, so the release alone decides what they write, byte-equal) or
+# ``left_out`` (the rehearsal until ship 3; the writers then
 # leave them out and render no event or team file for a season-wide change alone). Every
 # writer reads the module attribute at call time (``season_wide_left_out``), so a test sets
 # it with ``monkeypatch.setattr``; the environment sets it at import. ``left_out`` is

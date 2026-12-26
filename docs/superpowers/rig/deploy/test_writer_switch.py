@@ -364,29 +364,32 @@ class Preconditions(SwitchCase):
         self.assertEqual(self.record()["release"], RELEASE)
         self.assertFalse([r for r in self.model.requests[before:] if r[0] == "PUT"])
 
-    def test_refuses_before_window_close(self):
-        for index, why in (({"trailing_year": 2026, "blobs": {}}, "trailing_year 2026"),
-                           ({"trailing_year": None, "blobs": {"event/2026mnbt2": "v2/9", "parquet/2026/x.parquet": "v"}},
-                            "event/2026mnbt2")):
-            with self.subTest(why):
-                self.model.buckets[BUCKET].clear()
-                self.world.google_index = index
-                self.lines.clear()
-                e = self.ship("watcher")
-                self.assertIsInstance(e, ws.Refused)
-                self.assertIn(why, str(e))
-                self.assertTrue(any(line.startswith("writer-switch: refused: ") and why in line for line in self.lines))
-                # Nothing changed: the record a settled tick (written as absent), no roll.
-                self.assertEqual(self.record()["writer"], "tick")
-                self.assertNotIn("roll:starter", self.world.calls)
+    # The owner's decision of Fri 2026-12-25: the switch waits neither for 2026's window close
+    # nor for season-file ship 3. Before the close the index names the trailing season and its
+    # entries (the grant queues the close at Dec 28 00:00 PT); while the release lists
+    # SEASON_WIDE_FIELDS production gives it no value, so the watcher writes the old fields
+    # embedded, as the tick does. The switch completes either way, and the ship log says what
+    # it starts from.
+    def assert_switches_from(self, index, listed, line):
+        self.world.google_index = index
+        self.world.listed = listed
+        self.assertIsNone(self.ship("watcher"))
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("watcher", "settled"))
+        self.assertIn(line, self.lines)
+        self.assertFalse([x for x in self.lines if x.startswith("writer-switch: refused: ")])
 
-    def test_refuses_while_season_wide_setting_exists(self):
-        self.world.listed = LISTED + ["SEASON_WIDE_FIELDS"]
-        e = self.ship("watcher")
-        self.assertIsInstance(e, ws.Refused)
-        self.assertIn("SEASON_WIDE_FIELDS", str(e))
-        self.assertEqual(self.record()["writer"], "tick")
-        self.assertNotIn("pause", self.world.calls)
+    def test_switches_before_window_close_and_before_season_file_ship_3(self):
+        self.assert_switches_from(
+            {"trailing_year": 2026, "blobs": {"event/2026mnbt2": "v2/9", "parquet/2026/x.parquet": "v"}},
+            LISTED + ["SEASON_WIDE_FIELDS"], "writer-switch: starting trailing_year=2026 season_wide_fields=embedded")
+
+    def test_switches_after_window_close_before_season_file_ship_3(self):
+        self.assert_switches_from(CLOSED_INDEX, LISTED + ["SEASON_WIDE_FIELDS"],
+                                  "writer-switch: starting trailing_year=none season_wide_fields=embedded")
+
+    def test_switches_after_season_file_ship_3(self):
+        self.assert_switches_from(CLOSED_INDEX, LISTED,
+                                  "writer-switch: starting trailing_year=none season_wide_fields=left_out")
 
     def test_refuses_unless_tick_wrote_last(self):
         # A settled tick whose index a watcher wrote last cannot be a contract record; a record
@@ -402,9 +405,16 @@ class Preconditions(SwitchCase):
         rec = fakes.writer_record("tick", "settled")
         rec["index_last_written_by"] = "watcher"
         with self.assertRaises(ws.Refused) as e:
-            ws.preconditions(rec, CLOSED_INDEX, LISTED, 2027)
+            ws.preconditions(rec)
         self.assertIn("index last written by watcher", str(e.exception))
-        self.assertIsNone(ws.preconditions(fakes.writer_record(), CLOSED_INDEX, LISTED, 2027))
+        self.assertIsNone(ws.preconditions(fakes.writer_record()))
+
+    def test_starting_line_names_what_the_switch_starts_from(self):
+        # The index's own trailing season (M1: never CURR_YEAR - 1) and the release's mode.
+        self.assertEqual(ws.starting({"trailing_year": 2026, "blobs": {}}, LISTED + ["SEASON_WIDE_FIELDS"]),
+                         "writer-switch: starting trailing_year=2026 season_wide_fields=embedded")
+        self.assertEqual(ws.starting(CLOSED_INDEX, LISTED),
+                         "writer-switch: starting trailing_year=none season_wide_fields=left_out")
 
 
 class TickToWatcher(SwitchCase):

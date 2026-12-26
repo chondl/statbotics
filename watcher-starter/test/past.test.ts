@@ -383,6 +383,53 @@ describe("the trailing season's window close", () => {
     expect((await grant().state()).past.running).toBeNull();
     expect((await grant().state()).past.queue).toEqual([]);
   });
+
+  // A grant whose first cycle comes after Dec 28 00:00 Pacific takes the season as closed by
+  // the tick. Its first watcher says what it holds (`GET /ready`'s `live_years`, from the past
+  // copy): one still holding the trailing season has it unretired (a writer switch whose
+  // starter came after the instant while the tick, paused, never ran the close), so the grant
+  // queues the close; one that holds only the current season confirms the tick's.
+  async function firstWatcherReady(liveYears: number[]): Promise<void> {
+    at("2026-12-28T09:00:00Z");
+    await cycle(settings);
+    expect((await grant().state()).past.closed).toBe(2026);
+    await putRequests([request({ kind: "resync", by: "writer-switch" })]);
+    advance(30_000);
+    await cycle(settings);
+    const w = (await grant().state()).watcher!.name;
+    for (const p of ["/ready", "/resync"]) machines.of(w).answers.set(p, 200);
+    machines.of(w).bodies.set("GET /ready", { ready: true, live_years: liveYears });
+    advance(30_000);
+    await cycle(settings);
+    advance(30_000);
+    await cycle(settings);
+  }
+
+  it("queues the close when the first watcher still holds the trailing season after the instant", async () => {
+    await firstWatcherReady([2026, 2027]);
+    const st = await grant().state();
+    expect(st.past.running!.name).toBe("past-2026-1");
+    expect(machines.of("past-2026-1").spec!.entrypoint).toEqual(["python", "-m", "src.watcher.past_run", "--year", "2026", "--close"]);
+    expect(st.past.queue[0]).toMatchObject({ year: 2026, close: true, by: "the grant" });
+  });
+
+  it("queues none when the first watcher holds only the current season: the tick closed it", async () => {
+    await firstWatcherReady([2027]);
+    const st = await grant().state();
+    expect([st.watcher!.ready, st.past.running, st.past.queue, st.past.closed]).toEqual([true, null, [], 2026]);
+  });
+
+  it("refuses a ready answer that does not say what the watcher holds: not ready", async () => {
+    at("2026-12-28T09:00:00Z");
+    await putRequests([request({ kind: "resync", by: "writer-switch" })]);
+    await cycle(settings);
+    const w = (await grant().state()).watcher!.name;
+    machines.of(w).answers.set("/ready", 200);
+    machines.of(w).bodies.set("GET /ready", { ready: true });
+    advance(30_000);
+    await cycle(settings);
+    expect((await grant().state()).watcher!.ready).toBe(false);
+  });
 });
 
 describe("a window close not yet handed", () => {

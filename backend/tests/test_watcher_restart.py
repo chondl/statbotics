@@ -27,7 +27,7 @@ def test_no_write_before_ready(monkeypatch):
             w.cycle()
         w.rebuild()
         assert w.rows.batches == [] and w.files.batches == [] and w.store.objects == {}
-        assert answer(w, calls, "GET", "/ready", b"") == (200, {"ready": True})
+        assert answer(w, calls, "GET", "/ready", b"") == (200, {"ready": True, "live_years": w.years()})
         w.cycle()
         w.drain()
     assert w.rows.batches and w.files.batches

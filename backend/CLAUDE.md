@@ -187,8 +187,13 @@ Never add a `/v3/site` route for a page to read.
   and the import of `src.constants` refuse it in production; another value is `BadSetting`.
   The rehearsal sets it (`backend/matchday/matchday.env`, `MATCHDAY_SEASON_WIDE_FIELDS=left_out`),
   for its pipeline, its fill job and its watcher alike; `--list watcher` names it, so the
-  starter passes it on. Ship 3 removes the setting, its guard and that line, and the writers
-  then write as under `left_out`.
+  rehearsal's starter passes it on. No production process is given it, the production
+  watcher's container included (`watcher_deploy.container_settings` leaves it out), so a
+  release decides alone what it writes: a production watcher started before ship 3 (the
+  writer switch may come first, the owner's decision of Fri 2026-12-25) writes the old fields
+  embedded, byte-equal to the tick. Ship 3 removes the setting, its guard and that line, and
+  the writers then write as under `left_out`; under the watcher it is a hand-over whose first
+  cycle rewrites the live season's event and team files (`tests/test_watcher_ship_3.py`).
 - **Every team in `teams/all` has its `team/{n}`**, inactive teams included
   (`_team_render_set` in `src/google/storage.py`): any cycle renders a listed team
   with no published `team/{n}`, and a full current-year cycle renders every listed
@@ -1385,7 +1390,12 @@ the tick imports it (`tests/test_watcher_isolation.py`).
   the trailing season while its window is open and after it until the past copy holds it
   (its window close's result installed). `Watcher.years` and the nightly pass
   (`nightly.run_pass`) both take it, so a watcher started after the close's date keeps the
-  retiring season and the pass computes what the watcher computes.
+  retiring season and the pass computes what the watcher computes. `GET /ready` names them
+  (`{"ready": true, "live_years": [...]}`, `server.answer`): a grant whose first cycle came
+  after a trailing season's close instant queues that close when its first ready watcher still
+  computes the season (`watcher-starter/src/past.ts` `closeOwedByWatcher`), so 2026's window
+  close is done whether the writer switch comes before Mon 2026-12-28 00:00 PT, across it, or
+  after the tick's close.
 - **A past-season result is kept until installed whole** (the rules in
   [the watcher-in-production details](../docs/superpowers/specs/2026-12-24-watcher-in-production-design-details.md),
   "Past-season runs"): `POST /past` refuses 409 a result an object of whose install is
