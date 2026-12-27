@@ -229,6 +229,42 @@ def test_the_real_files_writer_keeps_its_index_through_a_resync_while_its_index_
     assert not [f for f in failures_seen if f[2] == "watcher-lease-lost"]
 
 
+def test_a_resync_over_equal_data_writes_the_index_under_the_right(monkeypatch, tmp_path, row_store):
+    """A resync's cycle writes the index and the watcher's manifest object even when nothing
+    differs, so the watcher proves its right by a conditional write at once: the writer switch
+    settles only on that write (`writer_switch.py` `_settle_evidence`). The switch rehearsal's
+    run 3 (Sat 2026-12-26) waited for the day's first score; an offseason switch would wait
+    out its bound and put the tick back."""
+    from src.google import site_store
+    from src.watcher import files as files_mod
+    from tests.watcher_harness import Slice
+
+    sl = Slice(monkeypatch, tmp_path, row_store)
+    start, _ = sl.day_window()
+    sl.at(start - timedelta(hours=10))  # before the day's play: nothing changes
+    w = sl.watcher()
+    index_puts = []
+    with sl.running(w):
+        w.rebuild()
+        site_store.FAKE.before_put.append(lambda key: key == site_store.INDEX_KEY and index_puts.append(key))
+        for _ in range(2):
+            w.cycle()
+            w.drain()
+            sl.move(30)
+        settled = len(index_puts)
+        manifest = w.store.read(files_mod.manifest_key())
+        w.cycle()  # equal data: nothing written
+        w.drain()
+        assert len(index_puts) == settled
+        sl.move(30)
+        w.resync()
+        w.cycle()
+        w.drain()
+        assert len(index_puts) == settled + 1
+        assert w.store.read(files_mod.manifest_key()) != manifest
+        assert not w.lost()
+
+
 def test_a_read_again_forgets_the_frozen_files_etags(monkeypatch):
     """The review of pull request 214, L1: the frozen files' ETags, read once a process, are
     read again with the records, so a freeze after another holder froze writes over that
