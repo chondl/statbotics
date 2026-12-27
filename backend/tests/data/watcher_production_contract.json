@@ -121,6 +121,7 @@
       {"format": "writer-switch: put back from <writer> <step>: <reason>", "pattern": "^writer-switch: put back from (switching|returning|watcher) [a-z-]+: .+$", "example": "writer-switch: put back from switching paused: the drain's bound passed with tick open"},
       {"format": "writer-switch: drain open=<source,…|none> executions=<n>", "pattern": "^writer-switch: drain open=([a-z-]+(,[a-z-]+)*|none) executions=[0-9]+$", "example": "writer-switch: drain open=tick executions=0"},
       {"format": "writer-switch: first cycle files_written=<n> rows_written=<n> row_code=<inputs>/<digests> adopted=<inputs>/<digests>", "pattern": "^writer-switch: first cycle files_written=[0-9]+ rows_written=[0-9]+ row_code=[0-9a-f]+/[0-9a-f]+ adopted=[0-9a-f]+/[0-9a-f]+$", "example": "writer-switch: first cycle files_written=7 rows_written=0 row_code=ab12/cd34 adopted=ab12/cd34"},
+      {"format": "writer-switch: settle evidence: holder=<instance> index_written=<iso> no watcher-lease-lost", "pattern": "^writer-switch: settle evidence: holder=[a-z0-9-]+ index_written=[0-9T:.+Z-]+ no watcher-lease-lost$", "example": "writer-switch: settle evidence: holder=watcher-0123456789ab-1 index_written=2027-01-09T18:00:05+00:00 no watcher-lease-lost"},
       {"format": "handover-check: <release 12> ready|no watcher|waiting behind <release 12>", "pattern": "^handover-check: ([0-9a-f]{12} ready|no watcher|waiting behind [0-9a-f]{12})$", "example": "handover-check: e933e6c0a1b2 ready"}
     ]
   }

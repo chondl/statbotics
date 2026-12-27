@@ -1,7 +1,9 @@
 """The ordered, coalescing writers (the details, "Writing", "Coalescing").
 
-Each writer (rows, files) runs its writes on one background thread, so a cycle never
-waits for a write. A batch is one step's output (a publish of rows, a set of files with
+Each writer (rows, files) runs its writes on one background thread, so a cycle does not
+wait for a write, with one exception: before the records are read again (a right newly
+given, a resync, a past season's rows) the watcher waits, bounded, for every write handed
+over (`Watcher._quiet_records`, `drain_within`). A batch is one step's output (a publish of rows, a set of files with
 the index after them). An item already in flight finishes before a newer value of it
 follows; a newer value of an item still waiting takes its place by the writer's rule
 (`Queue`). So a writer never writes an older value after a newer one, and no cycle waits
@@ -21,9 +23,10 @@ kept by its future and raised in the cycle's thread at the next ``collect``.
 """
 
 import threading
+import time
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Generic, Hashable, List, Optional, Set, TypeVar
+from typing import Any, Callable, Dict, Generic, Hashable, List, Optional, Set, Tuple, TypeVar
 
 from src import failures
 
@@ -215,12 +218,22 @@ class Writer(Generic[K]):
     def drain(self) -> List[Outcome]:
         """Wait for every write handed over (the stop, the freeze, tests), and for what a
         write left to wait again, then collect."""
+        outcomes, _ = self.drain_within(None)
+        return outcomes
+
+    def drain_within(self, timeout_s: Optional[float]) -> Tuple[List[Outcome], bool]:
+        """`drain` bounded by ``timeout_s`` (None: no bound): the outcomes collected, and
+        whether every write handed over had finished within it."""
+        until = None if timeout_s is None else time.monotonic() + timeout_s
         while True:
             with self._lock:
                 futures = [f for f in self._futures if not f.done()]
             if not futures:
-                return self.collect()
-            wait(futures)
+                return self.collect(), True
+            left = None if until is None else until - time.monotonic()
+            if left is not None and left <= 0:
+                return self.collect(), False
+            wait(futures, timeout=left)
 
     def close(self) -> None:
         self._pool.shutdown(wait=True)
