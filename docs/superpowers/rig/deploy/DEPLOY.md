@@ -2774,8 +2774,8 @@ design's 545 to 570 s; no `watcher-lease-lost` in `failures/watcher.json` at the
 after cycle 3 and before the way back; `manifest.bin` in the site bucket written between the
 drain and the way back; no row sent by the first cycle (`rows_upserted` and `rows_written` of
 its line); a read again that waited for writes in flight (`read_again_s` above 0); a settled
-tick whose next tick, waited for up to the tick's deadline, leaves the failure check at 200. It also asserts what the review of pull request 214 asks of an adoption followed by first
-cycles: cycles 1 to 3 without a lease lost and an index write at or after cycle 3; at
+tick whose next tick, waited for up to the tick's deadline, leaves the failure check at 200. It
+also asserts what the review of pull request 214 asks of an adoption followed by first cycles: cycles 1 to 3 without a lease lost and an index write at or after cycle 3; at
 `settled`, the grant's holder that watcher, its record free of a lease lost and an index write
 made; the hand-over's watcher writing the index; the drain's wait before the resync's read
 again (`read_again_s` on the cycle line). The review's cases a run on real R2 cannot make (a
