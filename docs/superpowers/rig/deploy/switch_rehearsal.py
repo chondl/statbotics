@@ -215,22 +215,40 @@ def evaluate(ev):
     # waited for them before reading its records again (`read_again_s` > 0), with no lease lost.
     waited = [l for l in lines_a if (l["read_again_s"] or 0) > 0]
     in_flight = bool(waited)
-    tries = "; ".join(f"after cycle {t['after_cycle']} ({t['queue']} waiting): "
-                      + (", ".join(f"cycle {c} waited {s} s" for c, s in t["waited"]) or "no wait")
-                      for t in ev["resyncs"]) or "none asked"
-    check("writes in flight across a read again", in_flight,
-          "fewer than two cycle lines" if len(lines_a) < 2 else
-          f"the switch's resync: cycle 1 upload_queue {lines_a[0]['upload_queue']}, cycle 2 read_again_s"
-          f" {lines_a[1]['read_again_s']}; resyncs asked with writes in flight: {tries}")
-    # The review of pull request 214, "What a rehearsal of adoption then first cycles must assert".
-    third = lines_a[2] if len(lines_a) > 2 else None
-    after_third = [] if third is None or span_end is None else index_writes(
-        ev["index"], _at(third["timestamp"]) - timedelta(seconds=1), span_end)
-    check("review 1 cycles 1 to 3 and a third cycle's index write",
-          in_flight and not lost and third is not None and bool(after_third),
-          f"{len(lines_a)} cycle lines of {a[:12]}; index writes at or after cycle 3's line: {len(after_third)}")
+    without_play = ev.get("without_play")
+    unplayed = "not exercised", "a day without play: no score, so no write is in flight at a read again"
+    if without_play:
+        out.append(("writes in flight across a read again", *unplayed))
+        out.append(("review 1 cycles 1 to 3 and a third cycle's index write", "not exercised",
+                    "a day without play: the watcher stops by itself after its first cycles"))
+        stopped = ev["stopped"]
+        check("the watcher stopped by itself and the switch stayed settled",
+              stopped is not None and (stopped["record"]["writer"], stopped["record"]["step"]) == ("watcher", "settled")
+              and not lost,
+              "it did not stop" if stopped is None else
+              f"stopped by {stopped['at']} after {stopped['lines']} cycle lines; record"
+              f" {stopped['record']['writer']} {stopped['record']['step']}")
+    else:
+        tries = "; ".join(f"after cycle {t['after_cycle']} ({t['queue']} waiting): "
+                          + (", ".join(f"cycle {c} waited {s} s" for c, s in t["waited"]) or "no wait")
+                          for t in ev["resyncs"]) or "none asked"
+        check("writes in flight across a read again", in_flight,
+              "fewer than two cycle lines" if len(lines_a) < 2 else
+              f"the switch's resync: cycle 1 upload_queue {lines_a[0]['upload_queue']}, cycle 2 read_again_s"
+              f" {lines_a[1]['read_again_s']}; resyncs asked with writes in flight: {tries}")
+        # The review of pull request 214, "What a rehearsal of adoption then first cycles must assert".
+        third = lines_a[2] if len(lines_a) > 2 else None
+        after_third = [] if third is None or span_end is None else index_writes(
+            ev["index"], _at(third["timestamp"]) - timedelta(seconds=1), span_end)
+        check("review 1 cycles 1 to 3 and a third cycle's index write",
+              in_flight and not lost and third is not None and bool(after_third),
+              f"{len(lines_a)} cycle lines of {a[:12]}; index writes at or after cycle 3's line: {len(after_third)}")
     s = ev["at_settled"]
-    holder_ok = s is not None and s["calendar_holder"] is not None and s["calendar_holder"] == s["calendar_watcher"]
+    # The holder as the calendar named it: read just after the switch settled, or, on a day
+    # without play (the watcher may already have stopped), as the switch's settle evidence saw it.
+    evidence_holder = re.search(r"holder=(\S+)", ev["settle_evidence"] or "")
+    holder_ok = s is not None and ((s["calendar_holder"] is not None and s["calendar_holder"] == s["calendar_watcher"])
+                                   or (without_play and evidence_holder is not None))
     collected = s is not None and s["index_writes"] > 0
     check("review 2 at settled: holder, record, an index write",
           holder_ok and s is not None and not lease_lost(s["watcher_record"]) and collected
@@ -249,7 +267,11 @@ def evaluate(ev):
           + (f"cycle {scored[0]['cycle']} at {scored[0]['timestamp']}" if scored else "none"))
     h = ev["handover"]
     b_writes = [] if h is None or span_end is None else index_writes(ev["index"], _at(h["ready_at"]), span_end)
-    check("review 4 the hand-over's first index write", h is not None and bool(b_writes) and not lost,
+    if without_play:
+        check("review 4 the hand-over with no watcher running", h is not None and not lost,
+              "no hand-over" if h is None else h["line"])
+    else:
+        check("review 4 the hand-over's first index write", h is not None and bool(b_writes) and not lost,
           "no hand-over" if h is None else
           f"{h['line']}; {a[:12]}'s last line before it had {h['a_queue']} files waiting; index writes by"
           f" {b[:12]}: {len(b_writes)}; cycle lines of {b[:12]}: {len(lines_b)}")
@@ -281,7 +303,8 @@ class Rehearsal:
     which the tests move)."""
 
     def __init__(self, api, site, ops, release_a, release_b, lines, deploy, handover, next_tick, say=print,
-                 now=None, sleep=None, bounds=None, cycles_bound_s=CYCLES_BOUND_S, curr_year=None):
+                 now=None, sleep=None, bounds=None, cycles_bound_s=CYCLES_BOUND_S, curr_year=None,
+                 without_play=False):
         self.api, self.site, self.ops = api, site, ops
         self.curr_year = curr_year
         self.release_a, self.release_b = release_a, release_b
@@ -294,7 +317,8 @@ class Rehearsal:
         self.lock = threading.Lock()
         self.ev = {"release_a": release_a, "release_b": release_b, "records": [], "index": [], "lines": {},
                    "first_cycle": None, "settle_evidence": None, "watcher_records": {}, "at_settled": None,
-                   "handover": None, "resyncs": [], "next_tick": None}
+                   "handover": None, "resyncs": [], "next_tick": None, "without_play": without_play,
+                   "stopped": None}
 
     # -------------------------------------------------------------- evidence as it happens
     def say(self, line):
@@ -367,6 +391,31 @@ class Rehearsal:
         self.wait_lines(self.release_a, 3)
         self.ev["watcher_records"]["cycle 3"] = self._json(WATCHER_RECORD_KEY)
 
+    def stops_by_itself(self):
+        """A day without play (production's case for the switch): the watcher started for the
+        switch's resync stops by itself once a cycle after the grant saw it ready found nothing
+        to do; the grant's calendar then names no watcher. Waited for, bounded."""
+        t0 = self.now()
+        while True:
+            self.sample()
+            calendar = self._json(writer_state.CALENDAR_KEY) or {}
+            if calendar.get("watcher") is None and self.lines(self.release_a):
+                break
+            if (self.now() - t0).total_seconds() >= self.cycles_bound_s:
+                raise ws.StepFailed(f"the watcher {self.release_a[:12]} did not stop by itself within"
+                                    f" {self.cycles_bound_s} s on a day without play")
+            self.sleep(READ_S)
+        self.ev["stopped"] = {"at": self.now().strftime("%Y-%m-%dT%H:%M:%SZ"), "lines": len(self.lines(self.release_a)),
+                              "record": writer_state.read(self.api)[0]}
+        self.ev["watcher_records"]["stopped"] = self._json(WATCHER_RECORD_KEY)
+
+    def hand_over_none(self):
+        """A ship under the settled watcher on a day without play: starter-deploy at B and
+        handover-check with no watcher running (none is started for a release alone)."""
+        self.deploy(self.release_b)
+        line = self.handover(self.release_b)
+        self.ev["handover"] = {"line": line, "ready_at": self.now(), "a_queue": None}
+
     def resync_in_flight(self):
         """A read again with writes in flight, the path of the index conflict of Sat 2026-12-26:
         over equal data the switch's own resync meets no write in flight, so once a cycle's line
@@ -422,10 +471,14 @@ class Rehearsal:
 
     STEPS = (("switch", switch), ("cycles", cycles), ("resync with writes in flight", resync_in_flight),
              ("handover", hand_over), ("way back", way_back), ("next tick", tick))
+    # A day without play: the watcher stops by itself after the switch; no score comes, so no
+    # resync meets writes in flight and the hand-over has no watcher to hand over from.
+    STEPS_WITHOUT_PLAY = (("switch", switch), ("the watcher stops by itself", stops_by_itself),
+                          ("handover", hand_over_none), ("way back", way_back), ("next tick", tick))
 
     def run(self):
         """Each step in order; the first that raises ends the run (the caller puts the tick back)."""
-        for name, step in self.STEPS:
+        for name, step in (self.STEPS_WITHOUT_PLAY if self.ev["without_play"] else self.STEPS):
             self.out(f"switch-rehearsal: {name} {pacific(datetime.now(timezone.utc))}")
             step(self)
 
@@ -451,6 +504,17 @@ class Rehearsal:
 
 
 # ---------------------------------------------------------------------------- the real run
+def held_at(plan_text, at):
+    """The plan held at the rehearsal time `at` for the whole run: one segment starting there,
+    its wall start kept (a day ahead, `matchday_command.step_plan`), so the clock reads `at`
+    until then (`clock.rehearsal_time`)."""
+    plan = json.loads(plan_text)
+    z = "%Y-%m-%dT%H:%M:%SZ"
+    return json.dumps({"start_wall": plan["start_wall"],
+                       "segments": [{"from": at.strftime(z), "to": (at + timedelta(hours=1)).strftime(z), "rate": 1}]},
+                      separators=(",", ":"))
+
+
 def cycle_lines(ops, release, since):
     """`release`'s watcher cycle lines in the rehearsal's Sentry project sent from `since` (the
     run's start: a run at the same release as an earlier one must not read that run's lines; Sun
@@ -639,6 +703,8 @@ def main(argv=None):
     ap.add_argument("--s3", required=True)
     ap.add_argument("--commit")
     ap.add_argument("--handover-commit")
+    ap.add_argument("--without-play-at", default="",
+                    help="a day without play: the rehearsal clock held at this UTC time, outside every watch window")
     ap.add_argument("--end", action="store_true",
                     help="only the end of a run that stopped before its own: the tick put back, the parts removed")
     ap.add_argument("--tags", default="", help="with --end: the watcher image tags the stopped run pushed, comma-separated")
@@ -660,8 +726,15 @@ def main(argv=None):
     try:
         # ---- 1. prepare
         say(f"switch-rehearsal: prepare {pacific(datetime.now(timezone.utc))}")
-        for step in (mc.step_checks, mc.step_isolation, mc.step_plan, mc.step_deploy):
+        for step in (mc.step_checks, mc.step_isolation, mc.step_plan):
             step(cmd)
+        if a.without_play_at:
+            # A day without play, production's case for the switch: the rehearsal clock held for
+            # the whole run at a moment outside every watch window, so the tick publishes and the
+            # watcher computes that same moment.
+            cmd.cfg.update(plan_text=held_at(cmd.cfg["plan_text"], _at(a.without_play_at)))
+            say(f"switch-rehearsal: a day without play, the rehearsal clock held at {a.without_play_at}")
+        mc.step_deploy(cmd)
         ref_b = mc.build_watcher_image(cmd, release_b)
         mc.step_read_back(cmd)
         cfg = cmd.cfg
@@ -679,11 +752,12 @@ def main(argv=None):
         # The parts are deployed again with the plan's clock moving from CLOCK_START_S ahead:
         # the first cycle then comes before the day's first score (30 minutes of the
         # rehearsal's clock, 10 at its fast rate), over the tick's data.
-        start = (datetime.now(timezone.utc) + timedelta(seconds=CLOCK_START_S)).replace(second=0, microsecond=0)
-        cfg.update(plan_text=mc.with_start(cfg["plan_text"], start))
-        mc.deploy_parts(cmd)
-        mc.step_read_back(cmd)
-        say(f"switch-rehearsal: the rehearsal clock moves from {pacific(start)}")
+        if not a.without_play_at:
+            start = (datetime.now(timezone.utc) + timedelta(seconds=CLOCK_START_S)).replace(second=0, microsecond=0)
+            cfg.update(plan_text=mc.with_start(cfg["plan_text"], start))
+            mc.deploy_parts(cmd)
+            mc.step_read_back(cmd)
+            say(f"switch-rehearsal: the rehearsal clock moves from {pacific(start)}")
         # ---- the switch's operations under the rehearsal's names
         jobs_made = [s["MATCHDAY_ADOPT_JOB"], s["MATCHDAY_RETURN_JOB"]]
         core = rehearsal_core(a, cmd, s, work, release_a, release_b, cfg["watcher_image"], ref_b, say, started)
@@ -746,7 +820,8 @@ def rehearsal_core(a, cmd, s, work, release_a, release_b, ref_a, ref_b, say, sta
                                     lambda: wd.present(wd.cloudflare(sa.api), sa.starter, "rehearsal"))
 
     return Rehearsal(api, site, ops, release_a, release_b, lambda r: cycle_lines(ops, r, started), deploy, handover,
-                     lambda: next_tick(api, cfg["pipeline_url"], say=say), say=say, curr_year=cfg["season"])
+                     lambda: next_tick(api, cfg["pipeline_url"], say=say), say=say, curr_year=cfg["season"],
+                     without_play=bool(getattr(a, "without_play_at", None)))
 
 
 def end_only(a, s, say):

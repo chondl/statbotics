@@ -257,6 +257,10 @@ class Switch:
         self.settle_evidence = None
         # The watcher's manifest object's ETag as the adoption left it (`_tick_to_watcher`).
         self.adopted_manifest = None
+        # What the calendar showed once (`_observe`): the ready watcher of this release, and it
+        # named as the holder.
+        self.seen_ready = None
+        self.seen_holder = None
 
     # ------------------------------------------------------------------ the record
     def _load(self):
@@ -410,33 +414,53 @@ class Switch:
         self.say(f"writer-switch: drain open={','.join(opened) or 'none'} executions={len(running)}")
         return not opened and not running
 
-    def _first_cycle_seen(self, since):
+    def _observe(self, since):
+        """What the grant's calendar shows at this poll, remembered once seen (the second review
+        of pull request 214, H-B): a ready watcher of this release that has finished a cycle
+        since the switch began, and that watcher named as the holder of the right. On a day
+        without play the watcher started for the resync stops by itself a cycle after its
+        index write, and the calendar then names none; what was seen stays seen. An unclean end
+        of a watcher since the switch began (the starter's note `instance-ended`) fails the
+        step: the tick is put back."""
         raw = self.api.get(CALENDAR_KEY)
-        w = (json.loads(raw) if raw is not None else {}).get("watcher") or {}
-        if not (w.get("ready") and w.get("release") == self.release):
-            return False
-        raw = self.api.get("failures/watcher.json")
-        finished = None if raw is None else json.loads(raw).get("last_finished")
-        return finished is not None and _at(finished) >= since
+        cal = json.loads(raw) if raw is not None else {}
+        w = cal.get("watcher") or {}
+        if w.get("ready") and w.get("release") == self.release and self.seen_ready is None:
+            raw = self.api.get("failures/watcher.json")
+            finished = None if raw is None else json.loads(raw).get("last_finished")
+            if finished is not None and _at(finished) >= since:
+                self.seen_ready = w.get("instance")
+        holder = (cal.get("holder") or {}).get("instance")
+        if self.seen_ready is not None and holder == self.seen_ready:
+            self.seen_holder = holder
+        raw = self.api.get("failures/starter.json")
+        notes = (json.loads(raw) if raw is not None else {}).get("notes") or []
+        ended = [n for n in notes if n.get("kind") == "instance-ended" and n.get("subject") == "watcher"
+                 and n.get("last") and _at(n["last"]) >= since]
+        if ended:
+            raise StepFailed(f"a watcher ended uncleanly at {ended[0]['last']} (the starter's note instance-ended)")
+
+    def _first_cycle_seen(self, since):
+        self._observe(since)
+        return self.seen_ready is not None
 
     def _settle_evidence(self, since):
         """None once the switch may settle on the watcher, else what it still waits for:
         the watcher's record shows no `watcher-lease-lost` seen since the switch began (one
-        fails the step: the tick is put back); the grant's calendar names that watcher as the
-        holder of the right; and the watcher's manifest object (written only after an index
-        write of its own, `Files._keep_manifest`) has a version other than the adoption's."""
+        fails the step: the tick is put back); the grant's calendar has named that watcher as
+        the holder of the right (seen once, remembered: `_observe`); and the watcher's manifest
+        object (written only after an index write of its own, `Files._keep_manifest`) has a
+        version other than the adoption's. The first and the last are read fresh."""
+        self._observe(since)
         raw = self.api.get("failures/watcher.json")
         rec = json.loads(raw) if raw is not None else {}
         lost = [f for f in rec.get("failures") or [] if f.get("kind") == "watcher-lease-lost"
                 and f.get("last") and _at(f["last"]) >= since]
         if lost:
             raise StepFailed(f"the watcher lost its write right ({lost[0].get('subject')} at {lost[0]['last']})")
-        raw = self.api.get(CALENDAR_KEY)
-        cal = json.loads(raw) if raw is not None else {}
-        instance = (cal.get("watcher") or {}).get("instance")
-        holder = (cal.get("holder") or {}).get("instance")
-        if instance is None or holder != instance:
-            return f"the grant's holder ({holder}) is not the watcher ({instance})"
+        if self.seen_holder is None:
+            return f"the grant has not named the watcher ({self.seen_ready}) as the holder"
+        holder = self.seen_holder
         # Judged by the object's version, never by its `cycle`: that is a calendar reading
         # (the rehearsal's plan clock), the switch's bounds wall time.
         tagged = self.api.get_tagged(WATCHER_MANIFEST_KEY)

@@ -357,6 +357,8 @@ class World(tws.World):
 
     def deploy_b(self, release):
         self.calls.append(f"starter-deploy:{release[:4]}")
+        if self.watcher_exits_after_s is not None:
+            return  # a day without play: a release alone starts no watcher
         self.calendar["watcher"] = {"instance": "watcher-b-1", "release": release, "ready": True}
         self.calendar["holder"] = {"holder": 2, "instance": "watcher-b-1", "until_ms": 0}
         self._calendar_at = None
@@ -485,6 +487,27 @@ class TheRun(RehearsalCase):
         rec = writer_state.read(self.api)[0]
         self.assertEqual((rec["writer"], rec["step"], rec["holder"], rec["starter"]), ("tick", "settled", "none", "absent"))
         self.assertEqual(self.world.server_runs, "none")
+
+    def test_a_day_without_play_the_watcher_stops_by_itself_and_the_run_passes(self):
+        """Production's case for the switch (the second review of pull request 214, H-B): the
+        watcher started for the resync stops by itself 45 s after its first cycle, the line is
+        readable 75 s after it; the switch settles, the watcher's stop is waited for, the
+        hand-over finds no watcher, the way back and the next tick pass."""
+        w = self.world
+        w.watcher_exits_after_s = 45
+        w.figures_after_s = 75
+        w.first_score_cycle = 10 ** 6
+        core = sr.Rehearsal(self.api, self.site, w, RELEASE_A, RELEASE_B,
+                            lines=lambda release: list(w.lines.get(release, [])), deploy=w.deploy_b,
+                            handover=lambda release: "handover-check: no watcher",
+                            next_tick=lambda: {"gate": 200, "failure_check": 200, "tick_failures": [], "finished": None},
+                            say=self.out.append, curr_year=2026, without_play=True)
+        core.run()
+        ok = core.report()
+        self.assertTrue(ok, "\n".join(self.out))
+        checks = self.checks()
+        self.assertEqual(checks["the watcher stopped by itself and the switch stayed settled"], "ok")
+        self.assertEqual(checks["writes in flight across a read again"], "not exercised")
 
     def test_a_run_reported_before_its_put_back_still_counts_the_watcher_s_index_writes(self):
         """Run 7 (Sun 12-27) stopped after the switch settled and reported before its end put the
@@ -625,6 +648,15 @@ class EndOnly(unittest.TestCase):
         self.assertEqual(got["jobs"], ["statbotics-matchday-adopt", "statbotics-matchday-return"])
         self.assertEqual(got["before"], {"old1"})  # only the named tags deleted
         self.assertEqual(deployed, [])
+
+
+class HeldAt(unittest.TestCase):
+    def test_the_plan_is_held_at_the_moment_given_with_its_wall_start_kept(self):
+        plan = json.dumps({"start_wall": "2026-12-28T10:00:00Z",
+                           "segments": [{"from": "2026-03-21T12:10:21Z", "to": "2026-03-21T18:00:00Z", "rate": 6}]})
+        held = json.loads(sr.held_at(plan, datetime(2026, 2, 20, 12, 0, tzinfo=timezone.utc)))
+        self.assertEqual(held, {"start_wall": "2026-12-28T10:00:00Z",
+                                "segments": [{"from": "2026-02-20T12:00:00Z", "to": "2026-02-20T13:00:00Z", "rate": 1}]})
 
 
 class CycleLines(unittest.TestCase):

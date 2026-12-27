@@ -119,6 +119,15 @@ class World:
         self.holder_given = True
         self.index_written_after_s = 5
         self.watcher_failures = []
+        # A day without play (the second review of pull request 214, H-B): the watcher started
+        # for the resync stops by itself `watcher_exits_after_s` after its first cycle (None:
+        # it stays), and the calendar then names no watcher and no holder; the first cycle's
+        # line is readable at Sentry `figures_after_s` after it; the starter notes an unclean
+        # end when `ends_unclean`.
+        self.watcher_exits_after_s = None
+        self.figures_after_s = 0
+        self.ends_unclean = False
+        self._first_cycle_at = None
 
     # -------------------------------------------------------------- plumbing
     def due(self, t):
@@ -286,6 +295,19 @@ class World:
         # `index_written_after_s` (None: never, the right lost first).
         if self.index_written_after_s is not None:
             self.later(self.index_written_after_s, self._index_written)
+        self._first_cycle_at = self.clock.t
+        if self.watcher_exits_after_s is not None:
+            self.later(self.watcher_exits_after_s, self._watcher_exits)
+
+    def _watcher_exits(self):
+        self.watcher_running = False
+        self.calendar.update(watcher=None, holder=None)
+        self._calendar_at = None
+        self._grant_cycles()
+        if self.ends_unclean:
+            at = iso(self.clock.t)
+            self.model.seed(BUCKET, "failures/starter.json", {"schema": 1, "source": "starter", "failures": [], "notes": [
+                {"kind": "instance-ended", "subject": "watcher", "first": at, "last": at, "count": 1, "detail": "x"}]})
 
     def _index_written(self):
         # `cycle` is a calendar reading (files.py, `clock.now()`): in the rehearsal the plan's
@@ -330,6 +352,8 @@ class World:
 
     def cycle_figures(self, release, since):
         self.calls.append("figures")
+        if self._first_cycle_at is None or self.clock.t < self._first_cycle_at + timedelta(seconds=self.figures_after_s):
+            return None
         return dict(self.figures)
 
 
@@ -517,6 +541,25 @@ class TickToWatcher(SwitchCase):
         evidence = [line for line in self.lines if line.startswith("writer-switch: settle evidence: ")]
         self.assertEqual(len(evidence), 1, self.lines)
         self.assertIn("holder=watcher-0123456789ab-1 index_written=", evidence[0])
+
+    def test_on_a_day_without_play_a_watcher_that_stops_by_itself_after_its_write_still_settles(self):
+        """The second review of pull request 214, H-B: the watcher started for the resync exits
+        clean 45 s after its first cycle (the calendar then names no watcher and no holder) and
+        the first cycle's line is readable at Sentry only after 75 s: what the calendar showed
+        once is remembered, and the switch settles."""
+        self.world.watcher_exits_after_s = 45
+        self.world.figures_after_s = 75
+        self.assertIsNone(self.ship("watcher"))
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("watcher", "settled"))
+        self.assertIsNone(self.model.stored(BUCKET, ws.CALENDAR_KEY)["watcher"])
+
+    def test_a_watcher_that_ends_uncleanly_puts_the_tick_back(self):
+        self.world.watcher_exits_after_s = 45
+        self.world.figures_after_s = 75
+        self.world.ends_unclean = True
+        e = self.ship("watcher")
+        self.assertIsInstance(e, ws.PutBack)
+        self.assertIn("ended uncleanly", str(e) + " ".join(self.lines))
 
     def test_a_watcher_settled_ship_under_watcher_changes_nothing(self):
         self.assertIsNone(self.ship("watcher"))

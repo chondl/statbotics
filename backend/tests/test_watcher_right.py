@@ -197,6 +197,7 @@ def _files(monkeypatch):
     monkeypatch.setattr(constants, "CURR_YEAR", 2026)
     store = wf.FakeStore()
     f = files_mod.Files(store, Grant("i1", post=lambda p, b: (200, {})), None, Uploads(4, separate=False))
+    f.header = dict(wf.TEST_HEADER)
     f.load([2026])
     return f, store
 
@@ -319,6 +320,7 @@ def test_upload_process_starts_no_put_after_the_right_is_lost(monkeypatch, failu
     store = wf.FakeStore()
     # One put at a time, so "not yet started" is exact.
     f = files_mod.Files(store, grant, None, Uploads(1, separate=False))
+    f.header = dict(wf.TEST_HEADER)
     f.load([2026])
     f.may_write = grant.writable
     f.write_until = grant.writable_until_ms

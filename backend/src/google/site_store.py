@@ -124,8 +124,18 @@ def conditional_put(
     for attempt in range(CONDITIONAL_TRIES):
         try:
             return try_once()
+        except RecordConflict:
+            # A try after an unknown outcome refused: the earlier put may have landed late (a
+            # slow R2, the second review of pull request 214, M-1). The bytes sent are this
+            # writer's; any other version stays another writer's.
+            if attempt > 0 and etag_now(key) == sent:
+                return sent
+            raise
         except OutcomeUnknown as unknown:
             now = etag_now(key)
+            # Seen, whatever follows (the second review of pull request 214, L-3).
+            outcome = "applied" if now == sent else ("not applied" if now == if_match else "another version")
+            print(f"R2 CONDITIONAL PUT {key}: no answer ({unknown}); the store holds {outcome}")
             if now == sent:
                 return sent
             if now != if_match:

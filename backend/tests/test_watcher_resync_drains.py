@@ -265,6 +265,56 @@ def test_a_resync_over_equal_data_writes_the_index_under_the_right(monkeypatch, 
         assert not w.lost()
 
 
+def test_a_resync_before_the_first_hand_over_writes_the_index_with_its_header(monkeypatch, tmp_path, row_store):
+    """The second review of pull request 214, H-A (its probe): a new process handed a resync
+    before its first cycle's hand-over wrote the forced index with the default header, every past
+    season's year epoch dropped and no trailing season."""
+    import json
+
+    from src.watcher import files as files_mod
+    from src.watcher import seed_copy, store
+    from tests.watcher_harness import Slice
+
+    sl = Slice(monkeypatch, tmp_path, row_store)
+    start, _ = sl.day_window()
+    sl.at(start - timedelta(hours=10))
+    got = store.read(seed_copy.INDEX_HEADER_KEY)
+    header = json.loads(got.body)
+    header["hist_epochs"] = {"2025": 99}
+    store.write(seed_copy.INDEX_HEADER_KEY, json.dumps(header, sort_keys=True).encode(), got.etag)
+    a = sl.watcher()
+    with sl.running(a):
+        a.rebuild()
+        for _ in range(2):
+            a.cycle()
+            a.drain()
+            sl.move(30)
+        before = json.loads(a.store.read(files_mod.manifest_key()).body)
+    b = sl.watcher()  # a successor process, handed a resync before its first cycle
+    with sl.running(b):
+        b.rebuild()
+        b.resync()
+        b.cycle()
+        b.drain()
+        after = json.loads(b.store.read(files_mod.manifest_key()).body)
+    assert before["hist_epochs"] == {"2025": 99}
+    assert (after["hist_epochs"], after["trailing_year"]) == (before["hist_epochs"], before["trailing_year"])
+    assert after["cycle"] != before["cycle"]  # the forced write happened
+
+
+def test_an_index_cannot_be_handed_over_before_its_header_is_set():
+    """H-A at its cause: `Files.index_batch` refuses while the header is unset, so no order of
+    calls can publish an index with a default header."""
+    import pytest
+
+    from src.watcher import files as files_mod
+
+    f = files_mod.Files.__new__(files_mod.Files)
+    f.header = None
+    with pytest.raises(files_mod.HeaderUnset):
+        f.index_batch({})
+
+
 def test_a_read_again_forgets_the_frozen_files_etags(monkeypatch):
     """The review of pull request 214, L1: the frozen files' ETags, read once a process, are
     read again with the records, so a freeze after another holder froze writes over that

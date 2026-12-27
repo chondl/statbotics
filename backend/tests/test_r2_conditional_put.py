@@ -146,3 +146,39 @@ def test_the_fake_mirror_applies_a_write_and_loses_its_answer_as_r2_may():
     fake.answer_lost.add("manifest.bin")
     assert fake.put("manifest.bin", b"new", "no-store", if_match=etag(b"old")) == etag(b"new")
     assert fake.puts.count("manifest.bin") == 2 and not fake.answer_lost
+
+
+def test_a_put_applied_late_after_an_unknown_outcome_is_this_writer_s(monkeypatch):
+    """The second review of pull request 214, M-1 (its probe): try 1 gets no answer and is not
+    yet applied when the ETag is read; it lands before try 2, whose condition then fails. The
+    store holds the bytes sent: the put is this writer's, not another writer's version."""
+    monkeypatch.setattr(site_store, "CONDITIONAL_WAIT_S", 0.0)
+    data = b"new"
+    state = {"etag": '"old"', "tries": 0}
+
+    def try_once():
+        state["tries"] += 1
+        if state["tries"] == 1:
+            raise site_store.OutcomeUnknown("ReadTimeoutError")
+        if state["etag"] != '"old"':
+            raise site_store.RecordConflict("412")
+        return site_store.body_etag(data)
+
+    def etag_now(key):
+        now = state["etag"]
+        state["etag"] = site_store.body_etag(data)  # the first put lands after this read
+        return now
+
+    assert site_store.conditional_put("manifest.bin", data, '"old"', try_once, etag_now) == site_store.body_etag(data)
+
+
+def test_a_412_after_an_unknown_outcome_with_another_version_stays_a_conflict(monkeypatch):
+    monkeypatch.setattr(site_store, "CONDITIONAL_WAIT_S", 0.0)
+    answers = iter([site_store.OutcomeUnknown("timeout"), site_store.RecordConflict("412")])
+
+    def try_once():
+        raise next(answers)
+
+    reads = iter(['"old"', '"another"'])
+    with pytest.raises(site_store.RecordConflict):
+        site_store.conditional_put("manifest.bin", b"new", '"old"', try_once, lambda key: next(reads))

@@ -71,6 +71,10 @@ from src.watcher.writers import Batch, Outcome
 INDEX_KEY = site_store.INDEX_KEY
 
 
+class HeaderUnset(Exception):
+    """An index handed over or stamped before the watcher set the index header: a defect."""
+
+
 def manifest_key() -> str:
     """The watcher's manifest object: one key whatever the season, so a season prep (a new
     ``CURR_YEAR``) finds the index the watcher last wrote, and the adoption copies
@@ -780,9 +784,12 @@ class Files:
         self.on_lost: Callable[[], None] = lambda: None
         # The slowest put since the cycle line last took it (`take_slowest_put`).
         self.slowest_put_s = 0.0
-        # The index header the tick stamps (`stamp`), set by the watcher at each hand-over:
-        # the pipeline's hist_epoch and hist_epochs, the trailing season and its windows.
-        self.header: Dict[str, Any] = {"hist_epoch": 1, "hist_epochs": {}, "trailing_year": None, "trailing_windows": {}}
+        # The index header the tick stamps (`stamp`), set by the watcher before anything it
+        # hands over can write the index: the pipeline's hist_epoch and hist_epochs, the
+        # trailing season and its windows. None until then, and an index is refused while it
+        # is (`HeaderUnset`): a default would drop every past season's year epoch (the
+        # second review of pull request 214, H-A).
+        self.header: Optional[Dict[str, Any]] = None
         # Past seasons whose entries leave the index at its next write (an installed
         # past-season result: its pages resolve under its year epoch, as
         # `year_epoch.publish_past_year` removes them; with window close, the season the
@@ -796,6 +803,8 @@ class Files:
         it. No render makes these items, so a write that fails is handed over again by
         `unwritten_index` at every next cycle until it is written, whether or not the cycle
         renders anything."""
+        if self.header is None:
+            raise HeaderUnset("an index batch handed over before the index header was set")
         with self._lock:
             self.planned[INDEX_ONLY] = content_hash(b"")
             for path, data in fixed.items():
@@ -879,6 +888,8 @@ class Files:
         per-season epochs it supersedes dropped), the trailing season as
         ``stamp_trailing_bootstrap`` sets it and its windows as the trailing publish does."""
         h = self.header
+        if h is None:
+            raise HeaderUnset("an index stamped before the index header was set")
         manifest.hist_epoch = max(manifest.hist_epoch, int(h["hist_epoch"]), HIST_EPOCH)
         manifest.hist_epochs = {
             str(y): int(e) for y, e in h["hist_epochs"].items() if int(e) > manifest.hist_epoch

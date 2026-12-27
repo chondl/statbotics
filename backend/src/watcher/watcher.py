@@ -637,6 +637,8 @@ class Watcher:
                 # right at once, over the version just read (the writer switch settles only on
                 # it, `writer_switch.py` `_settle_evidence`; over equal data, as in the
                 # offseason, no other write comes).
+                # The header first: this can come before the process's first hand-over.
+                self.files.header = self._header(now_ms)
                 self.files_writer.submit(Batch(SEASON, self.cycle_n, self.files.index_batch({})))
         if holds and not stopping and self._install_past():
             # A past season's team years seed the live seasons and are embedded in every

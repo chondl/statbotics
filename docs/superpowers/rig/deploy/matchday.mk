@@ -121,7 +121,8 @@ matchday-switch-rehearsal: ## The writer switch's own code on the rehearsal's na
 	@$(NEED_PROJECT)
 	python3 -u $(RIG_DIR)/switch_rehearsal.py --day $(DAY) --project $(PROJECT_ID) --region $(REGION) \
 	  --production-service $(API_SERVICE) --cf-api $(CF_API) --s3 $(R2_S3) \
-	  $(if $(COMMIT),--commit $(COMMIT)) $(if $(HANDOVER_COMMIT),--handover-commit $(HANDOVER_COMMIT))
+	  $(if $(COMMIT),--commit $(COMMIT)) $(if $(HANDOVER_COMMIT),--handover-commit $(HANDOVER_COMMIT)) \
+	  $(if $(WITHOUT_PLAY_AT),--without-play-at $(WITHOUT_PLAY_AT))
 
 .PHONY: matchday-switch-rehearsal-end
 matchday-switch-rehearsal-end: ## The end alone of a switch rehearsal that stopped before its own (network lost, process killed): running executions cancelled, the tick put back with the rehearsal pipeline's clock, the stand-in scaled to zero, the jobs deleted, the run's image tags deleted; nothing deployed. Usage: make matchday-switch-rehearsal-end DAY=2026-03-21 TAGS=<tag,tag> [COMMIT=…] [HANDOVER_COMMIT=…]

@@ -257,6 +257,11 @@ class FakeFiles(_Sink):
         return {"purged": self.purged}
 
 
+# The index header a test that makes `Files` itself sets (the watcher sets its own before any
+# index can be handed over: `Files.header`, `HeaderUnset`).
+TEST_HEADER: Dict[str, Any] = {"hist_epoch": 1, "hist_epochs": {}, "trailing_year": None, "trailing_windows": {}}
+
+
 class FakeStore:
     """The store's interface over a dict, with ETags."""
 

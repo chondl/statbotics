@@ -171,7 +171,10 @@ def test_a_failed_forced_index_write_is_handed_over_again_without_a_render():
     from src.watcher.uploads import Uploads
     from src.watcher.writers import SEASON as SEASON_BATCH, Batch
 
+    from tests.watcher_fakes import TEST_HEADER
+
     f = files_mod.Files(store, Alone(), None, Uploads(1, separate=False))
+    f.header = dict(TEST_HEADER)
     items = f.index_batch({"team_to_events/2026": b"t"})
     batch = Batch(SEASON_BATCH, 1, items)
     with failures.run("watcher", long=True):
