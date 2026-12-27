@@ -213,6 +213,34 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Sat 2026-12-26 night: the first cycle's 352 rows and the put-back's handshake explained
+
+**The 352 rows are a real difference, and the tick's side is right.** The row store's teams
+records after the attempt (the watcher's in the private bucket, written 17:49:54 PT; the tick's
+in Google's storage, written 18:00:33 PT) hold the same code version
+(`d6c9eea91cc0:9b9da2a5`) for all 8,518 teams, and 352 input digests and row hashes differ,
+the same 352 rows each way: the watcher sent them at 17:50:36 (`rows_written 352`), and the
+tick's full cycle after the return sent 352 back (`row_store_upserts 352`, 17:59:37). The team
+files show the field: `v2/team/10059` exists in two forms that alternate in its history (Thu
+12-24 09:38, Fri 12-25 05:37 and 05:38, Sat 12-26 17:58 and 17:59), equal but for `ca_half`,
+`null` straight after a full cycle and `"norcal"` a minute later after its chained
+`refresh_teams`. The full publish never set a team's half (`apply_locations` without teams);
+only `refresh_teams` did. The watcher runs no team refresh, so it published every California
+team's half as `null` (the two sampled rows, teams 100 and 10059, are California teams; the
+whole 352 was not checked team by team). The equivalence tests compare the watcher with the
+full cycle alone, which shares the gap, so they agreed. Observation run 2's 332 rows are likely
+the same cause; not checked. Fixed on PR #214's branch: `post_process` sets each
+team's half (`latest_team_half`), test-first (`test_locations.py`); the tick's full cycle no
+longer flips the field for a minute either.
+
+**The handshake did happen.** The put-back asked a stand-down and the grant confirmed it: the
+private bucket's `watcher/calendar.json` was written at 17:53:01 PT with `stood_down: true` and
+no watcher, and the request list is empty (the request taken). The watcher ended at 17:52:46
+(`watcher failed after 312 s`, its lease already lost). The starter was deleted after that.
+The confirmed path printed no line, so the ship log read as a deletion with no handshake. Fixed
+on the same branch: a confirmed stand-down now says `writer-switch: stood down: the grant's
+calendar said stood_down N s after the request` (test in `test_writer_switch.py`).
+
 ## Sat 2026-12-26 night: the branch back to the tick (PR #213), and the cause of the index conflict
 
 **PR #213** (`DATA_WRITER=tick`, the documents and pins back to the tick, PR #212's fix of the
