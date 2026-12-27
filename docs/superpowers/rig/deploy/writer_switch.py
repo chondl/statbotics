@@ -65,6 +65,9 @@ import writer_state  # noqa: E402
 REPO = HERE.parents[3]
 CONTRACT = REPO / "backend" / "tests" / "data" / "watcher_production_contract.json"
 CALENDAR_KEY = "watcher/calendar.json"
+# The watcher's manifest object (backend files.manifest_key): written only after an index
+# write of its own, so its `cycle` after the switch began proves one.
+WATCHER_MANIFEST_KEY = "watcher/manifest.json"
 TEAMS_RECORD_KEY = "state/row_store/main/teams.json"
 # Google's row store records, its ledger `owed.json` among them (backend record.owed_key).
 LEDGER_PREFIX = "state/row_store/main/"
@@ -251,6 +254,7 @@ class Switch:
         self.adopted_code = None
         # Why the starter was removed without its stand-down confirmed, or None (`_remove_starter`).
         self.unconfirmed = None
+        self.settle_evidence = None
 
     # ------------------------------------------------------------------ the record
     def _load(self):
@@ -373,6 +377,11 @@ class Switch:
         self._wait("the first cycle", cycled)
         self.say(f"writer-switch: first cycle files_written={figures['files_written']} "
                  f"rows_written={figures['rows_written']} row_code={figures['row_code']} adopted={self.adopted_code}")
+        # A cycle's line comes before its writes (backend/src/watcher/watcher.py): the line is
+        # no evidence of a write. The switch settles only once the watcher holds the right and
+        # has written the index (the review of pull request 214, H2), inside the same bound.
+        self._wait("the watcher's first index write under its right", lambda: self._settle_evidence(since) is None)
+        self.say(f"writer-switch: settle evidence: {self.settle_evidence}")
         self._move("first-cycle")
         self.ops.judged_since("watcher")
         self._move("settled")
@@ -401,6 +410,31 @@ class Switch:
         raw = self.api.get("failures/watcher.json")
         finished = None if raw is None else json.loads(raw).get("last_finished")
         return finished is not None and _at(finished) >= since
+
+    def _settle_evidence(self, since):
+        """None once the switch may settle on the watcher, else what it still waits for:
+        the watcher's record shows no `watcher-lease-lost` seen since the switch began (one
+        fails the step: the tick is put back); the grant's calendar names that watcher as the
+        holder of the right; and the watcher's manifest object (written only after an index
+        write of its own, `Files._keep_manifest`) names a cycle after the switch began."""
+        raw = self.api.get("failures/watcher.json")
+        rec = json.loads(raw) if raw is not None else {}
+        lost = [f for f in rec.get("failures") or [] if f.get("kind") == "watcher-lease-lost"
+                and f.get("last") and _at(f["last"]) >= since]
+        if lost:
+            raise StepFailed(f"the watcher lost its write right ({lost[0].get('subject')} at {lost[0]['last']})")
+        raw = self.api.get(CALENDAR_KEY)
+        cal = json.loads(raw) if raw is not None else {}
+        instance = (cal.get("watcher") or {}).get("instance")
+        holder = (cal.get("holder") or {}).get("instance")
+        if instance is None or holder != instance:
+            return f"the grant's holder ({holder}) is not the watcher ({instance})"
+        raw = self.api.get(WATCHER_MANIFEST_KEY)
+        written = (json.loads(raw) if raw is not None else {}).get("cycle") or ""
+        if not written or _at(written) < since:
+            return "no index write by the watcher since the switch began"
+        self.settle_evidence = f"holder={holder} index_written={written} no watcher-lease-lost"
+        return None
 
     def _row_code(self):
         """The row code version the private bucket's last-sent record of the teams table holds

@@ -145,6 +145,25 @@ describe("on a day without play", () => {
     expect((await grant().state()).pending.resync).toBe(true);
   });
 
+  it("a watcher that exits with a lost write right is followed by one that reads the records again, play or none", async () => {
+    // The watcher exits non-zero when it lost its write right (src/watcher/__main__.py
+    // LOST_EXIT): an unclean end, so a successor starts for the resync though nothing changed
+    // at TBA (the review of pull request 214, H2; production had no writer on Sat 2026-12-26).
+    tba.set("events/2026", [event("2026casj", "2026-06-20", "2026-06-21")]);
+    tba.set("event/2026casj/matches", [1]);
+    advance(60_000);
+    await cycle();
+    const first = (await grant().state()).watcher!.name;
+    await machines.exit(first, false);
+    advance(30_000);
+    await cycle();
+    advance(30_000);
+    await cycle();
+    const st = await grant().state();
+    expect(st.watcher).not.toBeNull();
+    expect(st.watcher!.name).not.toBe(first);
+  });
+
   it("starts no run of a season while a result of that season is kept, and runs the queue's other seasons meanwhile", async () => {
     await putRequests([request({ year: 2025 })]);
     await cycle();

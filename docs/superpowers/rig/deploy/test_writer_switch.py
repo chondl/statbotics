@@ -113,6 +113,12 @@ class World:
         self._renewals_stopped = None
         self.while_watcher_runs = []
         self.while_watcher_can_write = []
+        # The settle evidence (the review of pull request 214, H2): the grant names the watcher
+        # as the holder, the watcher writes the index `index_written_after_s` after its first
+        # cycle's line, and its record holds `watcher_failures`.
+        self.holder_given = True
+        self.index_written_after_s = 5
+        self.watcher_failures = []
 
     # -------------------------------------------------------------- plumbing
     def due(self, t):
@@ -265,10 +271,21 @@ class World:
     def _first_cycle(self):
         at = iso(self.clock.t)
         self.calendar["watcher"] = {"instance": "watcher-0123456789ab-1", "release": RELEASE, "ready": True}
+        # The grant's calendar names the holder of the right (grant.ts `calendar`, `holder`).
+        if self.holder_given:
+            self.calendar["holder"] = {"holder": 7, "instance": "watcher-0123456789ab-1", "until_ms": 0}
         self._calendar_at = None
         self._grant_cycles()
         self.model.seed(BUCKET, "failures/watcher.json", {"source": "watcher", "last_started": at, "last_finished": at,
-                                                         "failures": [], "notes": []})
+                                                         "failures": [dict(f, first=at, last=at) for f in self.watcher_failures],
+                                                         "notes": []})
+        # The cycle's line comes before its writes; the index write lands after
+        # `index_written_after_s` (None: never, the right lost first).
+        if self.index_written_after_s is not None:
+            self.later(self.index_written_after_s, self._index_written)
+
+    def _index_written(self):
+        self.model.seed(BUCKET, ws.WATCHER_MANIFEST_KEY, {"cycle": self.clock.t.isoformat(), "blobs": {}})
 
     def grant_stops_answering(self):
         """The grant's settings become unreadable: no cycle, no calendar, no renewal from now."""
@@ -488,6 +505,11 @@ class TickToWatcher(SwitchCase):
         first = [line for line in self.lines if line.startswith("writer-switch: first cycle ")]
         self.assertEqual(first, ["writer-switch: first cycle files_written=7 rows_written=0 "
                                  "row_code=cccc44445555/bbbb3333 adopted=aaaa11112222/bbbb3333"])
+        # Settled only on the evidence of a write under the right (the review of pull request
+        # 214, H2), which the log names.
+        evidence = [line for line in self.lines if line.startswith("writer-switch: settle evidence: ")]
+        self.assertEqual(len(evidence), 1, self.lines)
+        self.assertIn("holder=watcher-0123456789ab-1 index_written=", evidence[0])
 
     def test_a_watcher_settled_ship_under_watcher_changes_nothing(self):
         self.assertIsNone(self.ship("watcher"))
@@ -548,6 +570,16 @@ class PutBack(SwitchCase):
             ("starter deploy fails", lambda w: w.fail.add("starter-deploy"), "holder", True, True),
             ("first cycle's bound passes", lambda w: setattr(w, "watcher_never_ready", True), "starter", True, True),
             ("judging starts fail", lambda w: w.fail.add("judged-since:watcher"), "first-cycle", True, True),
+            # The review of pull request 214, H2: the first cycle's line alone does not settle.
+            # Saturday's watcher lost its right after its line, before its index write.
+            ("the watcher lost its right after its first line",
+             lambda w: w.watcher_failures.append(
+                 {"kind": "watcher-lease-lost", "subject": "watcher/index", "first": None, "last": None, "count": 1}),
+             "starter", True, True),
+            ("the watcher never writes the index", lambda w: setattr(w, "index_written_after_s", None),
+             "starter", True, True),
+            ("the grant never names the watcher as holder", lambda w: setattr(w, "holder_given", False),
+             "starter", True, True),
         ]
         # Each operation runs under the bound of the step it completes (the record's bound_at);
         # one that completes past it is recorded first, so the put-back undoes what it did (a
@@ -568,6 +600,9 @@ class PutBack(SwitchCase):
                 put = [line for line in self.lines if line.startswith("writer-switch: put back from switching ")]
                 self.assertEqual(len(put), 1, self.lines)
                 self.assertTrue(put[0].startswith(f"writer-switch: put back from switching {step}: "), put[0])
+                if name == "the watcher lost its right after its first line":
+                    # Put back at once on the record's evidence, not at the bound.
+                    self.assertIn("lost its write right (watcher/index", put[0])
                 self.assertEqual("starter-remove" in self.world.calls, removed, self.world.calls)
                 # The return job and the full cycle only when a watcher may have written.
                 self.assertEqual("return" in self.world.calls, written, self.world.calls)

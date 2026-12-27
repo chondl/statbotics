@@ -60,6 +60,19 @@ def watch_day(w: Watcher) -> bool:
     return any(asking.is_watch_day(w._events(y), now_ms) for y in w.years())
 
 
+# The process's exit status when it stopped because a conditional write met a version it did
+# not write (`Watcher.lost`, the failure `watcher-lease-lost`): not 0, so the starter judges the
+# end unclean and its next watcher reads the records again (`grant.ts` `let_go` sets
+# `pending.resync`, which `keepWatcher` starts a watcher for, play or none). A clean 0 left
+# production with no writer on a day without play (the review of pull request 214, H2).
+LOST_EXIT = 3
+
+
+def exit_status(w: Watcher) -> int:
+    """0 for a watcher that stopped by itself or was asked to; LOST_EXIT for one that lost."""
+    return LOST_EXIT if w.lost() else 0
+
+
 def loop(w: Watcher, calls: Calls, s: Settings, wait: Any, monotonic: Any = time.monotonic) -> None:
     """The rebuild, then cycles until the watcher stops; each UTC day its own run."""
     first = True
@@ -110,7 +123,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     serve(w, calls, PORT)
     stop = threading.Event()
     loop(w, calls, s, stop.wait)
-    return 0
+    return exit_status(w)
 
 
 if __name__ == "__main__":
