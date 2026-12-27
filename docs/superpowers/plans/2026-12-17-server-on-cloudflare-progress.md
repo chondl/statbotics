@@ -247,6 +247,13 @@ run 12, Sun 2026-12-27 04:57 to 05:50 PT. The network outage of Sat 22:30 PT cut
 `make matchday-switch-rehearsal-end` put its watcher back and removed its parts at 00:42 PT.
 What the reviews left is in [the backlog](../backlog.md).
 
+**The two hours after (06:26 to 08:15 PT).** The hand-over's watcher
+(`watcher-8034838a7ec6-2`) stopped by itself by 06:37 (last cycle finished 06:32:31); none ran
+after, a day without play. Every 5-minute read: record `watcher settled`, request list empty,
+no failure or note in the watcher's or the starter's record since the switch, failure check
+ok. The container application `statbotics-watcher` had 0 live instances at 08:15. The API
+latency lines show no 5xx. `make sentry-open`: nothing open.
+
 **Due next under the watcher.** Tonight's nightly pass (the grant asks the watcher's freeze,
 then runs `watcher-nightly`). 2026's window close at Mon 2026-12-28 00:00 PT, as a past-season
 run with `close` that the grant queues and hands to the next watcher.
