@@ -72,6 +72,10 @@ LINE_NUMBERS = ("cycle", "changes", "rows_written", "rows_upserted", "files_writ
 # How long the rehearsal waits for a watcher's cycle lines at Sentry: a cycle a 30 s, a line
 # readable about a minute after it was sent, a container's start and rebuild (131 s seen).
 CYCLES_BOUND_S = 900
+# Sentry's page of log lines (its most), and the pages read: a run's watcher sends about 150
+# cycle lines (30 s cycles for about 75 minutes).
+LINES_PER_READ = 100
+LINE_PAGES = 10
 READ_S = 15
 # How far ahead of the parts' second deploy the rehearsal clock starts to move: the deploy itself
 # (the stand-in, the pipeline and three jobs, about 3 minutes seen), so the clock moves as the
@@ -193,8 +197,11 @@ def evaluate(ev):
           f"failures/watcher.json read at {', '.join(watcher_records)}")
     settled, begun = find_record(records, "watcher", "settled"), find_record(records, "returning", "begun")
     drained = find_record(records, "switching", "drained")
-    watcher_writes = ([] if drained is None or begun is None else
-                      index_writes(ev["index"], _at(drained["at"]), _at(begun["at"])))
+    # The watcher's span ends where the way back began, or, judged before it (a run stopped
+    # part way reports before its end puts the tick back), at the last sample.
+    span_end = _at(begun["at"]) if begun is not None else (ev["index"][-1][0] if ev["index"] else None)
+    watcher_writes = ([] if drained is None or span_end is None else
+                      index_writes(ev["index"], _at(drained["at"]), span_end))
     check("the index written by the watcher", bool(watcher_writes),
           f"{INDEX_KEY} written {len(watcher_writes)} times between the drain and the way back")
     first = ev["first_cycle"]
@@ -217,8 +224,8 @@ def evaluate(ev):
           f" {lines_a[1]['read_again_s']}; resyncs asked with writes in flight: {tries}")
     # The review of pull request 214, "What a rehearsal of adoption then first cycles must assert".
     third = lines_a[2] if len(lines_a) > 2 else None
-    after_third = [] if third is None or begun is None else index_writes(
-        ev["index"], _at(third["timestamp"]) - timedelta(seconds=1), _at(begun["at"]))
+    after_third = [] if third is None or span_end is None else index_writes(
+        ev["index"], _at(third["timestamp"]) - timedelta(seconds=1), span_end)
     check("review 1 cycles 1 to 3 and a third cycle's index write",
           in_flight and not lost and third is not None and bool(after_third),
           f"{len(lines_a)} cycle lines of {a[:12]}; index writes at or after cycle 3's line: {len(after_third)}")
@@ -241,7 +248,7 @@ def evaluate(ev):
           f"settled {settled['at']}; the first cycle with a change: "
           + (f"cycle {scored[0]['cycle']} at {scored[0]['timestamp']}" if scored else "none"))
     h = ev["handover"]
-    b_writes = [] if h is None or begun is None else index_writes(ev["index"], _at(h["ready_at"]), _at(begun["at"]))
+    b_writes = [] if h is None or span_end is None else index_writes(ev["index"], _at(h["ready_at"]), span_end)
     check("review 4 the hand-over's first index write", h is not None and bool(b_writes) and not lost,
           "no hand-over" if h is None else
           f"{h['line']}; {a[:12]}'s last line before it had {h['a_queue']} files waiting; index writes by"
@@ -444,9 +451,11 @@ class Rehearsal:
 
 
 # ---------------------------------------------------------------------------- the real run
-def cycle_lines(ops, release):
-    """`release`'s watcher cycle lines in the rehearsal's Sentry project, in cycle order:
-    {cycle, timestamp, row_code, and each of LINE_NUMBERS (None where the line carries none)}."""
+def cycle_lines(ops, release, since):
+    """`release`'s watcher cycle lines in the rehearsal's Sentry project sent from `since` (the
+    run's start: a run at the same release as an earlier one must not read that run's lines; Sun
+    12-27 run 7 read run 6's 100 lines and never its own), in cycle order: {cycle, timestamp,
+    row_code, and each of LINE_NUMBERS (None where the line carries none)}."""
     import sentry_setup as ss
 
     settings = ss.read_settings(str(HERE / "ship.env"))
@@ -455,13 +464,22 @@ def cycle_lines(ops, release):
     if mirror is None:
         raise ws.StepFailed(f"Sentry: {why}")
     end = datetime.now(timezone.utc)
-    status, body = ss._log_rows(sentry, mirror, None, query=f"source:watcher event:cycle release:{release}",
-                                fields=ss.LOG_FIELDS + ["row_code"] + [ss._num(n) for n in LINE_NUMBERS],
-                                sort="timestamp", per_page=100, period=(end - timedelta(hours=12), end))
-    if status != 200:
-        raise ws.StepFailed(f"Sentry's log lines answered {status}")
+    rows = []
+    for page in range(LINE_PAGES):
+        status, body = ss._log_rows(sentry, mirror, None, query=f"source:watcher event:cycle release:{release}",
+                                    fields=ss.LOG_FIELDS + ["row_code"] + [ss._num(n) for n in LINE_NUMBERS],
+                                    sort="timestamp", per_page=LINES_PER_READ, period=(since, end),
+                                    cursor=f"0:{page * LINES_PER_READ}:0")
+        if status != 200:
+            raise ws.StepFailed(f"Sentry's log lines answered {status}")
+        got = body.get("data") or []
+        rows += got
+        if len(got) < LINES_PER_READ:
+            break
+    else:
+        raise ws.StepFailed(f"more than {LINE_PAGES * LINES_PER_READ} cycle lines of {release[:12]} since {since}")
     out = []
-    for row in body.get("data") or []:
+    for row in rows:
         line = {"timestamp": row["timestamp"], "row_code": row.get("row_code")}
         for n in LINE_NUMBERS:
             v = row.get(ss._num(n))
@@ -668,7 +686,7 @@ def main(argv=None):
         say(f"switch-rehearsal: the rehearsal clock moves from {pacific(start)}")
         # ---- the switch's operations under the rehearsal's names
         jobs_made = [s["MATCHDAY_ADOPT_JOB"], s["MATCHDAY_RETURN_JOB"]]
-        core = rehearsal_core(a, cmd, s, work, release_a, release_b, cfg["watcher_image"], ref_b, say)
+        core = rehearsal_core(a, cmd, s, work, release_a, release_b, cfg["watcher_image"], ref_b, say, started)
         sampling = threading.Event()
 
         def sampler():
@@ -693,9 +711,10 @@ def main(argv=None):
     return 0 if ok else 1
 
 
-def rehearsal_core(a, cmd, s, work, release_a, release_b, ref_a, ref_b, say):
+def rehearsal_core(a, cmd, s, work, release_a, release_b, ref_a, ref_b, say, started):
     """The switch's operations under the rehearsal's names (`CloudOps` over the rehearsal's
-    private bucket) and the `Rehearsal` that drives them, from the command's settings."""
+    private bucket) and the `Rehearsal` that drives them, from the command's settings; the
+    watchers' cycle lines are read from `started`, the run's start."""
     import matchday_command as mc
     import watcher_deploy as wd
 
@@ -726,7 +745,7 @@ def rehearsal_core(a, cmd, s, work, release_a, release_b, ref_a, ref_b, say):
         return handover_check.check(api, release, writer_state.BOUNDS["HANDOVER_CHECK_S"], READ_S,
                                     lambda: wd.present(wd.cloudflare(sa.api), sa.starter, "rehearsal"))
 
-    return Rehearsal(api, site, ops, release_a, release_b, lambda r: cycle_lines(ops, r), deploy, handover,
+    return Rehearsal(api, site, ops, release_a, release_b, lambda r: cycle_lines(ops, r, started), deploy, handover,
                      lambda: next_tick(api, cfg["pipeline_url"], say=say), say=say, curr_year=cfg["season"])
 
 
@@ -757,7 +776,8 @@ def end_only(a, s, say):
     cfg["plan_text"] = plain["CLOCK_PLAN"]
     say(f"switch-rehearsal: end only; the rehearsal pipeline's clock plan starts {json.loads(cfg['plan_text'])['start_wall']}")
     work = Path(tempfile.mkdtemp(prefix="switch-rehearsal-end-"))
-    core = rehearsal_core(a, cmd, s, work, release_a, release_b, "none", "none", say)
+    core = rehearsal_core(a, cmd, s, work, release_a, release_b, "none", "none", say,
+                          datetime.now(timezone.utc))
     tags = set(a.tags.split(",")) if a.tags else set()
     cleanup(cmd, core, [s["MATCHDAY_ADOPT_JOB"], s["MATCHDAY_RETURN_JOB"]], registry_tags(s["MATCHDAY_STARTER"]) - tags,
             s, say)

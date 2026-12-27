@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -486,6 +486,21 @@ class TheRun(RehearsalCase):
         self.assertEqual((rec["writer"], rec["step"], rec["holder"], rec["starter"]), ("tick", "settled", "none", "absent"))
         self.assertEqual(self.world.server_runs, "none")
 
+    def test_a_run_reported_before_its_put_back_still_counts_the_watcher_s_index_writes(self):
+        """Run 7 (Sun 12-27) stopped after the switch settled and reported before its end put the
+        tick back: with no `returning begun` record the index checks counted no write at all."""
+        core = self.rehearsal()
+
+        def failing(release):
+            raise ws.StepFailed("handover-check: failed (made to fail by the test)")
+        core.handover = failing
+        with self.assertRaises(ws.StepFailed):
+            core.run()
+        self.assertIsNone(sr.find_record(core.ev["records"], "returning", "begun"))
+        core.report()
+        checks = self.checks()
+        self.assertEqual(checks["the index written by the watcher"], "ok", "\n".join(self.out))
+
     def test_cycle_lines_that_never_come_fail_inside_their_bound(self):
         self.world.cycle_every_s = 10 ** 6
         core = self.rehearsal()
@@ -610,6 +625,31 @@ class EndOnly(unittest.TestCase):
         self.assertEqual(got["jobs"], ["statbotics-matchday-adopt", "statbotics-matchday-return"])
         self.assertEqual(got["before"], {"old1"})  # only the named tags deleted
         self.assertEqual(deployed, [])
+
+
+class CycleLines(unittest.TestCase):
+    def test_lines_are_read_from_the_run_s_start_page_by_page(self):
+        """Run 7 (Sun 12-27) ran at run 6's release and read run 6's first 100 lines of the last 12
+        hours, never its own: lines are read from the run's start, every page."""
+        import sentry_setup as ss
+
+        asked = []
+        rows = [{"timestamp": f"2026-12-27T09:{i // 60:02d}:{i % 60:02d}Z", "row_code": "r",
+                 **{ss._num(n): float(i + 1 if n == "cycle" else 0) for n in sr.LINE_NUMBERS}} for i in range(150)]
+
+        def log_rows(sentry, mirror, minutes, query=None, fields=None, sort=None, per_page=100, cursor=None, period=None):
+            offset = int(cursor.split(":")[1])
+            asked.append((period, offset))
+            return 200, {"data": rows[offset:offset + per_page]}
+
+        ops = SimpleNamespace(environ={"SENTRY_AUTH_TOKEN": "t"}, sentry_mirror=lambda ss_, s, st: ("mirror", None))
+        since = datetime(2026, 12, 27, 9, 0, tzinfo=timezone.utc)
+        with mock.patch.object(ss, "_log_rows", log_rows), mock.patch.object(ss, "read_settings",
+                                                                             lambda p: {"SENTRY_HOST": "h"}):
+            got = sr.cycle_lines(ops, "a" * 40, since)
+        self.assertEqual(len(got), 150)
+        self.assertEqual([o for _, o in asked], [0, 100])
+        self.assertTrue(all(p[0] == since for p, _ in asked))
 
 
 class Releases(unittest.TestCase):
