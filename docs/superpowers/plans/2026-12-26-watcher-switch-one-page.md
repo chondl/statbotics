@@ -1,6 +1,6 @@
 # The data writer moves to Cloudflare: one page
 
-State as of Sat 2026-12-26 11:30 PT. All times are Pacific.
+State as of Sat 2026-12-26 18:10 PT. All times are Pacific.
 
 ## What changes
 
@@ -16,7 +16,8 @@ is already answered at Cloudflare; the switch moves the last thing Google does f
 |---|---|
 | Fri 2026-12-25 about 17:03 | Live: the API answered at Cloudflare |
 | Fri 2026-12-25 18:46 to Sat 2026-12-26 11:01 | Shipped: the preparation for the switch, switched off, then three releases of fixes found by short trial runs on separate test resources |
-| Sat 2026-12-26 about 17:03 (planned) | The writer switch, on a day without play, once the API has run 24 hours at Cloudflare within its speed limits |
+| Sat 2026-12-26 17:23 to 17:59 | The writer switch tried twice, and the tick put back both times: once on a fault before anything changed, once after the watcher's first round, when the switch could not read that round's figures and the watcher lost its right to write. Visitors and API clients saw no change; the tick has written since 17:58 |
+| Not yet scheduled | The writer switch again, once both faults are fixed: one is (a pull request ready), the other's cause is still being looked for |
 | Mon 2026-12-28 00:00 | 2026 written as a past season, by the watcher |
 | Fri 2027-01-01 20:14 at the earliest | The old values leave the files: the season-wide figures still copied into each event and team file |
 | Sat 2027-02-20 | The first 2027 matches with scores |
@@ -67,6 +68,8 @@ In a trial run on recorded match days, with the watcher in a Cloudflare containe
 
 ## What is still open
 
+- The writer switch itself: the watcher's first write of the site's index was refused as if
+  another program had written it first, and no other writer has been found.
 - The whole-day real rehearsal, not yet run.
 - Week 1 measured end to end: so far its figures are worked out from parts, not watched.
 - The legacy account's Cloudflare token (the account of the mirror's former domain), due to

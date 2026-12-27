@@ -213,6 +213,89 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Sat 2026-12-26 evening: the writer switch (W2) tried twice, the tick put back, writer switch `tick`
+
+**The gates**, each read before anything changed (17:07 to 17:23 PT):
+
+| Gate | Evidence |
+|---|---|
+| Routing switch in force 24 h through a daily sweep | cutover Fri 12-25 17:03 PT (ship log `20261226T005530Z-975acac87bfb.log`, `api-routes: … (changed)`); the sweep of Fri 12-25 21:30 PT inside it; `make cutover-report AT=2026-12-26T01:03:00Z`: ordinary 43,313 answered, 99% 0.45 s, within 2 s; bulk 13,430, 99% 0.43 s, within 5 s |
+| Ledger owing nothing after a sweep that follows release `5cba9b3a` | no sweep had run since the 11:01 PT ship, so the sweep was run by its documented target, `make tba-sweep`, 17:12 to 17:22 PT (season 2019, 592 paths, 8 changed, reprocessed, `HTTP 200`; the run line ok in 621 s); Google's ledger `state/row_store/main/owed.json` read `{"schema":1,"owed":{}}` before and after it |
+| A day without play | every tick `idle, nothing probed` |
+| `make failure-check` | `failure-check: ok` |
+| `make info` | release `5cba9b3a`, trailing 2026, window open, no failure standing in the tick's group |
+| `make sentry-open` empty | one issue, STATBOTICS-PAGES-C `Error: Cancel rendering route` (Next.js's router rejecting a navigation a newer one superseded, one event on `/event/2026onwel` at 12:54 PT), resolved with a comment saying why; then `sentry-open: nothing open` |
+| Load under 3 | 0.07 to 0.42 on the container's 8 CPUs |
+| No rehearsal running | no Cloud Run execution running (the last, `statbotics-matchday-fill`, ended 05:34 PT); no starter Worker and no container application in the account |
+| Tools on the path | `crane`, `uv`, `npx` found |
+
+**PR #210** (`DATA_WRITER=watcher`, the documents stating the writer, the two choices worded as
+the owner decided them, DEPLOY.md's export check at 5 shells; the ship target's tests declare the
+tick unless a test names the writer): `make test-deploy` 772 OK, the backend's document,
+settings, contract, writer-state, refusal, adoption, return and window-close tests 234 passed,
+`make test-watcher-starter` 95 passed. Merged at `b17dbe9f`.
+
+**First ship**, release `b17dbe9f`, 17:23 to 17:30 PT, log `20261227T012356Z-b17dbe9f8f74.log`:
+`ship: failed (writer-switch-prepare)` before the roll, the switch record a settled tick, nothing
+of the server changed (the API Worker and both proxies uploaded at the release, holder `none`).
+Cause: `CloudOps.google_manifest` decoded `gcloud storage cat gs://…/manifest.json` as text;
+Google's `manifest.json` is stored gzip with `Content-Encoding: gzip` and `cat` writes the stored
+bytes (180,765 bytes starting `1f 8b`). **PR #211** decompresses them (bytes that are not gzip
+fail the step naming the object); the fake command answers bytes, the ship target's switch test
+reads a gzip manifest; `make test-deploy` 773 OK. Merged at `63dd22a8`; Sentry
+STATBOTICS-SERVER-15 resolved naming it.
+
+**Second ship**, release `63dd22a8`, from 17:36 PT, log `20261227T013629Z-63dd22a86be2.log`.
+Steps and times (UTC from the switch record's `bound_at` and the run lines; Pacific in the text):
+`writer-switch: starting trailing_year=2026 season_wide_fields=embedded`; `prepared`;
+`roll: WATCHER_RUNS=starter`; `refusing`; `paused` (the five jobs `PAUSED`, a writing route
+`409 watcher-writes`); `drain open=none executions=0`, `drained` about 17:43; the adoption
+(`writer-switch-jobs`) 17:43:10 to 17:46:38 (207 s), `adopted`; `holder`;
+`starter-deploy: statbotics-watcher deployed with release 63dd22a86be2 (sha256:e7419d66aa14)`,
+five secrets, `starter-arm: the grant's alarm set at once`, `starter`. The watcher started
+17:47:30, and its first cycle line came at 17:50:36: `watcher cycle 1: 84.75 s, 0 changes, 352
+rows, 0 files, slowest put 0.467 s, 354 files waiting`, `row_code=d6c9eea91cc0/9b9da2a5`. **The
+gap without a writer**: from the tick's last write (the drain's end, about 17:43) to the
+watcher's first rows (cycle 1, 17:50:36): about 7.5 minutes.
+
+Two faults followed:
+
+- `writer-switch: put back from switching starter: TypeError: int() argument must be … not
+  'NoneType'`. `cycle_figures` asked the line's `files_written` and `rows_written` by their bare
+  names; Sentry's log search answers a numeric attribute only as `tags[<name>,number]` (seen:
+  `"files_written": null, "tags[files_written,number]": 0.0, "tags[rows_written,number]":
+  352.0`). **PR #212** asks them as `sentry_setup._num` names them and fails the step naming a
+  figure a line lacks; the line as seen is its test's fixture, and the test fails on the old code
+  with the same `TypeError`. Open, not merged: merging ships, and a ship under
+  `DATA_WRITER=watcher` tries the switch again.
+- Sentry STATBOTICS-SERVER-16, 17:50:47: `RecordConflict: Watcher lost its write right: another
+  writer wrote watcher/index first`: the watcher's first conditional write of `manifest.bin`
+  (over the ETag it read at its load, from 17:47:30) answered 412. Cloudflare's R2 analytics
+  show no `PutObject` of `manifest.bin` in `statbotics-site` from 17:30 until the put-back's full
+  cycle at 17:58; the server's request log has one failure-check call and nothing else from 17:46
+  to 17:51; no job ran after the adoption. A `GET` with `If-Match` and the ETag R2's own `GET`
+  gives answers 200 (boto3 1.38.46, as the image's). So nothing is seen writing the index while
+  the condition failed: **cause not found**. In the same minute the watcher's `publish_index`
+  put the same team part file `v2/manifest/teams/6000.e857a73f844d.bin` 18 times (R2's one write a
+  second to a key). The watcher exited at 17:52:46 (`watcher failed after 312 s: another writer
+  wrote watcher/index`). Had the switch's figures been read, the record would have settled on
+  this watcher just as it lost its right.
+
+**The put-back**, inside the same ship: `begun`; `starter-remove: Worker statbotics-watcher
+deleted`, `container application statbotics-watcher deleted`, `starter-removed`; `returned`;
+`holder: statbotics-api-worker ROW_STORE_HOLDER=none (was required; 11 bindings kept)`,
+`holder-none`; `rolled`; `full-cycle` (cycle-current ok in 168 s); `resumed`; `failure-check:
+judging starts of tick written (12 sources, 2026-12-27T01:59:45Z)`; `writer-switch: record tick
+settled`; last line `ship: failed (writer-switch)` at about 17:59 PT. The ship's later steps did
+not run, so the server is at `63dd22a8` and the pages stay `5cba9b3a`'s (no page change between
+them). After it (18:00 to 18:06 PT): the record `tick`, the five jobs `ENABLED`, ticks ok at
+18:00 and 18:05, `failure-check: ok`, the ledger `{"owed":{}}`, no starter Worker or container
+application left, and 16 API answers taken before the switch byte-equal after it.
+
+Open: PR #212; the cause of the index conflict; `cph-staging` declares `DATA_WRITER=watcher`
+while production runs the tick, so the next ship from the branch tries the switch again;
+STATBOTICS-SERVER-16 and -17 open for those two causes.
+
 ## Sat 2026-12-26 late morning: PR #209 (the same bytes on every machine) shipped, writer switch `tick`
 
 PR #209 (`feature/w2-last-bit`, superseding #208) fixes what the second observation run found
