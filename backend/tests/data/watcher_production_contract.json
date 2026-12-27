@@ -1,7 +1,7 @@
 {
   "about": "Production's watcher resources, what make ship gives each, the one-off jobs' commands, the private bucket's new keys, and the lines each new step prints (the watcher-in-production plan, interfaces 4 to 9 and 12; the design details, 'The writer switch, step by step', 'Secrets and settings of the production starter', 'Past-season runs'). Read by backend/tests/test_watcher_production_contract.py (the names it shares with code as built) and docs/superpowers/rig/deploy/test_ship_target.py (ship.env). The switch record, its steps and bounds, and the judged groups are in writer_state_contract.json; the refusal in watcher_writes_contract.json; the request list in watcher_requests_contract.json; the past-season routes in watcher_grant_contract.json's `past_runs`.",
   "ship_env": {
-    "DATA_WRITER": "tick",
+    "DATA_WRITER": "watcher",
     "WATCHER_STARTER": "statbotics-watcher",
     "WATCHER_SIZE": "2x6144x8000",
     "NIGHTLY_SIZE": "2x6144x8000"

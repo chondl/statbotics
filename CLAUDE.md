@@ -65,17 +65,20 @@ switch record `watcher/writer_state.json` in the private bucket holds the actual
 a settled tick), and the ship's steps `writer-switch-prepare` and `writer-switch`, around the
 roll, are the only writers of it. The Makefile derives the server's `WATCHER_RUNS` from
 `DATA_WRITER` (`none` under `tick`, `starter` under `watcher`); under `starter` every writing
-route and job entry refuses (`409 watcher-writes`). `DATA_WRITER` is `tick`: the watcher runs
-only in the match-day rehearsal (DEPLOY.md §12, "The rehearsal's watcher"), production runs the
-tick as before, and the failure check judges the tick's sources, the group the switch record
-names.
+route and job entry refuses (`409 watcher-writes`). `DATA_WRITER` is `watcher` since the
+writer switch of Sun 2026-12-27: the production starter `statbotics-watcher` runs production's
+watcher in Cloudflare's containers, the server refuses every write and its five scheduler jobs
+are paused, and the failure check judges the watcher's sources, the group the switch record
+names. The match-day rehearsal runs a watcher of its own (DEPLOY.md §12, "The rehearsal's
+watcher").
 **You are on `cph-staging` — the fork branch that runs production** (the mirror),
 and **all work happens on this branch by default. This is the primary checkout at
 the repository root.** The only exception is preparing a minimal PR back to the
 upstream maintainer, which happens on `cph-master` — checked out in the
 `.worktrees/cph-master` worktree, never here. For how and when the mirror
-recomputes EPA and re-ingests TBA data (the five-minute tick that probes while events are within their dates and
-hourly otherwise; no page triggers a refresh),
+recomputes EPA and re-ingests TBA data (the watcher, which runs while an event is in its
+window and, on a day without play, when something changes at The Blue Alliance or a request
+arrives; no page triggers a refresh),
 see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.md).
 
 > **STOP — before ANY deploy or data rebuild, you MUST read
