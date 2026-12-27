@@ -53,6 +53,12 @@ class Settings:
     upload_workers: int = 128
     row_batch_rows: int = 500
     row_pause_s: float = 0.05
+    # The most a cycle waits for the writers before reading the records again
+    # (`Watcher._quiet_records`): under the rule `watch-day`'s 145 s without a cycle's
+    # checkpoint. Past it the read again waits for the next cycle and the cycle hands nothing
+    # over meanwhile. How long a real drain takes at a switch is not yet measured (the switch
+    # rehearsal prints each cycle's `read_again_s`).
+    read_again_wait_s: float = 120
 
     def __post_init__(self) -> None:
         # The right is renewed from its own thread every renew_s and a write starts only

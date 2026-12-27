@@ -29,6 +29,9 @@ FIELDS = (
     "files_written",
     "class_a",
     "behind_s",
+    # Seconds the cycle waited for the writers before reading the records again
+    # (`Watcher._quiet_records`); 0 when it read nothing again.
+    "read_again_s",
     "slowest_put_s",
     "upload_queue",
     # The cycle's steps in seconds (wall), in the order the cycle takes them: asking TBA,
