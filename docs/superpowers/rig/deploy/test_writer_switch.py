@@ -70,6 +70,7 @@ class World:
         self.model = model
         self.curr_year = 2027
         self.clock = Clock(self)
+        model.clock = self.clock.now  # objects' write times (Last-Modified) on the world's clock
         self.calls = []
         self.fail = set()
         self.slow = {}
@@ -313,8 +314,10 @@ class World:
         # `cycle` is a calendar reading (files.py, `clock.now()`): in the rehearsal the plan's
         # clock, months from the wall clock the switch's bounds read (seen in the switch
         # rehearsal's run 2, Sat 2026-12-26: "2026-03-21T12:10:21+00:00" against a switch
-        # begun at 2026-12-27T03:51Z). The evidence of a write is the object changing.
-        self.model.seed(BUCKET, ws.WATCHER_MANIFEST_KEY, {"cycle": "2026-03-21T12:10:21+00:00", "blobs": {"w": 1}})
+        # begun at 2026-12-27T03:51Z). Over equal data at an equal `cycle` the bytes are the
+        # adoption's (run 10, Sun 2026-12-27, its clock held): the evidence of a write is the
+        # object's write time.
+        self.model.seed(BUCKET, ws.WATCHER_MANIFEST_KEY, {"cycle": "2026-03-21T12:00:00+00:00", "blobs": {}})
 
     def grant_stops_answering(self):
         """The grant's settings become unreadable: no cycle, no calendar, no renewal from now."""

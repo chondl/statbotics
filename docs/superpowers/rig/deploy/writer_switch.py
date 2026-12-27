@@ -255,7 +255,7 @@ class Switch:
         # Why the starter was removed without its stand-down confirmed, or None (`_remove_starter`).
         self.unconfirmed = None
         self.settle_evidence = None
-        # The watcher's manifest object's ETag as the adoption left it (`_tick_to_watcher`).
+        # When the adoption last wrote the watcher's manifest object (`_tick_to_watcher`).
         self.adopted_manifest = None
         # What the calendar showed once (`_observe`): the ready watcher of this release, and it
         # named as the holder.
@@ -364,10 +364,10 @@ class Switch:
         self.adopted_code = self._row_code()
         # The watcher's manifest object as the adoption wrote it: a later version is the
         # watcher's own index write (`_settle_evidence`).
-        tagged = self.api.get_tagged(WATCHER_MANIFEST_KEY)
-        if tagged is None:
+        written = self.api.get_written(WATCHER_MANIFEST_KEY)
+        if written is None:
             raise StepFailed(f"the adoption left no {WATCHER_MANIFEST_KEY}")
-        self.adopted_manifest = tagged[1]
+        self.adopted_manifest = written[2]
         self._done("adopted", "the adoption")
         self.ops.set_holder("required")
         self._done("holder", "the holder")
@@ -461,12 +461,14 @@ class Switch:
         if self.seen_holder is None:
             return f"the grant has not named the watcher ({self.seen_ready}) as the holder"
         holder = self.seen_holder
-        # Judged by the object's version, never by its `cycle`: that is a calendar reading
-        # (the rehearsal's plan clock), the switch's bounds wall time.
-        tagged = self.api.get_tagged(WATCHER_MANIFEST_KEY)
-        if tagged is None or tagged[1] == self.adopted_manifest:
+        # Judged by the object's write time (R2's Last-Modified, wall time), never by its `cycle`,
+        # a calendar reading (the rehearsal's plan clock), nor by its ETag: over equal data at an
+        # equal `cycle` the watcher writes the adoption's bytes again (the switch rehearsal's
+        # run 10, Sun 2026-12-27, its clock held).
+        got = self.api.get_written(WATCHER_MANIFEST_KEY)
+        if got is None or got[2] <= self.adopted_manifest:
             return "no index write by the watcher since the adoption"
-        written = json.loads(tagged[0]).get("cycle")
+        written = got[2].strftime("%Y-%m-%dT%H:%M:%SZ")
         self.settle_evidence = f"holder={holder} index_written={written} no watcher-lease-lost"
         return None
 

@@ -55,6 +55,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from email.utils import parsedate_to_datetime
 
 API = "https://api.cloudflare.com/client/v4"
 # R2's S3 interface for the account (Cloudflare's R2 "S3 API compatibility" page: the endpoint
@@ -195,16 +196,25 @@ class R2Api:
         bytes or more with a weak ETag, W/"…", which the S3 interface refuses as If-Match (seen
         Sat 2026-12-26, testdata/r2/object-get-weak-etag.json). A passing fault (no answer, 429
         or a 5xx) is tried again as a conditional write is (`_s3_put`), then raises R2Error."""
+        got = self.get_written(key)
+        return None if got is None else got[:2]
+
+    def get_written(self, key):
+        """(bytes, ETag, written) as `get_tagged`, `written` the object's Last-Modified (the wall
+        time of its last write, to the second; SEEN Sun 2026-12-27,
+        testdata/r2/s3-get-last-modified.json): a write of the same bytes changes it, not the
+        ETag."""
         for attempt in range(TRIES):
             req = self._s3_request("GET", key, None, {})
             last = attempt + 1 == TRIES
             try:
                 with self.opener(req, timeout=self.timeout_s) as resp:
                     body = resp.read()
-                    etag = {k.lower(): v for k, v in resp.headers.items()}.get("etag")
-                    if not etag:
-                        raise R2Error(f"get {key}: R2's S3 interface answered with no ETag")
-                    return body, '"' + etag.strip('"') + '"'
+                    headers = {k.lower(): v for k, v in resp.headers.items()}
+                    etag, modified = headers.get("etag"), headers.get("last-modified")
+                    if not etag or not modified:
+                        raise R2Error(f"get {key}: R2's S3 interface answered with no ETag or no Last-Modified")
+                    return body, '"' + etag.strip('"') + '"', parsedate_to_datetime(modified)
             except urllib.error.HTTPError as e:
                 code = _s3_code(e.read())
                 if e.code == 404 and code == "NoSuchKey":

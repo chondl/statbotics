@@ -1,0 +1,11 @@
+{
+ "about": "SEEN Sun 2026-12-27 04:05 PT, after the switch rehearsal's run 10 (a day without play, the clock held): R2's S3 GET of watcher/manifest.json answers Last-Modified, the wall time of the last write, 11:35:49 GMT, the watcher's index-only write after its first cycle line (11:35:41), though its bytes, and so its ETag, were the adoption's (the held clock made the same cycle).",
+ "body": "(the object's bytes, not kept)",
+ "headers": {
+  "content-type": "application/octet-stream",
+  "etag": "\"e1bf56c8294b6069a76ced6cad026824\"",
+  "last-modified": "Sun, 27 Dec 2026 11:35:49 GMT"
+ },
+ "request": "GET https://ACCOUNT_ID.r2.cloudflarestorage.com/statbotics-matchday-private/watcher/manifest.json (signed)",
+ "status": 200
+}
