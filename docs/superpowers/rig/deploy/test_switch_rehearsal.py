@@ -309,14 +309,19 @@ class World(tws.World):
         self.read_again_s = 4.5
         self.first_rows = 0
         self.lease_lost_at = None
+        self.index_same_bytes = False
+        site_model.clock = self.clock.now
 
     def roll(self, runs):
         self._op(f"roll:{runs}")
         self.server_runs = runs
 
     def write_index(self, by):
-        self.site_model.buckets.setdefault("site", {})[sr.INDEX_KEY] = (f"index by {by} at {self.clock.t}".encode(),
-                                                                       "application/octet-stream")
+        # A held clock over equal data (a day without play in the rehearsal) puts the same bytes
+        # at every write: only the write time moves.
+        data = b"the same index" if self.index_same_bytes else f"index by {by} at {self.clock.t}".encode()
+        self.site_model.buckets.setdefault("site", {})[sr.INDEX_KEY] = (data, "application/octet-stream")
+        self.site_model._wrote("site", sr.INDEX_KEY)
 
     def _first_cycle(self):
         super()._first_cycle()
@@ -497,6 +502,8 @@ class TheRun(RehearsalCase):
         w.watcher_exits_after_s = 45
         w.figures_after_s = 75
         w.first_score_cycle = 10 ** 6
+        w.index_same_bytes = True  # the clock held: every index write the same bytes (run 11)
+        w.write_index("tick")  # the tick's publish, before the switch, the same bytes
         core = sr.Rehearsal(self.api, self.site, w, RELEASE_A, RELEASE_B,
                             lines=lambda release: list(w.lines.get(release, [])), deploy=w.deploy_b,
                             handover=lambda release: "handover-check: no watcher",

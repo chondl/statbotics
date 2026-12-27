@@ -336,9 +336,11 @@ class Rehearsal:
                                       "row_code": m.group(3), "adopted": m.group(4)}
 
     def sample(self):
-        """manifest.bin's ETag now, kept when it changed."""
-        got = self.site.get_tagged(INDEX_KEY)
-        etag = None if got is None else got[1]
+        """manifest.bin's version now (its ETag and its write time), kept when it changed: over
+        equal data at a held clock a write puts the same bytes, so only its Last-Modified moves
+        (run 11, Sun 2026-12-27)."""
+        got = self.site.get_written(INDEX_KEY)
+        etag = None if got is None else (got[1], got[2])
         with self.lock:
             if not self.ev["index"] or self.ev["index"][-1][1] != etag:
                 self.ev["index"].append((self.now(), etag))
