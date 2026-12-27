@@ -333,7 +333,15 @@ class Watcher:
     def _read_again(self) -> None:
         """The records read again (a right newly given, a resynchronisation), which forgets
         the writes the files and rows held unwritten: each install not finished hands its rows
-        and its index write over again."""
+        and its index write over again.
+
+        Every write already handed over is waited for first, and recorded: a write that lands
+        while the records are being read is lost to them. `Files.load` reads the index's ETag,
+        then every fixed-name file, and sets the ETag last, so an index write landing between
+        left the older ETag held and the next index write refused as another writer's (seen
+        in production Sat 2026-12-26 17:50:47 PT, a resync's read again during the first
+        cycle's writes; tests/test_watcher_resync_drains.py)."""
+        self.drain()
         self._load_records()
         with self._lock:
             for i in self.installs:

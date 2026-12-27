@@ -250,6 +250,28 @@ def test_own_index_is_written_over(monkeypatch):
     assert out.written == {"event/2026aaa"} and not f.lost
 
 
+def test_a_read_again_that_overlaps_an_index_write_loses_the_right(monkeypatch, failures_seen):
+    """The mechanism of production's Sat 2026-12-26 17:50:47 PT `watcher-lease-lost` on
+    `watcher/index` (Sentry STATBOTICS-SERVER-16): `Files.load` reads the index's ETag, then
+    every fixed-name file (seconds in production), and only then sets it. An index write that
+    lands in between is overwritten by the older ETag, and this watcher's next index write is
+    refused as another writer's, with no other writer. (`Watcher._read_again` must therefore
+    never run while a write is in flight: test_watcher_resync_drains.py.)"""
+    f, store = _files(monkeypatch)
+    with failures.run("watcher", long=True):
+        f.write(Batch("own", 1, _hand_over(f, {"event/2026aaa": _zjson({"a": 1})})))
+        read_before = site_store.index_etag()
+        # A batch handed over before the read again lands its index write while `load` is
+        # reading the fixed-name files: `load` then sets the ETag it read before that write.
+        f.write(Batch("own", 2, _hand_over(f, {"event/2026aaa": _zjson({"a": 2})})))
+        with monkeypatch.context() as m:
+            m.setattr(site_store, "index_etag", lambda: read_before)
+            f.load([2026])
+        out = f.write(Batch("own", 3, _hand_over(f, {"event/2026aaa": _zjson({"a": 3})})))
+    assert f.lost and out.written == set()
+    assert ("watcher", "fail", "watcher-lease-lost", "watcher/index") in failures_seen
+
+
 def test_failed_second_version_is_written_at_the_next_cycle(monkeypatch, failures_seen):
     """A published file's next version refused once is handed over again at the next cycle,
     though nothing it is built from changed again, and written; its ``write-failed`` then

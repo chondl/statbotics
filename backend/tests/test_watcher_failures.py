@@ -169,7 +169,10 @@ def test_writes_finish_inside_their_day(monkeypatch):
             w.stop()
 
     main_mod.loop(w, Calls(), w.s, wait, monotonic=lambda: clock.t)
-    assert events == ["open", "drain", "close", "open", "drain", "close"]
+    # Each day's run closes straight after a drain. A read again (the right newly given at
+    # the first cycle) drains too, inside the run (tests/test_watcher_resync_drains.py).
+    assert [e for e in events if e != "drain"] == ["open", "close", "open", "close"]
+    assert all(events[i - 1] == "drain" for i, e in enumerate(events) if e == "close")
 
 
 def test_cycle_lines_have_their_own_ceiling(monkeypatch, run_lines):
