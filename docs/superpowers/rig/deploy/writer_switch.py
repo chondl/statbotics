@@ -66,7 +66,7 @@ REPO = HERE.parents[3]
 CONTRACT = REPO / "backend" / "tests" / "data" / "watcher_production_contract.json"
 CALENDAR_KEY = "watcher/calendar.json"
 # The watcher's manifest object (backend files.manifest_key): written only after an index
-# write of its own, so its `cycle` after the switch began proves one.
+# write of its own (and by the adoption), so a version after the adoption's proves one.
 WATCHER_MANIFEST_KEY = "watcher/manifest.json"
 TEAMS_RECORD_KEY = "state/row_store/main/teams.json"
 # Google's row store records, its ledger `owed.json` among them (backend record.owed_key).
@@ -255,6 +255,8 @@ class Switch:
         # Why the starter was removed without its stand-down confirmed, or None (`_remove_starter`).
         self.unconfirmed = None
         self.settle_evidence = None
+        # The watcher's manifest object's ETag as the adoption left it (`_tick_to_watcher`).
+        self.adopted_manifest = None
 
     # ------------------------------------------------------------------ the record
     def _load(self):
@@ -356,6 +358,12 @@ class Switch:
         self._move("drained")
         self.ops.run_adoption(self._left_s())
         self.adopted_code = self._row_code()
+        # The watcher's manifest object as the adoption wrote it: a later version is the
+        # watcher's own index write (`_settle_evidence`).
+        tagged = self.api.get_tagged(WATCHER_MANIFEST_KEY)
+        if tagged is None:
+            raise StepFailed(f"the adoption left no {WATCHER_MANIFEST_KEY}")
+        self.adopted_manifest = tagged[1]
         self._done("adopted", "the adoption")
         self.ops.set_holder("required")
         self._done("holder", "the holder")
@@ -416,7 +424,7 @@ class Switch:
         the watcher's record shows no `watcher-lease-lost` seen since the switch began (one
         fails the step: the tick is put back); the grant's calendar names that watcher as the
         holder of the right; and the watcher's manifest object (written only after an index
-        write of its own, `Files._keep_manifest`) names a cycle after the switch began."""
+        write of its own, `Files._keep_manifest`) has a version other than the adoption's."""
         raw = self.api.get("failures/watcher.json")
         rec = json.loads(raw) if raw is not None else {}
         lost = [f for f in rec.get("failures") or [] if f.get("kind") == "watcher-lease-lost"
@@ -429,10 +437,12 @@ class Switch:
         holder = (cal.get("holder") or {}).get("instance")
         if instance is None or holder != instance:
             return f"the grant's holder ({holder}) is not the watcher ({instance})"
-        raw = self.api.get(WATCHER_MANIFEST_KEY)
-        written = (json.loads(raw) if raw is not None else {}).get("cycle") or ""
-        if not written or _at(written) < since:
-            return "no index write by the watcher since the switch began"
+        # Judged by the object's version, never by its `cycle`: that is a calendar reading
+        # (the rehearsal's plan clock), the switch's bounds wall time.
+        tagged = self.api.get_tagged(WATCHER_MANIFEST_KEY)
+        if tagged is None or tagged[1] == self.adopted_manifest:
+            return "no index write by the watcher since the adoption"
+        written = json.loads(tagged[0]).get("cycle")
         self.settle_evidence = f"holder={holder} index_written={written} no watcher-lease-lost"
         return None
 

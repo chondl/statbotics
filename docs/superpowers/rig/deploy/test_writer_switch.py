@@ -239,6 +239,9 @@ class World:
         assert (rec["writer"], rec["step"], rec["index_last_written_by"]) == ("switching", "drained", "tick"), rec
         self.model.seed(BUCKET, "state/row_store/main/teams.json",
                         {"schema": 1, "publish": 3, "rows": {}, "inputs": {"1": "d1:aaaa11112222:bbbb3333"}, "tables": 1})
+        # The adoption copies production's index to the watcher's manifest object, the tick's
+        # cycle time in it (backend seed_copy.adopt).
+        self.model.seed(BUCKET, ws.WATCHER_MANIFEST_KEY, {"cycle": "2026-03-21T12:00:00+00:00", "blobs": {}})
 
     def run_return(self, timeout_s):
         self._op("return")
@@ -285,7 +288,11 @@ class World:
             self.later(self.index_written_after_s, self._index_written)
 
     def _index_written(self):
-        self.model.seed(BUCKET, ws.WATCHER_MANIFEST_KEY, {"cycle": self.clock.t.isoformat(), "blobs": {}})
+        # `cycle` is a calendar reading (files.py, `clock.now()`): in the rehearsal the plan's
+        # clock, months from the wall clock the switch's bounds read (seen in the switch
+        # rehearsal's run 2, Sat 2026-12-26: "2026-03-21T12:10:21+00:00" against a switch
+        # begun at 2026-12-27T03:51Z). The evidence of a write is the object changing.
+        self.model.seed(BUCKET, ws.WATCHER_MANIFEST_KEY, {"cycle": "2026-03-21T12:10:21+00:00", "blobs": {"w": 1}})
 
     def grant_stops_answering(self):
         """The grant's settings become unreadable: no cycle, no calendar, no renewal from now."""
