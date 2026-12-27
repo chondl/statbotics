@@ -2785,7 +2785,8 @@ window close with rows in flight, a freeze after a right regained, an index put 
 answer is lost, a successor after a lease lost) print `not exercised`, each held by a contained
 test.
 
-Whatever the outcome, its end puts the tick back when the record is not a settled tick (the way
+Whatever the outcome (an interruption included), its end cancels any running execution of the
+jobs it ran, puts the tick back when the record is not a settled tick (the way
 back, as a ship under `tick`), scales the stand-in to zero, prints each Cloud Run job's
 seconds and deletes the adoption and return jobs and every watcher image tag the run pushed.
 The rehearsal's buckets keep what the run wrote, as after every rehearsal run; the next run's

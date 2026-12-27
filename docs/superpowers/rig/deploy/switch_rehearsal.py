@@ -718,7 +718,8 @@ def cleanup(cmd, core, jobs_made, tags_before, s, say):
     """What the run made, removed: the tick put back if needed, the stand-in scaled to zero, the
     jobs' times read and the two jobs deleted, the images this run pushed deleted. Each is tried
     even when one before it raised; what raised then ends the command."""
-    steps = []
+    steps = [lambda: cancel_running(cmd, [s["MATCHDAY_SETUP_JOB"], s["MATCHDAY_FILL_JOB"], s["MATCHDAY_CONDUCTOR_JOB"]]
+                                    + jobs_made, say)]
     if core is not None:
         steps.append(core.put_back)
     steps.append(lambda: mc_scale_down(cmd))
@@ -739,6 +740,24 @@ def each(steps):
         steps[0]()
     finally:
         each(steps[1:])
+
+
+def cancel_running(cmd, jobs, say):
+    """Every running execution of `jobs` cancelled: a run stopped part way leaves none running. A
+    job that does not exist (the adoption's before the switch made it) has none."""
+    for job in jobs:
+        code, _, _ = cmd.call(["gcloud", f"--project={cmd.args.project}", "run", "jobs", "describe", job,
+                               f"--region={cmd.args.region}"], None)
+        if code != 0:
+            continue
+        listed = json.loads(cmd.gcloud("run", "jobs", "executions", "list", f"--job={job}", f"--region={cmd.args.region}",
+                                       "--format=json", what=f"the executions of {job}") or "[]")
+        for e in listed:
+            if not (e.get("status") or {}).get("completionTime"):
+                name = e["metadata"]["name"]
+                cmd.gcloud("run", "jobs", "executions", "cancel", name, f"--region={cmd.args.region}", "--quiet",
+                           what=f"the cancel of {name}")
+                say(f"cleanup: execution {name} cancelled")
 
 
 def mc_scale_down(cmd):

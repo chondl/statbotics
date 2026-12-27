@@ -533,6 +533,32 @@ class NextTick(unittest.TestCase):
         self.assertEqual((got["gate"], got["failure_check"], got["tick_failures"]), (200, 200, []))
 
 
+class Cleanup(unittest.TestCase):
+    """A run stopped part way (SIGTERM at the conductor's morning, Sat 2026-12-26 21:30 PT) left the
+    morning's execution running: the end cancels every running execution of the jobs it ran."""
+
+    def test_running_executions_of_the_run_s_jobs_are_cancelled(self):
+        calls = []
+        listed = {"statbotics-matchday-run": [tws.execution("statbotics-matchday-run", "q67wm", running=True),
+                                              tws.execution("statbotics-matchday-run", "abcde", running=False)],
+                  "statbotics-matchday-fill": []}
+
+        def call(argv, env):
+            calls.append(argv)
+            if "list" in argv:
+                job = [a for a in argv if a.startswith("--job=")][0][len("--job="):]
+                return 0, json.dumps(listed[job]), ""
+            return 0, "", ""
+        cmd = SimpleNamespace(args=SimpleNamespace(project="p", region="r"), call=call,
+                              gcloud=lambda *a, what=None: call(["gcloud", "--project=p", *a], None)[1])
+        said = []
+        sr.cancel_running(cmd, ["statbotics-matchday-run", "statbotics-matchday-fill"], said.append)
+        cancels = [c for c in calls if "cancel" in c]
+        self.assertEqual(len(cancels), 1)
+        self.assertIn("statbotics-matchday-run-q67wm", cancels[0])
+        self.assertEqual(said, ["cleanup: execution statbotics-matchday-run-q67wm cancelled"])
+
+
 class Target(unittest.TestCase):
     def test_the_target_runs_the_script_with_the_rig_s_project(self):
         mk = (HERE / "matchday.mk").read_text()
