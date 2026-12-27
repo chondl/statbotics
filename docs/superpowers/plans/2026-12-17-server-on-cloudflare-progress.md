@@ -213,6 +213,44 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Sun 2026-12-27 morning: the writer switch made (PR #214), writer switch `watcher`
+
+**Shipped.** PR #214 merged at `8034838a` and shipped Sun 2026-12-27 06:01 to 06:26 PT, ship
+log `ship-logs/20261227T140150Z-8034838a7ec6.log`, last line `ship: ok` (finding: live in
+1427 s). It carries the review fixes and `DATA_WRITER=watcher`. The record moved to
+`watcher settled` at 06:23:17 PT.
+
+**The switch, step by step.** Drained 06:12:36 (`open=none executions=0`), adopted, holder
+`required`, starter deployed and armed (`the grant's alarm set at once`), first cycle line
+06:22:24 (128.9 s, 0 changes, `rows_written 15`, 7 rows built; row codes
+`45a90c44b100/9b9da2a5` against the adopted `d6c9eea91cc0/9b9da2a5`), settle evidence
+`holder=watcher-8034838a7ec6-1 index_written=2026-12-27T14:22:35Z no watcher-lease-lost`.
+The gap without a writer: 588 s (the design's 545 to 570 s). Cycle 2's read again waited
+4.6 s for writes in flight (`read_again_s 4.598`): the path of Saturday's index conflict,
+drained, no lease lost. Which 7 rows differed was not checked.
+
+**Verified after.** The server's writing route answers `409 watcher-writes`; the five
+scheduler jobs are paused; the starter answers 404 at its workers.dev address and 401 to an
+unauthorised `POST /arm`; the failure check is ok and judges `api`, `past-season-run`,
+`starter`, `watcher`; `/info` names `8034838a`; `make smoke` 10/10; `make check-prepared` ok
+(10,558 files); 16 sampled API answers byte-equal before and after; the home, an event and a
+team page load with no status line and no request to the server. STATBOTICS-SERVER-16
+resolved with a `Claude:` note; `make sentry-open` nothing open.
+
+**The review fixes and the rehearsal.** The first review's H1, H2, M1, M2, L1 to L4; the
+second's H-A (an index cannot be written with an unset header), H-B (what the calendar showed
+is remembered), M-1, L-3; the third's M-A and L-A; and three found by the rehearsal (the forced
+index write on a resync; the settle evidence by the manifest object's write time, since at
+equal data its bytes are the adoption's; the rig reading its own run's lines). The switch
+rehearsal of a day without play (`make matchday-switch-rehearsal WITHOUT_PLAY_AT=…`) passed on
+run 12, Sun 2026-12-27 04:57 to 05:50 PT. The network outage of Sat 22:30 PT cut run 6 off;
+`make matchday-switch-rehearsal-end` put its watcher back and removed its parts at 00:42 PT.
+What the reviews left is in [the backlog](../backlog.md).
+
+**Due next under the watcher.** Tonight's nightly pass (the grant asks the watcher's freeze,
+then runs `watcher-nightly`). 2026's window close at Mon 2026-12-28 00:00 PT, as a past-season
+run with `close` that the grant queues and hands to the next watcher.
+
 ## Sat 2026-12-26 night: the first cycle's 352 rows and the put-back's handshake explained
 
 **The 352 rows are a real difference, and the tick's side is right.** The row store's teams
