@@ -988,6 +988,42 @@ class CloudOpsCommands(unittest.TestCase):
             self.assertIn(said, str(e.exception))
 
 
+    def test_the_first_cycle_s_figures_are_read_from_its_line_s_numeric_attributes(self):
+        # Sentry answers a numeric attribute of a log line only as tags[<name>,number], a
+        # float, and by its bare name as null (CYCLE_LINE_SEEN, Sat 2026-12-26); a line that
+        # carries none of a figure fails the step, naming it.
+        import sentry_setup as ss
+
+        asked = []
+
+        def log_rows(sentry, mirror, project, query, fields, **kw):
+            asked.append((query, fields))
+            return 200, {"data": [dict(CYCLE_LINE_SEEN)]}
+
+        self.ops.environ = {"SENTRY_AUTH_TOKEN": "placeholder"}
+        with mock.patch.object(ss, "mirror_projects", return_value=(object(), "")), \
+                mock.patch.object(ss, "_log_rows", side_effect=log_rows):
+            got = self.ops.cycle_figures(RELEASE, datetime(2026, 12, 27, 1, 40, tzinfo=timezone.utc))
+            self.assertEqual(got, {"files_written": 0, "rows_written": 352, "row_code": "d6c9eea91cc0/9b9da2a5"})
+            self.assertEqual(asked[0][0], f"source:watcher event:cycle release:{RELEASE}")
+            self.assertIn("tags[rows_written,number]", asked[0][1])
+            without = {k: v for k, v in CYCLE_LINE_SEEN.items() if k != "tags[rows_written,number]"}
+            with mock.patch.object(ss, "_log_rows", return_value=(200, {"data": [without]})):
+                with self.assertRaises(ws.StepFailed) as e:
+                    self.ops.cycle_figures(RELEASE, datetime(2026, 12, 27, 1, 40, tzinfo=timezone.utc))
+            self.assertIn("carries no tags[rows_written,number]", str(e.exception))
+
+
+# The production watcher's first cycle line as Sentry's log search answered it, Sat 2026-12-26
+# 17:50 PT (release 63dd22a8), asked with the bare names and the numeric fields.
+CYCLE_LINE_SEEN = {
+    "timestamp": "2026-12-27T01:50:36+00:00", "project": "statbotics-server", "severity": "info",
+    "message": "watcher cycle 1: 84.75 s, 0 changes, 352 rows, 0 files, slowest put 0.467 s, 354 files waiting",
+    "source": "watcher", "files_written": None, "tags[files_written,number]": 0.0,
+    "tags[rows_written,number]": 352.0, "row_code": "d6c9eea91cc0/9b9da2a5",
+    "release": "63dd22a86be2f879b3d7ee992201c9d7877fb335", "timestamp_precise": 1798336236378059000}
+
+
 class Requests(SwitchCase):
     def test_a_make_target_asks_through_the_request_list_only_under_a_watcher(self):
         self.assertEqual(ws.request(self.api, "past-season", 2019, False, "make reprocess-year", 2027), "tick")
