@@ -2757,8 +2757,12 @@ data. In order:
    ship's roll would take (`WATCHER_RUNS=starter`), then `writer-switch`: the drain of the
    rehearsal's own executions, the adoption job, the holder `required`, the resync request,
    the starter deployed and armed, the first cycle, the watcher's judging starts, `settled`.
-4. The watcher through three cycles, then `starter-deploy` at `HANDOVER_COMMIT` and
-   `handover-check`, then the second watcher through two cycles.
+4. The watcher through three cycles. Over equal data the switch's own resync meets no write in
+   flight, so once a cycle's line names 20 files waiting (the day's first scores), a resync is
+   asked as `make reprocess-curr-year` asks it under a settled watcher (`writer_switch.request`),
+   at most three times, and the next cycle lines are read for the read again's wait
+   (`read_again_s`). Then `starter-deploy` at `HANDOVER_COMMIT` and `handover-check`, then the
+   second watcher through two cycles.
 5. The way back as a ship under `tick` takes it: the stand-down, the starter removed, the
    return job, the holder `none`, the roll with `WATCHER_RUNS=none`, the full cycle,
    `settled`; then one tick at the pipeline and its failure check.
@@ -2769,8 +2773,8 @@ without a writer, from the record at `drained` to the first cycle's line, printe
 design's 545 to 570 s; no `watcher-lease-lost` in `failures/watcher.json` at the switch's end,
 after cycle 3 and before the way back; `manifest.bin` in the site bucket written between the
 drain and the way back; no row sent by the first cycle (`rows_upserted` and `rows_written` of
-its line); cycle 1's writes in flight when cycle 2 began; a settled tick whose next tick leaves the failure check at
-200. It also asserts what the review of pull request 214 asks of an adoption followed by first
+its line); a read again that waited for writes in flight (`read_again_s` above 0); a settled
+tick whose next tick, waited for up to the tick's deadline, leaves the failure check at 200. It also asserts what the review of pull request 214 asks of an adoption followed by first
 cycles: cycles 1 to 3 without a lease lost and an index write at or after cycle 3; at
 `settled`, the grant's holder that watcher, its record free of a lease lost and an index write
 made; the hand-over's watcher writing the index; the drain's wait before the resync's read

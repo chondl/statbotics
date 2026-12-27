@@ -50,6 +50,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -76,6 +77,12 @@ READ_S = 15
 # (the stand-in, the pipeline and three jobs, about 3 minutes seen), so the clock moves as the
 # switch begins.
 CLOCK_START_S = 240
+# The resync asked with writes in flight (`Rehearsal.resync_in_flight`): once a cycle's line names
+# this many files waiting (a score's own batch is about 50 at the day's start, seen Sat 2026-12-26),
+# read over the next RESYNC_LINES cycle lines, at most RESYNC_TRIES times.
+RESYNC_QUEUE = 20
+RESYNC_LINES = 3
+RESYNC_TRIES = 3
 # The design's gap without a writer, about 545 to 570 s (derived): printed beside the measured.
 DESIGN_GAP_S = (545, 570)
 # The review of pull request 214's assertions a run on real R2 does not reach, each with what it
@@ -197,14 +204,17 @@ def evaluate(ev):
           "no first cycle line" if rows is None else
           f"{rows} rows (cycle 1's line: rows_upserted {upserted}, rows_written {first['rows_written']}); its row code"
           f" {first['row_code']}, the adopted records' {first['adopted']}")
-    # Writes in flight across a cycle's start: a cycle's line names files waiting (its line comes
-    # after its hand-over, before the writes) and the next cycle began; the first such pair.
-    pairs = [(x, y) for x, y in zip(lines_a, lines_a[1:]) if (x["upload_queue"] or 0) > 0]
-    in_flight = bool(pairs) and pairs[0][0]["cycle"] <= 2
-    check("writes in flight across cycle 2's start", in_flight,
+    # Writes in flight across a read again: a cycle that began with the writers still busy and
+    # waited for them before reading its records again (`read_again_s` > 0), with no lease lost.
+    waited = [l for l in lines_a if (l["read_again_s"] or 0) > 0]
+    in_flight = bool(waited)
+    tries = "; ".join(f"after cycle {t['after_cycle']} ({t['queue']} waiting): "
+                      + (", ".join(f"cycle {c} waited {s} s" for c, s in t["waited"]) or "no wait")
+                      for t in ev["resyncs"]) or "none asked"
+    check("writes in flight across a read again", in_flight,
           "fewer than two cycle lines" if len(lines_a) < 2 else
-          f"cycle 1 upload_queue {lines_a[0]['upload_queue']}, cycle 2 upload_queue {lines_a[1]['upload_queue']}"
-          f" read_again_s {lines_a[1]['read_again_s']}")
+          f"the switch's resync: cycle 1 upload_queue {lines_a[0]['upload_queue']}, cycle 2 read_again_s"
+          f" {lines_a[1]['read_again_s']}; resyncs asked with writes in flight: {tries}")
     # The review of pull request 214, "What a rehearsal of adoption then first cycles must assert".
     third = lines_a[2] if len(lines_a) > 2 else None
     after_third = [] if third is None or begun is None else index_writes(
@@ -233,7 +243,8 @@ def evaluate(ev):
     waits = [l["read_again_s"] for l in lines_a if l["read_again_s"] is not None]
     check("review 8 the resync's wait in the drain", bool(waits),
           "no cycle line carries read_again_s" if not waits else
-          ", ".join(f"cycle {l['cycle']} {l['read_again_s']} s" for l in lines_a if l["read_again_s"] is not None))
+          f"{len(waits)} cycle lines carry it; the waits: "
+          + (", ".join(f"cycle {l['cycle']} {l['read_again_s']} s" for l in waited) or "none above 0 s"))
     settled_tick = records[-1] if records else None
     t = ev["next_tick"]
     check("a settled tick whose next cycle is clean",
@@ -255,8 +266,9 @@ class Rehearsal:
     which the tests move)."""
 
     def __init__(self, api, site, ops, release_a, release_b, lines, deploy, handover, next_tick, say=print,
-                 now=None, sleep=None, bounds=None, cycles_bound_s=CYCLES_BOUND_S):
+                 now=None, sleep=None, bounds=None, cycles_bound_s=CYCLES_BOUND_S, curr_year=None):
         self.api, self.site, self.ops = api, site, ops
+        self.curr_year = curr_year
         self.release_a, self.release_b = release_a, release_b
         self.lines, self.deploy, self.handover, self.next_tick = lines, deploy, handover, next_tick
         self.out = say
@@ -267,8 +279,7 @@ class Rehearsal:
         self.lock = threading.Lock()
         self.ev = {"release_a": release_a, "release_b": release_b, "records": [], "index": [], "lines": {},
                    "first_cycle": None, "settle_evidence": None, "watcher_records": {}, "at_settled": None,
-                   "handover": None,
-                   "next_tick": None}
+                   "handover": None, "resyncs": [], "next_tick": None}
 
     # -------------------------------------------------------------- evidence as it happens
     def say(self, line):
@@ -341,6 +352,41 @@ class Rehearsal:
         self.wait_lines(self.release_a, 3)
         self.ev["watcher_records"]["cycle 3"] = self._json(WATCHER_RECORD_KEY)
 
+    def resync_in_flight(self):
+        """A read again with writes in flight, the path of the index conflict of Sat 2026-12-26:
+        over equal data the switch's own resync meets no write in flight, so once a cycle's line
+        names RESYNC_QUEUE files waiting, a resync is asked as `make reprocess-curr-year` asks it
+        under a settled watcher (`writer_switch.request`), and the lines after it are read for
+        the wait the read again made (`read_again_s`). Up to RESYNC_TRIES times; the check judges
+        what came (`evaluate`)."""
+        a = self.release_a
+        tries = []
+        for _ in range(RESYNC_TRIES):
+            seen = len(self.lines(a))
+            t0 = self.now()
+            while True:
+                self.sample()
+                got = self.lines(a)
+                busy = [l for l in got[seen:] if (l["upload_queue"] or 0) >= RESYNC_QUEUE]
+                if busy:
+                    break
+                if (self.now() - t0).total_seconds() >= self.cycles_bound_s:
+                    raise ws.StepFailed(f"no cycle of {a[:12]} named {RESYNC_QUEUE} files waiting within"
+                                        f" {self.cycles_bound_s} s")
+                self.sleep(READ_S)
+            asked = self.now()
+            said = ws.request(self.api, "resync", None, False, "switch-rehearsal", self.curr_year)
+            self.out(f"switch-rehearsal: a resync asked after cycle {busy[0]['cycle']} ({busy[0]['upload_queue']}"
+                     f" files waiting): {said}")
+            got = self.wait_lines(a, len(self.lines(a)) + RESYNC_LINES)
+            waits = [l for l in got if _at(l["timestamp"]) > asked and (l["read_again_s"] or 0) > 0]
+            tries.append({"after_cycle": busy[0]["cycle"], "queue": busy[0]["upload_queue"],
+                          "waited": [(l["cycle"], l["read_again_s"]) for l in waits]})
+            if waits:
+                break
+        self.ev["resyncs"] = tries
+        self.ev["watcher_records"]["after the resync"] = self._json(WATCHER_RECORD_KEY)
+
     def hand_over(self):
         a_lines = self.lines(self.release_a)
         self.deploy(self.release_b)
@@ -359,8 +405,8 @@ class Rehearsal:
     def tick(self):
         self.ev["next_tick"] = self.next_tick()
 
-    STEPS = (("switch", switch), ("cycles", cycles), ("handover", hand_over), ("way back", way_back),
-             ("next tick", tick))
+    STEPS = (("switch", switch), ("cycles", cycles), ("resync with writes in flight", resync_in_flight),
+             ("handover", hand_over), ("way back", way_back), ("next tick", tick))
 
     def run(self):
         """Each step in order; the first that raises ends the run (the caller puts the tick back)."""
@@ -414,6 +460,49 @@ def cycle_lines(ops, release):
             line[n] = None if v is None else (int(v) if float(v).is_integer() and n != "read_again_s" else float(v))
         out.append(line)
     return sorted(out, key=lambda l: (l["cycle"] or 0, l["timestamp"]))
+
+
+SOURCES_JSON = REPO / "backend" / "src" / "failures" / "sources.json"
+
+
+def tick_deadline_s():
+    """The tick's deadline (the source `tick` of backend/src/failures/sources.json): how long a
+    tick's request may be held, as the rehearsal's conductor waits for one."""
+    sources = json.loads(SOURCES_JSON.read_text())["sources"]
+    return float(next(s["deadline_s"] for s in sources if s["name"] == "tick"))
+
+
+def _get(opener, url, timeout):
+    """(status, body) of a GET; an HTTP error is its status."""
+    req = urllib.request.Request(url, headers={"User-Agent": ws.USER_AGENT})
+    try:
+        with opener(req, timeout=timeout) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def next_tick(api, pipeline_url, opener=urllib.request.urlopen, now=lambda: datetime.now(timezone.utc),
+              sleep=time.sleep, say=print):
+    """One tick at the pipeline (its gate, waited for up to the tick's deadline), its run record
+    read once it has finished, then the pipeline's failure check: the evidence of a settled tick
+    whose next cycle is clean."""
+    called = now()
+    gate, _ = _get(opener, pipeline_url + "/v3/site/update_curr_year", tick_deadline_s())
+    say(f"next tick: the gate answered {gate}")
+    deadline = called + timedelta(seconds=300)
+    tick = None
+    while now() < deadline:
+        raw = api.get("failures/tick.json")
+        tick = None if raw is None else json.loads(raw)
+        if tick and tick.get("last_finished") and _at(tick["last_finished"]) >= called:
+            break
+        sleep(READ_S)
+    check, body = _get(opener, pipeline_url + "/v3/data/failures", 60)
+    say(f"next tick: failure check {check}: {body[:300].decode(errors='replace')}")
+    return {"gate": gate, "failure_check": check,
+            "tick_failures": None if tick is None else [f["kind"] for f in tick.get("failures", [])],
+            "finished": None if tick is None else tick.get("last_finished")}
 
 
 def switch_argv(s, *, cf_api, s3, release, season, project, region, image, job_env, job_secrets, job_memory,
@@ -591,29 +680,8 @@ def main(argv=None):
             return handover_check.check(api, release, writer_state.BOUNDS["HANDOVER_CHECK_S"], READ_S,
                                         lambda: wd.present(wd.cloudflare(sa.api), sa.starter, "rehearsal"))
 
-        def next_tick():
-            called = datetime.now(timezone.utc)
-            req = urllib.request.Request(cfg["pipeline_url"] + "/v3/site/update_curr_year",
-                                         headers={"User-Agent": ws.USER_AGENT})
-            gate, _ = iso.http(urllib.request.urlopen, req)
-            say(f"next tick: the gate answered {gate}")
-            deadline = called + timedelta(seconds=300)
-            tick = None
-            while datetime.now(timezone.utc) < deadline:
-                raw = api.get("failures/tick.json")
-                tick = None if raw is None else json.loads(raw)
-                if tick and tick.get("last_finished") and _at(tick["last_finished"]) >= called:
-                    break
-                time.sleep(READ_S)
-            check, body = iso.http(urllib.request.urlopen, urllib.request.Request(
-                cfg["pipeline_url"] + "/v3/data/failures", headers={"User-Agent": ws.USER_AGENT}))
-            say(f"next tick: failure check {check}: {body[:300].decode(errors='replace')}")
-            return {"gate": gate, "failure_check": check,
-                    "tick_failures": None if tick is None else [f["kind"] for f in tick.get("failures", [])],
-                    "finished": None if tick is None else tick.get("last_finished")}
-
         core = Rehearsal(api, site, ops, release_a, release_b, lambda r: cycle_lines(ops, r), deploy, handover,
-                         next_tick, say=say)
+                         lambda: next_tick(api, cfg["pipeline_url"], say=say), say=say, curr_year=cfg["season"])
         sampling = threading.Event()
 
         def sampler():

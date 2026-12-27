@@ -303,7 +303,8 @@ class World(tws.World):
         self.site_model = site_model
         self.lines = {}
         self.cycle_every_s = 30
-        self.first_queue = 120
+        self.first_queue = 1
+        self.busy_queue = 40
         self.read_again_s = 4.5
         self.first_rows = 0
         self.lease_lost_at = None
@@ -329,10 +330,20 @@ class World(tws.World):
         w = self.calendar.get("watcher")
         if self.starter != "deployed" or self._removed_at is not None or w is None or w["release"] != release:
             return
+        # A resync on the request list is the watcher's at this cycle's start: it reads its records
+        # again, waiting `read_again_s` when the cycle before left files waiting.
+        raw = self.model.stored(tws.BUCKET, "watcher/requests.json")
+        resync = bool(raw) and any(r["kind"] == "resync" for r in raw["requests"])
+        if resync:
+            self.model.seed(tws.BUCKET, "watcher/requests.json",
+                            {"schema": 1, "requests": [r for r in raw["requests"] if r["kind"] != "resync"]})
+        before = self.lines.get(release, [])
+        busy = bool(before) and before[-1]["upload_queue"] > 0
+        wait = None if self.read_again_s is None else (self.read_again_s if resync and busy else 0.0)
+        queue = self.first_queue if n == 1 else (self.busy_queue if n % 4 == 0 else 0)
         line = {"cycle": n, "timestamp": tws.iso(self.clock.t), "row_code": "c/g",
                 "rows_written": 0, "rows_upserted": self.first_rows if n == 1 else 0, "files_written": 0,
-                "upload_queue": self.first_queue if n == 1 else 0, "read_again_s": None if self.read_again_s is None else (self.read_again_s if n == 2 else 0.0),
-                "behind_s": 0, "cycle_s": 20, "rebuild_s": 131}
+                "upload_queue": queue, "read_again_s": wait, "behind_s": 0, "cycle_s": 20, "rebuild_s": 131}
         self.lines.setdefault(release, []).append(line)
         if n >= 2:
             self.write_index(f"{release[:4]}-{n}")
@@ -374,7 +385,7 @@ class RehearsalCase(unittest.TestCase):
                             lines=lambda release: list(w.lines.get(release, [])), deploy=w.deploy_b,
                             handover=lambda release: f"handover-check: {release[:12]} ready",
                             next_tick=lambda: {"gate": 200, "failure_check": 200, "tick_failures": [], "finished": None},
-                            say=self.out.append)
+                            say=self.out.append, curr_year=2026)
 
     def run_and_report(self):
         core = self.rehearsal()
@@ -424,13 +435,31 @@ class TheRun(RehearsalCase):
         self.assertEqual(self.checks()["the first cycle's rows"], "FAILED")
         self.assertIn("352 rows", [l for l in self.out if "the first cycle's rows" in l][0])
 
-    def test_no_writes_in_flight_and_no_drain_figure_fail_their_checks(self):
-        self.world.first_queue = 0
+    def test_a_resync_is_asked_with_writes_in_flight_and_its_wait_read(self):
+        core, ok = self.run_and_report()
+        self.assertTrue(ok, "\n".join(self.out))
+        tries = core.ev["resyncs"]
+        self.assertEqual(len(tries), 1)
+        self.assertEqual(tries[0]["queue"], 40)
+        self.assertEqual([s for _, s in tries[0]["waited"]], [4.5])
+        # The switch's own resync, asked before the first cycle, met no write in flight.
+        self.assertEqual(core.ev["lines"][RELEASE_A][0]["read_again_s"], 0.0)
+
+    def test_read_agains_that_never_wait_fail_after_their_tries(self):
+        self.world.read_again_s = 0.0
+        core, ok = self.run_and_report()
+        self.assertFalse(ok)
+        self.assertEqual(len(core.ev["resyncs"]), sr.RESYNC_TRIES)
+        checks = self.checks()
+        self.assertEqual(checks["writes in flight across a read again"], "FAILED")
+        self.assertEqual(checks["review 8 the resync's wait in the drain"], "ok")
+
+    def test_no_drain_figure_fails_its_checks(self):
         self.world.read_again_s = None
         core, ok = self.run_and_report()
         self.assertFalse(ok)
         checks = self.checks()
-        self.assertEqual(checks["writes in flight across cycle 2's start"], "FAILED")
+        self.assertEqual(checks["writes in flight across a read again"], "FAILED")
         self.assertEqual(checks["review 8 the resync's wait in the drain"], "FAILED")
 
     def test_a_failure_part_way_is_put_back_at_the_end(self):
@@ -470,6 +499,30 @@ class Evidence(unittest.TestCase):
         samples = [(t[0], "tick"), (t[2], "w1"), (t[3], "w2"), (t[5], "tick2")]
         self.assertEqual(sr.index_writes(samples, t[1], t[4]), [(t[2], "w1"), (t[3], "w2")])
         self.assertEqual(sr.index_writes(samples, t[4], t[5]), [(t[5], "tick2")])
+
+
+class NextTick(unittest.TestCase):
+    """The tick after the way back is waited for as the conductor waits for one: its source's
+    deadline (sources.json), not a short read time-out (run of Sat 2026-12-26 21:17 PT: the gate
+    held its answer past 30 s while it probed the moving day)."""
+
+    def test_the_tick_is_asked_with_its_source_s_deadline_then_its_record_and_failure_check_read(self):
+        model = fakes.CloudflareModel(buckets=["private"])
+        api = r2_api.R2Api("private", "planted-token", "ACCOUNT", opener=fakes.opener(model))
+        asked = []
+
+        def opener(req, timeout=None):
+            asked.append((req.full_url, timeout))
+            if req.full_url.endswith("/v3/site/update_curr_year"):
+                model.seed("private", "failures/tick.json", {"last_finished": "2026-12-27T05:20:00Z", "failures": []})
+                return fakes._Resp(200, {}, b'{"status": "ok"}')
+            return fakes._Resp(200, {}, b'{"ok": true}')
+        clock = iter([tws.T0.replace(year=2026, month=12, day=27, hour=5, minute=19)] * 10)
+        got = sr.next_tick(api, "https://pipeline", opener=opener, now=lambda: next(clock), sleep=lambda s: None,
+                           say=lambda line: None)
+        self.assertEqual(asked[0], ("https://pipeline/v3/site/update_curr_year", sr.tick_deadline_s()))
+        self.assertEqual(sr.tick_deadline_s(), 1800.0)
+        self.assertEqual((got["gate"], got["failure_check"], got["tick_failures"]), (200, 200, []))
 
 
 class Target(unittest.TestCase):
