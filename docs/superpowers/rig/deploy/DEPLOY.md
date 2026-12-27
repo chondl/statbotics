@@ -2739,14 +2739,20 @@ read in the rehearsal's Sentry project `statbotics-matchday`.
 `COMMIT` is the watcher's release (by default the last commit that changed `backend/`) and
 `HANDOVER_COMMIT` the release deployed over it (by default `HEAD`); both hold the same
 `backend/`, so the second is the first's code under another release, as a ship under the
-watcher hands over. The plan is held at the day's window start for the whole run, so the tick
-and the watcher compute the same moment. In order:
+watcher hands over. The plan is held at the day's window start while the tick publishes; the
+parts are then deployed again with its clock moving from the switch's start, because
+production's clock never stands still: a watcher writes the files that follow the clock every
+cycle, while under a held clock it writes nothing over equal data, so no index write could show
+and the switch could not settle. The day's first score comes 30 minutes of the rehearsal's clock
+after the window's start (10 at its fast rate), after the first cycle, which computes the tick's
+data. In order:
 
 1. The checks, the isolation check, the plan, the stand-in, the pipeline, its jobs, both watcher
    images and the read-back, as `make matchday` does them.
 2. The tick's publish: any watcher left stopped, the holder `none`, the setup as for the tick
    (nothing of a watcher kept: the adoption makes the watcher's state, as in production), the
-   row store emptied, the conductor's morning and the fill. Nothing later deletes a record.
+   row store emptied, the conductor's morning and the fill. Nothing later deletes a record. Then
+   the stand-in, the pipeline and its jobs deployed again with the clock moving.
 3. The switch: `writer-switch-prepare` under `watcher`, the pipeline rolled with what the
    ship's roll would take (`WATCHER_RUNS=starter`), then `writer-switch`: the drain of the
    rehearsal's own executions, the adoption job, the holder `required`, the resync request,
@@ -2762,8 +2768,8 @@ fails on any `FAILED`: every step of the record inside the bound the step before
 without a writer, from the record at `drained` to the first cycle's line, printed beside the
 design's 545 to 570 s; no `watcher-lease-lost` in `failures/watcher.json` at the switch's end,
 after cycle 3 and before the way back; `manifest.bin` in the site bucket written between the
-drain and the way back; no row sent by the first cycle (its line and the next); cycle 1's
-writes in flight when cycle 2 began; a settled tick whose next tick leaves the failure check at
+drain and the way back; no row sent by the first cycle (`rows_upserted` and `rows_written` of
+its line); cycle 1's writes in flight when cycle 2 began; a settled tick whose next tick leaves the failure check at
 200. It also asserts what the review of pull request 214 asks of an adoption followed by first
 cycles: cycles 1 to 3 without a lease lost and an index write at or after cycle 3; at
 `settled`, the grant's holder that watcher, its record free of a lease lost and an index write
