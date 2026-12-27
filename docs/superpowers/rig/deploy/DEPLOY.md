@@ -2736,6 +2736,19 @@ given the rehearsal's season, clock plan and stand-in, so each is a rehearsal pr
 backend's guards (`settings.rehearsal_problems`, the R2 guard). The first cycle's figures are
 read in the rehearsal's Sentry project `statbotics-matchday`.
 
+`WITHOUT_PLAY_AT=<UTC time>` runs a day without play, production's case for the switch: the
+rehearsal clock is held at that moment (outside every watch window, such as
+`2026-01-20T12:00:00Z`) for the whole run, so the tick publishes and the watcher computes the
+same moment. The watcher started for the switch's resync then stops by itself a cycle after its
+index write; the run waits for that stop (the record stays a settled watcher), hands over with
+no watcher running, and goes back. The checks that need a score (writes in flight at a read
+again, a third cycle's index write, the hand-over's index write) print `not exercised`.
+
+`make matchday-switch-rehearsal-end DAY=… TAGS=<tag,tag> [COMMIT=… HANDOVER_COMMIT=…]` runs
+the end alone, for a run that stopped before its own (the network lost, the process killed):
+the tick put back through the switch's way back with the rehearsal pipeline's clock, the
+stand-in scaled to zero, the two jobs deleted, the named image tags deleted; nothing deployed.
+
 `COMMIT` is the watcher's release (by default the last commit that changed `backend/`) and
 `HANDOVER_COMMIT` the release deployed over it (by default `HEAD`); both hold the same
 `backend/`, so the second is the first's code under another release, as a ship under the
