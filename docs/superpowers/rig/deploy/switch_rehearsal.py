@@ -208,10 +208,12 @@ def evaluate(ev):
     holder_ok = s is not None and s["calendar_holder"] is not None and s["calendar_holder"] == s["calendar_watcher"]
     collected = s is not None and s["index_writes"] > 0
     check("review 2 at settled: holder, record, an index write",
-          holder_ok and s is not None and not lease_lost(s["watcher_record"]) and collected,
+          holder_ok and s is not None and not lease_lost(s["watcher_record"]) and collected
+          and ev["settle_evidence"] is not None,
           "not read" if s is None else
-          f"holder {s['calendar_holder']}, watcher {s['calendar_watcher']}, lease lost {lease_lost(s['watcher_record'])},"
-          f" index writes collected {s['index_writes']}")
+          f"the switch's settle evidence: {ev['settle_evidence'] or 'none printed'}; read after it: holder"
+          f" {s['calendar_holder']}, watcher {s['calendar_watcher']}, lease lost {lease_lost(s['watcher_record'])},"
+          f" {INDEX_KEY} writes since the drain {s['index_writes']}")
     h = ev["handover"]
     b_writes = [] if h is None or begun is None else index_writes(ev["index"], _at(h["ready_at"]), _at(begun["at"]))
     check("review 4 the hand-over's first index write", h is not None and bool(b_writes) and not lost,
@@ -256,7 +258,8 @@ class Rehearsal:
         self.cycles_bound_s = cycles_bound_s
         self.lock = threading.Lock()
         self.ev = {"release_a": release_a, "release_b": release_b, "records": [], "index": [], "lines": {},
-                   "first_cycle": None, "watcher_records": {}, "at_settled": None, "handover": None,
+                   "first_cycle": None, "settle_evidence": None, "watcher_records": {}, "at_settled": None,
+                   "handover": None,
                    "next_tick": None}
 
     # -------------------------------------------------------------- evidence as it happens
@@ -267,6 +270,8 @@ class Rehearsal:
             record = writer_state.read(self.api)[0]
             with self.lock:
                 self.ev["records"].append(record)
+        if line.startswith("writer-switch: settle evidence: "):
+            self.ev["settle_evidence"] = line[len("writer-switch: settle evidence: "):]
         m = FIRST_CYCLE.match(line)
         if m:
             self.ev["first_cycle"] = {"files_written": int(m.group(1)), "rows_written": int(m.group(2)),
