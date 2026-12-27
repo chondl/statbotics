@@ -556,13 +556,40 @@ class TickToWatcher(SwitchCase):
         self.assertEqual((self.record()["writer"], self.record()["step"]), ("watcher", "settled"))
         self.assertIsNone(self.model.stored(BUCKET, ws.CALENDAR_KEY)["watcher"])
 
-    def test_a_watcher_that_ends_uncleanly_puts_the_tick_back(self):
+    def test_a_watcher_that_ends_uncleanly_before_its_index_write_puts_the_tick_back(self):
         self.world.watcher_exits_after_s = 45
         self.world.figures_after_s = 75
+        self.world.index_written_after_s = None  # ended before any index write
         self.world.ends_unclean = True
         e = self.ship("watcher")
         self.assertIsInstance(e, ws.PutBack)
         self.assertIn("ended uncleanly", str(e) + " ".join(self.lines))
+
+    def test_an_end_noted_after_the_holder_and_the_index_write_does_not_put_the_tick_back(self):
+        """The third review of pull request 214, M-A: the starter can record a clean exit as
+        unclean (`instance.ts` "found stopped"); a watcher already named holder that wrote the
+        index has given the evidence, and the grant's queued resync covers its end."""
+        self.world.watcher_exits_after_s = 45
+        self.world.figures_after_s = 75
+        self.world.ends_unclean = True
+        self.assertIsNone(self.ship("watcher"))
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("watcher", "settled"))
+        noted = [l for l in self.lines if l.startswith("writer-switch: the starter noted the watcher ended at ")]
+        self.assertEqual(len(noted), 1, self.lines)
+
+    def test_a_calendar_older_than_the_switch_is_not_taken(self):
+        """The third review, L-A: a calendar written before the switch began (an earlier attempt's
+        grant, whose watcher bore the same name) sets no remembered evidence."""
+        since = ws._now()
+        s = ws.Switch(self.api, self.world, RELEASE, say=self.lines.append)
+        self.model.seed(BUCKET, ws.CALENDAR_KEY, {
+            "watcher": {"instance": "watcher-0123456789ab-1", "release": RELEASE, "ready": True},
+            "holder": {"holder": 1, "instance": "watcher-0123456789ab-1", "until_ms": 0},
+            "written_ms": int(since.timestamp() * 1000) - 60_000})
+        self.model.seed(BUCKET, "failures/watcher.json", {"last_finished": iso(since + timedelta(seconds=5)),
+                                                         "failures": [], "notes": []})
+        self.assertFalse(s._first_cycle_seen(since))
+        self.assertIsNone(s.seen_holder)
 
     def test_a_watcher_settled_ship_under_watcher_changes_nothing(self):
         self.assertIsNone(self.ship("watcher"))

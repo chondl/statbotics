@@ -261,6 +261,7 @@ class Switch:
         # named as the holder.
         self.seen_ready = None
         self.seen_holder = None
+        self.end_noted = False
 
     # ------------------------------------------------------------------ the record
     def _load(self):
@@ -419,11 +420,17 @@ class Switch:
         of pull request 214, H-B): a ready watcher of this release that has finished a cycle
         since the switch began, and that watcher named as the holder of the right. On a day
         without play the watcher started for the resync stops by itself a cycle after its
-        index write, and the calendar then names none; what was seen stays seen. An unclean end
-        of a watcher since the switch began (the starter's note `instance-ended`) fails the
-        step: the tick is put back."""
+        index write, and the calendar then names none; what was seen stays seen. Only a calendar
+        the grant wrote since the switch began is taken (the third review, L-A: a new grant
+        numbers its watchers from 1 again). An unclean end of a watcher since the switch began
+        (the starter's note `instance-ended`) fails the step, unless that watcher had already
+        been named the holder and written the index: the grant's queued resync covers its end,
+        and the starter can record a clean exit as unclean (the third review, M-A)."""
         raw = self.api.get(CALENDAR_KEY)
         cal = json.loads(raw) if raw is not None else {}
+        written_ms = cal.get("written_ms")
+        if written_ms is None or written_ms < since.timestamp() * 1000:
+            cal = {}
         w = cal.get("watcher") or {}
         if w.get("ready") and w.get("release") == self.release and self.seen_ready is None:
             raw = self.api.get("failures/watcher.json")
@@ -438,7 +445,24 @@ class Switch:
         ended = [n for n in notes if n.get("kind") == "instance-ended" and n.get("subject") == "watcher"
                  and n.get("last") and _at(n["last"]) >= since]
         if ended:
+            if self.seen_holder is not None and self._index_written_since_adoption() is not None:
+                if not self.end_noted:
+                    self.say(f"writer-switch: the starter noted the watcher ended at {ended[0]['last']}, after it"
+                             " held the right and wrote the index; the grant's resync starts the next")
+                    self.end_noted = True
+                return
             raise StepFailed(f"a watcher ended uncleanly at {ended[0]['last']} (the starter's note instance-ended)")
+
+    def _index_written_since_adoption(self):
+        """The watcher's manifest object's write time (R2's Last-Modified) when it is after the
+        adoption's, else None. Judged by the write time, never by its `cycle`, a calendar reading
+        (the rehearsal's plan clock), nor by its ETag: over equal data at an equal `cycle` the
+        watcher writes the adoption's bytes again (the switch rehearsal's run 10, Sun 2026-12-27,
+        its clock held)."""
+        got = self.api.get_written(WATCHER_MANIFEST_KEY)
+        if got is None or got[2] <= self.adopted_manifest:
+            return None
+        return got[2]
 
     def _first_cycle_seen(self, since):
         self._observe(since)
@@ -461,14 +485,10 @@ class Switch:
         if self.seen_holder is None:
             return f"the grant has not named the watcher ({self.seen_ready}) as the holder"
         holder = self.seen_holder
-        # Judged by the object's write time (R2's Last-Modified, wall time), never by its `cycle`,
-        # a calendar reading (the rehearsal's plan clock), nor by its ETag: over equal data at an
-        # equal `cycle` the watcher writes the adoption's bytes again (the switch rehearsal's
-        # run 10, Sun 2026-12-27, its clock held).
-        got = self.api.get_written(WATCHER_MANIFEST_KEY)
-        if got is None or got[2] <= self.adopted_manifest:
+        at = self._index_written_since_adoption()
+        if at is None:
             return "no index write by the watcher since the adoption"
-        written = got[2].strftime("%Y-%m-%dT%H:%M:%SZ")
+        written = at.strftime("%Y-%m-%dT%H:%M:%SZ")
         self.settle_evidence = f"holder={holder} index_written={written} no watcher-lease-lost"
         return None
 
