@@ -2738,8 +2738,12 @@ read in the rehearsal's Sentry project `statbotics-matchday`.
 
 `WITHOUT_PLAY_AT=<UTC time>` runs a day without play, production's case for the switch: the
 rehearsal clock is held at that moment (outside every watch window, such as
-`2026-01-20T12:00:00Z`) for the whole run, so the tick publishes and the watcher computes the
-same moment. The watcher started for the switch's resync then stops by itself a cycle after its
+`2026-04-24T12:00:00Z`, between the season's last district events and its championship) for
+the whole run, so the tick publishes and the watcher computes the
+same moment. The moment must come after the season's first matches: the rehearsal's season
+(2026) has no placeholder means, so a moment before any match fails the tick's full cycle
+(`get_init_epa` divides by a score deviation of 0; seen with `2026-01-20T12:00:00Z`, Sun
+2026-12-27). The watcher started for the switch's resync then stops by itself a cycle after its
 index write; the run waits for that stop (the record stays a settled watcher), hands over with
 no watcher running, and goes back. The checks that need a score (writes in flight at a read
 again, a third cycle's index write, the hand-over's index write) print `not exercised`.
