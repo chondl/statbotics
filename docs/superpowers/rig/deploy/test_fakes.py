@@ -29,6 +29,10 @@ SEEN, from the real systems:
   same statuses, and the server's own client (`make private-bucket-check`, with the server's
   R2 key) put, read and deleted in the bucket.
 - The data address refuses Python's default user agent (Sat 12-12).
+- Google's `manifest.json` is stored with Content-Encoding: gzip, and `gcloud storage cat`
+  writes the stored gzip bytes (Sat 12-26, the writer switch's first ship;
+  `google_manifest_cat`). The row store's ledger `state/row_store/main/owed.json` is plain
+  JSON there (read the same day).
 
 BELIEVED, from documentation, not yet seen here:
 - An object's GET in an absent bucket answers 404 with code 10006, as the bucket's own GET
@@ -38,6 +42,8 @@ BELIEVED, from documentation, not yet seen here:
 - Sentry's envelope endpoint answers 200 with `{"id": …}` and 429 when it refuses;
   its cron check-in answers 202 (Sentry's documentation, read Mon 12-14).
 """
+import base64
+import gzip
 import hashlib
 import http.server
 import io
@@ -434,7 +440,7 @@ class FakeServices:
 
 # ------------------------------------------------------------------- commands
 FAKE_BIN = r'''#!/usr/bin/env python3
-import hashlib, json, os, sys
+import base64, hashlib, json, os, sys
 name = os.path.basename(sys.argv[0])
 args = sys.argv[1:]
 env = {n: hashlib.sha256(os.environ[n].encode()).hexdigest()
@@ -447,9 +453,26 @@ def has(seq, sub):
     return any(seq[i:i + len(sub)] == sub for i in range(len(seq) - len(sub) + 1))
 for cmd, pattern, out, code in answers:
     if cmd == name and has(args, pattern):
-        sys.stdout.write(out)
+        if isinstance(out, dict):  # bytes, as answer_bytes gives them
+            sys.stdout.buffer.write(base64.b64decode(out["base64"]))
+        else:
+            sys.stdout.write(out)
         sys.exit(code)
 '''
+
+
+def answer_bytes(data):
+    """A fake command's answer of raw bytes (FAKE_BIN writes them as they are)."""
+    return {"base64": base64.b64encode(data).decode()}
+
+
+def google_manifest_cat(index):
+    """`gcloud storage cat gs://<bucket>/manifest.json`'s answer for this index: the pipeline
+    writes manifest.json gzip-compressed with Content-Encoding: gzip (backend
+    src/google/storage.py), and `gcloud storage cat` writes the stored gzip bytes, not the
+    JSON (seen Sat 2026-12-26: the writer switch's first ship read 180,765 bytes starting
+    1f 8b and failed decoding them as text)."""
+    return answer_bytes(gzip.compress(json.dumps(index).encode()))
 
 
 def fake_bin(directory, name):
