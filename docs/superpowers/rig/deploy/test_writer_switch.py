@@ -757,6 +757,12 @@ class WayBack(SwitchCase):
         self.assertIsInstance(e, ws.PutBack)
         self.assertEqual(self.world.while_watcher_runs, [])
         self.assert_tick_writes()
+        # The confirmed stand-down says so: the put-back of Sat 2026-12-26 confirmed it
+        # (the calendar's `stood_down` at 17:53:01 PT) and printed nothing, so its ship log
+        # read as a starter deleted with no handshake.
+        said = [line for line in self.lines if line.startswith("writer-switch: stood down")]
+        self.assertEqual(len(said), 1, self.lines)
+        self.assertRegex(said[0], r"^writer-switch: stood down: the grant's calendar said stood_down \d+ s after the request")
 
     def test_a_grant_that_cycles_and_never_confirms_is_removed_after_its_bound_and_the_tick_returns(self):
         """A grant that cycles but never says `stood_down` (a watcher that will not end): after

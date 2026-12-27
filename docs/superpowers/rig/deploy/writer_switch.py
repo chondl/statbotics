@@ -450,7 +450,10 @@ class Switch:
             asked = _now()
             requests_list.add(self.api, requests_list.request("stand-down", None, "writer-switch", asked))
             confirmed = self._until(asked + timedelta(seconds=STAND_DOWN_S), lambda: self._stood_down(asked))
-            if not confirmed:
+            if confirmed:
+                self.say(f"writer-switch: stood down: the grant's calendar said stood_down"
+                         f" {int((_now() - asked).total_seconds())} s after the request; the starter is removed")
+            else:
                 self.unconfirmed = (f"the starter did not stand down within {STAND_DOWN_S} s of the request"
                                     " (no calendar written after it said stood_down): removed without its"
                                     " confirmation; the tick was put back after the watcher's lease")

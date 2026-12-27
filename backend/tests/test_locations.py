@@ -117,6 +117,23 @@ def test_team_half_is_the_latest_table_listing_the_team():
     assert locations.latest_team_half(118) is None
 
 
+def test_post_process_gives_each_team_its_half_as_refresh_teams_does():
+    """The teams a full cycle and the watcher publish (`post_process`) carry each team's half,
+    the value `refresh_teams` sets (`latest_team_half`). Seen Sat 2026-12-26: without it the
+    full cycle published every California team with `ca_half` null until the chained team
+    refresh a minute later set it again, and the watcher, which runs no team refresh, sent the
+    352 California teams' rows with `ca_half` null at its first cycle (the row store's teams
+    records: 352 input digests differing, every one a team the 2026 table halves)."""
+    from src.data.main import post_process
+
+    teams = [Team(team=254, name="x"), Team(team=4414, name="y"), Team(team=118, name="z", ca_half="norcal")]
+    years = {2026: {254: _ty(254, 2026), 4414: _ty(4414, 2026), 118: _ty(118, 2026, district=None)}}
+    out = {t.team: t for t in post_process(teams, years)}
+    assert out[254].ca_half == locations.latest_team_half(254) == "norcal"
+    assert out[4414].ca_half == locations.latest_team_half(4414) == "socal"
+    assert out[118].ca_half is None
+
+
 def test_serialized_fields():
     ty = _ty(254, 2026, ca_half="norcal")
     ty.ca_half_epa_rank, ty.ca_half_epa_percentile, ty.ca_half_team_count = 1, 0.99, 141

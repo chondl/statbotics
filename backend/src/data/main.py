@@ -306,6 +306,13 @@ def post_process(
     teams = derive_team_districts(teams, all_team_years)
     timer.print("Post District")
 
+    # Each team's half, the value refresh_teams sets: the full cycle and the watcher publish
+    # it too, so neither writes every California team's half as null (seen Sat 2026-12-26:
+    # the watcher's first cycle sent 352 such rows; the full cycle did until its chained team
+    # refresh a minute later).
+    for team in teams:
+        team.ca_half = latest_team_half(team.team)
+
     return teams
 
 
