@@ -66,7 +66,7 @@ DURATIONS: Dict[Tuple[str, str, str], str] = {
     ("src/google/icons.py", "gc_sheets", "datetime.now"): "the icon sheets' 48-hour grace",
     ("src/google/site_store.py", "FakeMirror.copy", "datetime.now"):
         "the in-memory R2's object creation time, which the team parts' grace reads",
-    ("src/google/site_store.py", "FakeMirror.put", "datetime.now"):
+    ("src/google/site_store.py", "FakeMirror._put_once", "datetime.now"):
         "the in-memory R2's object creation time, which the team parts' grace reads",
     ("src/google/site_store.py", "_wall_ms", "clock.wall_now"):
         "the live copies' 15-minute bound (LIVE_BEHIND_MS); the live set reads the calendar",
