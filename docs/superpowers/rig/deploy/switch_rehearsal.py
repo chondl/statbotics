@@ -560,8 +560,9 @@ def releases(commit, handover_commit):
         if done.returncode != 0 or not done.stdout.strip():
             raise SystemExit(f"switch-rehearsal: no commit for {rev}")
         return done.stdout.strip()
-    b = handover_commit or full("HEAD")
-    a = commit or full(b, "backend")
+    # A commit given short is made full: the switch record names a release by its full commit.
+    b = full(handover_commit) if handover_commit else full("HEAD")
+    a = full(commit) if commit else full(b, "backend")
     if a == b:
         raise SystemExit(f"switch-rehearsal: --commit and --handover-commit are both {a[:12]}: the hand-over needs"
                          " two releases (commit a change outside backend/ first, or name them)")

@@ -612,6 +612,20 @@ class EndOnly(unittest.TestCase):
         self.assertEqual(deployed, [])
 
 
+class Releases(unittest.TestCase):
+    def test_commits_given_short_are_made_full(self):
+        # The end of Sun 12-27 was given HANDOVER_COMMIT=90918e1f94e2 and the record refused it
+        # ("release '90918e1f94e2' is not a commit") after the roll had run.
+        head = subprocess.run(["git", "-C", str(sr.REPO), "log", "-1", "--format=%H", "HEAD", "--", "backend"],
+                              capture_output=True, text=True).stdout.strip()
+        later = subprocess.run(["git", "-C", str(sr.REPO), "log", "-1", "--format=%H", "HEAD"],
+                               capture_output=True, text=True).stdout.strip()
+        if head == later:
+            self.skipTest("HEAD changed backend/: no second release of the same backend/ to name")
+        a, b = sr.releases(head[:12], later[:12])
+        self.assertEqual((a, b), (head, later))
+
+
 class Target(unittest.TestCase):
     def test_the_target_runs_the_script_with_the_rig_s_project(self):
         mk = (HERE / "matchday.mk").read_text()
