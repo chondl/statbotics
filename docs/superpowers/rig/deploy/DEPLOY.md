@@ -2715,3 +2715,66 @@ Worker, the container application, the image and every object under `measure/`, 
 step fails; `make watcher-measure-remove` removes whatever is left. Both steps refuse any name
 that is not the rehearsal's. The figures are read in
 [the measurements](../../research/2026-12-23-match-day-watcher/measurements.md).
+
+### The switch rehearsal
+
+`make matchday-switch-rehearsal DAY=2026-03-21 [COMMIT=<commit>] [HANDOVER_COMMIT=<commit>]`
+runs the writer switch (§1, "The writer switch") on the rehearsal's resources, with the
+switch's own code: `writer_switch.Switch` and `CloudOps`, the adoption and return jobs,
+`watcher_deploy.py`'s deploy, `handover_check.py` and `failure_check.py --judged-since`
+(`switch_rehearsal.py`). Each is run with `--mode rehearsal`, in which exactly the names of
+`backend/matchday/matchday.env` (and the rehearsal Worker's and Sentry DSN of
+[ship.env](ship.env)) are allowed: the private bucket `statbotics-matchday-private`, the site
+bucket `statbotics-matchday-site`, the Google bucket `statbotics-matchday`, the pipeline
+`statbotics-matchday`, its account and its `matchday-*` secrets, the jobs
+`statbotics-matchday-adopt` and `statbotics-matchday-return`, the starter
+`statbotics-watcher-matchday`, the Worker `statbotics-api-worker-matchday` and the row store
+address `MATCHDAY_ROW_STORE_URL`; there is no scheduler job. Any production name in that mode,
+and any rehearsal name in the production mode (the roll's and the jobs' settings and secrets
+included), is refused before anything is called. A rehearsal starter and its containers are
+given the rehearsal's season, clock plan and stand-in, so each is a rehearsal process under the
+backend's guards (`settings.rehearsal_problems`, the R2 guard). The first cycle's figures are
+read in the rehearsal's Sentry project `statbotics-matchday`.
+
+`COMMIT` is the watcher's release (by default the last commit that changed `backend/`) and
+`HANDOVER_COMMIT` the release deployed over it (by default `HEAD`); both hold the same
+`backend/`, so the second is the first's code under another release, as a ship under the
+watcher hands over. The plan is held at the day's window start for the whole run, so the tick
+and the watcher compute the same moment. In order:
+
+1. The checks, the isolation check, the plan, the stand-in, the pipeline, its jobs, both watcher
+   images and the read-back, as `make matchday` does them.
+2. The tick's publish: any watcher left stopped, the holder `none`, the setup as for the tick
+   (nothing of a watcher kept: the adoption makes the watcher's state, as in production), the
+   row store emptied, the conductor's morning and the fill. Nothing later deletes a record.
+3. The switch: `writer-switch-prepare` under `watcher`, the pipeline rolled with what the
+   ship's roll would take (`WATCHER_RUNS=starter`), then `writer-switch`: the drain of the
+   rehearsal's own executions, the adoption job, the holder `required`, the resync request,
+   the starter deployed and armed, the first cycle, the watcher's judging starts, `settled`.
+4. The watcher through three cycles, then `starter-deploy` at `HANDOVER_COMMIT` and
+   `handover-check`, then the second watcher through two cycles.
+5. The way back as a ship under `tick` takes it: the stand-down, the starter removed, the
+   return job, the holder `none`, the roll with `WATCHER_RUNS=none`, the full cycle,
+   `settled`; then one tick at the pipeline and its failure check.
+
+What it asserts, one line each (`check: <name>: ok|FAILED|not exercised`), and the command
+fails on any `FAILED`: every step of the record inside the bound the step before set; the gap
+without a writer, from the record at `drained` to the first cycle's line, printed beside the
+design's 545 to 570 s; no `watcher-lease-lost` in `failures/watcher.json` at the switch's end,
+after cycle 3 and before the way back; `manifest.bin` in the site bucket written between the
+drain and the way back; no row sent by the first cycle (its line and the next); cycle 1's
+writes in flight when cycle 2 began; a settled tick whose next tick leaves the failure check at
+200. It also asserts what the review of pull request 214 asks of an adoption followed by first
+cycles: cycles 1 to 3 without a lease lost and an index write at or after cycle 3; at
+`settled`, the grant's holder that watcher, its record free of a lease lost and an index write
+made; the hand-over's watcher writing the index; the drain's wait before the resync's read
+again (`read_again_s` on the cycle line). The review's cases a run on real R2 cannot make (a
+window close with rows in flight, a freeze after a right regained, an index put applied whose
+answer is lost, a successor after a lease lost) print `not exercised`, each held by a contained
+test.
+
+Whatever the outcome, its end puts the tick back when the record is not a settled tick (the way
+back, as a ship under `tick`), scales the stand-in to zero, prints each Cloud Run job's
+seconds and deletes the adoption and return jobs and every watcher image tag the run pushed.
+The rehearsal's buckets keep what the run wrote, as after every rehearsal run; the next run's
+setup empties them.
