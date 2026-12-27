@@ -703,9 +703,11 @@ class CloudOps:
     def cycle_figures(self, release, since):
         """files_written, rows_written and row_code of this release's first cycle line at
         Sentry (the watcher's cycle lines, backend/src/watcher/lines.py), or None while none is
-        readable. BELIEVED, not yet seen: Sentry's log search takes a line's attributes
-        (`source`, `event`, `release`) as query terms and answers them as fields, as it does
-        the run lines' attributes for `make runs`."""
+        readable. Seen Sat 2026-12-26 (the writer switch's ship of release 63dd22a8): the
+        search takes the line's attributes `source`, `event` and `release` as query terms; a
+        string attribute (`row_code`) is answered by its bare name, a numeric one only as
+        `tags[<name>,number]` (`sentry_setup._num`), as a float, and by its bare name as null
+        (CYCLE_LINE_SEEN in test_writer_switch.py)."""
         import sentry_setup as ss
 
         if "SENTRY_AUTH_TOKEN" not in self.environ or not self.environ["SENTRY_AUTH_TOKEN"]:
@@ -716,15 +718,19 @@ class CloudOps:
         if mirror is None:
             raise StepFailed(f"Sentry: {why}")
         status, body = ss._log_rows(sentry, mirror, None, query=f"source:watcher event:cycle release:{release}",
-                                    fields=ss.LOG_FIELDS + ["files_written", "rows_written", "row_code"], sort="timestamp",
-                                    per_page=1, period=(since, _now()))
+                                    fields=ss.LOG_FIELDS + [ss._num("files_written"), ss._num("rows_written"), "row_code"],
+                                    sort="timestamp", per_page=1, period=(since, _now()))
         if status != 200:
             raise StepFailed(f"Sentry's log lines answered {status}")
         rows = body.get("data") or []
         if not rows:
             return None
-        return {"files_written": int(rows[0]["files_written"]), "rows_written": int(rows[0]["rows_written"]),
-                "row_code": str(rows[0]["row_code"])}
+        row = rows[0]
+        missing = [f for f in (ss._num("files_written"), ss._num("rows_written"), "row_code") if row.get(f) is None]
+        if missing:
+            raise StepFailed(f"the first cycle line at Sentry carries no {', '.join(missing)}")
+        return {"files_written": int(row[ss._num("files_written")]), "rows_written": int(row[ss._num("rows_written")]),
+                "row_code": str(row["row_code"])}
 
 
 def add_arguments(ap):
