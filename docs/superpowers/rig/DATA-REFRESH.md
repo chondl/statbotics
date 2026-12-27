@@ -28,7 +28,9 @@ serving stack (see [§7](#7-cph-master-vs-cph-staging)).
   the design is the
   [trailing-year refresh spec](../specs/2026-11-24-trailing-year-refresh-design.md).
 
-One trigger delivers this: the **five-minute scheduler tick**, whose cadence
+Since the writer switch of Sat 2026-12-26 the match-day watcher delivers this in production
+(§3); the rest of this section describes the tick, its way back.
+Under the tick one trigger delivers this: the **five-minute scheduler tick**, whose cadence
 rule lives in the gate (`probe_due` in `backend/src/data/router.py`). The
 gate probes the current year and then the trailing year. There is no other
 mechanism — no TBA webhook, no page ping, no frontend polling, no second
@@ -86,16 +88,20 @@ leaving every rating unchanged.
 
 ## 3. When it runs — the tick and the gate
 
-The tick below is what runs in production. The match-day watcher
+The match-day watcher
 (`backend/src/watcher/`, [its design](../specs/2026-12-23-match-day-watcher-design.md)),
 which holds TBA's answers and computes the live seasons every 30 s with the same rating
-code, replaces it at the writer switch
+code, writes production's data since the writer switch of Sat 2026-12-26
 ([the design](../specs/2026-12-24-watcher-in-production-design.md)): the setting
 `DATA_WRITER` in `ship.env`, `tick` or `watcher`, which every `make ship` brings production
 to, recorded in the switch record `watcher/writer_state.json` in the private bucket (absent,
-it reads as a settled tick). `DATA_WRITER` is `tick`: the watcher runs only in the match-day
-rehearsal ([DEPLOY.md](deploy/DEPLOY.md) §12, "The rehearsal's watcher"), and production's
-tick, jobs and files are as described here. The Makefile gives the server and every job
+it reads as a settled tick). `DATA_WRITER` is `watcher`: the production starter
+`statbotics-watcher` runs the watcher in Cloudflare's containers while an event is in its
+window, and on a day without play starts it when something changes at The Blue Alliance or a
+request arrives; its nightly pass checks what was published. The tick, the gate and the
+scheduler jobs described below are the way back ([DEPLOY.md](deploy/DEPLOY.md) §1, "The
+writer switch"): their five scheduler jobs are paused and the server refuses every write
+while the record names the watcher. The Makefile gives the server and every job
 `WATCHER_RUNS` from it, `none` under `tick` and `starter` under `watcher`; under `starter`
 every writing route answers `409 watcher-writes` and every writing job entry raises
 `WatcherWrites`, writing nothing.

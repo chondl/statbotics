@@ -6,9 +6,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working in the 
 > Its architecture differs from the `cph-master`/upstream line: **no database** —
 > DuckDB-over-Parquet serving in a single Cloud Run container, plus offseason
 > support and a five-minute refresh tick (no page triggers a refresh). The tick writes
-> production's data while the writer switch `DATA_WRITER` in `ship.env` is `tick` (today);
-> under `watcher` the match-day watcher writes it and every writing route and job entry
-> refuses ("The match-day watcher", below). For how and *when* EPA recomputes
+> production's data while the writer switch `DATA_WRITER` in `ship.env` is `tick`; under
+> `watcher` (production's value since the writer switch of Sat 2026-12-26) the match-day
+> watcher writes it and every writing route and job entry refuses ("The match-day watcher",
+> below). For how and *when* EPA recomputes
 > and data refreshes in production, read
 > [`docs/superpowers/rig/DATA-REFRESH.md`](../docs/superpowers/rig/DATA-REFRESH.md).
 
@@ -1360,7 +1361,8 @@ production's move in
 `python -m src.watcher` (the cycle loop) and `python -m src.watcher --nightly`. No module of
 the tick imports it (`tests/test_watcher_isolation.py`).
 
-- **The writer switch** is `DATA_WRITER` in `ship.env`, `tick` (today) or `watcher`; every
+- **The writer switch** is `DATA_WRITER` in `ship.env`, `tick` or `watcher` (production's
+  value since Sat 2026-12-26); every
   `make ship` brings production to it. The switch record `watcher/writer_state.json` in the
   private bucket (`src/writer_state.py`, read only; written only by the ship's steps
   `writer-switch-prepare` and `writer-switch`) is the actual state: `tick`, `watcher`,

@@ -162,7 +162,11 @@ class MakeCase(unittest.TestCase):
                 "UPLOAD_PROXIES_CMD=upload_proxies", "PROXY_PERMISSIONS_CMD=proxy_permissions",
                 "API_ROUTES_CMD=api_routes", "PROXY_SECRETS_CMD=proxy_secrets",
                 "LEGACY_FORWARD_CHECK_CMD=legacy_forward_check", "WATCHER_IMAGE_BUILD=watcher_image",
-                f"SENTRY_REPORT=env -u SENTRY_AUTH_TOKEN python3 {HERE}/sentry_report.py", *overrides]
+                f"SENTRY_REPORT=env -u SENTRY_AUTH_TOKEN python3 {HERE}/sentry_report.py",
+                # The fakes start from no switch record (a settled tick), so a ship here declares
+                # the tick unless a test names the writer (a later assignment on make's command
+                # line wins): ship.env's own value is held by its own test.
+                "DATA_WRITER=tick", *overrides]
         p = subprocess.run(args, env=env, capture_output=True, text=True, timeout=120)
         return p.returncode, p.stdout, p.stderr
 
@@ -661,13 +665,14 @@ class Ship(MakeCase):
 
     def test_watcher_runs_is_derived_from_data_writer_alone_and_given_to_the_roll_and_every_job(self):
         """WATCHER_RUNS is the Makefile's derivation of DATA_WRITER (the contract's
-        `data_writer`), in the roll's settings and every Cloud Run job's: `none` under ship.env's
-        `tick`, today's value, so W1 changes nothing the server does."""
+        `data_writer`), in the roll's settings and every Cloud Run job's: `none` under `tick`,
+        `starter` under ship.env's `watcher`, its value since the writer switch (W2, Sat
+        2026-12-26)."""
         with open(os.path.join(BACKEND, "tests", "data", "writer_state_contract.json")) as f:
             derived = json.load(f)["data_writer"]
         with open(os.path.join(HERE, "ship.env")) as f:
             env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
-        self.assertEqual(env["DATA_WRITER"], "tick")
+        self.assertEqual(env["DATA_WRITER"], "watcher")
         for writer in ("tick", "watcher"):
             runs = derived[writer]["WATCHER_RUNS"]
             self.assertEqual(self.printed("WATCHER_RUNS", f"DATA_WRITER={writer}"), runs)

@@ -615,9 +615,9 @@ step's bound is 600 s.
 | What the owner does | reads why the ship failed | deletes the starter by hand, then ships |
 | What a visitor sees | data current again within the tick's cycle | data frozen until someone acts |
 
-**Recommendation: (a)**, as built. It is the safe default the requirements ask for: the tick
-is put back, there are never two writers on the evidence there is, and there is never a
-writerless state behind a healthy check. **Not known:** whether a deleted grant always stops
+**Decided by the owner on Sat 2026-12-26: (a)**, as built. It is the safe default the
+requirements ask for: the tick is put back, there are never two writers on the evidence there
+is, and there is never a writerless state behind a healthy check. **Not known:** whether a deleted grant always stops
 answering renewals at once. One deletion was seen, in which the lingering watcher wrote
 nothing. If that ever fails, the row store refuses the older holder, and the index and
 records are written only over their ETag.
@@ -722,7 +722,8 @@ all eleven planted ones (Sat 2026-12-26, `make host-check`), in last bits.
 | What a client sees | a shown `norm_epa` equal to upstream's on every season so far; on a barely determined season, possibly one off in its last shown digit for a few teams | the same for upstream's host kind; on another host kind the same last-digit risk |
 | What the owner sees | nothing | a false `watcher-differs` whenever the pass and the watcher land on unlike hosts and the fit lands apart |
 
-**Recommendation: (a)**, as built: after the writer switch the computing host is a Cloudflare
+**Decided by the owner on Sat 2026-12-26: (a)**, as built, a normalised EPA occasionally
+differing from upstream's last shown digit accepted: after the writer switch the computing host is a Cloudflare
 container of one of two processor kinds, so the library's agreement with upstream is the luck of
 a host either way, while only (a) makes the tick, the watcher and the nightly pass agree.
 **Not known:** how often a real season's fit is barely determined enough for the search to land
