@@ -305,7 +305,7 @@ class World(tws.World):
         self.cycle_every_s = 30
         self.first_queue = 120
         self.read_again_s = 4.5
-        self.rows_after = 0
+        self.first_rows = 0
         self.lease_lost_at = None
 
     def roll(self, runs):
@@ -330,7 +330,7 @@ class World(tws.World):
         if self.starter != "deployed" or self._removed_at is not None or w is None or w["release"] != release:
             return
         line = {"cycle": n, "timestamp": tws.iso(self.clock.t), "row_code": "c/g",
-                "rows_written": 0 if n != 2 else self.rows_after, "rows_upserted": 0, "files_written": 0,
+                "rows_written": 0, "rows_upserted": self.first_rows if n == 1 else 0, "files_written": 0,
                 "upload_queue": self.first_queue if n == 1 else 0, "read_again_s": None if self.read_again_s is None else (self.read_again_s if n == 2 else 0.0),
                 "behind_s": 0, "cycle_s": 20, "rebuild_s": 131}
         self.lines.setdefault(release, []).append(line)
@@ -418,7 +418,7 @@ class TheRun(RehearsalCase):
         self.assertEqual(self.checks()["no watcher-lease-lost"], "FAILED")
 
     def test_rows_sent_by_the_first_cycle_fail_the_run(self):
-        self.world.rows_after = 352
+        self.world.first_rows = 352
         core, ok = self.run_and_report()
         self.assertFalse(ok)
         self.assertEqual(self.checks()["the first cycle's rows"], "FAILED")

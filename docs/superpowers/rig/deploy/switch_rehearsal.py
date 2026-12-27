@@ -72,6 +72,10 @@ LINE_NUMBERS = ("cycle", "rows_written", "rows_upserted", "files_written", "uplo
 # readable about a minute after it was sent, a container's start and rebuild (131 s seen).
 CYCLES_BOUND_S = 900
 READ_S = 15
+# How far ahead of the parts' second deploy the rehearsal clock starts to move: the deploy itself
+# (the stand-in, the pipeline and three jobs, about 3 minutes seen), so the clock moves as the
+# switch begins.
+CLOCK_START_S = 240
 # The design's gap without a writer, about 545 to 570 s (derived): printed beside the measured.
 DESIGN_GAP_S = (545, 570)
 # The review of pull request 214's assertions a run on real R2 does not reach, each with what it
@@ -187,16 +191,20 @@ def evaluate(ev):
     check("the index written by the watcher", bool(watcher_writes),
           f"{INDEX_KEY} written {len(watcher_writes)} times between the drain and the way back")
     first = ev["first_cycle"]
-    later = lines_a[1]["rows_written"] if len(lines_a) > 1 else None
-    rows = None if first is None or later is None else first["rows_written"] + later
+    upserted = lines_a[0]["rows_upserted"] if lines_a else None
+    rows = None if first is None or upserted is None else max(first["rows_written"], upserted)
     check("the first cycle's rows", rows == 0,
           "no first cycle line" if rows is None else
-          f"{rows} rows (cycle 1's line {first['rows_written']}, cycle 2's {later}); row code {first['row_code']},"
-          f" adopted {first['adopted']}")
-    in_flight = len(lines_a) > 1 and ((lines_a[0]["upload_queue"] or 0) > 0 or (lines_a[1]["read_again_s"] or 0) > 0)
+          f"{rows} rows (cycle 1's line: rows_upserted {upserted}, rows_written {first['rows_written']}); its row code"
+          f" {first['row_code']}, the adopted records' {first['adopted']}")
+    # Writes in flight across a cycle's start: a cycle's line names files waiting (its line comes
+    # after its hand-over, before the writes) and the next cycle began; the first such pair.
+    pairs = [(x, y) for x, y in zip(lines_a, lines_a[1:]) if (x["upload_queue"] or 0) > 0]
+    in_flight = bool(pairs) and pairs[0][0]["cycle"] <= 2
     check("writes in flight across cycle 2's start", in_flight,
           "fewer than two cycle lines" if len(lines_a) < 2 else
-          f"cycle 1 upload_queue {lines_a[0]['upload_queue']}, cycle 2 read_again_s {lines_a[1]['read_again_s']}")
+          f"cycle 1 upload_queue {lines_a[0]['upload_queue']}, cycle 2 upload_queue {lines_a[1]['upload_queue']}"
+          f" read_again_s {lines_a[1]['read_again_s']}")
     # The review of pull request 214, "What a rehearsal of adoption then first cycles must assert".
     third = lines_a[2] if len(lines_a) > 2 else None
     after_third = [] if third is None or begun is None else index_writes(
@@ -371,7 +379,10 @@ class Rehearsal:
         return True
 
     def report(self):
-        """The checks' lines; True when every check that ran passed."""
+        """The checks' lines; True when every check that ran passed. The cycle lines are read once
+        more first, so a run stopped before its waits still judges what its watchers sent."""
+        for release in (self.release_a, self.release_b):
+            self.ev["lines"][release] = self.lines(release)
         results = evaluate(self.ev)
         for name, outcome, text in results:
             self.out(f"check: {name}: {outcome}: {text}")
@@ -542,6 +553,16 @@ def main(argv=None):
         cmd.execute(s["MATCHDAY_FILL_JOB"], *mc.EMPTY_ARGS)
         cmd.execute(s["MATCHDAY_CONDUCTOR_JOB"], *mc.conductor_morning_args(cfg))
         cmd.execute(s["MATCHDAY_FILL_JOB"], *mc.FILL_ARGS)
+        # ---- the clock: production's never stands still, and a watcher writes the files that
+        # follow it every cycle; held, a watcher over equal data writes nothing and no index.
+        # The parts are deployed again with the plan's clock moving from CLOCK_START_S ahead:
+        # the first cycle then comes before the day's first score (30 minutes of the
+        # rehearsal's clock, 10 at its fast rate), over the tick's data.
+        start = (datetime.now(timezone.utc) + timedelta(seconds=CLOCK_START_S)).replace(second=0, microsecond=0)
+        cfg.update(plan_text=mc.with_start(cfg["plan_text"], start))
+        mc.deploy_parts(cmd)
+        mc.step_read_back(cmd)
+        say(f"switch-rehearsal: the rehearsal clock moves from {pacific(start)}")
         # ---- the switch's operations under the rehearsal's names
         (work / "a.ref").write_text(cfg["watcher_image"] + "\n")
         (work / "b.ref").write_text(ref_b + "\n")
