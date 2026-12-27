@@ -213,6 +213,51 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | 8 The limits' table of direct clients given to the owner | not started | | |
 | 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
 
+## Sat 2026-12-26 night: the branch back to the tick (PR #213), and the cause of the index conflict
+
+**PR #213** (`DATA_WRITER=tick`, the documents and pins back to the tick, PR #212's fix of the
+first cycle's figures merged in; `make test-deploy` 774 OK, the backend's document, contract
+and switch tests 243 passed). Before merging: the record read `tick` settled, and under a
+settled tick with `DATA_WRITER=tick` `Switch.prepare` and `Switch.switch` change nothing and
+`starter-deploy` and `handover-check` only check (their tests). **The ship** from release
+`f0f773a6adba`, log `20261227T021057Z-f0f773a6adba.log`, 18:10 to 18:21 PT: `writer-switch-prepare`
+and `writer-switch` printed nothing, `starter-deploy: no production starter`, `handover-check:
+no watcher`, `ship: live in 472 s`, `site_static: build 3cb5TYcUAS8tqunZLhn-9 shipped`,
+`commit: f0f773a6adba on the server after 4 s and the pages after 0 s`, `SHIP CHECK PASSED`,
+`check-prepared: ok (10550 files)`, `failure-check: ok`, `ship: ok`. After it: the record
+`tick`, no starter Worker or container application, `/info` naming the release, `make smoke`
+10 of 10, 16 API answers byte-equal to those taken before the ship, the home page,
+`/event/2026onwel` and `/team/254` drawn in a browser with no status line and no request to an
+API or `run.app` address, ticks ok to 18:20, the ledger empty. Sentry STATBOTICS-SERVER-17
+resolved by the ship, with a comment naming the fix; STATBOTICS-SERVER-16 open until fault 2's
+fix ships.
+
+**Mail during the two attempts.** Three new Sentry issues, each one mail by the alert
+workflow's rule: SERVER-15 (17:30), SERVER-16 (17:50), SERVER-17 (17:59). No uptime mail: the
+failure check judged `writer-switch` alone through both attempts, no step outlived its bound,
+and no uptime issue was opened.
+
+**Fault 2, the index conflict: the cause.** The switch queues a `resync` for the new watcher.
+Its second cycle began at 17:50:36 (the first cycle's line) and, at its start, read the records
+again (`Watcher._read_again` → `Files.load`) while the files writer was still writing the first
+cycle's 354 files. `Files.load` reads the index's ETag, then every fixed-name file, and only then
+sets the ETag; the first batch's index write landed in between (its manifest object kept at
+17:50:40.896, the private bucket's listing), so the older ETag replaced the newer, and the next
+index write (17:50:47) was refused as another writer's. Ruled out on evidence: the ETag comes
+from the watcher's own boto3 read at its load, not from the adoption (`files.load`); the index is
+stored `application/octet-stream` with no content encoding, and R2 answers boto3 1.38.46's `GET`
+and `PUT` with `If-Match` correctly (200 over its own ETag, 412 over a stale one or with
+`If-None-Match: *`, probed on a rehearsal bucket key); the starter writes no site object; the
+error is R2's own 412 (`ClientError PreconditionFailed` from `PutObject`). R2's analytics
+(`r2OperationsAdaptiveGroups`) are not a full record: the probe's four puts, its get and its
+head do not appear in them, only its delete, so their silence on `manifest.bin` proves nothing.
+Reproduced contained before the fix: `test_watcher_resync_drains.py` (a resync's read again with a
+write held in flight: `in_flight_at_load [0, 0, 1]`) and
+`test_watcher_right.py::test_a_read_again_that_overlaps_an_index_write_loses_the_right` (an
+overlapping load leaves the older ETag, and the next write is `watcher-lease-lost` on
+`watcher/index` with no other writer). **The fix**: `_read_again` drains both writers (and
+records their outcomes) before it reads the records again.
+
 ## Sat 2026-12-26 evening: the writer switch (W2) tried twice, the tick put back, writer switch `tick`
 
 **The gates**, each read before anything changed (17:07 to 17:23 PT):
