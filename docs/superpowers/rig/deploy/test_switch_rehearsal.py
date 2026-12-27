@@ -559,6 +559,59 @@ class Cleanup(unittest.TestCase):
         self.assertEqual(said, ["cleanup: execution statbotics-matchday-run-q67wm cancelled"])
 
 
+class EndOnly(unittest.TestCase):
+    """A run cut off by the network (Sat 2026-12-26 22:30 PT, its end's every call refused) left a
+    settled watcher, its starter, the jobs and its two image tags: `--end` runs the end alone with
+    the rehearsal pipeline's own clock, deploying nothing, and deletes only the tags named."""
+
+    def test_the_end_alone_puts_back_with_the_pipeline_s_clock_and_deletes_only_the_named_tags(self):
+        import matchday_command as mc
+
+        plan = json.dumps({"start_wall": "2026-12-27T06:06:00Z", "segments": []})
+        gcloud_calls, deployed = [], []
+
+        class Cmd:
+            def __init__(self, args, s, call, now):
+                self.args, self.s = args, s
+                self.cfg = {"season": 2026, "region": args.region, "stopped": ["a", "b"]}
+                self.revision = {"spec": {"containers": [{"env": [], "resources": {"limits": {"memory": "4Gi"}}}]}}
+
+            def gcloud(self, *argv, what=None):
+                gcloud_calls.append(argv)
+                if argv[:2] == ("projects", "describe"):
+                    return "123\n"
+                if argv[:2] == ("run", "services"):
+                    return json.dumps({"status": {"latestReadyRevisionName": "rev-1"}})
+                return json.dumps({"spec": {"containers": [{"env": [{"name": "CLOCK_PLAN", "value": plan}]}]}})
+
+            def service_url(self, name):
+                return f"https://{name}.example"
+
+            def deploy_sh(self, *a, **k):
+                deployed.append(a)
+
+        got = {}
+        with mock.patch.object(mc, "Command", Cmd), mock.patch.object(mc, "step_checks", lambda cmd: None), \
+                mock.patch.object(mc, "step_plan", lambda cmd: None), \
+                mock.patch.object(sr, "releases", lambda c, h: ("A" * 40, "B" * 40)), \
+                mock.patch.object(sr, "rehearsal_core", lambda *args: got.update(cfg=args[1].cfg) or "core"), \
+                mock.patch.object(sr, "registry_tags", lambda starter: {"old1", "f9693d217984", "90918e1f94e2"}), \
+                mock.patch.object(sr, "cleanup", lambda cmd, core, jobs, before, s, say: got.update(
+                    core=core, jobs=jobs, before=before)):
+            s = {"MATCHDAY_PIPELINE_SERVICE": "statbotics-matchday", "MATCHDAY_STAND_IN_SERVICE": "stand-in",
+                 "MATCHDAY_ADOPT_JOB": "statbotics-matchday-adopt", "MATCHDAY_RETURN_JOB": "statbotics-matchday-return",
+                 "MATCHDAY_STARTER": "statbotics-watcher-matchday"}
+            args = SimpleNamespace(day="2026-03-21", project="p", region="r", production_service="statbotics-api",
+                                   commit=None, handover_commit=None, tags="f9693d217984,90918e1f94e2")
+            self.assertEqual(sr.end_only(args, s, lambda line: None), 0)
+        self.assertEqual(got["core"], "core")
+        self.assertEqual(got["cfg"]["plan_text"], plan)
+        self.assertEqual(got["cfg"]["stand_in_url"], "https://stand-in.example")
+        self.assertEqual(got["jobs"], ["statbotics-matchday-adopt", "statbotics-matchday-return"])
+        self.assertEqual(got["before"], {"old1"})  # only the named tags deleted
+        self.assertEqual(deployed, [])
+
+
 class Target(unittest.TestCase):
     def test_the_target_runs_the_script_with_the_rig_s_project(self):
         mk = (HERE / "matchday.mk").read_text()

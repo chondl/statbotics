@@ -620,8 +620,13 @@ def main(argv=None):
     ap.add_argument("--s3", required=True)
     ap.add_argument("--commit")
     ap.add_argument("--handover-commit")
+    ap.add_argument("--end", action="store_true",
+                    help="only the end of a run that stopped before its own: the tick put back, the parts removed")
+    ap.add_argument("--tags", default="", help="with --end: the watcher image tags the stopped run pushed, comma-separated")
     a = ap.parse_args(argv)
     say = print
+    if a.end:
+        return end_only(a, iso.settings(), say)
     release_a, release_b = releases(a.commit, a.handover_commit)
     s = iso.settings()
     started = datetime.now(timezone.utc)
@@ -661,35 +666,8 @@ def main(argv=None):
         mc.step_read_back(cmd)
         say(f"switch-rehearsal: the rehearsal clock moves from {pacific(start)}")
         # ---- the switch's operations under the rehearsal's names
-        (work / "a.ref").write_text(cfg["watcher_image"] + "\n")
-        (work / "b.ref").write_text(ref_b + "\n")
-        rehearsal = {"CURRENT_SEASON": str(cfg["season"]), "CLOCK_PLAN": cfg["plan_text"],
-                     "TBA_URL": cfg["stand_in_url"] + "/api/v3/", "WITHOUT_PLAY": mc.without_play(cfg),
-                     "SEASON_WIDE_FIELDS": s["MATCHDAY_SEASON_WIDE_FIELDS"]}
-        (work / "rehearsal.json").write_text(json.dumps(rehearsal))
-        job_env, job_secrets = mc.pipeline_settings(cmd.revision, s, dict(cfg, watcher_writes=True))
-        limits = mc.revision_container(cmd.revision)["resources"]["limits"]
-        sa = ws.parser(required=False).parse_args(switch_argv(
-            s, cf_api=a.cf_api, s3=a.s3, release=release_a, season=cfg["season"], project=a.project,
-            region=a.region, image=cfg["image"], job_env=job_env, job_secrets=job_secrets,
-            job_memory=limits["memory"], image_file=str(work / "a.ref"), rehearsal_file=str(work / "rehearsal.json")))
-        api = r2_api.from_environment(sa.bucket, sa.api, sa.s3)
-        site = r2_api.from_environment(s["MATCHDAY_R2_BUCKET"], sa.api, sa.s3)
-        ops = ws.CloudOps(sa, api)
         jobs_made = [s["MATCHDAY_ADOPT_JOB"], s["MATCHDAY_RETURN_JOB"]]
-
-        def deploy(release):
-            b = argparse.Namespace(**dict(vars(sa), release=release, image_file=str(work / "b.ref")))
-            wd.deploy(wd.Config.from_args(b), api)
-
-        def handover(release):
-            import handover_check
-
-            return handover_check.check(api, release, writer_state.BOUNDS["HANDOVER_CHECK_S"], READ_S,
-                                        lambda: wd.present(wd.cloudflare(sa.api), sa.starter, "rehearsal"))
-
-        core = Rehearsal(api, site, ops, release_a, release_b, lambda r: cycle_lines(ops, r), deploy, handover,
-                         lambda: next_tick(api, cfg["pipeline_url"], say=say), say=say, curr_year=cfg["season"])
+        core = rehearsal_core(a, cmd, s, work, release_a, release_b, cfg["watcher_image"], ref_b, say)
         sampling = threading.Event()
 
         def sampler():
@@ -712,6 +690,78 @@ def main(argv=None):
         finally:
             say(f"switch-rehearsal: end {pacific(datetime.now(timezone.utc))}, {'passed' if ok else 'FAILED'}")
     return 0 if ok else 1
+
+
+def rehearsal_core(a, cmd, s, work, release_a, release_b, ref_a, ref_b, say):
+    """The switch's operations under the rehearsal's names (`CloudOps` over the rehearsal's
+    private bucket) and the `Rehearsal` that drives them, from the command's settings."""
+    import matchday_command as mc
+    import watcher_deploy as wd
+
+    cfg = cmd.cfg
+    (work / "a.ref").write_text(ref_a + "\n")
+    (work / "b.ref").write_text(ref_b + "\n")
+    rehearsal = {"CURRENT_SEASON": str(cfg["season"]), "CLOCK_PLAN": cfg["plan_text"],
+                 "TBA_URL": cfg["stand_in_url"] + "/api/v3/", "WITHOUT_PLAY": mc.without_play(cfg),
+                 "SEASON_WIDE_FIELDS": s["MATCHDAY_SEASON_WIDE_FIELDS"]}
+    (work / "rehearsal.json").write_text(json.dumps(rehearsal))
+    job_env, job_secrets = mc.pipeline_settings(cmd.revision, s, dict(cfg, watcher_writes=True))
+    limits = mc.revision_container(cmd.revision)["resources"]["limits"]
+    sa = ws.parser(required=False).parse_args(switch_argv(
+        s, cf_api=a.cf_api, s3=a.s3, release=release_a, season=cfg["season"], project=a.project,
+        region=a.region, image=cfg["image"], job_env=job_env, job_secrets=job_secrets,
+        job_memory=limits["memory"], image_file=str(work / "a.ref"), rehearsal_file=str(work / "rehearsal.json")))
+    api = r2_api.from_environment(sa.bucket, sa.api, sa.s3)
+    site = r2_api.from_environment(s["MATCHDAY_R2_BUCKET"], sa.api, sa.s3)
+    ops = ws.CloudOps(sa, api)
+
+    def deploy(release):
+        b = argparse.Namespace(**dict(vars(sa), release=release, image_file=str(work / "b.ref")))
+        wd.deploy(wd.Config.from_args(b), api)
+
+    def handover(release):
+        import handover_check
+
+        return handover_check.check(api, release, writer_state.BOUNDS["HANDOVER_CHECK_S"], READ_S,
+                                    lambda: wd.present(wd.cloudflare(sa.api), sa.starter, "rehearsal"))
+
+    return Rehearsal(api, site, ops, release_a, release_b, lambda r: cycle_lines(ops, r), deploy, handover,
+                     lambda: next_tick(api, cfg["pipeline_url"], say=say), say=say, curr_year=cfg["season"])
+
+
+def end_only(a, s, say):
+    """`--end`: the end of a run that stopped before its own (the network lost, the process
+    killed): the plan computed as a run computes it, the clock the rehearsal pipeline runs now,
+    then `cleanup` with the run's own image tags named (`--tags`), deploying nothing."""
+    import matchday_command as mc
+    import matchday_isolation as iso
+
+    release_a, release_b = releases(a.commit, a.handover_commit)
+    args = argparse.Namespace(day=a.day, pipeline="watcher-cloudflare", project=a.project, region=a.region,
+                              production_service=a.production_service, production_bucket="statbotics-staging-site",
+                              watcher_commit=release_a, short=None)
+    cmd = mc.Command(args, s, iso.subprocess_call, lambda: datetime.now(timezone.utc))
+    mc.step_checks(cmd)
+    mc.step_plan(cmd)
+    cfg = cmd.cfg
+    number = cmd.gcloud("projects", "describe", a.project, "--format=value(projectNumber)").strip()
+    cfg["project_number"] = number
+    cfg["pipeline_url"] = mc.pipeline_url(s, cfg)
+    cfg["stand_in_url"] = cmd.service_url(s["MATCHDAY_STAND_IN_SERVICE"])
+    service = json.loads(cmd.gcloud("run", "services", "describe", s["MATCHDAY_PIPELINE_SERVICE"],
+                                    f"--region={a.region}", "--format=json"))
+    revision = json.loads(cmd.gcloud("run", "revisions", "describe", service["status"]["latestReadyRevisionName"],
+                                     f"--region={a.region}", "--format=json"))
+    plain, _ = mc.revision_settings(revision)
+    cfg["plan_text"] = plain["CLOCK_PLAN"]
+    say(f"switch-rehearsal: end only; the rehearsal pipeline's clock plan starts {json.loads(cfg['plan_text'])['start_wall']}")
+    work = Path(tempfile.mkdtemp(prefix="switch-rehearsal-end-"))
+    core = rehearsal_core(a, cmd, s, work, release_a, release_b, "none", "none", say)
+    tags = set(a.tags.split(",")) if a.tags else set()
+    cleanup(cmd, core, [s["MATCHDAY_ADOPT_JOB"], s["MATCHDAY_RETURN_JOB"]], registry_tags(s["MATCHDAY_STARTER"]) - tags,
+            s, say)
+    say(f"switch-rehearsal: end only done {pacific(datetime.now(timezone.utc))}")
+    return 0
 
 
 def cleanup(cmd, core, jobs_made, tags_before, s, say):
