@@ -31,7 +31,8 @@ tick only while an event is within its dates, hourly otherwise) + `statbotics-gc
 `statbotics-tba-sweep` (daily 05:30 UTC — one historical year's TBA revalidation) +
 `statbotics-refresh-teams` (daily 06:30 UTC — team fields from TBA) +
 `statbotics-update-icons` (daily 07:30 UTC — the live seasons' icon files; by hand
-`make update-icons`).
+`make update-icons`). Under the writer switch's `watcher` (production since Sat 2026-12-26;
+§1, "The writer switch") the five jobs are paused and the match-day watcher writes the data.
 
 **There is NO database.** DB retirement completed 2026-07-27 (Phase 4): the
 Cloud SQL instance, the `db-password` secret, the `cloudsql.client` IAM grant,
@@ -586,8 +587,10 @@ starter's settings leave it out, `watcher_deploy.container_settings`).
 ### The writer switch
 
 [The watcher-in-production design](../../specs/2026-12-24-watcher-in-production-design.md)
-moves the writing of production's data from the tick to the match-day watcher. Two records
-say where production stands:
+moves the writing of production's data from the tick to the match-day watcher. `DATA_WRITER`
+is `watcher` since the writer switch of Sat 2026-12-26: the production starter
+`statbotics-watcher` runs production's watcher, the server refuses every write and its five
+scheduler jobs are paused. Two records say where production stands:
 
 - **`DATA_WRITER`** in [ship.env](ship.env), `tick` or `watcher`: the declared state. Every
   ship brings production to it; a ship refuses any other value before anything is built. The
@@ -825,7 +828,7 @@ site's address.
       `make test-pages` (the contained browser suite: it builds a test export and
       binds ports 6247 and 6248). It exits non-zero if any suite failed.
 - [ ] **Frontend exports.** `cd frontend && yarn export` ends with
-      `postexport: 4 shells written under …/out/_shell` (a page that does not
+      `postexport: 5 shells written under …/out/_shell` (a page that does not
       export fails here, before the ship).
 - [ ] **Reviewed.** Task/whole-branch review clean, or findings triaged and fixed,
       with the [review lens](../../../../CLAUDE.md#fallbacks) applied: every new
@@ -2491,7 +2494,10 @@ roll and every job get `WATCHER_RUNS=none`, so the server refuses no write and t
 check judges the tick's group of sources, the one the switch record names; every roll and job
 sets `ROW_STORE_RECORDS=google`; and `make ship` deploys production's API Worker with the
 switch record's holder, `none`, so the tick's publishes, which send no holder number, are
-taken as before. What a watcher run adds:
+taken as before. Since the writer switch of Sat 2026-12-26 `DATA_WRITER` is `watcher`:
+production runs its own watcher through its starter `statbotics-watcher`, beside the
+rehearsal's starter `statbotics-watcher-matchday` (§1, "The writer switch"). What a watcher
+run adds:
 
 - **Its names** (`backend/matchday/matchday.env`): the plain process's Cloud Run job
   `statbotics-matchday-watcher`; the starter `statbotics-watcher-matchday`, also the name of its
