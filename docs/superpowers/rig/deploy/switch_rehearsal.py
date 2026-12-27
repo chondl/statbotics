@@ -67,7 +67,7 @@ WATCHER_RECORD_KEY = "failures/watcher.json"
 LEASE_LOST = "watcher-lease-lost"
 # The cycle lines read from Sentry: strings by their bare names, numbers as tags[<name>,number]
 # (seen Sat 2026-12-26, writer_switch.cycle_figures).
-LINE_NUMBERS = ("cycle", "rows_written", "rows_upserted", "files_written", "upload_queue", "read_again_s",
+LINE_NUMBERS = ("cycle", "changes", "rows_written", "rows_upserted", "files_written", "upload_queue", "read_again_s",
                 "behind_s", "cycle_s", "rebuild_s")
 # How long the rehearsal waits for a watcher's cycle lines at Sentry: a cycle a 30 s, a line
 # readable about a minute after it was sent, a container's start and rebuild (131 s seen).
@@ -232,6 +232,14 @@ def evaluate(ev):
           f"the switch's settle evidence: {ev['settle_evidence'] or 'none printed'}; read after it: holder"
           f" {s['calendar_holder']}, watcher {s['calendar_watcher']}, lease lost {lease_lost(s['watcher_record'])},"
           f" {INDEX_KEY} writes since the drain {s['index_writes']}")
+    # Over equal data (an offseason switch, the owner's plan) the switch must settle with no score:
+    # the record settles before the first cycle that saw a change at TBA.
+    scored = [l for l in lines_a if (l["changes"] or 0) > 0]
+    check("settled before the day's first score",
+          settled is not None and (not scored or _at(settled["at"]) < _at(scored[0]["timestamp"])),
+          "never settled" if settled is None else
+          f"settled {settled['at']}; the first cycle with a change: "
+          + (f"cycle {scored[0]['cycle']} at {scored[0]['timestamp']}" if scored else "none"))
     h = ev["handover"]
     b_writes = [] if h is None or begun is None else index_writes(ev["index"], _at(h["ready_at"]), _at(begun["at"]))
     check("review 4 the hand-over's first index write", h is not None and bool(b_writes) and not lost,

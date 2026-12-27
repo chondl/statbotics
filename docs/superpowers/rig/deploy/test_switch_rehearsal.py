@@ -304,6 +304,7 @@ class World(tws.World):
         self.lines = {}
         self.cycle_every_s = 30
         self.first_queue = 1
+        self.first_score_cycle = 5
         self.busy_queue = 40
         self.read_again_s = 4.5
         self.first_rows = 0
@@ -342,6 +343,7 @@ class World(tws.World):
         wait = None if self.read_again_s is None else (self.read_again_s if resync and busy else 0.0)
         queue = self.first_queue if n == 1 else (self.busy_queue if n % 4 == 0 else 0)
         line = {"cycle": n, "timestamp": tws.iso(self.clock.t), "row_code": "c/g",
+                "changes": 1 if n >= self.first_score_cycle else 0,
                 "rows_written": 0, "rows_upserted": self.first_rows if n == 1 else 0, "files_written": 0,
                 "upload_queue": queue, "read_again_s": wait, "behind_s": 0, "cycle_s": 20, "rebuild_s": 131}
         self.lines.setdefault(release, []).append(line)
@@ -453,6 +455,12 @@ class TheRun(RehearsalCase):
         checks = self.checks()
         self.assertEqual(checks["writes in flight across a read again"], "FAILED")
         self.assertEqual(checks["review 8 the resync's wait in the drain"], "ok")
+
+    def test_a_switch_that_settles_only_after_a_score_fails_its_check(self):
+        self.world.first_score_cycle = 1
+        core, ok = self.run_and_report()
+        self.assertFalse(ok)
+        self.assertEqual(self.checks()["settled before the day's first score"], "FAILED")
 
     def test_no_drain_figure_fails_its_checks(self):
         self.world.read_again_s = None
