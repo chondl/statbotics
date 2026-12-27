@@ -289,6 +289,10 @@ class R2Mirror:
     the client is made: the rehearsal's R2 key reaches every bucket of the account, so this
     refusal, not the key, keeps the rehearsal out of production's buckets."""
 
+    # The clients one mirror makes, both held to its bucket: the retrying one and the one-try
+    # one for conditional puts (`matchday/isolation.py` counts clients by it).
+    CLIENTS = 2
+
     def __init__(self, account_id: str, key_id: str, secret: str, bucket: str, endpoint: Optional[str] = None) -> None:
         self._bucket = settings.rehearsal_r2_bucket(bucket)
         import boto3  # only the r2 mode needs it
