@@ -76,6 +76,41 @@ still opens from the top-100 file.
 
 ## Needs research first
 
+### Match scores straight from FIRST's API
+
+Recorded Sun 2026-12-27. Wanted: a score reaches the pages and the API sooner, by reading
+it from FIRST's own API instead of waiting for The Blue Alliance to pass it on. Separate
+from the move to Cloudflare, which does not wait for it.
+
+The Blue Alliance takes its scores from the same API and adds three waits (read from its
+public code): it asks FIRST once a minute for each event, keeps each answer 61 s on its
+server, and lets its edge keep it up to 61 s more. Going direct is estimated to save 60 to
+90 s on average and up to about 3 minutes; nothing has been timed.
+
+Suggested shape: FIRST's score is used only until The Blue Alliance has the match, whose
+version then replaces it. The Blue Alliance stays the source for offseason events,
+corrections, videos and predicted times.
+
+Needed first:
+
+- A FIRST API key, free by registration at
+  [FIRST's API page](https://frc-events.firstinspires.org/services/API), which asks for a
+  name and acceptance of the terms.
+
+Open:
+
+- How soon FIRST's API has a score after it is posted, compared with The Blue Alliance.
+  It can only be timed at a live event; Week 0 is the first chance.
+- How many requests FIRST accepts. It publishes no limit, and can disable a key for
+  excessive traffic.
+- Whether FIRST's results for 2026 match The Blue Alliance's, and how its match format
+  maps to the one the ratings read.
+- Where the credit goes. The terms allow only non-commercial use and ask for a link
+  reading "Event Data provided by FIRST" on every page with event data.
+- Whether The Blue Alliance's push notifications are enough instead. They skip both of its
+  61 s caches but not its once-a-minute asking, and a missed one is not sent again, so
+  asking would stay beside them.
+
 ### Match videos cut from the live stream
 
 Match videos reach the site only when The Blue Alliance lists one, which takes a long
