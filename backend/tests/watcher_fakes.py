@@ -220,6 +220,10 @@ class FakeFiles(_Sink):
         """An index batch whose write failed: the fake's writes never fail."""
         return {}
 
+    def index_batch(self, fixed: Dict[str, bytes]) -> Dict[str, bytes]:
+        """The items that write the index though no file changed (`Files.index_batch`)."""
+        return {"manifest.bin": b"", **fixed}
+
     def take_slowest_put(self) -> float:
         return 0.0
 
