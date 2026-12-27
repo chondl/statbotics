@@ -43,6 +43,7 @@ the tests' world in test_writer_switch.py). The clock is `_now` and `_sleep`, wh
 """
 import argparse
 import collections
+import gzip
 import json
 import os
 import re
@@ -548,7 +549,21 @@ class CloudOps:
         return done.stdout
 
     def google_manifest(self):
-        return json.loads(self._gcloud("storage", "cat", f"gs://{self.a.google_bucket}/manifest.json", timeout=300))
+        """Google's index. The pipeline writes `manifest.json` gzip-compressed with
+        Content-Encoding: gzip (backend `storage.py`), and `gcloud storage cat` writes those
+        stored bytes, so they are decompressed here; an object that is not gzip fails the step,
+        naming it (seen Sat 2026-12-26, test_fakes.google_manifest_cat)."""
+        url = f"gs://{self.a.google_bucket}/manifest.json"
+        argv = ["gcloud", f"--project={self.a.project}", "storage", "cat", url]
+        done = subprocess.run(argv, capture_output=True, timeout=300)
+        if done.returncode != 0:
+            raise StepFailed(f"gcloud storage cat {url} failed (exit {done.returncode}): "
+                             f"{done.stderr.decode(errors='replace').strip()[-600:]}")
+        try:
+            text = gzip.decompress(done.stdout)
+        except (gzip.BadGzipFile, EOFError) as e:
+            raise StepFailed(f"{url} is not gzip as the pipeline writes it: {e}") from None
+        return json.loads(text)
 
     def google_ledger(self):
         """The entries of Google's row store ledger (`record.read_owed`'s object): none when the

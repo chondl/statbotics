@@ -1959,7 +1959,7 @@ class WriterSwitchShip(MakeCase):
         # fails. The same ship puts the tick back (step put-back: the put-back's own roll with
         # WATCHER_RUNS=none) and still fails; the record ends a settled tick, so the server is
         # never left refusing with no writer.
-        self.answer("gcloud", ["storage", "cat"], json.dumps({"trailing_year": 2026, "blobs": {}}))
+        self.answer("gcloud", ["storage", "cat"], fakes.google_manifest_cat({"trailing_year": 2026, "blobs": {}}))
         self.answer("gcloud", ["--update-env-vars"], "", 1)
         rc, out, err = self.make("ship", "DATA_WRITER=watcher")
         self.assertNotEqual(rc, 0)

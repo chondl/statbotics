@@ -9,6 +9,7 @@ starts) goes through an `ops` object; here `World` stands for all of it and reco
 order. Time is the test's: writer_switch._now and _sleep are a clock the test moves, so the
 drain's, the first cycle's and every step's bound pass by moving it, never by waiting.
 """
+import gzip
 import json
 import os
 import re
@@ -959,6 +960,32 @@ class CloudOpsCommands(unittest.TestCase):
         self.ops.run_return(1800.0)
         self.assertIn("--args=^@@@^-m@@@src.watcher.return_to_tick",
                       [c for c in self.calls() if c[1:4] == ["run", "jobs", "create"]][0])
+
+
+    def answer_first(self, pattern, out, code=0):
+        answers = os.environ["FAKE_ANSWERS"]
+        with open(answers) as f:
+            table = json.load(f)
+        with open(answers, "w") as f:
+            json.dump([["gcloud", pattern, out, code]] + table, f)
+
+    def test_google_s_manifest_is_read_through_its_gzip_bytes(self):
+        # `gcloud storage cat` writes manifest.json as stored, gzip (seen Sat 2026-12-26): the
+        # index is read from it; plain bytes, a cut gzip or a failed command fail the step.
+        self.a.google_bucket = "statbotics-staging-site"
+        index = {"trailing_year": 2026, "blobs": {"v2/event/2026x": "d"}}
+        self.answer_first(["storage", "cat"], fakes.google_manifest_cat(index))
+        self.assertEqual(self.ops.google_manifest(), index)
+        self.assertIn(["--project=statbotics-staging", "storage", "cat", "gs://statbotics-staging-site/manifest.json"],
+                      [c[:4] for c in self.calls()])
+        gz = gzip.compress(json.dumps(index).encode())
+        for out, code, said in ((json.dumps(index), 0, "is not gzip as the pipeline writes it"),
+                                (fakes.answer_bytes(gz[:20]), 0, "is not gzip as the pipeline writes it"),
+                                ("", 1, "gcloud storage cat gs://statbotics-staging-site/manifest.json failed (exit 1)")):
+            self.answer_first(["storage", "cat"], out, code)
+            with self.assertRaises(ws.StepFailed) as e:
+                self.ops.google_manifest()
+            self.assertIn(said, str(e.exception))
 
 
 class Requests(SwitchCase):
