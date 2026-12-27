@@ -665,13 +665,14 @@ class Ship(MakeCase):
 
     def test_watcher_runs_is_derived_from_data_writer_alone_and_given_to_the_roll_and_every_job(self):
         """WATCHER_RUNS is the Makefile's derivation of DATA_WRITER (the contract's
-        `data_writer`), in the roll's settings and every Cloud Run job's: `none` under ship.env's
-        `tick`, today's value, and `starter` under `watcher`."""
+        `data_writer`), in the roll's settings and every Cloud Run job's: `none` under `tick`,
+        `starter` under ship.env's `watcher`, its value since the writer switch (W2, Sun
+        2026-12-27)."""
         with open(os.path.join(BACKEND, "tests", "data", "writer_state_contract.json")) as f:
             derived = json.load(f)["data_writer"]
         with open(os.path.join(HERE, "ship.env")) as f:
             env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
-        self.assertEqual(env["DATA_WRITER"], "tick")
+        self.assertEqual(env["DATA_WRITER"], "watcher")
         for writer in ("tick", "watcher"):
             runs = derived[writer]["WATCHER_RUNS"]
             self.assertEqual(self.printed("WATCHER_RUNS", f"DATA_WRITER={writer}"), runs)

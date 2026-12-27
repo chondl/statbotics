@@ -340,6 +340,7 @@ def test_uploads_in_own_process(monkeypatch, tmp_path, failures_seen):
     (folder / quote("home/live.bin", safe="")).mkdir()  # a put of home/live fails there
     bucket = FolderMirror(str(folder))
     f = Files(wf.FakeStore(), Grant("i1", post=lambda p, b: (200, {})), None, Uploads(4, separate=True, folder=str(folder)))
+    f.header = dict(wf.TEST_HEADER)
     f.load([2026])
     at_index = []
     site_store.FAKE.before_put.append(lambda key: at_index.append(bucket.keys()) if key == site_store.INDEX_KEY else None)
@@ -392,6 +393,7 @@ def test_manifest_object_key_is_season_independent(monkeypatch):
     store.write(files_mod.manifest_key(), kept.to_json().encode("utf-8"), None)
     monkeypatch.setattr(constants, "CURR_YEAR", 2027)  # the season prep
     f = files_mod.Files(store, Alone(), None, Uploads(1, separate=False))
+    f.header = dict(wf.TEST_HEADER)
     f.load([2027])
     assert f.published() == kept.blobs
     assert f.manifest_etag is not None  # its next write is over the version read

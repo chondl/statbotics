@@ -12,7 +12,11 @@ alliances that follow; compute each live season whose answers changed, whole
 (`season.compute_season`); then, holding the right, hand the writers their work in
 `handover.order`: the score's own rows, the playing rows and the start-only rows, each
 built and handed over as its own batch before the file render starts, then each season's
-own files and its season-wide files. The cycle never waits for a write.
+own files and its season-wide files. The cycle does not wait for a write, except before the
+records are read again (a right newly given, a resync, a past season's rows), when it waits,
+at most `Settings.read_again_wait_s`, for every write handed over (`_quiet_records`): a write
+landing while its record is read leaves an older ETag held and the next write refused as
+another writer's. The wait is on the line (`read_again_s`) and in its lateness (`behind_s`).
 It ends with its line, the events gone blind, and a checkpoint of the run's record.
 
 **The calls** (`server.py`): ``ready``, ``stop`` (start no new cycle, finish the writes,
@@ -220,6 +224,11 @@ class Watcher:
         self._written: Dict[int, List[Dict[str, Any]]] = {}
         self._parts = 0  # the record's parts this process has flushed (`_flush_jsonl`)
         self._frozen_etags: Dict[str, Optional[str]] = {}
+        # This cycle's waits for the writers before a read again (`_quiet_records`): seconds,
+        # and the lateness of the scores whose writes finished in them.
+        self._read_again_s = 0.0
+        self._read_again_behind = 0.0
+        self.last_read_again_s = 0.0
         # The last freeze the grant asked (``POST /freeze``) and its state, which ``GET
         # /freeze`` answers: ``{"night", "state"}`` with ``state`` asked, frozen (with
         # ``written`` and ``freeze_s``) or refused (with ``detail``); none asked yet.
@@ -330,16 +339,46 @@ class Watcher:
         self.files.load(self.years())
         self.rendered_from = {y: None for y in self.years()}
 
-    def _read_again(self) -> None:
+    def _quiet_records(self) -> bool:
+        """Wait, at most `Settings.read_again_wait_s`, for every write handed over, recording
+        what they wrote; whether both writers are quiet. Every read again of a record a writer
+        writes over its ETag comes after it (the one rule for that shape: the read again, a
+        past season's rows): a write landing while its record is read is lost to the read, and
+        the next write is refused as another writer's (seen in production Sat 2026-12-26
+        17:50:47 PT, a resync's read again during the first cycle's writes;
+        tests/test_watcher_resync_drains.py). The wait is counted on the cycle's line
+        (`read_again_s`) and its lateness in `behind_s`."""
+        began = self._monotonic()
+        # One bound for the whole cycle, whichever read again asks (the right, the resync).
+        bound = max(0.0, self.s.read_again_wait_s - self._read_again_s)
+        rows_done, rows_quiet = self.rows_writer.drain_within(bound)
+        left = max(0.0, bound - (self._monotonic() - began))
+        files_done, files_quiet = self.files_writer.drain_within(left)
+        self._read_again_behind = max(self._read_again_behind, self._take(rows_done, files_done))
+        self._read_again_s += self._monotonic() - began
+        quiet = rows_quiet and files_quiet
+        if quiet and self.may_write():
+            self._flush_jsonl()
+        return quiet
+
+    def _read_again(self) -> bool:
         """The records read again (a right newly given, a resynchronisation), which forgets
         the writes the files and rows held unwritten: each install not finished hands its rows
-        and its index write over again."""
+        and its index write over again. Only once the writers are quiet (`_quiet_records`);
+        whether it was done (not done, the caller asks again at the next cycle)."""
+        if not self._quiet_records():
+            return False
+        # Another holder may have frozen since this process last did (a right run out and
+        # given again): the frozen files' ETags are read again with the rest (the review of
+        # pull request 214, L1).
+        self._frozen_etags.clear()
         self._load_records()
         with self._lock:
             for i in self.installs:
                 if not i.finished:
                     i.rows = None
                     i.index_due = bool(i.files)
+        return True
 
     def _tables(self, year: int) -> List[str]:
         from src.watcher.rows import names
@@ -575,6 +614,8 @@ class Watcher:
         # progress hands over what it computed (a deploy's old watcher writes up to its last
         # cycle, so the hand-over leaves no cycle without a writer).
         stopping = self.stopping
+        self._read_again_s = 0.0
+        self._read_again_behind = 0.0
         behind_s = self._collect(now_ms)
         holds = self._keep_right()
         if holds and not stopping:
@@ -587,9 +628,18 @@ class Watcher:
         if any(not p.startswith(("event/", "events/")) for p in changed):
             touched |= set(self.years())
         if self.resync_next and holds:
-            self._read_again()
-            self.resync_next = False
-            touched |= set(self.years())
+            # Not done while the writers stay busy past the bound: the resync waits for the
+            # next cycle.
+            if self._read_again():
+                self.resync_next = False
+                touched |= set(self.years())
+                # The index written though nothing differs: the conditional write proves the
+                # right at once, over the version just read (the writer switch settles only on
+                # it, `writer_switch.py` `_settle_evidence`; over equal data, as in the
+                # offseason, no other write comes).
+                # The header first: this can come before the process's first hand-over.
+                self.files.header = self._header(now_ms)
+                self.files_writer.submit(Batch(SEASON, self.cycle_n, self.files.index_batch({})))
         if holds and not stopping and self._install_past():
             # A past season's team years seed the live seasons and are embedded in every
             # team file: each live season is computed again and the current one rendered
@@ -626,7 +676,8 @@ class Watcher:
             "rows_written": since["rows_written"],
             "files_written": since["files_written"],
             "class_a": since["class_a"],
-            "behind_s": behind_s,
+            "behind_s": max(behind_s, self._read_again_behind),
+            "read_again_s": round(self._read_again_s, 3),
             "slowest_put_s": self.files.take_slowest_put(),
             "upload_queue": len(self.files_writer.pending_keys()),
             **{k: round(v, 3) for k, v in self._steps.items()},
@@ -637,6 +688,7 @@ class Watcher:
         self.lines.send(self.cycle_n, figures, clock.wall_now())
         self._the_run().checkpoint()
         self.last_cycle = figures
+        self.last_read_again_s = figures["read_again_s"]
         return figures
 
     def _written_totals(self) -> Dict[str, float]:
@@ -673,8 +725,10 @@ class Watcher:
             # A right newly given (the start, a handover, or a right that ran out and was
             # given again): what was published is read again before the first write,
             # which writes every difference; an install's writes dropped with the right are
-            # handed over again.
-            self._read_again()
+            # handed over again. Writers still busy past the bound: nothing is handed over on
+            # records not read again; the next cycle reads them (`_had_right` stays false).
+            if not self._read_again():
+                holds = False
         self._had_right = holds
         return holds
 
@@ -851,6 +905,11 @@ class Watcher:
                 self.files_writer.submit(Batch(SEASON, n, left))
         with self._lock:
             sends = [i for i in self.installs if i.rows is None]
+        # `Rows.past_season` reads the season's last-sent records again: only with the writers
+        # quiet (`_quiet_records`; the review of pull request 214, M1). Not quiet in the bound,
+        # the rows are handed over at the next cycle (each install's `rows` stays None).
+        if sends and not self._quiet_records():
+            sends = []
         for i in sends:
             year, whole = i.key[0], i.result["rows"] == "whole"
             items = self.rows.past_season(year, self.store, whole)

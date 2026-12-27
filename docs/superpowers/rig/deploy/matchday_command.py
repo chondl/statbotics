@@ -737,17 +737,22 @@ def prepare_cloudflare(cmd, commit):
     """The watcher's image at `commit` (the release live in production in a run), the data
     address on the site bucket, and the starter's address and zone; the starter itself is
     deployed at `start`, with the run's plan."""
+    cmd.cfg["watcher_image"] = build_watcher_image(cmd, commit)
+    cmd.deploy_sh("matchday-data-address")
+    cf = cmd.cloudflare()
+    cmd.cfg["zone_id"] = cf.zone_id()
+    cmd.cfg["starter_url"] = mw.starter_address(cf, cmd.s)
+
+
+def build_watcher_image(cmd, commit):
+    """The watcher's image at `commit`, pushed to the starter's repository (`deploy.sh
+    watcher-image`); answers its reference with its digest."""
     out = cmd.deploy_sh("watcher-image", COMMIT=commit)
     # The reference is the build's last line; deploy.sh's `OK: watcher-image` follows it.
     refs = [line for line in out.splitlines() if line.startswith("registry.cloudflare.com/") and "@sha256:" in line]
     if len(refs) != 1:
         raise Stop(f"deploy.sh watcher-image printed no single image digest: {out.strip()[-300:]!r}")
-    ref = refs[0]
-    cmd.cfg["watcher_image"] = ref
-    cmd.deploy_sh("matchday-data-address")
-    cf = cmd.cloudflare()
-    cmd.cfg["zone_id"] = cf.zone_id()
-    cmd.cfg["starter_url"] = mw.starter_address(cf, cmd.s)
+    return refs[0]
 
 
 def starter_spec(cmd, release):

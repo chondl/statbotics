@@ -109,12 +109,16 @@ def main(argv=None):
     # R2's S3 interface, where the switch record is read (r2_api.get_tagged); tests point it at
     # a local fake.
     ap.add_argument("--s3", help=argparse.SUPPRESS)
+    # Production's names, or exactly the rehearsal's (watcher_deploy.name; the switch rehearsal).
+    ap.add_argument("--mode", choices=("production", "rehearsal"), default="production")
     a = ap.parse_args(argv)
     import watcher_deploy as wd
 
-    api = r2_api.from_environment(a.bucket, a.api, a.s3)
     try:
-        check(api, a.release, a.bound_s, a.read_s, lambda: wd.present(wd.cloudflare(a.api), a.starter),
+        wd.name(a.mode, "private_bucket", a.bucket)
+        wd.name(a.mode, "starter", a.starter)
+        api = r2_api.from_environment(a.bucket, a.api, a.s3)
+        check(api, a.release, a.bound_s, a.read_s, lambda: wd.present(wd.cloudflare(a.api), a.starter, a.mode),
               say=lambda line: print(line, flush=True))
     except (Failed, wd.Refused) as e:
         sys.exit(f"handover-check: failed: {e}")

@@ -222,6 +222,30 @@ of the chain. The work stands at a clean stopping point in draft pull request 15
 equivalence tests ([the design details](specs/2026-12-23-match-day-watcher-design-details.md),
 "The later improvement").
 
+### The starter recording a clean exit as unclean
+
+`watcher-starter/src/instance.ts` `status()` (lines 86-93) records a watcher's end as unclean,
+"the container was found stopped", whenever no end is recorded and the container is not
+running, though the monitor's callback (lines 42-57), which records the container's own exit,
+may still be pending. A grant alarm (`grant.ts` 301-306, every 30 s) landing between a clean
+exit and that callback writes the note `instance-ended` and queues a resynchronisation
+(`grant.ts` 329, 334). Wanted: `status()` leaves the end to the monitor while it is pending, so
+a clean exit is never noted. The writer switch already tolerates the note once the watcher held
+the right and wrote the index (`writer_switch.py` `_observe`; the third review of pull request
+214, M-A). Not measured: the time between a container's exit and `monitor()` resolving.
+
+### What the reviews of pull request 214 left for after the writer switch
+
+The second review's M-2 (a lost watcher's successors have no limit: each exit 3 queues a
+resync and a successor at once), L-1 (a cycle that waits the whole 120 s read-again bound can
+pass the rule `watch-day`'s 145 s once), L-2 (a stand-down meeting that wait), L-4 (a resync
+arriving in the cycle that makes the watcher done is dropped), L-5, L-6, L-7 (`drain_within`
+reads `time.monotonic` itself, not the watcher's injected clock), L-8 (each resync's forced
+index write writes every team part again and purges the index address). The third review's
+L-A (a calendar older than the switch) is fixed. Also: the pages test `team-254-settled
+inside the minute` failed once and passed on rerun (Sun 2026-12-27, no frontend change), a test
+whose outcome depends on the wall clock.
+
 ## Ideas to revisit
 
 ### Season-wide figures derived by the row store when an answer is built

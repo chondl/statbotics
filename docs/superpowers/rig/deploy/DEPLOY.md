@@ -31,7 +31,8 @@ tick only while an event is within its dates, hourly otherwise) + `statbotics-gc
 `statbotics-tba-sweep` (daily 05:30 UTC — one historical year's TBA revalidation) +
 `statbotics-refresh-teams` (daily 06:30 UTC — team fields from TBA) +
 `statbotics-update-icons` (daily 07:30 UTC — the live seasons' icon files; by hand
-`make update-icons`).
+`make update-icons`). Under the writer switch's `watcher` (production since Sun 2026-12-27;
+§1, "The writer switch") the five jobs are paused and the match-day watcher writes the data.
 
 **There is NO database.** DB retirement completed 2026-07-27 (Phase 4): the
 Cloud SQL instance, the `db-password` secret, the `cloudsql.client` IAM grant,
@@ -586,8 +587,10 @@ starter's settings leave it out, `watcher_deploy.container_settings`).
 ### The writer switch
 
 [The watcher-in-production design](../../specs/2026-12-24-watcher-in-production-design.md)
-moves the writing of production's data from the tick to the match-day watcher. Two records
-say where production stands:
+moves the writing of production's data from the tick to the match-day watcher. `DATA_WRITER`
+is `watcher` since the writer switch of Sun 2026-12-27: the production starter
+`statbotics-watcher` runs production's watcher, the server refuses every write and its five
+scheduler jobs are paused. Two records say where production stands:
 
 - **`DATA_WRITER`** in [ship.env](ship.env), `tick` or `watcher`: the declared state. Every
   ship brings production to it; a ship refuses any other value before anything is built. The
@@ -2491,7 +2494,10 @@ roll and every job get `WATCHER_RUNS=none`, so the server refuses no write and t
 check judges the tick's group of sources, the one the switch record names; every roll and job
 sets `ROW_STORE_RECORDS=google`; and `make ship` deploys production's API Worker with the
 switch record's holder, `none`, so the tick's publishes, which send no holder number, are
-taken as before. What a watcher run adds:
+taken as before. Since the writer switch of Sun 2026-12-27 `DATA_WRITER` is `watcher`:
+production runs its own watcher through its starter `statbotics-watcher`, beside the
+rehearsal's starter `statbotics-watcher-matchday` (§1, "The writer switch"). What a watcher
+run adds:
 
 - **Its names** (`backend/matchday/matchday.env`): the plain process's Cloud Run job
   `statbotics-matchday-watcher`; the starter `statbotics-watcher-matchday`, also the name of its
@@ -2715,3 +2721,96 @@ Worker, the container application, the image and every object under `measure/`, 
 step fails; `make watcher-measure-remove` removes whatever is left. Both steps refuse any name
 that is not the rehearsal's. The figures are read in
 [the measurements](../../research/2026-12-23-match-day-watcher/measurements.md).
+
+### The switch rehearsal
+
+`make matchday-switch-rehearsal DAY=2026-03-21 [COMMIT=<commit>] [HANDOVER_COMMIT=<commit>]`
+runs the writer switch (§1, "The writer switch") on the rehearsal's resources, with the
+switch's own code: `writer_switch.Switch` and `CloudOps`, the adoption and return jobs,
+`watcher_deploy.py`'s deploy, `handover_check.py` and `failure_check.py --judged-since`
+(`switch_rehearsal.py`). Each is run with `--mode rehearsal`, in which exactly the names of
+`backend/matchday/matchday.env` (and the rehearsal Worker's and Sentry DSN of
+[ship.env](ship.env)) are allowed: the private bucket `statbotics-matchday-private`, the site
+bucket `statbotics-matchday-site`, the Google bucket `statbotics-matchday`, the pipeline
+`statbotics-matchday`, its account and its `matchday-*` secrets, the jobs
+`statbotics-matchday-adopt` and `statbotics-matchday-return`, the starter
+`statbotics-watcher-matchday`, the Worker `statbotics-api-worker-matchday` and the row store
+address `MATCHDAY_ROW_STORE_URL`; there is no scheduler job. Any production name in that mode,
+and any rehearsal name in the production mode (the roll's and the jobs' settings and secrets
+included), is refused before anything is called. A rehearsal starter and its containers are
+given the rehearsal's season, clock plan and stand-in, so each is a rehearsal process under the
+backend's guards (`settings.rehearsal_problems`, the R2 guard). The first cycle's figures are
+read in the rehearsal's Sentry project `statbotics-matchday`.
+
+`WITHOUT_PLAY_AT=<UTC time>` runs a day without play, production's case for the switch: the
+rehearsal clock is held at that moment (outside every watch window, such as
+`2026-04-24T12:00:00Z`, between the season's last district events and its championship) for
+the whole run, so the tick publishes and the watcher computes the
+same moment. The moment must come after the season's first matches: the rehearsal's season
+(2026) has no placeholder means, so a moment before any match fails the tick's full cycle
+(`get_init_epa` divides by a score deviation of 0; seen with `2026-01-20T12:00:00Z`, Sun
+2026-12-27). The watcher started for the switch's resync then stops by itself a cycle after its
+index write; the run waits for that stop (the record stays a settled watcher), hands over with
+no watcher running, and goes back. The checks that need a score (writes in flight at a read
+again, a third cycle's index write, the hand-over's index write) print `not exercised`.
+
+`make matchday-switch-rehearsal-end DAY=… TAGS=<tag,tag> [COMMIT=… HANDOVER_COMMIT=…]` runs
+the end alone, for a run that stopped before its own (the network lost, the process killed):
+the tick put back through the switch's way back with the rehearsal pipeline's clock, the
+stand-in scaled to zero, the two jobs deleted, the named image tags deleted; nothing deployed.
+
+`COMMIT` is the watcher's release (by default the last commit that changed `backend/`) and
+`HANDOVER_COMMIT` the release deployed over it (by default `HEAD`); both hold the same
+`backend/`, so the second is the first's code under another release, as a ship under the
+watcher hands over. The plan is held at the day's window start while the tick publishes; the
+parts are then deployed again with its clock moving from the switch's start, because
+production's clock never stands still: a watcher writes the files that follow the clock every
+cycle, while under a held clock it writes nothing over equal data, so no index write could show
+and the switch could not settle. The day's first score comes 30 minutes of the rehearsal's clock
+after the window's start (10 at its fast rate), after the first cycle, which computes the tick's
+data. In order:
+
+1. The checks, the isolation check, the plan, the stand-in, the pipeline, its jobs, both watcher
+   images and the read-back, as `make matchday` does them.
+2. The tick's publish: any watcher left stopped, the holder `none`, the setup as for the tick
+   (nothing of a watcher kept: the adoption makes the watcher's state, as in production), the
+   row store emptied, the conductor's morning and the fill. Nothing later deletes a record. Then
+   the stand-in, the pipeline and its jobs deployed again with the clock moving.
+3. The switch: `writer-switch-prepare` under `watcher`, the pipeline rolled with what the
+   ship's roll would take (`WATCHER_RUNS=starter`), then `writer-switch`: the drain of the
+   rehearsal's own executions, the adoption job, the holder `required`, the resync request,
+   the starter deployed and armed, the first cycle, the watcher's judging starts, `settled`.
+4. The watcher through three cycles. Over equal data the switch's own resync meets no write in
+   flight, so once a cycle's line names 20 files waiting (the day's first scores), a resync is
+   asked as `make reprocess-curr-year` asks it under a settled watcher (`writer_switch.request`),
+   at most three times, and the next cycle lines are read for the read again's wait
+   (`read_again_s`). Then `starter-deploy` at `HANDOVER_COMMIT` and `handover-check`, then the
+   second watcher through two cycles.
+5. The way back as a ship under `tick` takes it: the stand-down, the starter removed, the
+   return job, the holder `none`, the roll with `WATCHER_RUNS=none`, the full cycle,
+   `settled`; then one tick at the pipeline and its failure check.
+
+What it asserts, one line each (`check: <name>: ok|FAILED|not exercised`), and the command
+fails on any `FAILED`: every step of the record inside the bound the step before set; the gap
+without a writer, from the record at `drained` to the first cycle's line, printed beside the
+design's 545 to 570 s; no `watcher-lease-lost` in `failures/watcher.json` at the switch's end,
+after cycle 3 and before the way back; `manifest.bin` in the site bucket written between the
+drain and the way back; no row sent by the first cycle (`rows_upserted` and `rows_written` of
+its line); the switch settled before the first cycle that saw a change at TBA, as an offseason
+switch over equal data must; a read again that waited for writes in flight (`read_again_s`
+above 0); a settled tick whose next tick, waited for up to the tick's deadline, leaves the
+failure check at 200. It also asserts what the review of pull request 214 asks of an adoption
+followed by first cycles: cycles 1 to 3 without a lease lost and an index write at or after
+cycle 3; at `settled`, the grant's holder that watcher, its record free of a lease lost and an index write
+made; the hand-over's watcher writing the index; the drain's wait before the resync's read
+again (`read_again_s` on the cycle line). The review's cases a run on real R2 cannot make (a
+window close with rows in flight, a freeze after a right regained, an index put applied whose
+answer is lost, a successor after a lease lost) print `not exercised`, each held by a contained
+test.
+
+Whatever the outcome (an interruption included), its end cancels any running execution of the
+jobs it ran, puts the tick back when the record is not a settled tick (the way back, as a ship
+under `tick`), scales the stand-in to zero, prints each Cloud Run job's seconds and deletes the
+adoption and return jobs and every watcher image tag the run pushed.
+The rehearsal's buckets keep what the run wrote, as after every rehearsal run; the next run's
+setup empties them.

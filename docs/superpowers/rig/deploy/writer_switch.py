@@ -65,6 +65,9 @@ import writer_state  # noqa: E402
 REPO = HERE.parents[3]
 CONTRACT = REPO / "backend" / "tests" / "data" / "watcher_production_contract.json"
 CALENDAR_KEY = "watcher/calendar.json"
+# The watcher's manifest object (backend files.manifest_key): written only after an index
+# write of its own (and by the adoption), so a version after the adoption's proves one.
+WATCHER_MANIFEST_KEY = "watcher/manifest.json"
 TEAMS_RECORD_KEY = "state/row_store/main/teams.json"
 # Google's row store records, its ledger `owed.json` among them (backend record.owed_key).
 LEDGER_PREFIX = "state/row_store/main/"
@@ -251,6 +254,14 @@ class Switch:
         self.adopted_code = None
         # Why the starter was removed without its stand-down confirmed, or None (`_remove_starter`).
         self.unconfirmed = None
+        self.settle_evidence = None
+        # When the adoption last wrote the watcher's manifest object (`_tick_to_watcher`).
+        self.adopted_manifest = None
+        # What the calendar showed once (`_observe`): the ready watcher of this release, and it
+        # named as the holder.
+        self.seen_ready = None
+        self.seen_holder = None
+        self.end_noted = False
 
     # ------------------------------------------------------------------ the record
     def _load(self):
@@ -352,6 +363,12 @@ class Switch:
         self._move("drained")
         self.ops.run_adoption(self._left_s())
         self.adopted_code = self._row_code()
+        # The watcher's manifest object as the adoption wrote it: a later version is the
+        # watcher's own index write (`_settle_evidence`).
+        written = self.api.get_written(WATCHER_MANIFEST_KEY)
+        if written is None:
+            raise StepFailed(f"the adoption left no {WATCHER_MANIFEST_KEY}")
+        self.adopted_manifest = written[2]
         self._done("adopted", "the adoption")
         self.ops.set_holder("required")
         self._done("holder", "the holder")
@@ -373,6 +390,11 @@ class Switch:
         self._wait("the first cycle", cycled)
         self.say(f"writer-switch: first cycle files_written={figures['files_written']} "
                  f"rows_written={figures['rows_written']} row_code={figures['row_code']} adopted={self.adopted_code}")
+        # A cycle's line comes before its writes (backend/src/watcher/watcher.py): the line is
+        # no evidence of a write. The switch settles only once the watcher holds the right and
+        # has written the index (the review of pull request 214, H2), inside the same bound.
+        self._wait("the watcher's first index write under its right", lambda: self._settle_evidence(since) is None)
+        self.say(f"writer-switch: settle evidence: {self.settle_evidence}")
         self._move("first-cycle")
         self.ops.judged_since("watcher")
         self._move("settled")
@@ -393,14 +415,82 @@ class Switch:
         self.say(f"writer-switch: drain open={','.join(opened) or 'none'} executions={len(running)}")
         return not opened and not running
 
-    def _first_cycle_seen(self, since):
+    def _observe(self, since):
+        """What the grant's calendar shows at this poll, remembered once seen (the second review
+        of pull request 214, H-B): a ready watcher of this release that has finished a cycle
+        since the switch began, and that watcher named as the holder of the right. On a day
+        without play the watcher started for the resync stops by itself a cycle after its
+        index write, and the calendar then names none; what was seen stays seen. Only a calendar
+        the grant wrote since the switch began is taken (the third review, L-A: a new grant
+        numbers its watchers from 1 again). An unclean end of a watcher since the switch began
+        (the starter's note `instance-ended`) fails the step, unless that watcher had already
+        been named the holder and written the index: the grant's queued resync covers its end,
+        and the starter can record a clean exit as unclean (the third review, M-A)."""
         raw = self.api.get(CALENDAR_KEY)
-        w = (json.loads(raw) if raw is not None else {}).get("watcher") or {}
-        if not (w.get("ready") and w.get("release") == self.release):
-            return False
+        cal = json.loads(raw) if raw is not None else {}
+        written_ms = cal.get("written_ms")
+        if written_ms is None or written_ms < since.timestamp() * 1000:
+            cal = {}
+        w = cal.get("watcher") or {}
+        if w.get("ready") and w.get("release") == self.release and self.seen_ready is None:
+            raw = self.api.get("failures/watcher.json")
+            finished = None if raw is None else json.loads(raw).get("last_finished")
+            if finished is not None and _at(finished) >= since:
+                self.seen_ready = w.get("instance")
+        holder = (cal.get("holder") or {}).get("instance")
+        if self.seen_ready is not None and holder == self.seen_ready:
+            self.seen_holder = holder
+        raw = self.api.get("failures/starter.json")
+        notes = (json.loads(raw) if raw is not None else {}).get("notes") or []
+        ended = [n for n in notes if n.get("kind") == "instance-ended" and n.get("subject") == "watcher"
+                 and n.get("last") and _at(n["last"]) >= since]
+        if ended:
+            if self.seen_holder is not None and self._index_written_since_adoption() is not None:
+                if not self.end_noted:
+                    self.say(f"writer-switch: the starter noted the watcher ended at {ended[0]['last']}, after it"
+                             " held the right and wrote the index; the grant's resync starts the next")
+                    self.end_noted = True
+                return
+            raise StepFailed(f"a watcher ended uncleanly at {ended[0]['last']} (the starter's note instance-ended)")
+
+    def _index_written_since_adoption(self):
+        """The watcher's manifest object's write time (R2's Last-Modified) when it is after the
+        adoption's, else None. Judged by the write time, never by its `cycle`, a calendar reading
+        (the rehearsal's plan clock), nor by its ETag: over equal data at an equal `cycle` the
+        watcher writes the adoption's bytes again (the switch rehearsal's run 10, Sun 2026-12-27,
+        its clock held)."""
+        got = self.api.get_written(WATCHER_MANIFEST_KEY)
+        if got is None or got[2] <= self.adopted_manifest:
+            return None
+        return got[2]
+
+    def _first_cycle_seen(self, since):
+        self._observe(since)
+        return self.seen_ready is not None
+
+    def _settle_evidence(self, since):
+        """None once the switch may settle on the watcher, else what it still waits for:
+        the watcher's record shows no `watcher-lease-lost` seen since the switch began (one
+        fails the step: the tick is put back); the grant's calendar has named that watcher as
+        the holder of the right (seen once, remembered: `_observe`); and the watcher's manifest
+        object (written only after an index write of its own, `Files._keep_manifest`) has a
+        version other than the adoption's. The first and the last are read fresh."""
+        self._observe(since)
         raw = self.api.get("failures/watcher.json")
-        finished = None if raw is None else json.loads(raw).get("last_finished")
-        return finished is not None and _at(finished) >= since
+        rec = json.loads(raw) if raw is not None else {}
+        lost = [f for f in rec.get("failures") or [] if f.get("kind") == "watcher-lease-lost"
+                and f.get("last") and _at(f["last"]) >= since]
+        if lost:
+            raise StepFailed(f"the watcher lost its write right ({lost[0].get('subject')} at {lost[0]['last']})")
+        if self.seen_holder is None:
+            return f"the grant has not named the watcher ({self.seen_ready}) as the holder"
+        holder = self.seen_holder
+        at = self._index_written_since_adoption()
+        if at is None:
+            return "no index write by the watcher since the adoption"
+        written = at.strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.settle_evidence = f"holder={holder} index_written={written} no watcher-lease-lost"
+        return None
 
     def _row_code(self):
         """The row code version the private bucket's last-sent record of the teams table holds
@@ -450,7 +540,10 @@ class Switch:
             asked = _now()
             requests_list.add(self.api, requests_list.request("stand-down", None, "writer-switch", asked))
             confirmed = self._until(asked + timedelta(seconds=STAND_DOWN_S), lambda: self._stood_down(asked))
-            if not confirmed:
+            if confirmed:
+                self.say(f"writer-switch: stood down: the grant's calendar said stood_down"
+                         f" {int((_now() - asked).total_seconds())} s after the request; the starter is removed")
+            else:
                 self.unconfirmed = (f"the starter did not stand down within {STAND_DOWN_S} s of the request"
                                     " (no calendar written after it said stood_down): removed without its"
                                     " confirmation; the tick was put back after the watcher's lease")
@@ -529,6 +622,59 @@ class Switch:
             raise StepFailed(unconfirmed)
 
 
+# ---------------------------------------------------------------------- the names of a mode
+# The switch's arguments that are names, by the kind watcher_deploy.name holds them to.
+NAME_ARGS = (("bucket", "private_bucket"), ("google_bucket", "google_bucket"), ("service", "service"),
+             ("api_worker", "api_worker"), ("adopt_job", "adopt_job"), ("return_job", "return_job"),
+             ("starter", "starter"), ("private_bucket", "private_bucket"), ("site_bucket", "site_bucket"),
+             ("data_address", "data_address"), ("row_store_url", "row_store_url"), ("sentry_dsn", "sentry_dsn"),
+             ("tba_secret", "tba_secret"), ("row_store_secret", "row_store_secret"), ("job_account", "account"))
+
+
+def _pairs(text, sep):
+    """{name: value} of a settings list as gcloud takes it: `sep`-separated NAME=VALUE pairs,
+    or, after a leading `^X^`, separated by X."""
+    if text.startswith("^") and text.count("^") >= 2:
+        sep, text = text[1], text[3:]
+    out = {}
+    for pair in filter(None, text.split(sep)):
+        if "=" not in pair:
+            raise Refused(f"{pair!r} is not NAME=VALUE")
+        k, v = pair.split("=", 1)
+        out[k] = v
+    return out
+
+
+def check_names(a, mode):
+    """Every name the switch is given held to `mode` (watcher_deploy.name), before anything is
+    called: in the production mode no rehearsal name, in the rehearsal mode exactly the
+    rehearsal's names (backend/matchday/matchday.env) and no scheduler job; the roll's and the
+    jobs' settings and secrets the same way (watcher_deploy.env_names, secret_names). Refused
+    names the first that does not hold."""
+    import watcher_deploy as wd
+
+    try:
+        for arg, kind in NAME_ARGS:
+            value = getattr(a, arg, None)
+            if value not in (None, ""):
+                wd.name(mode, kind, value)
+        jobs = a.jobs.split()
+        if mode == "rehearsal" and jobs:
+            raise wd.Refused(f"the rehearsal has no scheduler job, not {' '.join(jobs)}")
+        for job in jobs:  # production's: none of them the rehearsal's
+            wd.production_name("scheduler_job", job)
+        if a.roll_env:
+            wd.env_names(mode, _pairs(a.roll_env, ","), "--roll-env")
+        if a.job_env:
+            wd.env_names(mode, _pairs(a.job_env, "|"), "--job-env")
+        for what, text in (("--roll-secrets", a.roll_secrets), ("--job-secrets", a.job_secrets)):
+            wd.secret_names(mode, [v.split(":")[0] for v in _pairs(text, ",").values()], what)
+        if mode == "rehearsal" and not getattr(a, "job_account", None):
+            raise wd.Refused("the rehearsal's jobs run as its account: give --job-account")
+    except wd.Refused as e:
+        raise Refused(str(e)) from None
+
+
 # ---------------------------------------------------------------------- production's operations
 class CloudOps:
     """The switch's operations against production: Google's Cloud Run, Cloud Scheduler and
@@ -540,6 +686,8 @@ class CloudOps:
         self.api = api
         self.environ = environ
         self.curr_year = a.curr_year
+        self.mode = getattr(a, "mode", None) or "production"
+        check_names(a, self.mode)
 
     def _gcloud(self, *args, timeout=900):
         argv = ["gcloud", f"--project={self.a.project}", *args]
@@ -595,12 +743,21 @@ class CloudOps:
 
     def roll_tick(self):
         """The roll's own command with the tick's settings (WATCHER_RUNS=none)."""
+        self.roll(writer_state.WATCHER_RUNS["tick"])
+
+    def roll(self, runs):
+        """The roll's own command (`--roll-env`, which sets WATCHER_RUNS=none) with WATCHER_RUNS
+        `runs`: the way back's roll takes `none`; the switch rehearsal, which has no `make ship`,
+        rolls its pipeline with what the ship's roll would take (`roll_runs`) the same way."""
+        if runs not in writer_state.WATCHER_RUNS.values():
+            raise StepFailed(f"WATCHER_RUNS {runs!r} is not one of {', '.join(writer_state.WATCHER_RUNS.values())}")
         url = self._server_url()
         if self.a.roll_env.count("BACKEND_URL=$server_url") != 1:
             raise StepFailed("--roll-env must hold BACKEND_URL=$server_url once (the Makefile's ROLL_ENV)")
         env = self.a.roll_env.replace("BACKEND_URL=$server_url", f"BACKEND_URL={url}")
         if "WATCHER_RUNS=none" not in env.split(","):
             raise StepFailed("--roll-env does not set WATCHER_RUNS=none")
+        env = ",".join(f"WATCHER_RUNS={runs}" if p == "WATCHER_RUNS=none" else p for p in env.split(","))
         self._gcloud("run", "services", "update", self.a.service, f"--region={self.a.region}", f"--image={self.a.image}",
                      f"--update-env-vars={env}", f"--update-secrets={self.a.roll_secrets}", timeout=900)
 
@@ -624,6 +781,11 @@ class CloudOps:
         names = [e["metadata"]["labels"]["run.googleapis.com/job"] for e in listed
                  if not (e.get("status") or {}).get("completionTime")]
         rehearsal = rehearsal_jobs()
+        if self.mode == "rehearsal":
+            # The rehearsal's own pipeline is drained: its jobs (the conductor, the setup, the
+            # fill, the plain watcher) are the ones that write its buckets; production's write
+            # none of them. Its adoption's and return's are the switch's own.
+            return [n for n in names if n in rehearsal and n not in (self.a.adopt_job, self.a.return_job)]
         return [n for n in names if n != self.a.adopt_job and n not in rehearsal]
 
     def _job(self, name, module, timeout_s):
@@ -631,10 +793,14 @@ class CloudOps:
                                  f"--region={self.a.region}"], capture_output=True, text=True, timeout=120)
         if exists.returncode == 0:
             self._gcloud("run", "jobs", "delete", name, f"--region={self.a.region}", "--quiet", timeout=300)
+        # The rehearsal's jobs run as its account, which reads only its secrets and writes only its
+        # buckets; production's as the project's default compute account.
+        account = ([f"--service-account={self.a.job_account}@{self.a.project}.iam.gserviceaccount.com"]
+                   if self.a.job_account else [])
         self._gcloud("run", "jobs", "create", name, f"--image={self.a.image}", f"--region={self.a.region}",
                      f"--set-env-vars=^|^{self.a.job_env}", f"--set-secrets={self.a.job_secrets}",
                      "--command=python", f"--args=^@@@^-m@@@{module}", "--cpu=2", f"--memory={self.a.job_memory}",
-                     f"--task-timeout={int(timeout_s)}", "--max-retries=0", timeout=300)
+                     f"--task-timeout={int(timeout_s)}", "--max-retries=0", *account, timeout=300)
         self._gcloud("run", "jobs", "execute", name, f"--region={self.a.region}", "--wait", timeout=int(timeout_s) + 300)
 
     def run_adoption(self, timeout_s):
@@ -660,7 +826,7 @@ class CloudOps:
 
     def set_holder(self, value):
         wd = self._watcher_deploy()
-        self._refused_is_failed(wd.set_holder, self._cloudflare(), self.a.api_worker, value)
+        self._refused_is_failed(lambda: wd.set_holder(self._cloudflare(), self.a.api_worker, value, mode=self.mode))
 
     def deploy_starter(self):
         wd = self._watcher_deploy()
@@ -668,15 +834,33 @@ class CloudOps:
 
     def remove_starter(self):
         wd = self._watcher_deploy()
-        self._refused_is_failed(wd.remove, self._cloudflare(), self.a.starter)
+        self._refused_is_failed(lambda: wd.remove(self._cloudflare(), self.a.starter, mode=self.mode))
 
     def starter_present(self):
         wd = self._watcher_deploy()
-        return self._refused_is_failed(wd.present, self._cloudflare(), self.a.starter)
+        return self._refused_is_failed(wd.present, self._cloudflare(), self.a.starter, self.mode)
 
     def starter_script_present(self):
         wd = self._watcher_deploy()
-        return self._refused_is_failed(wd.script_present, self._cloudflare(), self.a.starter)
+        return self._refused_is_failed(wd.script_present, self._cloudflare(), self.a.starter, self.mode)
+
+    def sentry_mirror(self, ss, sentry, settings):
+        """The Sentry projects the first cycle's line is read in: the mirror's two (ship.env) in the
+        production mode; in the rehearsal mode the rehearsal's own project (matchday.env's
+        MATCHDAY_SENTRY_PROJECT, whose id must be MATCHDAY_SENTRY_PROJECT_ID), which its watcher
+        sends to."""
+        if self.mode == "production":
+            return ss.mirror_projects(sentry, settings)
+        m = self._watcher_deploy().ship_env(MATCHDAY_ENV)
+        org = settings["SENTRY_ORG"]
+        status, projects = sentry.call("GET", f"organizations/{org}/projects/")
+        if status != 200:
+            return None, f"projects answered {ss.detail(status, projects)}"
+        ids = {p["slug"]: str(p["id"]) for p in projects}
+        slug, want = m["MATCHDAY_SENTRY_PROJECT"], m["MATCHDAY_SENTRY_PROJECT_ID"]
+        if ids.get(slug) != want:
+            return None, f"the project {slug} is {ids.get(slug, 'absent')} in Sentry, not {want}"
+        return ss.Mirror(org, [want]), ""
 
     def full_cycle(self, timeout_s):
         """reprocess-curr-year's full cycle at the server's own address, waited for."""
@@ -714,7 +898,7 @@ class CloudOps:
             raise StepFailed("SENTRY_AUTH_TOKEN is not set (the first cycle's figures are read from Sentry)")
         settings = ss.read_settings(str(HERE / "ship.env"))
         sentry = ss.Sentry(settings["SENTRY_HOST"], self.environ["SENTRY_AUTH_TOKEN"], urllib.request.urlopen)
-        mirror, why = ss.mirror_projects(sentry, settings)
+        mirror, why = self.sentry_mirror(ss, sentry, settings)
         if mirror is None:
             raise StepFailed(f"Sentry: {why}")
         status, body = ss._log_rows(sentry, mirror, None, query=f"source:watcher event:cycle release:{release}",
@@ -755,11 +939,16 @@ def add_arguments(ap):
     ap.add_argument("--adopt-job", default="statbotics-adopt")
     ap.add_argument("--return-job", default="statbotics-return")
     ap.add_argument("--api-worker")
+    # The account the adoption's and the return's jobs run as: none in production (the project's
+    # default), the rehearsal's account in the rehearsal mode (`--mode`, watcher_deploy's).
+    ap.add_argument("--job-account")
 
 
-def main(argv=None):
+def parser(required=True):
+    """The switch's arguments, the watcher deploy's among them (the switch rehearsal parses the
+    same, `required=False`, for its CloudOps)."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    group = ap.add_mutually_exclusive_group(required=True)
+    group = ap.add_mutually_exclusive_group(required=required)
     for flag in ("--prepare", "--switch", "--holder", "--writer", "--roll-runs"):
         group.add_argument(flag, action="store_true")
     group.add_argument("--request", choices=MAKER_KINDS)
@@ -772,9 +961,15 @@ def main(argv=None):
     import watcher_deploy
 
     watcher_deploy.add_arguments(ap, common=False)
+    return ap
+
+
+def main(argv=None):
+    ap = parser()
     a = ap.parse_args(argv)
-    api = r2_api.from_environment(a.bucket, a.api, a.s3)
     try:
+        check_names(a, a.mode)
+        api = r2_api.from_environment(a.bucket, a.api, a.s3)
         if a.holder:
             print(holder(api))
         elif a.writer:

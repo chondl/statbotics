@@ -70,6 +70,7 @@ class World:
         self.model = model
         self.curr_year = 2027
         self.clock = Clock(self)
+        model.clock = self.clock.now  # objects' write times (Last-Modified) on the world's clock
         self.calls = []
         self.fail = set()
         self.slow = {}
@@ -113,6 +114,21 @@ class World:
         self._renewals_stopped = None
         self.while_watcher_runs = []
         self.while_watcher_can_write = []
+        # The settle evidence (the review of pull request 214, H2): the grant names the watcher
+        # as the holder, the watcher writes the index `index_written_after_s` after its first
+        # cycle's line, and its record holds `watcher_failures`.
+        self.holder_given = True
+        self.index_written_after_s = 5
+        self.watcher_failures = []
+        # A day without play (the second review of pull request 214, H-B): the watcher started
+        # for the resync stops by itself `watcher_exits_after_s` after its first cycle (None:
+        # it stays), and the calendar then names no watcher and no holder; the first cycle's
+        # line is readable at Sentry `figures_after_s` after it; the starter notes an unclean
+        # end when `ends_unclean`.
+        self.watcher_exits_after_s = None
+        self.figures_after_s = 0
+        self.ends_unclean = False
+        self._first_cycle_at = None
 
     # -------------------------------------------------------------- plumbing
     def due(self, t):
@@ -233,6 +249,9 @@ class World:
         assert (rec["writer"], rec["step"], rec["index_last_written_by"]) == ("switching", "drained", "tick"), rec
         self.model.seed(BUCKET, "state/row_store/main/teams.json",
                         {"schema": 1, "publish": 3, "rows": {}, "inputs": {"1": "d1:aaaa11112222:bbbb3333"}, "tables": 1})
+        # The adoption copies production's index to the watcher's manifest object, the tick's
+        # cycle time in it (backend seed_copy.adopt).
+        self.model.seed(BUCKET, ws.WATCHER_MANIFEST_KEY, {"cycle": "2026-03-21T12:00:00+00:00", "blobs": {}})
 
     def run_return(self, timeout_s):
         self._op("return")
@@ -265,10 +284,40 @@ class World:
     def _first_cycle(self):
         at = iso(self.clock.t)
         self.calendar["watcher"] = {"instance": "watcher-0123456789ab-1", "release": RELEASE, "ready": True}
+        # The grant's calendar names the holder of the right (grant.ts `calendar`, `holder`).
+        if self.holder_given:
+            self.calendar["holder"] = {"holder": 7, "instance": "watcher-0123456789ab-1", "until_ms": 0}
         self._calendar_at = None
         self._grant_cycles()
         self.model.seed(BUCKET, "failures/watcher.json", {"source": "watcher", "last_started": at, "last_finished": at,
-                                                         "failures": [], "notes": []})
+                                                         "failures": [dict(f, first=at, last=at) for f in self.watcher_failures],
+                                                         "notes": []})
+        # The cycle's line comes before its writes; the index write lands after
+        # `index_written_after_s` (None: never, the right lost first).
+        if self.index_written_after_s is not None:
+            self.later(self.index_written_after_s, self._index_written)
+        self._first_cycle_at = self.clock.t
+        if self.watcher_exits_after_s is not None:
+            self.later(self.watcher_exits_after_s, self._watcher_exits)
+
+    def _watcher_exits(self):
+        self.watcher_running = False
+        self.calendar.update(watcher=None, holder=None)
+        self._calendar_at = None
+        self._grant_cycles()
+        if self.ends_unclean:
+            at = iso(self.clock.t)
+            self.model.seed(BUCKET, "failures/starter.json", {"schema": 1, "source": "starter", "failures": [], "notes": [
+                {"kind": "instance-ended", "subject": "watcher", "first": at, "last": at, "count": 1, "detail": "x"}]})
+
+    def _index_written(self):
+        # `cycle` is a calendar reading (files.py, `clock.now()`): in the rehearsal the plan's
+        # clock, months from the wall clock the switch's bounds read (seen in the switch
+        # rehearsal's run 2, Sat 2026-12-26: "2026-03-21T12:10:21+00:00" against a switch
+        # begun at 2026-12-27T03:51Z). Over equal data at an equal `cycle` the bytes are the
+        # adoption's (run 10, Sun 2026-12-27, its clock held): the evidence of a write is the
+        # object's write time.
+        self.model.seed(BUCKET, ws.WATCHER_MANIFEST_KEY, {"cycle": "2026-03-21T12:00:00+00:00", "blobs": {}})
 
     def grant_stops_answering(self):
         """The grant's settings become unreadable: no cycle, no calendar, no renewal from now."""
@@ -306,6 +355,8 @@ class World:
 
     def cycle_figures(self, release, since):
         self.calls.append("figures")
+        if self._first_cycle_at is None or self.clock.t < self._first_cycle_at + timedelta(seconds=self.figures_after_s):
+            return None
         return dict(self.figures)
 
 
@@ -488,6 +539,57 @@ class TickToWatcher(SwitchCase):
         first = [line for line in self.lines if line.startswith("writer-switch: first cycle ")]
         self.assertEqual(first, ["writer-switch: first cycle files_written=7 rows_written=0 "
                                  "row_code=cccc44445555/bbbb3333 adopted=aaaa11112222/bbbb3333"])
+        # Settled only on the evidence of a write under the right (the review of pull request
+        # 214, H2), which the log names.
+        evidence = [line for line in self.lines if line.startswith("writer-switch: settle evidence: ")]
+        self.assertEqual(len(evidence), 1, self.lines)
+        self.assertIn("holder=watcher-0123456789ab-1 index_written=", evidence[0])
+
+    def test_on_a_day_without_play_a_watcher_that_stops_by_itself_after_its_write_still_settles(self):
+        """The second review of pull request 214, H-B: the watcher started for the resync exits
+        clean 45 s after its first cycle (the calendar then names no watcher and no holder) and
+        the first cycle's line is readable at Sentry only after 75 s: what the calendar showed
+        once is remembered, and the switch settles."""
+        self.world.watcher_exits_after_s = 45
+        self.world.figures_after_s = 75
+        self.assertIsNone(self.ship("watcher"))
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("watcher", "settled"))
+        self.assertIsNone(self.model.stored(BUCKET, ws.CALENDAR_KEY)["watcher"])
+
+    def test_a_watcher_that_ends_uncleanly_before_its_index_write_puts_the_tick_back(self):
+        self.world.watcher_exits_after_s = 45
+        self.world.figures_after_s = 75
+        self.world.index_written_after_s = None  # ended before any index write
+        self.world.ends_unclean = True
+        e = self.ship("watcher")
+        self.assertIsInstance(e, ws.PutBack)
+        self.assertIn("ended uncleanly", str(e) + " ".join(self.lines))
+
+    def test_an_end_noted_after_the_holder_and_the_index_write_does_not_put_the_tick_back(self):
+        """The third review of pull request 214, M-A: the starter can record a clean exit as
+        unclean (`instance.ts` "found stopped"); a watcher already named holder that wrote the
+        index has given the evidence, and the grant's queued resync covers its end."""
+        self.world.watcher_exits_after_s = 45
+        self.world.figures_after_s = 75
+        self.world.ends_unclean = True
+        self.assertIsNone(self.ship("watcher"))
+        self.assertEqual((self.record()["writer"], self.record()["step"]), ("watcher", "settled"))
+        noted = [l for l in self.lines if l.startswith("writer-switch: the starter noted the watcher ended at ")]
+        self.assertEqual(len(noted), 1, self.lines)
+
+    def test_a_calendar_older_than_the_switch_is_not_taken(self):
+        """The third review, L-A: a calendar written before the switch began (an earlier attempt's
+        grant, whose watcher bore the same name) sets no remembered evidence."""
+        since = ws._now()
+        s = ws.Switch(self.api, self.world, RELEASE, say=self.lines.append)
+        self.model.seed(BUCKET, ws.CALENDAR_KEY, {
+            "watcher": {"instance": "watcher-0123456789ab-1", "release": RELEASE, "ready": True},
+            "holder": {"holder": 1, "instance": "watcher-0123456789ab-1", "until_ms": 0},
+            "written_ms": int(since.timestamp() * 1000) - 60_000})
+        self.model.seed(BUCKET, "failures/watcher.json", {"last_finished": iso(since + timedelta(seconds=5)),
+                                                         "failures": [], "notes": []})
+        self.assertFalse(s._first_cycle_seen(since))
+        self.assertIsNone(s.seen_holder)
 
     def test_a_watcher_settled_ship_under_watcher_changes_nothing(self):
         self.assertIsNone(self.ship("watcher"))
@@ -548,6 +650,16 @@ class PutBack(SwitchCase):
             ("starter deploy fails", lambda w: w.fail.add("starter-deploy"), "holder", True, True),
             ("first cycle's bound passes", lambda w: setattr(w, "watcher_never_ready", True), "starter", True, True),
             ("judging starts fail", lambda w: w.fail.add("judged-since:watcher"), "first-cycle", True, True),
+            # The review of pull request 214, H2: the first cycle's line alone does not settle.
+            # Saturday's watcher lost its right after its line, before its index write.
+            ("the watcher lost its right after its first line",
+             lambda w: w.watcher_failures.append(
+                 {"kind": "watcher-lease-lost", "subject": "watcher/index", "first": None, "last": None, "count": 1}),
+             "starter", True, True),
+            ("the watcher never writes the index", lambda w: setattr(w, "index_written_after_s", None),
+             "starter", True, True),
+            ("the grant never names the watcher as holder", lambda w: setattr(w, "holder_given", False),
+             "starter", True, True),
         ]
         # Each operation runs under the bound of the step it completes (the record's bound_at);
         # one that completes past it is recorded first, so the put-back undoes what it did (a
@@ -568,6 +680,9 @@ class PutBack(SwitchCase):
                 put = [line for line in self.lines if line.startswith("writer-switch: put back from switching ")]
                 self.assertEqual(len(put), 1, self.lines)
                 self.assertTrue(put[0].startswith(f"writer-switch: put back from switching {step}: "), put[0])
+                if name == "the watcher lost its right after its first line":
+                    # Put back at once on the record's evidence, not at the bound.
+                    self.assertIn("lost its write right (watcher/index", put[0])
                 self.assertEqual("starter-remove" in self.world.calls, removed, self.world.calls)
                 # The return job and the full cycle only when a watcher may have written.
                 self.assertEqual("return" in self.world.calls, written, self.world.calls)
@@ -757,6 +872,12 @@ class WayBack(SwitchCase):
         self.assertIsInstance(e, ws.PutBack)
         self.assertEqual(self.world.while_watcher_runs, [])
         self.assert_tick_writes()
+        # The confirmed stand-down says so: the put-back of Sat 2026-12-26 confirmed it
+        # (the calendar's `stood_down` at 17:53:01 PT) and printed nothing, so its ship log
+        # read as a starter deleted with no handshake.
+        said = [line for line in self.lines if line.startswith("writer-switch: stood down")]
+        self.assertEqual(len(said), 1, self.lines)
+        self.assertRegex(said[0], r"^writer-switch: stood down: the grant's calendar said stood_down \d+ s after the request")
 
     def test_a_grant_that_cycles_and_never_confirms_is_removed_after_its_bound_and_the_tick_returns(self):
         """A grant that cycles but never says `stood_down` (a watcher that will not end): after
@@ -879,7 +1000,8 @@ class Mirrors(unittest.TestCase):
 
     def test_the_rehearsal_s_jobs_are_matchday_env_s(self):
         self.assertEqual(ws.rehearsal_jobs(), {"statbotics-matchday-run", "statbotics-matchday-setup",
-                                               "statbotics-matchday-fill", "statbotics-matchday-watcher"})
+                                               "statbotics-matchday-fill", "statbotics-matchday-watcher",
+                                               "statbotics-matchday-adopt", "statbotics-matchday-return"})
 
 
 class SeenExecutions(unittest.TestCase):

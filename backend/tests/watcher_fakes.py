@@ -220,6 +220,10 @@ class FakeFiles(_Sink):
         """An index batch whose write failed: the fake's writes never fail."""
         return {}
 
+    def index_batch(self, fixed: Dict[str, bytes]) -> Dict[str, bytes]:
+        """The items that write the index though no file changed (`Files.index_batch`)."""
+        return {"manifest.bin": b"", **fixed}
+
     def take_slowest_put(self) -> float:
         return 0.0
 
@@ -251,6 +255,11 @@ class FakeFiles(_Sink):
 
     def extra(self) -> Dict[str, Any]:
         return {"purged": self.purged}
+
+
+# The index header a test that makes `Files` itself sets (the watcher sets its own before any
+# index can be handed over: `Files.header`, `HeaderUnset`).
+TEST_HEADER: Dict[str, Any] = {"hist_epoch": 1, "hist_epochs": {}, "trailing_year": None, "trailing_windows": {}}
 
 
 class FakeStore:

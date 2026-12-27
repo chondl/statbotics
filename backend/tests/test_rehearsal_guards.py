@@ -239,7 +239,7 @@ def test_r2mirror_refuses_before_its_client_is_made(rehearsal, boto):
             site_store.R2Mirror("acct", "key", "secret", bucket)
     assert boto.made == 0
     mirror = site_store.R2Mirror("acct", "key", "secret", names()["MATCHDAY_R2_PRIVATE_BUCKET"])
-    assert boto.made == 1
+    assert boto.made == site_store.R2Mirror.CLIENTS
     # Its bucket is fixed once the guard has passed it.
     with pytest.raises(AttributeError):
         mirror.bucket = "statbotics-private"  # type: ignore[misc]
@@ -348,7 +348,7 @@ def test_every_opener_is_refused_production_s_buckets(rehearsal, boto, monkeypat
     # production's as its private one, only the rehearsal's gets a client.
     with pytest.raises(settings.BadSetting):
         setup._open("p", n["MATCHDAY_GCS_BUCKET"], n["MATCHDAY_R2_BUCKET"], "statbotics-private")
-    assert boto.made == 1
+    assert boto.made == site_store.R2Mirror.CLIENTS
     monkeypatch.setattr(site_store, "_r2", None)
     monkeypatch.setattr(site_store, "_private_r2", None)
     assert site_store._backend().bucket == n["MATCHDAY_R2_BUCKET"]

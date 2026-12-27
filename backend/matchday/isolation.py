@@ -166,9 +166,12 @@ def openers(names: Dict[str, str]) -> Dict[str, Callable[[str], Any]]:
 def opener_checks(names: Dict[str, str], production_r2: List[str], net: Network) -> List[Tuple[bool, str]]:
     """Each R2 opener refused production's R2 buckets before any client is made, and opening the
     rehearsal's own bucket for its place."""
+    from src.google import site_store
+
     out = []
-    # The setup job opens its site bucket (the rehearsal's own here) before its private one.
-    before = {"the setup job's private bucket": 1}
+    # The setup job opens its site bucket (the rehearsal's own here, its clients counted)
+    # before its private one.
+    before = {"the setup job's private bucket": site_store.R2Mirror.CLIENTS}
     own = {"site_store's site bucket": names["MATCHDAY_R2_BUCKET"],
            "site_store's private bucket": names["MATCHDAY_R2_PRIVATE_BUCKET"],
            "the setup job's site bucket": names["MATCHDAY_R2_BUCKET"],

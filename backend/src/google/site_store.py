@@ -69,6 +69,13 @@ DELETE_BATCH = 1000
 # to SAME_KEY_TRIES writes in all, then raised.
 SAME_KEY_WAIT_S = 1.5
 SAME_KEY_TRIES = 3
+# A conditional put (If-Match / If-None-Match) is one try at the client: a library retry of a
+# put R2 applied but answered 5xx, or never answered, would send the same condition again and
+# meet this writer's own new version as a 412 (the review of pull request 214, H1). On such an
+# unknown outcome the writer reads the key's ETag (`conditional_put`) and acts on what it finds,
+# up to CONDITIONAL_TRIES puts, CONDITIONAL_WAIT_S apart (R2's one write a second to a key).
+CONDITIONAL_TRIES = 5
+CONDITIONAL_WAIT_S = 1.5
 # The connections an R2 client keeps open: one per put the process makes at a time, so
 # no put opens (and pays the handshake of) a connection the pool then discards. The
 # pipeline puts COPY_WORKERS at a time; the watcher's upload process sets it to its own
@@ -86,6 +93,61 @@ class MirrorWriteError(Exception):
 
 class RecordConflict(Exception):
     """A conditional put lost: the object changed since it was read."""
+
+
+class OutcomeUnknown(Exception):
+    """A conditional put was sent and its answer does not say whether it was applied (a 429 or
+    5xx answer, a dropped connection, a read time-out)."""
+
+
+def body_etag(data: bytes) -> str:
+    """The ETag R2 gives an object put whole: its MD5, quoted (`state_objects.etag_of`)."""
+    return '"' + hashlib.md5(data).hexdigest() + '"'
+
+
+def conditional_put(
+    key: str,
+    data: bytes,
+    if_match: Optional[str],
+    try_once: Callable[[], str],
+    etag_now: Callable[[str], Optional[str]],
+) -> str:
+    """A conditional put decided from what the store holds, the same for R2 and its fake.
+
+    ``try_once`` sends the put once and answers its new ETag, raises ``RecordConflict`` when the
+    condition did not hold, or ``OutcomeUnknown``. On an unknown outcome the key's ETag is read:
+    the ETag of the bytes sent means the put was applied, and it is this writer's (no other
+    writer holds these bytes and this condition); the version written over (``if_match``, or
+    absent for a put only where absent) means it was not, and it is sent again; any other is
+    another writer's, a conflict. Only these proven states proceed."""
+    sent = body_etag(data)
+    for attempt in range(CONDITIONAL_TRIES):
+        try:
+            return try_once()
+        except RecordConflict:
+            # A try after an unknown outcome refused: the earlier put may have landed late (a
+            # slow R2, the second review of pull request 214, M-1). The bytes sent are this
+            # writer's; any other version stays another writer's.
+            if attempt > 0 and etag_now(key) == sent:
+                return sent
+            raise
+        except OutcomeUnknown as unknown:
+            now = etag_now(key)
+            # Seen, whatever follows (the second review of pull request 214, L-3).
+            outcome = "applied" if now == sent else ("not applied" if now == if_match else "another version")
+            print(f"R2 CONDITIONAL PUT {key}: no answer ({unknown}); the store holds {outcome}")
+            if now == sent:
+                return sent
+            if now != if_match:
+                raise RecordConflict(
+                    f"{key}: another writer's version {now} found after an unknown outcome ({unknown})"
+                ) from None
+            if attempt + 1 == CONDITIONAL_TRIES:
+                raise MirrorWriteError(
+                    f"R2 put {key}: not applied after {CONDITIONAL_TRIES} tries ({unknown})"
+                ) from None
+        time.sleep(CONDITIONAL_WAIT_S)
+    raise AssertionError("unreachable: the last try returns or raises")
 
 
 class LiveCopiesAfterIndexFailed(MirrorWriteError):
@@ -138,6 +200,8 @@ class FakeMirror:
         self.gets: List[str] = []
         self.deletes: List[str] = []
         self.before_put: List[Any] = []
+        # Keys whose next conditional put is applied and its answer lost (believed of R2).
+        self.answer_lost: Set[str] = set()
         self.written_parts: Set[str] = set()
         self.named_parts: Set[str] = set()
         self._lock = threading.Lock()
@@ -150,6 +214,16 @@ class FakeMirror:
         content_type: str = CONTENT_TYPE,
         if_match: Optional[str] = None,
         if_none_match: bool = False,
+    ) -> str:
+        if if_match is None and not if_none_match:
+            return self._put_once(key, data, cache_control, content_type, None, False)
+        return conditional_put(
+            key, data, if_match, lambda: self._put_once(key, data, cache_control, content_type, if_match, if_none_match),
+            self.etag,
+        )
+
+    def _put_once(
+        self, key: str, data: bytes, cache_control: str, content_type: str, if_match: Optional[str], if_none_match: bool
     ) -> str:
         for hook in list(self.before_put):
             hook(key)
@@ -165,6 +239,11 @@ class FakeMirror:
             }
             self.created[key] = datetime.now(timezone.utc)
             self.puts.append(key)
+            # BELIEVED, not seen at R2: a put applied whose answer is lost (a 5xx after the
+            # write, a dropped connection). Tests name the key in `answer_lost`.
+            if key in self.answer_lost:
+                self.answer_lost.discard(key)
+                raise OutcomeUnknown(f"{key}: applied, its answer lost")
             return self.etag(key) or ""
 
     def copy(self, src: str, dst: str, cache_control: str) -> None:
@@ -220,39 +299,59 @@ class R2Mirror:
     the client is made: the rehearsal's R2 key reaches every bucket of the account, so this
     refusal, not the key, keeps the rehearsal out of production's buckets."""
 
-    def __init__(self, account_id: str, key_id: str, secret: str, bucket: str) -> None:
+    # The clients one mirror makes, both held to its bucket: the retrying one and the one-try
+    # one for conditional puts (`matchday/isolation.py` counts clients by it).
+    CLIENTS = 2
+
+    def __init__(self, account_id: str, key_id: str, secret: str, bucket: str, endpoint: Optional[str] = None) -> None:
         self._bucket = settings.rehearsal_r2_bucket(bucket)
         import boto3  # only the r2 mode needs it
         from botocore.config import Config
+        from botocore.exceptions import ConnectionError as BotoConnectionError
+        from botocore.exceptions import HTTPClientError
 
-        self._client = boto3.client(
-            "s3",
-            endpoint_url=f"https://{account_id}.r2.cloudflarestorage.com",
-            aws_access_key_id=key_id,
-            aws_secret_access_key=secret,
-            region_name="auto",
-            config=Config(
-                retries={"max_attempts": 5, "mode": "standard"},
-                max_pool_connections=POOL_CONNECTIONS,
-                # A silent R2 must fail a gate tick's live-copy sync in seconds,
-                # not botocore's default minute per try.
-                connect_timeout=5,
-                read_timeout=20,
-            ),
-        )
+        # A put sent whose answer never came (a dropped connection, a read time-out).
+        self._no_answer = (HTTPClientError, BotoConnectionError)
+
+        # `endpoint`: a local stand-in in tests; R2's S3 interface otherwise.
+        url = endpoint or f"https://{account_id}.r2.cloudflarestorage.com"
+
+        def client(retries: Dict[str, Any]) -> Any:
+            return boto3.client(
+                "s3",
+                endpoint_url=url,
+                aws_access_key_id=key_id,
+                aws_secret_access_key=secret,
+                region_name="auto",
+                config=Config(
+                    retries=retries,
+                    max_pool_connections=POOL_CONNECTIONS,
+                    # A silent R2 must fail a gate tick's live-copy sync in seconds,
+                    # not botocore's default minute per try.
+                    connect_timeout=5,
+                    read_timeout=20,
+                ),
+            )
+
+        self._client = client({"max_attempts": 5, "mode": "standard"})
+        # Conditional puts only: one try in all (botocore's `total_max_attempts` counts the
+        # first; its `max_attempts` counts retries), so no retry sends a condition again
+        # after a put was applied (`conditional_put` decides an unknown outcome from R2).
+        self._once = client({"total_max_attempts": 1, "mode": "standard"})
         self.written_parts: Set[str] = set()
         # The team parts the last index this process wrote names.
         self.named_parts: Set[str] = set()
         # Every call, its time and its retries are counted in the run lines.
         from src.failures import figures
 
-        figures.count_r2(self._client)
-        # Every request made through this client is held to the bucket the guard passed: a
-        # call naming another bucket, as `Bucket` or in a `CopySource`, is refused before it
-        # is built, so before any network call. The mirror's own calls name only its bucket.
-        # The handler holds the bucket the guard passed, not the attribute, so nothing set on
-        # the mirror later can widen it.
-        self._client.meta.events.register("before-parameter-build.s3", _held_to(self._bucket))
+        for c in (self._client, self._once):
+            figures.count_r2(c)
+            # Every request made through this client is held to the bucket the guard passed:
+            # a call naming another bucket, as `Bucket` or in a `CopySource`, is refused before
+            # it is built, so before any network call. The mirror's own calls name only its
+            # bucket. The handler holds the bucket the guard passed, not the attribute, so
+            # nothing set on the mirror later can widen it.
+            c.meta.events.register("before-parameter-build.s3", _held_to(self._bucket))
 
     @property
     def bucket(self) -> str:
@@ -268,13 +367,19 @@ class R2Mirror:
         if_match: Optional[str] = None,
         if_none_match: bool = False,
     ) -> Optional[str]:
-        """A conditional put's new ETag, as R2 answered it (the next condition); None for
-        an unconditional put."""
+        """A conditional put's new ETag, as R2 answered it or as the read after an unknown
+        outcome proved it (the next condition; `conditional_put`); None for an unconditional
+        put."""
         extra: Dict[str, str] = {}
         if if_match is not None:
             extra["IfMatch"] = if_match
         if if_none_match:
             extra["IfNoneMatch"] = "*"
+        if extra:
+            return conditional_put(
+                key, data, if_match, lambda: self._put_conditional_once(key, data, cache_control, content_type, extra),
+                self._etag_now,
+            )
         for attempt in range(SAME_KEY_TRIES):
             try:
                 answer = self._client.put_object(
@@ -308,6 +413,36 @@ class R2Mirror:
                 figures.store_retried("r2")
                 time.sleep(SAME_KEY_WAIT_S)
         raise AssertionError("unreachable: the last try returns or raises")
+
+    def _put_conditional_once(
+        self, key: str, data: bytes, cache_control: str, content_type: str, extra: Dict[str, str]
+    ) -> str:
+        """One conditional put: its new ETag; `RecordConflict` when the condition did not
+        hold (409, 412); `OutcomeUnknown` when the answer does not say whether it was applied
+        (a 429 or 5xx, a dropped connection, a time-out)."""
+        try:
+            answer = self._once.put_object(
+                Bucket=self.bucket, Key=key, Body=data, ContentType=content_type, CacheControl=cache_control, **extra
+            )
+        except self._once.exceptions.ClientError as e:
+            status = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if status in (409, 412):
+                raise RecordConflict(f"{key}: {e}") from e
+            if status == 429 or (status is not None and status >= 500):
+                raise OutcomeUnknown(f"answered {status}") from e
+            raise
+        except self._no_answer as e:
+            raise OutcomeUnknown(f"{type(e).__name__}") from e
+        return str(answer["ETag"])
+
+    def _etag_now(self, key: str) -> Optional[str]:
+        """The key's ETag as R2 holds it now (HEAD); None when absent."""
+        try:
+            return str(self._client.head_object(Bucket=self.bucket, Key=key)["ETag"])
+        except self._client.exceptions.ClientError as e:
+            if e.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 404:
+                return None
+            raise
 
     def get_tagged(self, key: str) -> Optional[Tuple[bytes, str]]:
         try:

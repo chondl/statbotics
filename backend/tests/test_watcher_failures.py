@@ -169,7 +169,31 @@ def test_writes_finish_inside_their_day(monkeypatch):
             w.stop()
 
     main_mod.loop(w, Calls(), w.s, wait, monotonic=lambda: clock.t)
-    assert events == ["open", "drain", "close", "open", "drain", "close"]
+    # Each day's run closes straight after a drain. A read again (the right newly given at
+    # the first cycle) drains too, inside the run (tests/test_watcher_resync_drains.py).
+    assert [e for e in events if e != "drain"] == ["open", "close", "open", "close"]
+    assert all(events[i - 1] == "drain" for i, e in enumerate(events) if e == "close")
+
+
+def test_a_watcher_that_lost_its_right_ends_with_a_status_the_starter_judges_unclean(monkeypatch):
+    """The review of pull request 214, H2: a watcher stopped by a lost write right exited 0, a
+    clean end, so on a day without play the starter started no successor and production had no
+    writer. It now ends with LOST_EXIT; one that stopped otherwise ends 0."""
+    from src.watcher import __main__ as main_mod
+    from src.watcher.server import Calls
+
+    clock = wf.Clock(monkeypatch, T0.timestamp())
+    w, tba = wf.world(monkeypatch, wf.two_events())
+
+    def wait(seconds):
+        clock.move(30)
+        w.files.lost = True  # a conditional write met a version this watcher did not write
+
+    main_mod.loop(w, Calls(), w.s, wait, monotonic=lambda: clock.t)
+    assert w.stopping and main_mod.exit_status(w) == main_mod.LOST_EXIT != 0
+    w2, _ = wf.world(monkeypatch, wf.two_events())
+    w2.stop()
+    assert main_mod.exit_status(w2) == 0
 
 
 def test_cycle_lines_have_their_own_ceiling(monkeypatch, run_lines):

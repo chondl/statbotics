@@ -54,6 +54,8 @@ import sys
 import threading
 import urllib.error
 import urllib.parse
+from datetime import datetime, timezone
+from email.utils import format_datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TESTDATA_R2 = os.path.join(HERE, "testdata", "r2")
@@ -110,6 +112,13 @@ class CloudflareModel:
         self.applications = []  # container applications, {"id", "name"}
         self.zones = [{"id": "zone1", "name": "popcornpenguins.com"}]
         self.armed = []  # (method, "{script}.{subdomain}/{path}", authorization) at workers.dev
+        # When each object was last written, by `clock` (a test sets its own): the S3 GET's
+        # Last-Modified (SEEN Sun 2026-12-27, testdata/r2/s3-get-last-modified.json).
+        self.clock = lambda: datetime.now(timezone.utc)
+        self.written = {}  # (bucket, key) -> datetime
+
+    def _wrote(self, bucket, key):
+        self.written[(bucket, key)] = self.clock()
 
     def _workers(self, method, rest, body, headers):
         """/workers/scripts/{name}[/settings] and /containers/applications[/{id}]."""
@@ -168,7 +177,9 @@ class CloudflareModel:
             if held is None:
                 return 404, {"content-type": "application/xml"}, (
                     b'<?xml version="1.0" encoding="UTF-8"?><Error><Code>NoSuchKey</Code></Error>')
-            return 200, {"content-type": held[1], "etag": f'"{_md5(held[0])}"'}, held[0]
+            written = self.written.get((bucket, key), datetime(2026, 1, 1, tzinfo=timezone.utc))
+            return 200, {"content-type": held[1], "etag": f'"{_md5(held[0])}"',
+                         "last-modified": format_datetime(written, usegmt=True)}, held[0]
         if_match, if_none = headers.get("if-match"), headers.get("if-none-match")
         if (if_match is not None and (held is None or if_match.strip('"') != _md5(held[0]))) or (
             if_none == "*" and held is not None
@@ -177,12 +188,14 @@ class CloudflareModel:
                 b'<?xml version="1.0" encoding="UTF-8"?><Error><Code>PreconditionFailed</Code><Message>At least one'
                 b" of the pre-conditions you specified did not hold.</Message></Error>")
         objects[key] = (body, headers.get("content-type", "application/octet-stream"))
+        self._wrote(bucket, key)
         return 200, {"content-type": "text/plain;charset=UTF-8", "etag": f'"{_md5(body)}"'}, b""
 
     def seed(self, bucket, key, obj):
         """Plant a JSON object as a writer would have stored it (the switch record, the request
         list, a source's failure record)."""
         self.buckets.setdefault(bucket, {})[key] = (json.dumps(obj, sort_keys=True).encode(), "application/json")
+        self._wrote(bucket, key)
 
     def stored(self, bucket, key):
         """The JSON object stored at the key, or None."""
@@ -257,6 +270,7 @@ class CloudflareModel:
             # ignores If-Match and If-None-Match, answering 200 and writing whatever they say.
             # Conditional writes go through R2's S3 interface (`_s3`).
             objects[key] = (body, headers.get("content-type", "application/octet-stream"))
+            self._wrote(bucket, key)
             return _ok({"key": key, "size": str(len(body)), "etag": _md5(body), "storage_class": "Standard"})
         if method == "DELETE":  # as object-delete.json; an absent key as object-delete-absent.json
             if key not in objects:

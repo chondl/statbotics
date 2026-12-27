@@ -1279,11 +1279,12 @@ class WatcherSettingsTest(unittest.TestCase):
         # no switch and no production starter while a release lists it.
         named = sorted(p.name for p in HERE.iterdir() if p.is_file() and not p.name.startswith("test_")
                        and p.name != "DEPLOY.md" and "SEASON_WIDE_FIELDS" in p.read_text(errors="replace"))
-        self.assertEqual(named, ["matchday.mk", "matchday_command.py", "matchday_watcher.py", "watcher_deploy.py",
-                                 "writer_switch.py"])
+        # The switch rehearsal (switch_rehearsal.py) gives the rehearsal's value to its starter.
+        self.assertEqual(named, ["matchday.mk", "matchday_command.py", "matchday_watcher.py", "switch_rehearsal.py",
+                                 "watcher_deploy.py", "writer_switch.py"])
         import watcher_deploy as wd
-        cfg = SimpleNamespace(site_bucket="statbotics-site", private_bucket="statbotics-private", sentry_dsn="d",
-                              release="c" * 40, row_store_url="u", send_budget="30", tba_secret="t", row_store_secret="r")
+        cfg = SimpleNamespace(mode="production", site_bucket="statbotics-site", private_bucket="statbotics-private", sentry_dsn="d",
+                              release="c" * 40, row_store_url=wd.ship_env()["ROW_STORE_URL"], send_budget="30", tba_secret="t", row_store_secret="r")
         listed = mw.backend_settings().WATCHER_PASSED
         plain, secrets = wd.container_settings(cfg, "acct", listed)
         self.assertNotIn("SEASON_WIDE_FIELDS", set(plain) | set(secrets))
