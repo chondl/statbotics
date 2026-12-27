@@ -21,7 +21,11 @@ repository `WATCHER_STARTER`, the private bucket `R2_PRIVATE_BUCKET` (both from 
 home of them) and the data address the contract names; a rehearsal name (`statbotics-matchday…`,
 `matchday-…`) or any other is refused before anything is called (`production_name`). The
 rehearsal's deploy (matchday_watcher.py, deploy.sh) refuses these names in turn, so neither can
-deploy the other.
+deploy the other. The one exception is `--mode rehearsal` (the switch rehearsal, `make
+matchday-switch-rehearsal`), which runs this same deploy and writer_switch.py on exactly the
+rehearsal's names (`rehearsal_names`, from backend/matchday/matchday.env) and refuses every
+production name; its starter and containers are then given the rehearsal's own settings
+(`--rehearsal-settings`), so each is a rehearsal process under the backend's guards.
 
 The starter's own settings are never passed to a container: its CURRENT_SEASON (CURR_YEAR read
 as text from backend/src/constants.py), its TBA_URL (TBA's own address, settings.TUNABLE_DEFAULTS)
@@ -64,6 +68,15 @@ ACCOUNT_VAR = "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"
 CHECKED_SECRET = "present-in-the-starter"
 SEASON_WIDE = "SEASON_WIDE_FIELDS"
 REHEARSAL_PREFIXES = ("statbotics-matchday", "matchday-")
+MATCHDAY_ENV = REPO / "backend" / "matchday" / "matchday.env"
+# The production mode acts on production's names only; the rehearsal mode (the switch rehearsal,
+# make matchday-switch-rehearsal) on exactly the rehearsal's (`name`).
+MODES = ("production", "rehearsal")
+# What a rehearsal starter and its containers are given beyond production's settings
+# (`--rehearsal-settings`, a JSON object): the rehearsal's season, clock plan and stand-in
+# (each makes the container a rehearsal process), the stretches without play and the rehearsal's
+# SEASON_WIDE_FIELDS (watcher-starter/src/settings.ts requires the first four of a rehearsal starter).
+REHEARSAL_SETTINGS = ("CURRENT_SEASON", "CLOCK_PLAN", "TBA_URL", "WITHOUT_PLAY", "SEASON_WIDE_FIELDS")
 
 
 # One refusal for this module and the Cloudflare client it calls (matchday_watcher.Cloudflare
@@ -88,20 +101,90 @@ def contract():
 
 
 def production_names():
-    """The names this deploy may act on: the starter (its script, container application and image
-    repository), the private bucket and the data address."""
+    """The names production's switch may act on that have one home (ship.env, the contract): the
+    starter (its script, container application and image repository), the private bucket, the
+    data address, the API Worker and the row store's address. Every other production name (the
+    site and Google buckets, the service, the jobs, the secrets, the Sentry DSN) is the Makefile's,
+    and is held only to be no name of the rehearsal's (`name`)."""
     env = ship_env()
     return {"starter": env["WATCHER_STARTER"], "private_bucket": env["R2_PRIVATE_BUCKET"],
-            "data_address": contract()["resources"]["starter"]["data_address"]}
+            "data_address": contract()["resources"]["starter"]["data_address"], "api_worker": env["API_WORKER"],
+            "row_store_url": env["ROW_STORE_URL"]}
 
 
-def production_name(kind, name):
-    if name.startswith(REHEARSAL_PREFIXES) or "matchday" in name:
-        raise Refused(f"{name!r} is a name of the match-day rehearsal, not production's {kind}; refused")
-    want = production_names()[kind]
-    if name != want:
-        raise Refused(f"{name!r} is not production's {kind} ({want}); refused")
-    return name
+def rehearsal_names():
+    """Every name the rehearsal mode allows, each exactly as backend/matchday/matchday.env (and
+    for the rehearsal Worker and its Sentry DSN, ship.env) writes it: the writer switch run on
+    the match-day rehearsal (`make matchday-switch-rehearsal`) acts on these and no other."""
+    m, s = ship_env(MATCHDAY_ENV), ship_env()
+    return {"starter": m["MATCHDAY_STARTER"], "private_bucket": m["MATCHDAY_R2_PRIVATE_BUCKET"],
+            "site_bucket": m["MATCHDAY_R2_BUCKET"], "data_address": m["MATCHDAY_DATA_ADDRESS"],
+            "api_worker": s["MATCHDAY_WORKER"], "google_bucket": m["MATCHDAY_GCS_BUCKET"],
+            "service": m["MATCHDAY_PIPELINE_SERVICE"], "row_store_url": m["MATCHDAY_ROW_STORE_URL"],
+            "sentry_dsn": s["SENTRY_DSN_MATCHDAY"], "adopt_job": m["MATCHDAY_ADOPT_JOB"],
+            "return_job": m["MATCHDAY_RETURN_JOB"], "tba_secret": m["MATCHDAY_TBA_KEY_SECRET"],
+            "row_store_secret": m["MATCHDAY_ROW_STORE_TOKEN_SECRET"],
+            "starter_token_secret": m["MATCHDAY_STARTER_TOKEN_SECRET"], "account": m["MATCHDAY_ACCOUNT"]}
+
+
+def rehearsal_like(name):
+    """Whether `name` is, or looks like, one of the rehearsal's names."""
+    return name.startswith(REHEARSAL_PREFIXES) or "matchday" in name or name in rehearsal_names().values()
+
+
+def name(mode, kind, value):
+    """`value` as the `kind` of name `mode` allows, or Refused before anything is called. In the
+    rehearsal mode exactly the rehearsal's name (`rehearsal_names`), so every production name is
+    refused; in the production mode no rehearsal name, and production's own where it has one home
+    (`production_names`)."""
+    if mode not in MODES:
+        raise Refused(f"mode {mode!r} is not one of {', '.join(MODES)}")
+    if mode == "rehearsal":
+        want = rehearsal_names()[kind]
+        if value != want:
+            raise Refused(f"{value!r} is not the rehearsal's {kind} ({want}); refused in the rehearsal mode")
+        return value
+    if rehearsal_like(value):
+        raise Refused(f"{value!r} is a name of the match-day rehearsal, not production's {kind}; refused")
+    want = production_names().get(kind)
+    if want is not None and value != want:
+        raise Refused(f"{value!r} is not production's {kind} ({want}); refused")
+    return value
+
+
+def production_name(kind, value):
+    return name("production", kind, value)
+
+
+# The settings a Cloud Run part is given whose values are names of a mode (`env_names`).
+ENV_KINDS = {"GCS_BUCKET": "google_bucket", "R2_BUCKET": "site_bucket", "R2_PRIVATE_BUCKET": "private_bucket",
+             "ROW_STORE_URL": "row_store_url", "SENTRY_DSN": "sentry_dsn"}
+# A process given any of these is a rehearsal process (backend/src/settings.py REHEARSAL_SETTINGS).
+REHEARSAL_PROCESS = ("CLOCK_PLAN", "CURRENT_SEASON", "TBA_URL")
+
+
+def env_names(mode, values, what):
+    """A part's settings ({name: value}) held to `mode`: each name-valued setting by `name`, and
+    in the rehearsal mode at least one rehearsal setting (the backend's guards then refuse every
+    bucket, row store and Sentry project but the rehearsal's); in the production mode none."""
+    for setting, kind in ENV_KINDS.items():
+        if setting in values:
+            name(mode, kind, values[setting])
+    given = sorted(set(REHEARSAL_PROCESS) & set(values))
+    if mode == "rehearsal" and not given:
+        raise Refused(f"{what} carries none of {', '.join(REHEARSAL_PROCESS)}: it would not be a rehearsal process")
+    if mode == "production" and given:
+        raise Refused(f"{what} carries {', '.join(given)}, which would make a production part a rehearsal process")
+
+
+def secret_names(mode, names, what):
+    """Google secret names held to `mode`: the rehearsal's parts read only secrets named
+    `matchday-*`; production's none of them."""
+    for secret in names:
+        if mode == "rehearsal" and not secret.startswith("matchday-"):
+            raise Refused(f"{what} names the secret {secret!r}, not one of the rehearsal's (matchday-*)")
+        if mode == "production" and secret.startswith("matchday-"):
+            raise Refused(f"{what} names the rehearsal's secret {secret!r}")
 
 
 def code_season():
@@ -125,14 +208,33 @@ class Config:
                    if getattr(a, n, None) in (None, "")]
         if missing:
             raise Refused(f"missing arguments: {', '.join('--' + m.replace('_', '-') for m in missing)}")
-        return cls(starter=production_name("starter", a.starter),
-                   private_bucket=production_name("private_bucket", a.private_bucket),
-                   data_address=production_name("data_address", a.data_address),
+        mode = getattr(a, "mode", None) or "production"
+        if mode not in MODES:
+            raise Refused(f"mode {mode!r} is not one of {', '.join(MODES)}")
+        rehearsal_file = getattr(a, "rehearsal_settings", None)
+        token_secret = getattr(a, "starter_token_secret", None)
+        if mode == "production" and (rehearsal_file or token_secret):
+            raise Refused("--rehearsal-settings and --starter-token-secret are the rehearsal mode's; refused in"
+                          " the production mode")
+        rehearsal = None
+        if mode == "rehearsal":
+            if not rehearsal_file or not token_secret:
+                raise Refused("the rehearsal mode needs --rehearsal-settings and --starter-token-secret")
+            rehearsal = json.loads(Path(rehearsal_file).read_text())
+            if sorted(rehearsal) != sorted(REHEARSAL_SETTINGS):
+                raise Refused(f"{rehearsal_file} holds {sorted(rehearsal)}, not {sorted(REHEARSAL_SETTINGS)}")
+            name(mode, "starter_token_secret", token_secret)
+        for kind in ("site_bucket", "sentry_dsn", "row_store_url", "tba_secret", "row_store_secret"):
+            name(mode, kind, getattr(a, kind))
+        return cls(mode=mode, starter=name(mode, "starter", a.starter),
+                   private_bucket=name(mode, "private_bucket", a.private_bucket),
+                   data_address=name(mode, "data_address", a.data_address),
                    site_bucket=a.site_bucket, watcher_size=a.watcher_size, nightly_size=a.nightly_size,
                    sentry_dsn=a.sentry_dsn, row_store_url=a.row_store_url, send_budget=a.send_budget,
                    release=a.release, image_file=a.image_file, project=a.project, backend_dir=a.backend_dir,
                    wrangler=shlex.split(a.wrangler or "npx --yes wrangler@4"), api=a.api, workers_dev=a.workers_dev,
-                   tba_secret=a.tba_secret, row_store_secret=a.row_store_secret)
+                   tba_secret=a.tba_secret, row_store_secret=a.row_store_secret, rehearsal=rehearsal,
+                   starter_token_secret=token_secret)
 
 
 def listed(cfg):
@@ -169,6 +271,14 @@ def container_settings(cfg, account, names):
     lacking = sorted(set(names) - set(plain) - set(secrets) - {SEASON_WIDE})
     if lacking:
         raise Refused(f"no production value for {', '.join(lacking)} (src.settings --list watcher)")
+    if cfg.mode == "rehearsal":
+        # A rehearsal container is a rehearsal process: its season, clock plan and stand-in, so
+        # the backend's guards (settings.rehearsal_problems, the R2 guard) refuse every name but
+        # the rehearsal's; and the rehearsal's SEASON_WIDE_FIELDS, as its tick writes.
+        plain.update({n: cfg.rehearsal[n] for n in REHEARSAL_PROCESS})
+        if SEASON_WIDE in names:
+            plain[SEASON_WIDE] = cfg.rehearsal[SEASON_WIDE]
+    env_names(cfg.mode, plain, "the container's settings")
     return plain, secrets
 
 
@@ -195,8 +305,15 @@ def starter_vars(cfg, account, zone_id, plain, secrets):
     plain settings."""
     b = mw.backend_settings()
     out = dict(plain)
-    out.update({"RELEASE_COMMIT": cfg.release, "CURRENT_SEASON": code_season(), "TBA_URL": b.TUNABLE_DEFAULTS["TBA_URL"],
-                "DATA_ADDRESS": cfg.data_address, "ZONE_ID": zone_id,
+    if cfg.mode == "rehearsal":
+        # A rehearsal starter (watcher-starter/src/settings.ts): the rehearsal's season, stand-in
+        # and clock plan (in `plain`, passed to its containers too) and its stretches without play.
+        own = {"CURRENT_SEASON": cfg.rehearsal["CURRENT_SEASON"], "TBA_URL": cfg.rehearsal["TBA_URL"],
+               "WITHOUT_PLAY": cfg.rehearsal["WITHOUT_PLAY"]}
+    else:
+        own = {"CURRENT_SEASON": code_season(), "TBA_URL": b.TUNABLE_DEFAULTS["TBA_URL"]}
+    out.update(own)
+    out.update({"RELEASE_COMMIT": cfg.release, "DATA_ADDRESS": cfg.data_address, "ZONE_ID": zone_id,
                 "WATCHER_INSTANCE_TYPE": instance_type(cfg.watcher_size),
                 "NIGHTLY_INSTANCE_TYPE": instance_type(cfg.nightly_size),
                 "WATCHER_SETTING_NAMES": ",".join(sorted(set(plain) | set(secrets)))})
@@ -249,11 +366,11 @@ def _absent(e):
     return [x.get("code") for x in errors] == [10007]
 
 
-def script_present(cf, name):
-    """Whether the production starter's script, and so its grant, exists."""
-    name = production_name("starter", name)
+def script_present(cf, starter, mode="production"):
+    """Whether the mode's starter's script, and so its grant, exists."""
+    starter = name(mode, "starter", starter)
     try:
-        cf.call("GET", f"/workers/scripts/{name}/settings")
+        cf.call("GET", f"/workers/scripts/{starter}/settings")
         return True
     except mw.Refused as e:
         if not _absent(e):
@@ -261,37 +378,36 @@ def script_present(cf, name):
     return False
 
 
-def present(cf, name):
-    """Whether the production starter's script or its container application exists."""
-    if script_present(cf, name):
+def present(cf, starter, mode="production"):
+    """Whether the mode's starter's script or its container application exists."""
+    if script_present(cf, starter, mode):
         return True
-    name = production_name("starter", name)
-    return any(a.get("name") == name for a in cf.call("GET", "/containers/applications"))
+    starter = name(mode, "starter", starter)
+    return any(a.get("name") == starter for a in cf.call("GET", "/containers/applications"))
 
 
-def remove(cf, name, say=print):
-    """The production starter's script (its Durable Objects with it) and its container application
+def remove(cf, starter, say=print, mode="production"):
+    """The mode's starter's script (its Durable Objects with it) and its container application
     deleted; what is absent is said so."""
-    name = production_name("starter", name)
+    starter = name(mode, "starter", starter)
     try:
-        cf.call("DELETE", f"/workers/scripts/{name}?force=true")
-        say(f"starter-remove: Worker {name} deleted")
+        cf.call("DELETE", f"/workers/scripts/{starter}?force=true")
+        say(f"starter-remove: Worker {starter} deleted")
     except mw.Refused as e:
         if not _absent(e):
             raise
-        say(f"starter-remove: Worker {name} absent")
-    apps = [a for a in cf.call("GET", "/containers/applications") if a.get("name") == name]
+        say(f"starter-remove: Worker {starter} absent")
+    apps = [a for a in cf.call("GET", "/containers/applications") if a.get("name") == starter]
     for app in apps:
         cf.call("DELETE", f"/containers/applications/{app['id']}")
-        say(f"starter-remove: container application {name} deleted")
+        say(f"starter-remove: container application {starter} deleted")
 
 
-def set_holder(cf, worker, value, say=print):
-    """The production API Worker's ROW_STORE_HOLDER set to `value`, every other binding inherited,
-    then read back (as the rehearsal's holder step does for its Worker)."""
-    want = ship_env()["API_WORKER"]
-    if worker != want:
-        raise Refused(f"{worker!r} is not the production API Worker {want}")
+def set_holder(cf, worker, value, say=print, mode="production"):
+    """The mode's API Worker's ROW_STORE_HOLDER set to `value` (production's API Worker, or the
+    rehearsal Worker), every other binding inherited, then read back (as the rehearsal's holder
+    step does for its Worker)."""
+    worker = name(mode, "api_worker", worker)
     if value not in ("required", "none"):
         raise Refused(f"ROW_STORE_HOLDER {value!r} is neither required nor none")
     path = f"/workers/scripts/{worker}/settings"
@@ -325,9 +441,12 @@ def secret_values(cfg, secrets, read_google=None):
     read_google = read_google or google
     key = r2_api.R2Api(None, need(TOKEN_VAR), need(ACCOUNT_VAR), api=cfg.api)
     values = {}
-    for name, (where, what) in secrets.items():
-        values[name] = read_google(what) if where == "google" else key.derived_key(what)
+    for setting, (where, what) in secrets.items():
+        values[setting] = read_google(what) if where == "google" else key.derived_key(what)
     values["PURGE_TOKEN"] = need(TOKEN_VAR)
+    if cfg.mode == "rehearsal":
+        # The rehearsal starter's own bearer token for its rehearsal controls (settings.ts).
+        values["STARTER_REHEARSAL_TOKEN"] = read_google(cfg.starter_token_secret)
     return values
 
 
@@ -392,7 +511,7 @@ def arm_starter(cf, cfg, say=print, calendar_age_s=None):
     a settled watcher) shows the grant cycling, its calendar written within CALENDAR_FRESH_S: the
     arm would change nothing there, and its next alarm takes the deploy (the review of pull
     request 207, L2)."""
-    starter = production_name("starter", cfg.starter)
+    starter = name(cfg.mode, "starter", cfg.starter)
     sub = cf.call("GET", "/workers/subdomain")["subdomain"]
     try:
         mw.arm(cfg.workers_dev.format(starter=starter, subdomain=sub), need(TOKEN_VAR), starter, say=say)
@@ -408,9 +527,10 @@ def deploy(cfg, api, say=print):
     """The ship's starter-deploy step, by the switch record (the module's text)."""
     record = writer_state.read(api)[0]
     if (record["writer"], record["step"]) == ("tick", "settled"):
-        if present(cloudflare(cfg.api), cfg.starter):
-            raise Refused(f"a production starter {cfg.starter} exists while the record is a settled tick")
-        say("starter-deploy: no production starter (the switch record is a settled tick)")
+        whose = "production" if cfg.mode == "production" else "rehearsal"
+        if present(cloudflare(cfg.api), cfg.starter, cfg.mode):
+            raise Refused(f"a {whose} starter {cfg.starter} exists while the record is a settled tick")
+        say(f"starter-deploy: no {whose} starter (the switch record is a settled tick)")
         return
     if (record["writer"], record["step"]) != ("watcher", "settled"):
         raise Refused(f"the switch record is {record['writer']} {record['step']}")
@@ -437,6 +557,11 @@ def add_arguments(ap, common=True):
     ap.add_argument("--workers-dev", default="https://{starter}.{subdomain}.workers.dev", help=argparse.SUPPRESS)
     ap.add_argument("--tba-secret", default="tba-auth-key")
     ap.add_argument("--row-store-secret", default="row-store-token")
+    # The names the deploy (and writer_switch.py) may act on: production's, or exactly the
+    # match-day rehearsal's (`name`); the rehearsal mode adds its starter's own settings.
+    ap.add_argument("--mode", choices=MODES, default="production")
+    ap.add_argument("--rehearsal-settings", help="the rehearsal mode's starter settings, a JSON file (REHEARSAL_SETTINGS)")
+    ap.add_argument("--starter-token-secret", help="the rehearsal mode's starter token in Google's secret store")
     if common:
         ap.add_argument("--release")
         ap.add_argument("--project")

@@ -175,14 +175,19 @@ class ProductionDeployArms(unittest.TestCase):
         steps = []
         cf = mock.Mock()
         cf.call = lambda method, path: steps.append(("cloudflare", method, path)) or {"subdomain": "sub"}
-        cfg = mock.Mock(starter="statbotics-watcher", workers_dev="https://{starter}.{subdomain}.workers.dev")
+        cfg = mock.Mock(mode="production", starter="statbotics-watcher",
+                        workers_dev="https://{starter}.{subdomain}.workers.dev")
         with mock.patch.dict(os.environ, {"POPCORNPENGUINS_CLOUDFLARE_API_TOKEN": "planted-token"}), \
                 mock.patch.object(mw, "arm", lambda address, token, starter, say:
                                   steps.append(("arm", address, token, starter)) or True):
             watcher_deploy.arm_starter(cf, cfg, say=lambda line: None)
-            # Never a rehearsal starter.
+            # Never a rehearsal starter in the production mode, never production's in the rehearsal mode.
             with self.assertRaises(watcher_deploy.Refused):
-                watcher_deploy.arm_starter(cf, mock.Mock(starter="statbotics-watcher-matchday", workers_dev=cfg.workers_dev))
+                watcher_deploy.arm_starter(cf, mock.Mock(mode="production", starter="statbotics-watcher-matchday",
+                                                         workers_dev=cfg.workers_dev))
+            with self.assertRaises(watcher_deploy.Refused):
+                watcher_deploy.arm_starter(cf, mock.Mock(mode="rehearsal", starter="statbotics-watcher",
+                                                         workers_dev=cfg.workers_dev))
         self.assertEqual(steps, [("cloudflare", "GET", "/workers/subdomain"),
                                  ("arm", "https://statbotics-watcher.sub.workers.dev", "planted-token", "statbotics-watcher")])
 
@@ -193,7 +198,8 @@ class ProductionDeployArms(unittest.TestCase):
         starter, or one that stopped) it fails the step."""
         cf = mock.Mock()
         cf.call = lambda method, path: {"subdomain": "sub"}
-        cfg = mock.Mock(starter="statbotics-watcher", workers_dev="https://{starter}.{subdomain}.workers.dev")
+        cfg = mock.Mock(mode="production", starter="statbotics-watcher",
+                        workers_dev="https://{starter}.{subdomain}.workers.dev")
 
         def unanswered(address, token, starter, say):
             raise mw.Refused("POST /arm at …: no answer (timed out) after 120 s")

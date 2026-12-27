@@ -532,6 +532,59 @@ class Switch:
             raise StepFailed(unconfirmed)
 
 
+# ---------------------------------------------------------------------- the names of a mode
+# The switch's arguments that are names, by the kind watcher_deploy.name holds them to.
+NAME_ARGS = (("bucket", "private_bucket"), ("google_bucket", "google_bucket"), ("service", "service"),
+             ("api_worker", "api_worker"), ("adopt_job", "adopt_job"), ("return_job", "return_job"),
+             ("starter", "starter"), ("private_bucket", "private_bucket"), ("site_bucket", "site_bucket"),
+             ("data_address", "data_address"), ("row_store_url", "row_store_url"), ("sentry_dsn", "sentry_dsn"),
+             ("tba_secret", "tba_secret"), ("row_store_secret", "row_store_secret"), ("job_account", "account"))
+
+
+def _pairs(text, sep):
+    """{name: value} of a settings list as gcloud takes it: `sep`-separated NAME=VALUE pairs,
+    or, after a leading `^X^`, separated by X."""
+    if text.startswith("^") and text.count("^") >= 2:
+        sep, text = text[1], text[3:]
+    out = {}
+    for pair in filter(None, text.split(sep)):
+        if "=" not in pair:
+            raise Refused(f"{pair!r} is not NAME=VALUE")
+        k, v = pair.split("=", 1)
+        out[k] = v
+    return out
+
+
+def check_names(a, mode):
+    """Every name the switch is given held to `mode` (watcher_deploy.name), before anything is
+    called: in the production mode no rehearsal name, in the rehearsal mode exactly the
+    rehearsal's names (backend/matchday/matchday.env) and no scheduler job; the roll's and the
+    jobs' settings and secrets the same way (watcher_deploy.env_names, secret_names). Refused
+    names the first that does not hold."""
+    import watcher_deploy as wd
+
+    try:
+        for arg, kind in NAME_ARGS:
+            value = getattr(a, arg, None)
+            if value not in (None, ""):
+                wd.name(mode, kind, value)
+        jobs = a.jobs.split()
+        if mode == "rehearsal" and jobs:
+            raise wd.Refused(f"the rehearsal has no scheduler job, not {' '.join(jobs)}")
+        for job in jobs:  # production's: none of them the rehearsal's
+            wd.production_name("scheduler_job", job)
+        if a.roll_env:
+            wd.env_names(mode, _pairs(a.roll_env, ","), "--roll-env")
+        if a.job_env:
+            wd.env_names(mode, _pairs(a.job_env, "|"), "--job-env")
+        for what, text in (("--roll-secrets", a.roll_secrets), ("--job-secrets", a.job_secrets)):
+            wd.secret_names(mode, [v.split(":")[0] for v in _pairs(text, ",").values()], what)
+        if mode == "rehearsal" and not getattr(a, "job_account", None):
+            raise wd.Refused("the rehearsal's jobs run as its account: give --job-account")
+    except wd.Refused as e:
+        raise Refused(str(e)) from None
+
+
 # ---------------------------------------------------------------------- production's operations
 class CloudOps:
     """The switch's operations against production: Google's Cloud Run, Cloud Scheduler and
@@ -543,6 +596,8 @@ class CloudOps:
         self.api = api
         self.environ = environ
         self.curr_year = a.curr_year
+        self.mode = getattr(a, "mode", None) or "production"
+        check_names(a, self.mode)
 
     def _gcloud(self, *args, timeout=900):
         argv = ["gcloud", f"--project={self.a.project}", *args]
@@ -598,12 +653,21 @@ class CloudOps:
 
     def roll_tick(self):
         """The roll's own command with the tick's settings (WATCHER_RUNS=none)."""
+        self.roll(writer_state.WATCHER_RUNS["tick"])
+
+    def roll(self, runs):
+        """The roll's own command (`--roll-env`, which sets WATCHER_RUNS=none) with WATCHER_RUNS
+        `runs`: the way back's roll takes `none`; the switch rehearsal, which has no `make ship`,
+        rolls its pipeline with what the ship's roll would take (`roll_runs`) the same way."""
+        if runs not in writer_state.WATCHER_RUNS.values():
+            raise StepFailed(f"WATCHER_RUNS {runs!r} is not one of {', '.join(writer_state.WATCHER_RUNS.values())}")
         url = self._server_url()
         if self.a.roll_env.count("BACKEND_URL=$server_url") != 1:
             raise StepFailed("--roll-env must hold BACKEND_URL=$server_url once (the Makefile's ROLL_ENV)")
         env = self.a.roll_env.replace("BACKEND_URL=$server_url", f"BACKEND_URL={url}")
         if "WATCHER_RUNS=none" not in env.split(","):
             raise StepFailed("--roll-env does not set WATCHER_RUNS=none")
+        env = ",".join(f"WATCHER_RUNS={runs}" if p == "WATCHER_RUNS=none" else p for p in env.split(","))
         self._gcloud("run", "services", "update", self.a.service, f"--region={self.a.region}", f"--image={self.a.image}",
                      f"--update-env-vars={env}", f"--update-secrets={self.a.roll_secrets}", timeout=900)
 
@@ -627,6 +691,11 @@ class CloudOps:
         names = [e["metadata"]["labels"]["run.googleapis.com/job"] for e in listed
                  if not (e.get("status") or {}).get("completionTime")]
         rehearsal = rehearsal_jobs()
+        if self.mode == "rehearsal":
+            # The rehearsal's own pipeline is drained: its jobs (the conductor, the setup, the
+            # fill, the plain watcher) are the ones that write its buckets; production's write
+            # none of them. Its adoption's and return's are the switch's own.
+            return [n for n in names if n in rehearsal and n not in (self.a.adopt_job, self.a.return_job)]
         return [n for n in names if n != self.a.adopt_job and n not in rehearsal]
 
     def _job(self, name, module, timeout_s):
@@ -634,10 +703,14 @@ class CloudOps:
                                  f"--region={self.a.region}"], capture_output=True, text=True, timeout=120)
         if exists.returncode == 0:
             self._gcloud("run", "jobs", "delete", name, f"--region={self.a.region}", "--quiet", timeout=300)
+        # The rehearsal's jobs run as its account, which reads only its secrets and writes only its
+        # buckets; production's as the project's default compute account.
+        account = ([f"--service-account={self.a.job_account}@{self.a.project}.iam.gserviceaccount.com"]
+                   if self.a.job_account else [])
         self._gcloud("run", "jobs", "create", name, f"--image={self.a.image}", f"--region={self.a.region}",
                      f"--set-env-vars=^|^{self.a.job_env}", f"--set-secrets={self.a.job_secrets}",
                      "--command=python", f"--args=^@@@^-m@@@{module}", "--cpu=2", f"--memory={self.a.job_memory}",
-                     f"--task-timeout={int(timeout_s)}", "--max-retries=0", timeout=300)
+                     f"--task-timeout={int(timeout_s)}", "--max-retries=0", *account, timeout=300)
         self._gcloud("run", "jobs", "execute", name, f"--region={self.a.region}", "--wait", timeout=int(timeout_s) + 300)
 
     def run_adoption(self, timeout_s):
@@ -663,7 +736,7 @@ class CloudOps:
 
     def set_holder(self, value):
         wd = self._watcher_deploy()
-        self._refused_is_failed(wd.set_holder, self._cloudflare(), self.a.api_worker, value)
+        self._refused_is_failed(lambda: wd.set_holder(self._cloudflare(), self.a.api_worker, value, mode=self.mode))
 
     def deploy_starter(self):
         wd = self._watcher_deploy()
@@ -671,15 +744,33 @@ class CloudOps:
 
     def remove_starter(self):
         wd = self._watcher_deploy()
-        self._refused_is_failed(wd.remove, self._cloudflare(), self.a.starter)
+        self._refused_is_failed(lambda: wd.remove(self._cloudflare(), self.a.starter, mode=self.mode))
 
     def starter_present(self):
         wd = self._watcher_deploy()
-        return self._refused_is_failed(wd.present, self._cloudflare(), self.a.starter)
+        return self._refused_is_failed(wd.present, self._cloudflare(), self.a.starter, self.mode)
 
     def starter_script_present(self):
         wd = self._watcher_deploy()
-        return self._refused_is_failed(wd.script_present, self._cloudflare(), self.a.starter)
+        return self._refused_is_failed(wd.script_present, self._cloudflare(), self.a.starter, self.mode)
+
+    def sentry_mirror(self, ss, sentry, settings):
+        """The Sentry projects the first cycle's line is read in: the mirror's two (ship.env) in the
+        production mode; in the rehearsal mode the rehearsal's own project (matchday.env's
+        MATCHDAY_SENTRY_PROJECT, whose id must be MATCHDAY_SENTRY_PROJECT_ID), which its watcher
+        sends to."""
+        if self.mode == "production":
+            return ss.mirror_projects(sentry, settings)
+        m = self._watcher_deploy().ship_env(MATCHDAY_ENV)
+        org = settings["SENTRY_ORG"]
+        status, projects = sentry.call("GET", f"organizations/{org}/projects/")
+        if status != 200:
+            return None, f"projects answered {ss.detail(status, projects)}"
+        ids = {p["slug"]: str(p["id"]) for p in projects}
+        slug, want = m["MATCHDAY_SENTRY_PROJECT"], m["MATCHDAY_SENTRY_PROJECT_ID"]
+        if ids.get(slug) != want:
+            return None, f"the project {slug} is {ids.get(slug, 'absent')} in Sentry, not {want}"
+        return ss.Mirror(org, [want]), ""
 
     def full_cycle(self, timeout_s):
         """reprocess-curr-year's full cycle at the server's own address, waited for."""
@@ -717,7 +808,7 @@ class CloudOps:
             raise StepFailed("SENTRY_AUTH_TOKEN is not set (the first cycle's figures are read from Sentry)")
         settings = ss.read_settings(str(HERE / "ship.env"))
         sentry = ss.Sentry(settings["SENTRY_HOST"], self.environ["SENTRY_AUTH_TOKEN"], urllib.request.urlopen)
-        mirror, why = ss.mirror_projects(sentry, settings)
+        mirror, why = self.sentry_mirror(ss, sentry, settings)
         if mirror is None:
             raise StepFailed(f"Sentry: {why}")
         status, body = ss._log_rows(sentry, mirror, None, query=f"source:watcher event:cycle release:{release}",
@@ -758,11 +849,16 @@ def add_arguments(ap):
     ap.add_argument("--adopt-job", default="statbotics-adopt")
     ap.add_argument("--return-job", default="statbotics-return")
     ap.add_argument("--api-worker")
+    # The account the adoption's and the return's jobs run as: none in production (the project's
+    # default), the rehearsal's account in the rehearsal mode (`--mode`, watcher_deploy's).
+    ap.add_argument("--job-account")
 
 
-def main(argv=None):
+def parser(required=True):
+    """The switch's arguments, the watcher deploy's among them (the switch rehearsal parses the
+    same, `required=False`, for its CloudOps)."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    group = ap.add_mutually_exclusive_group(required=True)
+    group = ap.add_mutually_exclusive_group(required=required)
     for flag in ("--prepare", "--switch", "--holder", "--writer", "--roll-runs"):
         group.add_argument(flag, action="store_true")
     group.add_argument("--request", choices=MAKER_KINDS)
@@ -775,9 +871,15 @@ def main(argv=None):
     import watcher_deploy
 
     watcher_deploy.add_arguments(ap, common=False)
+    return ap
+
+
+def main(argv=None):
+    ap = parser()
     a = ap.parse_args(argv)
-    api = r2_api.from_environment(a.bucket, a.api, a.s3)
     try:
+        check_names(a, a.mode)
+        api = r2_api.from_environment(a.bucket, a.api, a.s3)
         if a.holder:
             print(holder(api))
         elif a.writer:

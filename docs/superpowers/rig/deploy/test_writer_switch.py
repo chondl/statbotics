@@ -885,7 +885,8 @@ class Mirrors(unittest.TestCase):
 
     def test_the_rehearsal_s_jobs_are_matchday_env_s(self):
         self.assertEqual(ws.rehearsal_jobs(), {"statbotics-matchday-run", "statbotics-matchday-setup",
-                                               "statbotics-matchday-fill", "statbotics-matchday-watcher"})
+                                               "statbotics-matchday-fill", "statbotics-matchday-watcher",
+                                               "statbotics-matchday-adopt", "statbotics-matchday-return"})
 
 
 class SeenExecutions(unittest.TestCase):
