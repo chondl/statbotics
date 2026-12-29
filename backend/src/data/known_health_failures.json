@@ -31,7 +31,7 @@
       "event": "2004cmp",
       "keys": ["1388_2004cmp", "340_2004cmp", "435_2004cmp", "868_2004cmp"],
       "decided": "2026-12-28",
-      "why": "as 2002cmp: the third robot of an alliance: seasons through 2004 count two robots an alliance (src/data/wins.py), and TBA lists three at the championship finals, so this robot's team event has no record. Accepted by the owner"
+      "why": "as 2002cmp: the third robot of an alliance: seasons through 2004 count two robots an alliance (src/data/wins.py), and TBA lists three at the championship finals, so this robot's team event has no record"
     },
     {
       "check": "playoff_team_without_alliance",
