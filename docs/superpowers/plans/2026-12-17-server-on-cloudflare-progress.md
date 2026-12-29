@@ -3257,3 +3257,11 @@ on.
   `API_LINES_PER_DAY`); `make api-worker-sentry-test` matches its line by the text
   `sentry-test`, so an earlier line can count; the Mermaid diagram D1 changed in
   DEPLOY.md §6 has not been rendered and checked.
+- Mon 2026-12-28, PRs 216 and 217, both shipped (release `15c6cc05`, `ship: ok`, 671 s to
+  live). The health checks of every season 2002 to 2025 were run; the gaps found (2002,
+  2003, 2004, 2005, 2022) are on the known list. The failure check now ends a past season's
+  failure when the watcher's `past-season-run` of it succeeds; before, it read only the
+  server's two jobs, so 2002 stayed failing after its run passed at 17:12 PT.
+- `make test-frontend` and `make test-pages` cannot run at the same time in one container:
+  both use port 6247 (seen Mon 2026-12-28: a port already in use in one, two failed request
+  tests in the other; both pass one after the other).

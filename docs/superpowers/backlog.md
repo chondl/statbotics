@@ -111,6 +111,20 @@ Open:
   61 s caches but not its once-a-minute asking, and a missed one is not sent again, so
   asking would stay beside them.
 
+### Records page: the first filter of a season
+
+Since Mon 2026-12-28 a filtered match board reads its season once instead of nine times: of 80
+season and filter combinations asked for the first time, the median went from about 1.5 s to
+0.67 s. The first one asked for a season after a quiet spell or a ship still takes 2.7 to
+4.5 s, because the row store then reads the whole season's match rows (about 6 KB each) from
+disk to reach the few columns the boards sort by. An index on `matches` holding only those
+columns would make that read small. Not known: whether the index can be built on the live
+row store within Cloudflare's limits (building it reads every match in one statement), and
+what it adds to the rows written at each publish. The prepared files do not change.
+
+The answer is also about 1.7 MB (0.2 to 0.26 MB compressed), of which the page uses only
+`records`. Leaving out the rest changes the route's answer for its other callers.
+
 ### Match videos cut from the live stream
 
 Match videos reach the site only when The Blue Alliance lists one, which takes a long
