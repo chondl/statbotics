@@ -2,12 +2,68 @@
   "schema": 1,
   "known": [
     {
+      "check": "played_team_without_record",
+      "season": 2002,
+      "event": "2002cmp",
+      "keys": ["118_2002cmp", "180_2002cmp", "64_2002cmp", "66_2002cmp"],
+      "decided": "2026-12-28",
+      "why": "the third robot of an alliance: seasons through 2004 count two robots an alliance (src/data/wins.py), and TBA lists three at the championship finals, so this robot's team event has no record. Accepted by the owner"
+    },
+    {
+      "check": "playoff_team_without_alliance",
+      "season": 2003,
+      "event": "2003cur",
+      "keys": ["269_2003cur"],
+      "decided": "2026-12-28",
+      "why": "269 played qf4 beside 203, then 245 and is in none of the 8 alliances TBA lists (203 and 245 are listed with 260)"
+    },
+    {
+      "check": "playoff_team_without_alliance",
+      "season": 2003,
+      "event": "2003gal",
+      "keys": ["33_2003gal"],
+      "decided": "2026-12-28",
+      "why": "33 played qf2 beside 303, then 555 and is in none of the 8 alliances TBA lists (303 and 555 are listed with 3)"
+    },
+    {
+      "check": "played_team_without_record",
+      "season": 2004,
+      "event": "2004cmp",
+      "keys": ["1388_2004cmp", "340_2004cmp", "435_2004cmp", "868_2004cmp"],
+      "decided": "2026-12-28",
+      "why": "as 2002cmp: the third robot of an alliance: seasons through 2004 count two robots an alliance (src/data/wins.py), and TBA lists three at the championship finals, so this robot's team event has no record. Accepted by the owner"
+    },
+    {
+      "check": "playoff_team_without_alliance",
+      "season": 2004,
+      "event": "2004gal",
+      "keys": ["852_2004gal"],
+      "decided": "2026-12-28",
+      "why": "852 played qf2 beside 68 and 263 and is in none of the 8 alliances TBA lists (they are listed with 858)"
+    },
+    {
+      "check": "playoff_team_without_alliance",
+      "season": 2005,
+      "event": "2005gal",
+      "keys": ["203_2005gal"],
+      "decided": "2026-12-28",
+      "why": "203 played qf2 beside 47 and 121 and is in none of the 8 alliances TBA lists (they are listed with 204)"
+    },
+    {
       "check": "playoff_team_without_alliance",
       "season": 2010,
       "event": "2010hi",
       "keys": ["1548_2010hi", "2477_2010hi", "2896_2010hi", "2932_2010hi", "3008_2010hi", "3306_2010hi"],
       "decided": "2026-12-21",
       "why": "TBA lists 6 alliances of the 8-alliance bracket: the 7th and 8th, blue in qf1 (1548, 3008, 2477) and qf3 (2932, 2896, 3306), are missing from TBA's alliance list"
+    },
+    {
+      "check": "playoff_team_without_alliance",
+      "season": 2022,
+      "event": "2022waspo",
+      "keys": ["9985_2022waspo", "9986_2022waspo", "9987_2022waspo", "9988_2022waspo", "9989_2022waspo", "9990_2022waspo"],
+      "decided": "2026-12-28",
+      "why": "placeholder robots (9985 to 9990) filling the two alliances of the bracket the event did not have; TBA lists its 6 real alliances"
     }
   ]
 }
