@@ -1648,7 +1648,10 @@ neither guard reads anything (`tests/test_rehearsal_guards.py`, "production is u
   note events (`InvariantResult.noted`): `HEALTH NOTE invariant …` and the
   note `health-check-noted` per event, never counted. A past season's failure a
   person accepted is listed in `src/data/known_health_failures.json` (owner, Mon
-  2026-12-21; today 2010hi, where TBA lists 6 of its 8 alliances): when a season
+  2026-12-21; the list holds every failure of the seasons 2002 to 2025, checked whole on
+  Mon 2026-12-28, each with its reason: alliances TBA's list lacks, and the third robots of
+  2002's and 2004's championship finals, which have no record because seasons through 2004
+  count two robots an alliance): when a season
   that is not live fails a check with exactly the listed keys, it logs `HEALTH
   KNOWN invariant …` and notes `health-check-noted` per listed event in place of
   the failure; any other key set fails as before. `make

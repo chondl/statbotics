@@ -105,9 +105,16 @@ def playoff_check(keys):
     return check
 
 
-def test_the_list_holds_2010hi_s_six_teams_missing_from_tba_s_alliances():
+def test_the_list_holds_the_accepted_failures_of_past_seasons_and_no_other():
+    alliance, record = "playoff_team_without_alliance", "played_team_without_record"
     assert invariants.KNOWN == {
-        ("playoff_team_without_alliance", 2010): (frozenset(KNOWN_2010HI), ("2010hi",)),
+        (record, 2002): (frozenset({"118_2002cmp", "180_2002cmp", "64_2002cmp", "66_2002cmp"}), ("2002cmp",)),
+        (alliance, 2003): (frozenset({"269_2003cur", "33_2003gal"}), ("2003cur", "2003gal")),
+        (record, 2004): (frozenset({"1388_2004cmp", "340_2004cmp", "435_2004cmp", "868_2004cmp"}), ("2004cmp",)),
+        (alliance, 2004): (frozenset({"852_2004gal"}), ("2004gal",)),
+        (alliance, 2005): (frozenset({"203_2005gal"}), ("2005gal",)),
+        (alliance, 2010): (frozenset(KNOWN_2010HI), ("2010hi",)),
+        (alliance, 2022): (frozenset(f"{n}_2022waspo" for n in range(9985, 9991)), ("2022waspo",)),
     }
 
 

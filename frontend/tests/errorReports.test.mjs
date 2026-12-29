@@ -573,6 +573,20 @@ test("a rejection with no reason is sent as its own message, once a day, with no
   );
 });
 
+test("the framework's signal that a first draw was superseded is not reported; an unmarked rejection is", async () => {
+  const rejection = (props) => ["unhandledrejection", { reason: Object.assign(new Error("Cancel rendering route"), props) }];
+  const p = pageLoad();
+  p.global.__statbotics_errors = [rejection({ cancelled: true })];
+  await p.reports.start();
+  p.global.__statbotics_errors.push(rejection({ cancelled: true }));
+  assert.equal(Object.keys(p.storage.data).some((k) => k.endsWith(":sent")), false); // no limit spent
+  p.global.__statbotics_errors.push(rejection({}));
+  assert.deepEqual(
+    (await p.events()).map((e) => e.exception.values[0].value),
+    ["Cancel rendering route"]
+  );
+});
+
 // Values that throw when read (re-review finding 3): each is reported, naming its kind, and
 // never throws out of the collector.
 function hostileValues() {

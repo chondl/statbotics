@@ -34,6 +34,7 @@ const SCORE_BOARDS = ["high_score", "combined_score", "losing_score"];
 const PART_BOARDS = ["high_auto_score", "high_teleop_score", "high_endgame_score"];
 const NEW_BOARDS = ["upsets", "blowouts", "closest_playoff"];
 const TOP = 30;
+const COMPOUND_TERMS = 5;
 // The week filter's value for offseason events (src/site/records.py, OFFSEASON_WEEK).
 const OFFSEASON_WEEK = 9;
 const CA_HALVES = ["norcal", "socal"];
@@ -131,6 +132,41 @@ function scopeEvents(year: number, p: NoteworthyParams): [string, Bound[]] {
   return [`SELECT e.key FROM events e WHERE ${[...where, ...eWhere].join(" AND ")}`, [...args, ...eArgs]];
 }
 
+type BoardRow = { board: number; k: string; body: string; rec: string | null };
+
+// Each board's rows in its order, by board. The season's matches are read once, in the order
+// they are stored (`year`'s index), into the few columns the boards sort by; each board's
+// TOP is chosen from those, and only the chosen matches' bodies are read. Reading them once
+// a board (nine passes), or event by event (scattered over the table), was measured many
+// times slower on a season of 24,000 matches: a match row is about 6 KB, and its board
+// columns lie behind its long ones.
+function readBoards(sql: SqlStorage, year: number, p: NoteworthyParams, boards: string[]): BoardRow[][] {
+  const [events, eventArgs] = scopeEvents(year, p);
+  const columns = boards.map((b) => `m."nb_${b}" AS "nb_${b}"`).join(", ");
+  const top = boards.map((board, i) => {
+    // Closest playoff finishes holds playoff matches whatever the scope's comp level.
+    const elim = p.elim !== undefined && board !== "closest_playoff" ? ` AND elim = ${ELIM[p.elim]}` : "";
+    return (
+      `SELECT * FROM (SELECT ${i} AS board, '$.${board}' AS path, rid, "nb_${board}" AS place, order_key ` +
+      `FROM scope WHERE "nb_${board}" IS NOT NULL${elim} ORDER BY place, order_key LIMIT ${TOP})`
+    );
+  });
+  // Cloudflare's SQLite takes at most five terms in one compound SELECT.
+  const groups: string[] = [];
+  for (let i = 0; i < top.length; i += COMPOUND_TERMS) groups.push(`SELECT * FROM (${top.slice(i, i + COMPOUND_TERMS).join(" UNION ALL ")})`);
+  const rows = sql.exec<BoardRow>(
+    `WITH scope AS MATERIALIZED (SELECT m.rid AS rid, m.elim AS elim, m.order_key AS order_key, ${columns} ` +
+      `FROM matches m WHERE m.year = ? AND m.event IN (${events})) ` +
+      "SELECT t.board AS board, m.k AS k, m.body AS body, json_extract(m.board_rows, t.path) AS rec " +
+      `FROM (${groups.join(" UNION ALL ")}) AS t JOIN matches m ON m.rid = t.rid ORDER BY t.board, t.place, t.order_key`,
+    year,
+    ...eventArgs,
+  );
+  const out: BoardRow[][] = boards.map(() => []);
+  for (const row of rows) out[row.board].push(row);
+  return out;
+}
+
 export function answerNoteworthy(sql: SqlStorage, year: number, p: NoteworthyParams, meta: Meta): Answer {
   if (meta.breakdown_seasons === null) throw new Error("meta.breakdown_seasons is not set: no publish has been committed");
   // The part boards from 2016 (src/site/records.py `match_boards`); in `records` only
@@ -139,25 +175,11 @@ export function answerNoteworthy(sql: SqlStorage, year: number, p: NoteworthyPar
   const boards = all.filter((b) => year >= 2016 || !PART_BOARDS.includes(b));
   const breakdown = meta.breakdown_seasons.includes(year);
   const offered = new Set(all.filter((b) => breakdown || !PART_BOARDS.includes(b)));
-  const [events, eventArgs] = scopeEvents(year, p);
+  const read = readBoards(sql, year, p, boards);
   const lists: string[] = [];
   const records: string[] = [];
-  for (const board of boards) {
-    const column = `nb_${board}`;
-    const where = ["m.year = ?", `m."${column}" IS NOT NULL`, `m.event IN (${events})`];
-    const args: Bound[] = [year, ...eventArgs];
-    // Closest playoff finishes holds playoff matches whatever the scope's comp level.
-    if (p.elim !== undefined && board !== "closest_playoff") {
-      where.push("m.elim = ?");
-      args.push(ELIM[p.elim]);
-    }
-    const rows = sql
-      .exec<{ k: string; body: string; rec: string | null }>(
-        `SELECT m.k AS k, m.body AS body, json_extract(m.board_rows, '$.${board}') AS rec FROM matches m ` +
-          `WHERE ${where.join(" AND ")} ORDER BY m."${column}", m.order_key LIMIT ${TOP}`,
-        ...args,
-      )
-      .toArray();
+  boards.forEach((board, i) => {
+    const rows = read[i];
     lists.push(`${JSON.stringify(board)}:[${rows.map((r) => r.body).join(",")}]`);
     if (offered.has(board)) {
       const recs = rows.map((r) => {
@@ -166,6 +188,6 @@ export function answerNoteworthy(sql: SqlStorage, year: number, p: NoteworthyPar
       });
       records.push(`${JSON.stringify(board)}:[${recs.join(",")}]`);
     }
-  }
+  });
   return { status: 200, body: `{${lists.join(",")},"records":{${records.join(",")}}}` };
 }
