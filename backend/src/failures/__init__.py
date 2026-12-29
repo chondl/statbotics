@@ -1602,7 +1602,8 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
         records[name] = obj
 
     ok_by_season: Dict[str, str] = {}
-    for name in ("job-tba-sweep", "job-reprocess"):
+    # The sources that rebuild a past season: the server's two jobs, and the watcher's run.
+    for name in ("job-tba-sweep", "job-reprocess", "past-season-run"):
         for season, t in ((records.get(name) or {}).get("last_ok_by_season") or {}).items():
             ok_by_season[season] = _later(ok_by_season.get(season), t)
 

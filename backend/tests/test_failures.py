@@ -1161,6 +1161,26 @@ def test_judged_group_follows_switch_record(private, clock, by_record):
     assert "tick" in failures.public_record()
 
 
+def test_a_past_season_s_failure_ends_when_the_watcher_s_run_of_that_season_succeeds(private, clock, by_record):
+    """Found Mon 2026-12-28: 2002's failed run stayed failing after its next run passed."""
+    writer_fakes.seed_started(iso(T0), {n: iso(T0) for n in failures.SOURCES})
+    writer_fakes.seed_record("watcher")
+
+    def failing():
+        return [i.subject for i in failures.verdict(failures.now()).failing if i.source == "past-season-run"]
+
+    with failures.run("past-season-run", long=True, season=2002) as run:
+        run.fail("health-check-failed", "2002")
+    clock.move(minutes=1)
+    with failures.run("past-season-run", long=True, season=2003):
+        pass
+    assert failing() == ["2002"]
+    clock.move(minutes=1)
+    with failures.run("past-season-run", long=True, season=2002):
+        pass
+    assert failing() == []
+
+
 def test_switching_past_bound_is_late(private, clock, by_record):
     """Under ``switching`` (and ``returning``) the source ``writer-switch`` alone is judged: late
     once the record's ``bound_at`` passes, so a ship that died mid-switch makes the check 503; a
