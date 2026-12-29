@@ -1283,7 +1283,7 @@ sentry-test: ## Send one test error and one test log line from the server (a one
 # its packages from the lockfile first (a no-op when they match) and runs in
 # Cloudflare's local runtime, reaching nothing outside the machine.
 TEST_BACKEND  = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.24.1 python -m pytest tests/ -q
-TEST_FRONTEND = cd $(MAIN_DIR)/frontend && node --test --test-reporter=dot tests/*.mjs && yarn -s tsc --noEmit && NEXT_TELEMETRY_DISABLED=1 yarn -s lint
+TEST_FRONTEND = cd $(MAIN_DIR)/frontend && node --test --test-reporter=dot tests/*.mjs && yarn -s tsc --noEmit && NODE_ENV=development NEXT_TELEMETRY_DISABLED=1 yarn -s lint
 TEST_DEPLOY   = python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/deploy -p "test_*.py" \
   && python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/smoke -p "test_*.py" \
   && python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/verify -p "test_*.py"

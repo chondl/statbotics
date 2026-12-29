@@ -418,17 +418,6 @@ function fingerprintOf(r: Report, u: Uncaught | null): string[] {
   return "error" in v ? ["error", describe(v.error)] : v.fingerprint;
 }
 
-// The framework's signal that a page's draw was superseded: Next.js's `doRender` rejects the
-// draw in progress when another starts, with an Error marked `cancelled`. Its router takes
-// that for no failure, but `hydrate` leaves the first draw's promise unawaited (next 13.5.5,
-// client/index.js, its last line), so a visitor who goes on before the first draw ends makes
-// it an unhandled rejection. The visitor sees the page they went to; nothing failed. Only
-// this signal, by its mark and its message: any other error is reported.
-export function supersededDraw(error: unknown): boolean {
-  const e = error as { cancelled?: unknown; message?: unknown };
-  return isError(error) && e.cancelled === true && e.message === "Cancel rendering route";
-}
-
 export function makeErrorReports(deps: ErrorReportDeps) {
   let started = false;
   let sentry: SentryLib | null = null;
@@ -528,7 +517,12 @@ export function makeErrorReports(deps: ErrorReportDeps) {
   function deliver(r: Report) {
     if (!sentry) return;
     const u = "error" in r ? formatted(r) : null;
-    if (u !== null && "error" in u && supersededDraw(u.error)) return;
+    // An Error marked `cancelled` is the framework's signal that a navigation or a draw was
+    // superseded by the next one: Next.js's router takes it for no failure, but `hydrate`
+    // leaves the first draw's promise unawaited (next 13.5.5, client/index.js, its last
+    // line), so a visitor who goes on before the first draw ends makes it an unhandled
+    // rejection. The visitor sees the page they went to; nothing failed.
+    if (u && "error" in u && (u.error as { cancelled?: unknown }).cancelled) return;
     const fingerprint = fingerprintOf(r, u);
     // Every pair of two publishes met is counted, sent or not; a line carries the count.
     let mismatches = 0;
