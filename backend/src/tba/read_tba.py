@@ -21,6 +21,7 @@ from src.tba.constants import (
     EVENT_BLACKLIST,
     EVENT_CORRECTIONS,
     EVENT_TYPE_OVERRIDES,
+    EVENT_WEEKS,
     MATCH_BLACKLIST,
 )
 from src.tba.main import get_tba
@@ -379,6 +380,9 @@ def get_events(
 
         if event_type == EventType.OFFSEASON:
             event["week"] = 9
+
+        if event.get("week") is None and key in EVENT_WEEKS:
+            event["week"] = EVENT_WEEKS[key]
 
         # filter out incomplete events
         if "week" not in event or event["week"] is None:

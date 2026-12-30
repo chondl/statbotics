@@ -82,7 +82,8 @@ and **rejected** — see that file's superseded banner.)
 ≥ 2025, week 9) produce predictions but **never move EPA** — `template.py` sets
 `skip_update = offseason_event or ...`. They are also excluded from W-L records
 and noteworthy leaderboards. `2026isrtp` is overridden to `DISTRICT` via
-`EVENT_TYPE_OVERRIDES` and *does* update EPA. So a recompute triggered for an
+`EVENT_TYPE_OVERRIDES` and *does* update EPA, as it was played during the season; The Blue
+Alliance gives it no week, so its week is in `EVENT_WEEKS` (an event without one is dropped). So a recompute triggered for an
 offseason event refreshes that event's schedule, scores, and predictions while
 leaving every rating unchanged.
 

@@ -141,6 +141,13 @@ EVENT_TYPE_OVERRIDES: Dict[str, EventType] = {
     "2026iscmp": EventType.OFFSEASON,
 }
 
+# TBA's week (one less than the site's) for an event that counts for the season and to which
+# TBA gives none, as it gives none to any event it files as offseason. An event without a week
+# is dropped, so an override to a season type needs its week here.
+EVENT_WEEKS: Dict[str, int] = {
+    "2026isrtp": 4,  # Fri 2026-04-03, in the week of TBA's week 4 events (2026-04-02 on)
+}
+
 # The event correction table: corrections to TBA's event data, by event key.
 # "timezone" replaces TBA's time zone (an IANA name) at the next cycle, for an
 # event whose zone fails the health check (requirements F6.4).
