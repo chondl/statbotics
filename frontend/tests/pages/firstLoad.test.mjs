@@ -62,6 +62,39 @@ test("no chart code before a chart tab is opened, and it loads on opening", asyn
   }
 });
 
+// Only the real chart library shows that it hands over its labels' places and keeps the ones
+// it is given (the rule itself: tests/bubbleLabels.test.mjs).
+test("the bubble chart's labels do not overlap, and those without a place are hidden", async () => {
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    await pg.load("/event/2027aaa", { clock: T0 });
+    await tab(pg.page, "Bubble Chart").click();
+    await pg.page.waitForSelector(".highcharts-data-label", { state: "attached", timeout: ACTION_LIMIT_MS });
+    const seen = await pg.page.evaluate(() => {
+      const labels = [...document.querySelectorAll(".highcharts-data-label")];
+      const shown = labels
+        .filter((l) => Number(l.getAttribute("opacity") ?? 1) > 0)
+        .map((l) => l.querySelector("text"))
+        .map((t) => ({ team: t.textContent, box: t.getBoundingClientRect() }));
+      const overlaps = shown.flatMap((a, i) =>
+        shown
+          .slice(i + 1)
+          .filter(
+            ({ box: b }) =>
+              a.box.left < b.right && b.left < a.box.right && a.box.top < b.bottom && b.top < a.box.bottom
+          )
+          .map((b) => `${a.team}/${b.team}`)
+      );
+      return { labels: labels.length, shown: shown.map((s) => s.team), overlaps };
+    });
+    assert.deepEqual(seen.overlaps, []);
+    assert.ok(seen.shown.length > 0 && seen.shown.length < seen.labels, JSON.stringify(seen));
+  } finally {
+    await pg.close();
+  }
+});
+
 test("an event page starts no worker before the Simulation or SOS tab is opened", async () => {
   S.data.use("A");
   const pg = await S.open();

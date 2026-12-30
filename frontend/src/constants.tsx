@@ -25,7 +25,7 @@ export const PUBLIC_API_URL = "https://api-statbotics.popcornpenguins.com/v3";
 
 // The repository's address, in one place: the issues link, the source link and
 // the API page's changes list all use it.
-export const REPO_URL = "https://github.com/chondl/statbotics";
+export const REPO_URL = "https://github.com/6238/statbotics";
 
 export const TBA_API_KEY = "XeUIxlvO4CPc44NlLE3ncevDg7bAhp6CRy6zC9M2aQb2zGfys0M30eKwavFJSEJr";
 
