@@ -121,7 +121,13 @@ const Page = () => {
       </p>
 
       <h3>Please use it considerately</h3>
-      <p>The API has no rate limit. It runs on one small server that a team pays for. Please:</p>
+      <p>
+        Each client can have 4 requests in progress at once and make 600 requests a minute. More
+        than 4 at once wait their turn for up to 30 seconds. A request over either limit is
+        answered with status 429; if the answer has a <code>Retry-After</code> header, wait that
+        many seconds before you try again. The rate limit is subject to change in the future.
+      </p>
+      <p>The API runs on one small server that a team pays for. Please:</p>
       <ul>
         <li>use the event-wide requests above instead of one request per team or per match;</li>
         <li>
@@ -140,8 +146,8 @@ const Page = () => {
 
       <h3>The mirror is staying</h3>
       <p>
-        The original Statbotics site, statbotics.io, is offline. FRC Team 6238, the Popcorn
-        Penguins, runs this copy of Statbotics. 6238 intends to keep the site and this API running
+        The original Statbotics site, statbotics.io, has been down or showing errors since
+        summer 2026. FRC Team 6238, the Popcorn Penguins, runs this copy of Statbotics. 6238 intends to keep the site and this API running
         at these addresses in future seasons. If an address or a field has to change, this page will
         say so first.
       </p>

@@ -13,6 +13,7 @@ import { getOrderFile, getYearEvents } from "../../api/events";
 import { keptVisitorPlace, visitorPlace } from "../../api/home";
 import { readIndex } from "../../api/storage";
 import DataStatus from "../../components/DataStatus";
+import NoSeason, { NO_SEASON } from "../../components/NoSeason";
 import { validateFilters } from "../../components/filter";
 import { CURR_YEAR } from "../../constants";
 import { useFollow } from "../../home/useFollow";
@@ -76,10 +77,12 @@ const InnerPage = () => {
   }, [queryYear, year, setYear, getFilters]);
 
   // The season the address names, once known: no read starts for the default season
-  // while the query may still name another.
+  // while the query may still name another, and none for the year without a season.
   const queryYearNum = queryYear ? parseInt(queryYear as string) : NaN;
   const yearKnown =
-    router.isReady && (!Number.isFinite(queryYearNum) || queryYearNum === year);
+    router.isReady &&
+    year !== NO_SEASON &&
+    (!Number.isFinite(queryYearNum) || queryYearNum === year);
   useEffect(() => {
     const getDataForYear = async (year: number) => {
       if (!yearKnown || eventDataDict[year] || missingByYear[year]) {
@@ -235,7 +238,9 @@ const InnerPage = () => {
 
   return (
     <PageLayout title="Events" year={year} setYear={setYear}>
-      {missing || (year === CURR_YEAR && trailingFailed) || orderMissing ? (
+      {year === NO_SEASON ? (
+        <NoSeason />
+      ) : missing || (year === CURR_YEAR && trailingFailed) || orderMissing ? (
         // Another season's places file that cannot be read is the status line too: no
         // reduced order is decided for it.
         <DataStatus result={missing ?? (year === CURR_YEAR ? trailingFailed : null) ?? orderMissing} />

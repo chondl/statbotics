@@ -218,3 +218,23 @@ test("the full season is not parsed on the default view until an action", async 
     await pg.close();
   }
 });
+
+// Only the real page shows that the year without a season is neither asked for nor
+// reported as a failed read.
+test("the Teams and Events pages say there was no 2021 season, and read no 2021 file", async () => {
+  S.data.use("A");
+  for (const path of ["/teams?year=2021", "/events?year=2021"]) {
+    const pg = await S.open();
+    try {
+      const asked = [];
+      pg.page.on("request", (req) => asked.push(req.url()));
+      // Not `load`: it waits for the season's rows, and this year has none.
+      await pg.page.goto(SITE_ORIGIN + path);
+      const line = pg.page.locator('[role="status"]', { hasText: "There was no 2021 season." });
+      await line.waitFor({ timeout: ACTION_LIMIT_MS });
+      assert.deepEqual(asked.filter((u) => /2021[^/]*\.bin/.test(u)), [], `${path}: 2021 files asked for`);
+    } finally {
+      await pg.close();
+    }
+  }
+});
