@@ -1,5 +1,5 @@
 {
- "about": "What a client received at the API addresses on Sun 2026-12-20 between 03:01 and 03:11 PT (the server answering through statbotics-proxy, release 9c15847bee0b), asked one request a second with curl 8.5.0 (--path-as-is; HTTP/2 unless `http` says 1.1). Headers on the synthetic test's allowed list are left out but `cf-cache-status` (whether Cloudflare's cache held the answer), names lower-cased; the server's own address in a `location` is written http://server.invalid. A body over 600 bytes, or one that is another path's (`same_as`: the same bytes as that path's answer), is kept as its length and SHA-256. The source of truth for every header Google's front end or Cloudflare adds or removes on the way to the client; held by api-worker/test/r1/public_answers.test.ts.",
+ "about": "What a client received at the API addresses on Sun 2026-12-20 between 03:01 and 03:11 PT (the server answering through statbotics-proxy, release 9c15847bee0b), asked one request a second with curl 8.5.0 (--path-as-is; HTTP/2 unless `http` says 1.1). Headers on the synthetic test's allowed list are left out but `cf-cache-status` (whether Cloudflare's cache held the answer), names lower-cased; the server's own address in a `location` is written http://server.invalid. A body over 600 bytes, or one that is another path's (`same_as`: the same bytes as that path's answer), is kept as its length and SHA-256. The source of truth for every header Google's front end or Cloudflare adds or removes on the way to the client; held by api-worker/test/r1/public_answers.test.ts. The body and length of /openapi.json are those of the API reference's text of Wed 2026-12-30 (its rate limit).",
  "recorded": "2026-12-20T11:01:00Z/2026-12-20T11:11:00Z",
  "addresses": {
   "primary": "api-statbotics.popcornpenguins.com",
@@ -1434,15 +1434,15 @@
     ],
     [
      "content-length",
-     "24041"
+     "24067"
     ],
     [
      "content-type",
      "application/json"
     ]
    ],
-   "body_sha256": "609b82083a622db3c1657642d6693db8e24b9e88403ad616c78e1edb99ce97ca",
-   "body_length": 24041
+   "body_sha256": "92f941ec3f9c7ce4866adf9ff954a44d4f34144e7fcb4f3057528c809aaa9ad6",
+   "body_length": 24067
   },
   {
    "address": "primary",

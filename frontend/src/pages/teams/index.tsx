@@ -11,6 +11,7 @@ import { paths } from "../../api/core/paths";
 import { prefetchFile } from "../../api/storage";
 import { getYearTeamYears } from "../../api/teams";
 import DataStatus from "../../components/DataStatus";
+import NoSeason, { NO_SEASON } from "../../components/NoSeason";
 import { validateFilters } from "../../components/filter";
 import { CURR_YEAR } from "../../constants";
 import SiteLayout from "../../layouts/siteLayout";
@@ -117,9 +118,12 @@ const InnerPage = () => {
   }, [queryYear, year, setYear, getFilters]);
 
   // The season the address names, once known: no read starts for the default season
-  // while the query may still name another.
+  // while the query may still name another, and none for the year without a season.
   const queryYearNum = queryYear ? parseInt(queryYear as string) : NaN;
-  const yearKnown = source !== null && (!Number.isFinite(queryYearNum) || queryYearNum === year);
+  const yearKnown =
+    source !== null &&
+    year !== NO_SEASON &&
+    (!Number.isFinite(queryYearNum) || queryYearNum === year);
 
   useEffect(() => {
     if (!yearKnown || source === null) return;
@@ -161,7 +165,9 @@ const InnerPage = () => {
 
   return (
     <PageLayout title="Teams" year={year} setYear={chooseYear}>
-      {missing ? (
+      {year === NO_SEASON ? (
+        <NoSeason />
+      ) : missing ? (
         <DataStatus result={missing} />
       ) : (
         <Tabs

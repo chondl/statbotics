@@ -33,11 +33,12 @@ SETUP
 # nothing is sent when SENTRY_DSN is empty (local runs and tests).
 sentry.init()
 
-# The API reference's heading text (item 2). The API needs no key and has no
-# rate limit; the API page explains how to use it.
+# The API reference's heading text (item 2). The API needs no key; the
+# API page gives its rate limit and explains how to use it.
 API_DESCRIPTION = (
     "The Statbotics API, served by the Popcorn Penguins mirror of Statbotics. "
-    "No key is needed and there is no rate limit. Fetch a whole event at once "
+    "No key is needed. There is a rate limit, which the API page describes. "
+    "Fetch a whole event at once "
     "with /v3/team_events?event=<key>&limit=1000 and "
     "/v3/matches?event=<key>&limit=1000, and keep a copy of what you fetched. "
     "More: statbotics.popcornpenguins.com/docs/api"
