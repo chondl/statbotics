@@ -111,7 +111,7 @@ see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.m
   in production **without asking the user for permission**. Shipping to the mirror
   is expected, not an escalation.
 - **Merge your own PRs.** Do not wait for the user to review or merge. Open the
-  PR, verify it, merge it (`gh pr merge <n> --repo chondl/statbotics --merge
+  PR, verify it, merge it (`gh pr merge <n> --repo 6238/statbotics --merge
   --delete-branch`), then pull the primary checkout so it does not drift.
 - **A weekly job commits to `cph-staging` by itself.** Every Monday at 06:17 PT
   the GitHub workflow `.github/workflows/location-tables.yml` remakes the
