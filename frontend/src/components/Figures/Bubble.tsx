@@ -25,6 +25,7 @@ import {
   standoutLimit,
   hoverTransform,
 } from "./bubbleIcons";
+import { Dot, LabelBox, placeLabels } from "./bubbleLabels";
 
 if (typeof Highcharts === "object") {
   HC_more(Highcharts);
@@ -33,6 +34,32 @@ if (typeof Highcharts === "object") {
   if (!Highcharts.AST.allowedReferences.includes("blob:")) {
     Highcharts.AST.allowedReferences.push("blob:");
   }
+}
+
+// The chart draws every label above its dot; after each drawing, a label that meets an
+// earlier one there moves to a free place beside its dot (bubbleLabels.ts), or is hidden.
+function arrangeLabels(this: Highcharts.Chart) {
+  const dots: Dot[] = [];
+  const labels: LabelBox[] = [];
+  const elements: any[] = [];
+  ["dots", "icons"].forEach((id) => {
+    const series = this.get(id) as any;
+    (series?.points ?? []).forEach((point: any) => {
+      if (!point.isInside) return;
+      const { plotX: x, plotY: y } = point;
+      const dot = { x, y, r: (point.options.size ?? 2 * (point.marker?.radius ?? 0)) / 2 };
+      dots.push(dot);
+      const element = point.dataLabel;
+      if (!element?.alignAttr || element.visibility === "hidden") return;
+      const { width, height, padding: pad } = element;
+      labels.push({ dot, above: { ...element.alignAttr, width, height }, pad });
+      elements.push(element);
+    });
+  });
+  const plot = { x: 0, y: 0, width: this.plotWidth, height: this.plotHeight };
+  placeLabels(labels, dots, plot).forEach((box, i) => {
+    elements[i].attr(box ? { x: box.x, y: box.y, opacity: 1 } : { opacity: 0 });
+  });
 }
 
 type ChartPoint = {
@@ -347,6 +374,7 @@ const BubbleChart = ({
       },
       chart: {
         reflow: true,
+        events: { render: arrangeLabels },
         // responsive width
         width: 0.9 * width,
         // 16:9 on a computer; square on a phone, so icons can be told apart.
@@ -371,6 +399,7 @@ const BubbleChart = ({
           states: { inactive: { opacity: 1 } },
           dataLabels: {
             enabled: true,
+            allowOverlap: true, // arrangeLabels settles the overlaps
             format: "{point.num}",
             filter: {
               property: "labelInt",
