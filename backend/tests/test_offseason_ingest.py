@@ -8,6 +8,7 @@ import src.tba.read_tba as rt
 from src import clock, failures
 from src.data.utils import create_objs
 from src.db.models import Event
+from src.tba.constants import EVENT_TYPE_OVERRIDES, EVENT_WEEKS
 from src.types.enums import EventStatus, EventType
 from tests.fake_tba import FakeTBA
 
@@ -162,15 +163,20 @@ def test_matchless_upcoming_event_kept(monkeypatch):
 
 
 def test_event_type_override_beats_offseason(monkeypatch):
-    # 2026isrtp is a real entry in EVENT_TYPE_OVERRIDES (-> DISTRICT).
-    # It must bypass the offseason path entirely: DISTRICT type, TBA week
-    # (+1 TBA bug adjustment), NOT week 9, and it must not require the
-    # offseason quality-filter TBA calls.
-    patch_tba(monkeypatch, [mk_event("2026isrtp", 99, week=5)])
+    # 2026isrtp, played during the season, counts for it (EVENT_TYPE_OVERRIDES -> DISTRICT).
+    # TBA files it as offseason and gives it no week, as here; without EVENT_WEEKS it was
+    # dropped. It must bypass the offseason path: DISTRICT type, its own week (4 at TBA, 5 on
+    # the site), and none of the offseason quality filter's TBA calls.
+    patch_tba(monkeypatch, [mk_event("2026isrtp", 99, week=None)])
     events = get_keys()
     assert "2026isrtp" in events
     assert events["2026isrtp"]["type"] == EventType.DISTRICT
-    assert events["2026isrtp"]["week"] == 6
+    assert events["2026isrtp"]["week"] == 5
+
+
+def test_every_event_overridden_to_a_season_type_has_a_week():
+    seasonal = {k for k, t in EVENT_TYPE_OVERRIDES.items() if t != EventType.OFFSEASON}
+    assert seasonal == set(EVENT_WEEKS)
 
 
 def test_district_forced_offseason_by_override(monkeypatch):
