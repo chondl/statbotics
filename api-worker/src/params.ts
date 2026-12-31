@@ -1,7 +1,7 @@
 // FastAPI-compatible parsing of a route's parameters and the server's 4xx bodies
 // (interfaces, section 7.1).
 //
-// The server runs FastAPI 0.101 with pydantic 2.11. What it does with each form of a
+// The server runs FastAPI 0.133 with pydantic 2.11. What it does with each form of a
 // parameter is recorded from the server's own app in test/w1/fastapi_vectors.json
 // (test/w1/fastapi_vectors.py makes it), and params.test.ts holds this module to it:
 //

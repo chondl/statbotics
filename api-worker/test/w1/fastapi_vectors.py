@@ -8,7 +8,7 @@ table is read). `params.test.ts` holds the API Worker to these vectors.
 Run from the repository root (reaches nothing outside the machine):
 
     uv run --directory backend --no-project --python 3.11 \
-        --with-requirements requirements.txt --with httpx==0.24.1 \
+        --with-requirements requirements.txt --with httpx==0.28.1 \
         python ../api-worker/test/w1/fastapi_vectors.py
 
 It writes `api-worker/test/w1/fastapi_vectors.json`.

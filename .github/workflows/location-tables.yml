@@ -75,7 +75,7 @@ jobs:
         env:
           PROD: "False"
         run: |
-          python -m pip install --quiet -r requirements.txt pytest httpx==0.24.1
+          python -m pip install --quiet -r requirements.txt pytest httpx==0.28.1
           python -m pytest tests/test_location_tables.py tests/test_locations.py -q
       - name: Open a pull request
         id: pr

@@ -14,10 +14,10 @@ package-mode = false
 # made `poetry install` fail resolution outright — nobody could set the
 # backend up from scratch. Production runs python:3.11-slim (see Dockerfile).
 python = ">=3.11,<3.12"
-fastapi = "^0.101.1"
+fastapi = "^0.133.0"
 python-dotenv = "^1.0.0"
 uvicorn = "^0.23.2"
-gunicorn = "^21.2.0"
+gunicorn = "^22.0.0"
 requests = "^2.31.0"
 # SQLAlchemy is kept for the declarative models in src/db/models only (they
 # are introspected by the Parquet writer, the state snapshot, and the DuckDB
@@ -26,16 +26,16 @@ requests = "^2.31.0"
 SQLAlchemy = "^2.0.20"
 attrs = "^23.1.0"
 scipy = "^1.11.1"
-CacheControl = "^0.13.1"
 typer = {extras = ["all"], version = "^0.9.0"}
-black = "^23.7.0"
+black = "^26.10.1"
 flake8 = "^6.1.0"
 isort = "^5.12.0"
 pyright = "^1.1.324"
-numpy = "1.26.4"
+# pyarrow 26 needs numpy 2 or newer.
+numpy = "2.0.2"
 google-cloud-storage = "^3.1.0"
 duckdb = "^1.5.4"
-pyarrow = "^20.0.0"
+pyarrow = "^26.0.1"
 zstandard = "^0.23"
 orjson = "^3.10"
 # The R2 mirror of the site's prepared files (src/google/site_store.py).
