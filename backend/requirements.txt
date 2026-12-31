@@ -24,7 +24,7 @@ googleapis-common-protos==1.69.2
 greenlet==3.1.1
 gunicorn==22.0.0
 h11==0.16.0
-idna==3.10
+idna==3.15
 isort==5.13.2
 jmespath==1.1.0
 markdown-it-py==3.0.0
