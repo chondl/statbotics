@@ -18,7 +18,7 @@ fastapi = "^0.133.0"
 python-dotenv = "^1.0.0"
 uvicorn = "^0.23.2"
 gunicorn = "^22.0.0"
-requests = "^2.31.0"
+requests = "^2.33.0"
 # SQLAlchemy is kept for the declarative models in src/db/models only (they
 # are introspected by the Parquet writer, the state snapshot, and the DuckDB
 # schemas). The Postgres/CockroachDB driver + dialect were deleted with the
