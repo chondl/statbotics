@@ -1,5 +1,5 @@
 from collections import defaultdict
-from typing import Dict, List
+from typing import Dict, List, Optional, Protocol, Tuple
 
 from src.data.match_order import season_order
 from src.data.playoffs import Predictor
@@ -11,9 +11,56 @@ from src.types.enums import CompLevel
 from src.utils.utils import get_team_event_key, get_team_year_key
 
 
+class Point(Protocol):
+    """A saved point to rate the season on from (``src/watcher/engine.py``)."""
+
+    def resume(
+        self,
+        objs: objs_type,
+        all_team_years: Dict[int, Dict[int, TeamYear]],
+        order: List[Match],
+    ) -> Tuple[EPA, int]:
+        """The model as the matches before the point left it, with those matches,
+        team events and team years given what rating them wrote; and the place in
+        ``order`` of the first match after the point. Raises when the point does
+        not hold for ``objs``."""
+        ...
+
+
+class Take(Protocol):
+    """Where to take a saved point while rating the season, and taking it."""
+
+    def index(self, order: List[Match]) -> int:
+        """The place in ``order`` of the first match after the point to take."""
+        ...
+
+    def reached(
+        self, objs: objs_type, model: EPA, order: List[Match], index: int
+    ) -> None:
+        """Called once, with the model after exactly the matches before ``index``."""
+        ...
+
+
 def process_year(
-    objs: objs_type, all_team_years: Dict[int, Dict[int, TeamYear]]
+    objs: objs_type,
+    all_team_years: Dict[int, Dict[int, TeamYear]],
+    point: Optional[Point] = None,
+    take: Optional[Take] = None,
 ) -> objs_type:
+    """Rates the season match by match in the season's order. With ``point``, the
+    matches before it are not rated again: the model and what rating them wrote come
+    from the point. With ``take``, a saved point is taken on the way. With neither,
+    the season is rated from its start."""
+    return rate_season(objs, all_team_years, point, take)[0]
+
+
+def rate_season(
+    objs: objs_type,
+    all_team_years: Dict[int, Dict[int, TeamYear]],
+    point: Optional[Point],
+    take: Optional[Take],
+) -> Tuple[objs_type, EPA]:
+    """``process_year``, giving back the model too, as the season's last match left it."""
     year = objs[0]
     team_years = objs[1]
     events = objs[2]
@@ -34,10 +81,27 @@ def process_year(
 
     model = EPA()
 
-    model.start_season(year, all_team_years, team_years)
-    # The season's order (src/data/match_order.py): each event's schedule,
-    # placed by the times that agree with it.
-    for curr_match in season_order(objs):
+    if point is None:
+        model.start_season(year, all_team_years, team_years)
+        # The season's order (src/data/match_order.py): each event's schedule,
+        # placed by the times that agree with it.
+        order = season_order(objs)
+        first = 0
+    else:
+        order = season_order(objs)
+        model, first = point.resume(objs, all_team_years, order)
+
+    taking = None if take is None else take.index(order)
+    if taking is not None and not first <= taking <= len(order):
+        raise ValueError(
+            f"the point to take ({taking}) is not between the point resumed from "
+            f"({first}) and the season's end ({len(order)})"
+        )
+
+    for i in range(first, len(order)):
+        if take is not None and i == taking:
+            take.reached(objs, model, order, i)
+        curr_match = order[i]
         curr_event = match_events[curr_match.key]
         curr_team_events = match_team_events[curr_match.key]
         curr_team_years = match_team_years[curr_match.key]
@@ -47,6 +111,8 @@ def process_year(
             curr_team_events,
             curr_team_years,
         )
+    if take is not None and taking == len(order):
+        take.reached(objs, model, order, len(order))
 
     # Records TeamEvent EPA stats if no matches played yet.
     #
@@ -64,7 +130,7 @@ def process_year(
     # its state after the replay (src/data/playoffs.py).
     objs = process_year_playoffs(objs, make_predictor(model))
 
-    return objs
+    return objs, model
 
 
 def make_predictor(model: EPA) -> Predictor:

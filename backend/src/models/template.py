@@ -25,6 +25,19 @@ class Model:
         self.year_num = year.year
         self.num_teams = 2 if year.year <= 2004 else 3
 
+    def saved_state(self) -> Any:
+        """The model's state between two matches of a season, for a saved point
+        (``src/watcher/engine.py``); the base model has none."""
+        return None
+
+    def resume_season(self, year: Year, state: Any) -> None:
+        """Rate on in ``year`` from ``saved_state``'s object, without seeding the season
+        again: the season as ``start_season`` and the matches before the point left
+        the model."""
+        self.year_obj = year
+        self.year_num = year.year
+        self.num_teams = 2 if year.year <= 2004 else 3
+
     def predict_match(
         self, match: Match, event: Event
     ) -> Tuple[float, AlliancePred, AlliancePred]:
