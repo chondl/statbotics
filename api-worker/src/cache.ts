@@ -10,10 +10,12 @@
 // force when it was made, so a cached answer outlasts a publish's commit by at most 30 s.
 //
 // Identical requests that miss the cache at the same time in one isolate share one read of
-// the row store: the first makes it, the others wait for its answer.
+// the row store: the first makes it, the others wait for its answer. A request whose shared
+// read was made by a request that is gone makes its own (shared_read.ts).
 import { IN_FORCE_MAX_AGE_MS } from "./cache_bound";
 import * as lines from "./lines";
 import { rowStore } from "./row_store";
+import { GONE, share, waitFor, type SharedRead } from "./shared_read";
 import type { Env, StoreTiming } from "./types";
 
 export const IN_FORCE_TTL_MS = 5000;
@@ -35,9 +37,9 @@ export const clock = { now: (): number => Date.now() };
 
 let held: { inForce: number; at: number } | null = null;
 // The isolate's one in-force read in flight, and how many requests wait for it.
-let reading: { number: Promise<number>; waiting: number } | null = null;
+let reading: SharedRead<number> | null = null;
 // The reads in flight by cache key, and how many requests wait for each.
-let inFlight = new Map<string, { made: Promise<Made>; waiting: number }>();
+let inFlight = new Map<string, SharedRead<Made>>();
 
 // Forget the publish number held and what is in flight (the tests start each case from a
 // new isolate's state).
@@ -63,16 +65,11 @@ export function waitingForTests(): { inForce: number; reads: number } {
 // does not hold is a 500, and with no number held every request fails. Ruled at the phase 1
 // join (interfaces, "Settled at the phase 1 join"); tested in cache.test.ts "when the row
 // store cannot be reached …".
-function readInForce(
-  env: Env,
-  ctx: ExecutionContext,
-  path: string,
-  family: string,
-): { number: Promise<number>; waiting: number } {
+function readInForce(env: Env, ctx: ExecutionContext, path: string, family: string): SharedRead<number> {
   if (reading !== null) return reading;
   const at = clock.now();
-  const r = {
-    number: (async () => {
+  const r = share(
+    async () => {
       try {
         const n = await rowStore(env, "main").inForce();
         held = { inForce: n, at };
@@ -81,18 +78,18 @@ function readInForce(
         if (held === null) throw err;
         lines.error(err, { path, family });
         return held.inForce;
-      } finally {
-        reading = null;
       }
-    })(),
-    waiting: 0,
-  };
+    },
+    (ended) => {
+      if (reading === ended) reading = null;
+    },
+  );
   reading = r;
-  // The request that started the read keeps it alive until it settles, so the requests
-  // that share it are answered even when that request's client goes away first. The
-  // outcome itself reaches every request awaiting `number`; this only holds the lifetime.
+  // The request that started the read keeps it alive, for the 30 s Cloudflare allows, so the
+  // requests that share it are answered even when that request's client goes away first. The
+  // outcome itself reaches every request awaiting `made`; this only holds the lifetime.
   ctx.waitUntil(
-    r.number.then(
+    r.made.then(
       () => undefined,
       () => undefined,
     ),
@@ -108,12 +105,11 @@ async function inForce(env: Env, ctx: ExecutionContext, path: string, family: st
     return { number: held.inForce, waitedMs: 0 };
   }
   const started = performance.now();
-  const r = readInForce(env, ctx, path, family);
-  r.waiting += 1;
-  try {
-    return { number: await r.number, waitedMs: performance.now() - started };
-  } finally {
-    r.waiting -= 1;
+  for (;;) {
+    const r = readInForce(env, ctx, path, family);
+    const number = await waitFor(r);
+    if (number !== GONE) return { number, waitedMs: performance.now() - started };
+    if (reading === r) reading = null;
   }
 }
 
@@ -181,34 +177,30 @@ export async function answerCached(
     return { response: new Response(hit.body, { status, headers }), cached: true, inForceMs: n.waitedMs, storeMs: null, timing: null, storeRetries: 0 };
   }
   const started = performance.now();
-  let shared = inFlight.get(key);
-  if (shared === undefined) {
-    const made = answer();
-    const entry = { made, waiting: 0 };
-    shared = entry;
-    inFlight.set(key, entry);
-    // The read leaves the map however it ends; a failed one fails each request waiting on it.
-    // The request that made it keeps it alive until it ends (`waitUntil`), so a read shared
-    // by other requests settles for them even when its own client goes away first: the
-    // runtime ends a request's pending work at a disconnect unless `waitUntil` holds it.
-    ctx.waitUntil(
-      made.then(
-        (m) => {
-          if (inFlight.get(key) === entry) inFlight.delete(key);
-          if (KEPT_STATUSES.has(m.status)) ctx.waitUntil(caches.default.put(key, stored(m, parts)));
-        },
-        () => {
-          if (inFlight.get(key) === entry) inFlight.delete(key);
-        },
-      ),
-    );
-  }
-  shared.waiting += 1;
-  let made: Made;
-  try {
-    made = await shared.made;
-  } finally {
-    shared.waiting -= 1;
+  let made: Made | typeof GONE = GONE;
+  while (made === GONE) {
+    let shared = inFlight.get(key);
+    if (shared === undefined) {
+      // The read leaves the map however it ends; a failed one fails each request waiting on it.
+      shared = share(answer, (ended) => {
+        if (inFlight.get(key) === ended) inFlight.delete(key);
+      });
+      inFlight.set(key, shared);
+      // The request that made it keeps it alive (`waitUntil`, for the 30 s Cloudflare allows),
+      // so a read shared by other requests settles for them even when its own client goes away
+      // first: the runtime ends a request's pending work at a disconnect unless `waitUntil`
+      // holds it.
+      ctx.waitUntil(
+        shared.made.then(
+          (m) => {
+            if (KEPT_STATUSES.has(m.status)) ctx.waitUntil(caches.default.put(key, stored(m, parts)));
+          },
+          () => undefined,
+        ),
+      );
+    }
+    made = await waitFor(shared);
+    if (made === GONE && inFlight.get(key) === shared) inFlight.delete(key);
   }
   return {
     response: new Response(made.body, { status: made.status, headers: made.headers }),
