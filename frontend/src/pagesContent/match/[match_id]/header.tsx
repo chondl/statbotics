@@ -21,7 +21,7 @@ function qualNeighbors(match: APIMatch, qualMatches: number) {
 const Arrow = ({ target, label, dir }: { target: APIMatch | string | null; label: string; dir: "prev" | "next" }) => {
   const Icon = dir === "prev" ? BsArrowLeft : BsArrowRight;
   const margin = dir === "prev" ? "flex-none mr-4 md:mr-16" : "flex-none ml-4 md:ml-16";
-  if (!target) return <Icon className={`text-3xl lg:text-4xl text-white ${margin}`} />;
+  if (!target) return <Icon className={`text-3xl lg:text-4xl invisible ${margin}`} />;
   const key = typeof target === "string" ? target : target.key;
   const name = typeof target === "string" ? null : matchLabel(target);
   return (
@@ -41,8 +41,8 @@ const SidePill = ({ color, text }: { color: "red" | "blue"; text: string }) => (
     className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[15px]"
     style={
       color === "red"
-        ? { backgroundColor: "#FFEEEE", color: "#B91C1C" }
-        : { backgroundColor: "#EEEEFF", color: "#1D4ED8" }
+        ? { backgroundColor: "var(--light-red)", color: "var(--pill-red)" }
+        : { backgroundColor: "var(--light-blue)", color: "var(--pill-blue)" }
     }
   >
     {color === "red" ? "Red" : "Blue"}: {text}

@@ -13,6 +13,7 @@ import { Fetched } from "../api/core/fetched";
 import { readEventsList, readTeamsList } from "../api/header";
 import DataStatus from "../components/DataStatus";
 import { TeamSearchOption } from "../components/TeamSearchOption";
+import ThemeButton from "../components/ThemeButton";
 import { REPO_URL } from "../constants";
 import { ShortEvent, ShortTeam } from "../types/data";
 import { classnames, formatTeamNumber } from "../utils";
@@ -40,7 +41,7 @@ const SearchSelect = ({ options, loading, missing, onSelect, onUse }: SearchSele
   return (
     <WindowedSelect
       instanceId={"team-select"}
-      className="w-60 md:max-[919px]:w-40 text-xs mr-2 text-gray-800"
+      className="w-60 md:max-[959px]:w-40 text-xs mr-2 md:max-[959px]:mr-0 text-gray-800"
       styles={{
         menu: (provided) => ({ ...provided, zIndex: 9999 }),
       }}
@@ -123,13 +124,13 @@ const Navbar = () => {
     />
   );
 
-  // The computer header (from md, 768 px) needs about 900 px at its full spacing; from 768
-  // to 919 px the `md:max-[919px]:` classes tighten the gaps and narrow the search box so
+  // The computer header (from md, 768 px) needs about 935 px at its full spacing; from 768
+  // to 959 px the `md:max-[959px]:` classes tighten the gaps and narrow the search box so
   // that every link and the box fit (tests/pages/header.test.mjs).
   return (
     <div className="w-full flex flex-col shadow-md text-gray-100" style={{ background: "#343A40" }}>
-      <div className="body-font sticky top-0 z-50 px-4 py-3 flex">
-        <Link href="/" className="flex items-center gap-2 text-xl font-thin mr-8 md:max-[919px]:mr-4">
+      <div className="body-font sticky top-0 z-50 px-4 md:max-[959px]:px-2 py-3 flex">
+        <Link href="/" className="flex items-center gap-2 text-xl font-thin mr-8 md:max-[959px]:mr-4">
           <Image
             src="/circ_favicon.ico"
             alt="logo"
@@ -140,20 +141,20 @@ const Navbar = () => {
           />
           Statbotics
         </Link>
-        <div className="hidden md:flex items-center text-base text-gray-300 hover:text-gray-100 font-thin mr-4 md:max-[919px]:mr-2.5">
+        <div className="hidden md:flex items-center text-base text-gray-300 hover:text-gray-100 font-thin mr-4 md:max-[959px]:mr-2.5">
           <Link href="/teams">Teams</Link>
         </div>
-        <div className="hidden md:flex items-center text-base text-gray-300 hover:text-gray-100 font-thin mr-4 md:max-[919px]:mr-2.5">
+        <div className="hidden md:flex items-center text-base text-gray-300 hover:text-gray-100 font-thin mr-4 md:max-[959px]:mr-2.5">
           <Link href="/events">Events</Link>
         </div>
-        <div className="hidden md:flex items-center text-base text-gray-300 hover:text-gray-100 font-thin mr-4 md:max-[919px]:mr-2.5">
+        <div className="hidden md:flex items-center text-base text-gray-300 hover:text-gray-100 font-thin mr-4 md:max-[959px]:mr-2.5">
           <Link href="/matches">Matches</Link>
         </div>
         <div className="hidden md:flex items-center text-base text-gray-300 hover:text-gray-100 font-thin">
           <Link href="/records">Records</Link>
         </div>
         <div className="hidden md:inline dropdown dropdown-end dropdown-hover" tabIndex={0}>
-          <div className="h-10 flex items-center ml-4 md:max-[919px]:ml-2.5 cursor-pointer">
+          <div className="h-10 flex items-center ml-4 md:max-[959px]:ml-2.5 cursor-pointer">
             <p className="h-auto text-base text-gray-300 hover:text-gray-100 font-thin">Misc</p>
           </div>
           <ul
@@ -168,14 +169,14 @@ const Navbar = () => {
           </ul>
         </div>
         <div className="flex-grow" />
-        <div className="hidden md:flex items-center text-base text-gray-300 hover:text-gray-100 font-thin mr-4 md:max-[919px]:mr-2.5">
+        <div className="hidden md:flex items-center text-base text-gray-300 hover:text-gray-100 font-thin mr-4 md:max-[959px]:mr-2.5">
           <Link href="/docs/api">API</Link>
         </div>
-        <div className="hidden md:flex items-center text-base text-gray-300 hover:text-gray-100 font-thin mr-4 md:max-[919px]:mr-2.5">
+        <div className="hidden md:flex items-center text-base text-gray-300 hover:text-gray-100 font-thin mr-4 md:max-[959px]:mr-2.5">
           <Link href="/blog">Blog</Link>
         </div>
         <div className="dropdown dropdown-end dropdown-hover" tabIndex={0}>
-          <BsThreeDots className="no_hover_icon mr-4 md:max-[919px]:mr-2.5 text-gray-300 hover:text-gray-100" />
+          <BsThreeDots className="no_hover_icon mr-4 md:max-[959px]:mr-2.5 text-gray-300 hover:text-gray-100" />
           <ul
             tabIndex={0}
             className="h-auto w-40 dropdown-content p-2 rounded shadow-lg bg-white text-gray-800"
@@ -194,7 +195,8 @@ const Navbar = () => {
         <div className="hidden md:flex items-center gap-2 font-thin text-gray-800">
           {searchSelect}
         </div>
-        <div className="md:hidden flex ml-auto items-center">
+        <ThemeButton />
+        <div className="md:hidden flex ml-2 items-center">
           <button type="button" className="outline-none" onClick={() => setToggle(!toggle)}>
             <HamburgerIcon className="w-6 h-6" />
           </button>

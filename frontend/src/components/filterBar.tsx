@@ -106,7 +106,7 @@ export const FilterBar = ({
               styles={{
                 singleValue: (provided) => ({
                   ...provided,
-                  color: placeholder ? "#a0aec0" : "#2d3748",
+                  color: placeholder ? "var(--select-hint)" : "var(--select-text)",
                 }),
                 menu: (provided) => ({ ...provided, zIndex: 9999 }),
               }}
