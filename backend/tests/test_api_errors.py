@@ -93,10 +93,10 @@ def _swept_routes():
         d = route.dependant
         path = route.path
         for p in d.path_params:
-            path = path.replace("{" + p.name + "}", filler[p.type_])
+            path = path.replace("{" + p.name + "}", filler[p.field_info.annotation])
         for kind, params in (("path", d.path_params), ("query", d.query_params)):
             for p in params:
-                base = getattr(p.type_, "__args__", (p.type_,))[0]
+                base = getattr(p.field_info.annotation, "__args__", (p.field_info.annotation,))[0]
                 if base in (int, str):
                     yield route.path, path, kind, p.name, base
 

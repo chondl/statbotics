@@ -11,7 +11,7 @@ Run by hand, once, from ``backend/`` (it needs the repository's git and the back
 packages, as the suite does)::
 
     uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest \\
-        --with httpx==0.24.1 python scripts/make_season_file_base_digests.py
+        --with httpx==0.28.1 python scripts/make_season_file_base_digests.py
 
 It checks the base out in a temporary worktree, adds this checkout's
 ``tests/season_file_fixture.py`` (the run the test reads, so both sides run the same slice)

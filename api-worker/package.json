@@ -18,5 +18,8 @@
   },
   "dependencies": {
     "@sentry/cloudflare": "11.27.0"
+  },
+  "resolutions": {
+    "ws": "8.23.2"
   }
 }

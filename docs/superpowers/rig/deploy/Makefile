@@ -1282,7 +1282,7 @@ sentry-test: ## Send one test error and one test log line from the server (a one
 # private uv cache, YARN_CACHE_FOLDER for yarn's. The API Worker's suite installs
 # its packages from the lockfile first (a no-op when they match) and runs in
 # Cloudflare's local runtime, reaching nothing outside the machine.
-TEST_BACKEND  = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.24.1 python -m pytest tests/ -q
+TEST_BACKEND  = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.28.1 python -m pytest tests/ -q
 TEST_FRONTEND = cd $(MAIN_DIR)/frontend && node --test --test-reporter=dot tests/*.mjs && yarn -s tsc --noEmit && NODE_ENV=development NEXT_TELEMETRY_DISABLED=1 yarn -s lint
 TEST_DEPLOY   = python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/deploy -p "test_*.py" \
   && python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/smoke -p "test_*.py" \
@@ -1319,7 +1319,7 @@ TEST_WATCHER_STARTER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen-loc
   && ../api-worker/node_modules/.bin/vitest run
 # The watcher's own backend tests (every backend/tests/test_watcher_*.py, which the backend
 # suite also runs), for a quick run of the watcher alone.
-TEST_WATCHER_BACKEND = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.24.1 python -m pytest tests/test_watcher_*.py -q
+TEST_WATCHER_BACKEND = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.28.1 python -m pytest tests/test_watcher_*.py -q
 .PHONY: test-watcher-starter test-watcher
 test-watcher-starter: ## The match-day watcher's starter suite (vitest in Cloudflare's local runtime)
 	@$(call timed,test-watcher-starter,$(TEST_WATCHER_STARTER))
@@ -1336,12 +1336,12 @@ test-watcher: ## The match-day watcher's backend tests and its starter's suite, 
 LONG_RUN_CYCLES ?= 400
 .PHONY: watcher-long-run
 watcher-long-run: ## A watcher through LONG_RUN_CYCLES (400) cycles of the recorded slice, every file and row compared with the tick's publish every 10 cycles, with the season-wide fields embedded and left out. Usage: make watcher-long-run [LONG_RUN_CYCLES=400]
-	@$(call timed,watcher-long-run,cd $(MAIN_DIR)/backend && WATCHER_LONG_RUN_CYCLES=$(LONG_RUN_CYCLES) uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.24.1 python -m pytest -q tests/test_watcher_long_run.py)
+	@$(call timed,watcher-long-run,cd $(MAIN_DIR)/backend && WATCHER_LONG_RUN_CYCLES=$(LONG_RUN_CYCLES) uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.28.1 python -m pytest -q tests/test_watcher_long_run.py)
 
 # The season-file build's own tests (its plan's Verification), each part's time: its backend
 # test files, its frontend unit tests, and its two page suite files over a test export.
 TEST_SEASON_FILE_BACKEND = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt \
-  --with pytest --with httpx==0.24.1 python -m pytest -q tests/test_season_figures.py tests/test_season_file_writers.py \
+  --with pytest --with httpx==0.28.1 python -m pytest -q tests/test_season_figures.py tests/test_season_file_writers.py \
   tests/test_season_figures_fill.py tests/test_watcher_volume.py tests/test_rollover_rehearsal.py
 TEST_SEASON_FILE_FRONTEND = cd $(MAIN_DIR)/frontend && node --test --test-reporter=dot tests/seasonFigures.test.mjs \
   tests/seasonShapes.test.mjs tests/yearFromPath.test.mjs
