@@ -18,7 +18,7 @@ Note: `yarn dev` sets `NODE_OPTIONS=--max_old_space_size=3072` to avoid OOM on l
 
 ## Tech Stack
 
-Next.js 13 (Pages Router), TypeScript, Tailwind CSS, DaisyUI, Nivo/Highcharts (charts), TanStack Table (v8).
+Next.js 15 (Pages Router), TypeScript, Tailwind CSS, DaisyUI, Nivo/Highcharts (charts), TanStack Table (v8).
 
 ## Structure
 

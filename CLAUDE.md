@@ -11,7 +11,7 @@ Statbotics is an open-source data analytics platform for the FIRST Robotics Comp
 | Directory | Description | Details |
 |-----------|-------------|---------|
 | `backend/` | FastAPI server: fetches data from TBA, computes EPA, serves REST + site APIs | See `backend/CLAUDE.md` |
-| `frontend/` | Next.js 13 frontend — the active, deployed website | See `frontend/CLAUDE.md` |
+| `frontend/` | Next.js 15 frontend — the active, deployed website | See `frontend/CLAUDE.md` |
 
 ## Deploying & operating the staging mirror
 
