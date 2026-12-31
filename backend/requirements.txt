@@ -47,7 +47,7 @@ pycodestyle==2.11.1
 pydantic-core==2.33.1
 pydantic==2.11.2
 pyflakes==3.1.0
-pygments==2.19.1
+pygments==2.20.0
 pyinstrument==4.7.3
 pyright==1.1.398
 pytokens==0.4.1
