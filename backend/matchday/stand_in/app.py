@@ -80,8 +80,9 @@ BELIEVED:
   share of failed TBA reads (`matchday.env`).
 """
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any, Awaitable, Callable, Dict, Optional, Sequence, Tuple
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Optional, Sequence, Tuple
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -190,11 +191,17 @@ class StandIn:
 
 def make_app(stand_in: StandIn) -> Starlette:
     """The ASGI application of `stand_in`; the recording opens at start-up."""
+
+    @asynccontextmanager
+    async def opened(app: Starlette) -> AsyncIterator[None]:
+        await stand_in.open()
+        yield
+
     return Starlette(
         routes=[
             Route("/api/v3/{path:path}", stand_in.tba),
             Route("/_stand-in/unrecorded", stand_in.unrecorded_paths),
             Route("/_stand-in/health", stand_in.health),
         ],
-        on_startup=[stand_in.open],
+        lifespan=opened,
     )

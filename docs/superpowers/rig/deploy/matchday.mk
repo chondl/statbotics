@@ -17,7 +17,7 @@ NEED_PROJECT = test -n "$(PROJECT_ID)" || { echo "ERROR: PROJECT_ID is not set (
 
 # Run from backend/, so the shell expands the test files' patterns there.
 TEST_MATCHDAY_BACKEND = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt \
-  --with pytest --with httpx==0.24.1 python -m pytest -q tests/test_matchday_*.py tests/test_clock*.py tests/test_settings.py \
+  --with pytest --with httpx==0.28.1 python -m pytest -q tests/test_matchday_*.py tests/test_clock*.py tests/test_settings.py \
   tests/test_rehearsal_guards.py tests/test_r2_openers.py
 TEST_MATCHDAY_API_WORKER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen-lockfile --non-interactive \
   && yarn -s vitest run test/matchday

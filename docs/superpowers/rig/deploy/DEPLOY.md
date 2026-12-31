@@ -818,8 +818,8 @@ site's address.
 - [ ] **On the deploy branch.** Working from `cph-staging`, change merged in and pushed.
 - [ ] **All suites green.** `make test` runs the six suites of this checkout and
       prints each one's time and the total: `make test-backend` (pytest, through
-      `uv run` with Python 3.11 and `httpx==0.24.1`, since starlette 0.27 needs
-      httpx <0.28; set `UV_CACHE_DIR` to a fresh directory if the shared uv cache is
+      `uv run` with Python 3.11 and `httpx==0.28.1`, since h11 0.16 needs
+      httpx 0.28; set `UV_CACHE_DIR` to a fresh directory if the shared uv cache is
       corrupt), `make test-frontend` (`node --test tests/*.mjs`, `yarn tsc --noEmit`,
       `yarn lint`), `make test-deploy` (the tests of the tools in this folder),
       `make test-api-worker` (the API Worker's suite in Cloudflare's local runtime),

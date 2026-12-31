@@ -219,8 +219,8 @@ python3 /Users/chondl/learn/statbotics/docs/superpowers/rig/smoke/smoke.py --run
 ```
 
 Alternatively create a venv in your own worktree from
-`docs/superpowers/rig/requirements-rig.txt` (below). The rig venv uses Python
-3.11 (`pyproject` requires `>=3.9,<3.12`).
+`backend/requirements.txt`, the versions production runs. The rig venv uses Python
+3.11 (`pyproject` requires `>=3.11,<3.12`).
 
 ---
 

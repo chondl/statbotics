@@ -6,9 +6,18 @@ from typing import Any, Callable, Dict, Optional
 from dotenv import load_dotenv  # type: ignore
 
 from fastapi import APIRouter, FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import (
+    get_redoc_html,
+    get_swagger_ui_html,
+    get_swagger_ui_oauth2_redirect_html,
+)
 from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic.version import version_short
 from pyinstrument import Profiler
+from starlette.datastructures import Headers, MutableHeaders
 
 load_dotenv()
 
@@ -44,11 +53,75 @@ API_DESCRIPTION = (
     "More: statbotics.popcornpenguins.com/docs/api"
 )
 
-app = FastAPI(
+
+# What the API answers stays the same bytes across releases of FastAPI and Starlette
+# (tests/test_api_answers_recorded.py, test_synthetic_answers_recorded.py,
+# test_api_docs_copy.py, test_cors_vectors.py). Where a newer one answers otherwise, the
+# answer is made here: `Api`, `OpenCors`, `refuse_invalid_parameter`.
+
+
+class Api(FastAPI):
+    def openapi(self) -> Dict[str, Any]:
+        """FastAPI's description, without two properties of ``ValidationError`` that
+        its later releases name."""
+        if not self.openapi_schema:
+            properties = super().openapi()["components"]["schemas"]["ValidationError"]["properties"]
+            del properties["input"], properties["ctx"]
+        return super().openapi()
+
+    def setup(self) -> None:
+        """FastAPI's routes for the description and its two pages, the pages without the
+        viewport line and the ReDoc address that its later releases write."""
+        super().setup()
+
+        async def docs(request: Request) -> HTMLResponse:
+            page = get_swagger_ui_html(
+                openapi_url="/openapi.json",
+                title=f"{self.title} - Swagger UI",
+                oauth2_redirect_url="/docs/oauth2-redirect",
+            )
+            viewport = b'    <meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
+            return HTMLResponse(bytes(page.body).replace(viewport, b""))
+
+        async def redoc(request: Request) -> HTMLResponse:
+            return get_redoc_html(
+                openapi_url="/openapi.json",
+                title=f"{self.title} - ReDoc",
+                redoc_js_url="https://cdn.jsdelivr.net/npm/redoc@next/bundles/redoc.standalone.js",
+            )
+
+        async def oauth2_redirect(request: Request) -> HTMLResponse:
+            return get_swagger_ui_oauth2_redirect_html()
+
+        self.add_route("/docs", docs, include_in_schema=False)
+        self.add_route("/docs/oauth2-redirect", oauth2_redirect, include_in_schema=False)
+        self.add_route("/redoc", redoc, include_in_schema=False)
+
+
+app = Api(
     title="Statbotics REST API",
     description=API_DESCRIPTION,
     version="3.0.0",
+    docs_url=None,  # `Api.setup` makes the two pages
+    redoc_url=None,
+    # Named, so that FastAPI renders an answer with Python's json (1e-05), as the API
+    # always has, and not with pydantic's own encoder, its default since 0.130 (0.00001).
+    default_response_class=JSONResponse,
 )
+
+
+class OpenCors(CORSMiddleware):
+    """Any origin, answered ``*`` unless the request carries a cookie, which needs its
+    origin named. Starlette's later releases name the origin in every answer."""
+
+    async def send(self, message: Any, send: Any, request_headers: Headers) -> None:
+        if message["type"] == "http.response.start" and "cookie" not in request_headers:
+            message.setdefault("headers", [])
+            MutableHeaders(scope=message).update(self.simple_headers)
+            await send(message)
+        else:
+            await super().send(message, send, request_headers)
+
 
 class RunTrigger:
     """What started a request, for the run lines of the runs it enters
@@ -74,7 +147,7 @@ class RunTrigger:
 app.add_middleware(RunTrigger)
 
 app.add_middleware(
-    CORSMiddleware,
+    OpenCors,
     allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
@@ -176,6 +249,15 @@ def get_info():
         "PROD": PROD,
         "PYTHON_VERSION": platform.python_version(),
     }
+
+
+@app.exception_handler(RequestValidationError)
+async def refuse_invalid_parameter(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """FastAPI's own 422, each error with the address of pydantic's page about it, which
+    FastAPI's later releases leave out."""
+    page = f"https://errors.pydantic.dev/{version_short()}/v/"
+    errors = [{**e, "url": page + e["type"]} for e in jsonable_encoder(exc.errors())]
+    return JSONResponse({"detail": errors}, status_code=422)
 
 
 @app.exception_handler(InvalidMetric)
