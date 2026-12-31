@@ -76,7 +76,7 @@ function Webcast({ eventKey, e, now }: { eventKey: string; e: HomeListingEvent; 
 function LatestResult({ live }: { live: HomeLiveEvent | null }) {
   const r = latestResult(live?.recent ?? []);
   if (!r) return <span className="text-xs text-gray-500">No matches yet</span>;
-  const bg = r.side === "red" ? "bg-[#FFEEEE]" : r.side === "blue" ? "bg-[#EEEEFF]" : "bg-gray-100";
+  const bg = r.side === "red" ? "bg-[var(--light-red)]" : r.side === "blue" ? "bg-[var(--light-blue)]" : "bg-gray-100";
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
       <span>{r.name}</span>
@@ -92,7 +92,7 @@ function LatestResult({ live }: { live: HomeLiveEvent | null }) {
         <span
           className={classnames(
             "text-xs px-1.5 py-px rounded-sm",
-            r.correct ? "bg-[#86CFA3]" : "bg-[#F77F84]"
+            r.correct ? "bg-[var(--correct)]" : "bg-[var(--incorrect)]"
           )}
           aria-label={r.correct ? "Predicted correctly" : "Predicted incorrectly"}
           title={r.correct ? "Predicted correctly" : "Predicted incorrectly"}

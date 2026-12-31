@@ -44,9 +44,9 @@ const headerItems = () => {
 test("header: fits the window at every width the computer header is drawn at", async () => {
   const problems = [];
   S.data.use("A");
-  // 768 is where the computer header replaces the phone menu; 919 and 920 are either side
+  // 768 is where the computer header replaces the phone menu; 959 and 960 are either side
   // of where its narrow spacing ends.
-  for (const width of [768, 800, 859, 919, 920, 1024, 1280]) {
+  for (const width of [768, 800, 859, 959, 960, 1024, 1280]) {
     const pg = await S.open(at(width));
     try {
       // The Teams page, whose width is the header's (the home page's intro box has its
@@ -88,11 +88,40 @@ test("header: the phone menu lists every page, Records after Matches", async () 
   const pg = await S.open(at(390));
   try {
     await pg.load("/", { clock: T0 });
-    await pg.page.locator("div.sticky button").click();
+    await pg.page.locator("div.sticky button.outline-none").click();
     const links = await pg.page.$$eval("div.sticky + div > a", (as) =>
       as.filter((a) => a.getBoundingClientRect().height > 0).map((a) => a.textContent.trim())
     );
     assert.deepEqual(links, ["Teams", "Events", "Matches", "Records", "API", "Blog"]);
+  } finally {
+    await pg.close();
+  }
+});
+
+// Only a browser shows that the stylesheet follows the button, and that the choice is in
+// force again at the next load.
+test("header: the button turns dark mode on, a reload keeps it, and it turns off again", async () => {
+  S.data.use("A");
+  const pg = await S.open(at(390));
+  const ground = () =>
+    pg.page.evaluate(() => getComputedStyle(document.querySelector("#__next .min-h-screen")).backgroundColor);
+  const button = pg.page.getByRole("button", { name: "Switch between light and dark mode" });
+  try {
+    await pg.load("/teams", { clock: T0 });
+    assert.equal(await ground(), "rgb(255, 255, 255)");
+    await button.click();
+    const dark = await ground();
+    assert.notEqual(dark, "rgb(255, 255, 255)");
+    await pg.load("/teams", { how: "reload" });
+    assert.equal(await ground(), dark);
+    // A browser that refuses to keep the choice still switches.
+    await pg.page.evaluate(() => {
+      Storage.prototype.setItem = () => {
+        throw new Error("blocked");
+      };
+    });
+    await button.click();
+    assert.equal(await ground(), "rgb(255, 255, 255)");
   } finally {
     await pg.close();
   }
