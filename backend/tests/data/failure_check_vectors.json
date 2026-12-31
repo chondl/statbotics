@@ -1,0 +1,4704 @@
+{
+ "about": "The failure check's vectors (the watcher-in-production plan, interface 11), made by backend/tests/test_failure_check_vectors.py (python -m tests.test_failure_check_vectors from backend/). Each case: the private bucket's objects (`objects`, written as JSON; `raw`, written as text), the current season, the time `now` and `since`; `expect` is the failure check's status, its verdict (`checked` is `now`), /info's FAILURES and the Sentry title of each failing item, in order. A case `from: python` was made by the Python verdict, run with every source's record read and restricted to the group the switch record judges; `from: contract` was written from interface 3 and writer_state_contract.json's `judged`, because the Python verdict does not yet judge by the switch record. api-worker/test/failure_check/vectors.test.ts holds the API Worker to every case.",
+ "cases": [
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:57:00Z",
+      "last_started": "2026-12-26T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 200,
+    "titles": [],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [],
+     "ok": true,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a settled tick with every source in time is healthy",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:00:00Z",
+     "bound_at": null,
+     "holder": "none",
+     "index_last_written_by": "tick",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "absent",
+     "step": "settled",
+     "writer": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:57:00Z",
+      "last_started": "2026-12-26T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 200,
+    "titles": [],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [],
+     "ok": true,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "no switch record reads as a settled tick",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:40:00Z",
+      "last_started": "2026-12-26T17:30:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Job late: tick has not finished for 15 min"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T17:55:00Z",
+       "kind": null,
+       "reason": "late",
+       "source": "tick",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "the tick late after 15 minutes without a finish",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:40:00Z",
+     "last_started": "2026-12-26T17:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:20:00Z",
+      "last_started": "2026-12-26T17:30:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Run not finished: tick started and has not finished within 15 min",
+     "Job late: tick has not finished for 15 min"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T17:45:00Z",
+       "kind": null,
+       "reason": "not-finished",
+       "source": "tick",
+       "subject": null
+      },
+      {
+       "at": "2026-12-26T17:35:00Z",
+       "kind": null,
+       "reason": "late",
+       "source": "tick",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a run started and not finished within its minutes is not-finished, and late",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:20:00Z",
+     "last_started": "2026-12-26T17:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Job late: tick has not finished for 15 min"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T17:15:00Z",
+       "kind": null,
+       "reason": "late",
+       "source": "tick",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a scheduled source with no record is late from its start",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-26T17:00:00Z",
+      "cycle-current": "2026-12-26T17:00:00Z",
+      "cycle-trailing": "2026-12-26T17:00:00Z",
+      "job-blob-collection": "2026-12-26T17:00:00Z",
+      "job-icon-update": "2026-12-26T17:00:00Z",
+      "job-replay": "2026-12-26T17:00:00Z",
+      "job-reprocess": "2026-12-26T17:00:00Z",
+      "job-row-store-fill": "2026-12-26T17:00:00Z",
+      "job-season-figures-fill": "2026-12-26T17:00:00Z",
+      "job-tba-sweep": "2026-12-26T17:00:00Z",
+      "job-team-refresh": "2026-12-26T17:00:00Z",
+      "tick": "2026-12-26T17:00:00Z"
+     },
+     "started": "2026-12-26T17:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [
+       {
+        "count": 2,
+        "first": "2026-12-26T06:30:30Z",
+        "kind": "write-failed",
+        "last": "2026-12-26T06:30:40Z",
+        "subject": "team/254"
+       }
+      ],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:57:00Z",
+      "last_started": "2026-12-26T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Failure check failing: Update stopped: could not write team/254 (job-team-refresh)"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T06:30:40Z",
+       "kind": "write-failed",
+       "reason": "failed",
+       "source": "job-team-refresh",
+       "subject": "team/254"
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a failure in its window is failing",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [
+      {
+       "count": 2,
+       "first": "2026-12-26T06:30:30Z",
+       "kind": "write-failed",
+       "last": "2026-12-26T06:30:40Z",
+       "subject": "team/254"
+      }
+     ],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [
+       {
+        "count": 2,
+        "first": "2026-12-26T06:30:30Z",
+        "kind": "write-failed",
+        "last": "2026-12-26T06:30:40Z",
+        "subject": "team/254"
+       }
+      ],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:57:00Z",
+      "last_started": "2026-12-26T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 200,
+    "titles": [],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [],
+     "ok": true,
+     "paused_until": null,
+     "standing": [
+      {
+       "at": "2026-12-26T06:30:40Z",
+       "kind": "write-failed",
+       "reason": "failed",
+       "source": "job-team-refresh",
+       "subject": "team/254"
+      }
+     ]
+    }
+   },
+   "from": "python",
+   "name": "a failure first seen before since is standing, so healthy",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [
+      {
+       "count": 2,
+       "first": "2026-12-26T06:30:30Z",
+       "kind": "write-failed",
+       "last": "2026-12-26T06:30:40Z",
+       "subject": "team/254"
+      }
+     ],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": "2026-12-26T12:00:00Z"
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [
+       {
+        "count": 2,
+        "first": "2026-12-26T06:30:30Z",
+        "kind": "write-failed",
+        "last": "2026-12-26T06:30:40Z",
+        "subject": "team/254"
+       }
+      ],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:57:00Z",
+      "last_started": "2026-12-26T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Failure check failing: Update stopped: could not write team/254 (job-team-refresh)"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T06:30:40Z",
+       "kind": "write-failed",
+       "reason": "failed",
+       "source": "job-team-refresh",
+       "subject": "team/254"
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a failure first seen after since is failing",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [
+      {
+       "count": 2,
+       "first": "2026-12-26T06:30:30Z",
+       "kind": "write-failed",
+       "last": "2026-12-26T06:30:40Z",
+       "subject": "team/254"
+      }
+     ],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": "2026-12-26T06:00:00Z"
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:57:00Z",
+      "last_started": "2026-12-26T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 200,
+    "titles": [],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [],
+     "ok": true,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a failure past its window is not shown",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [
+      {
+       "count": 1,
+       "first": "2026-12-26T17:00:00Z",
+       "kind": "read-failed",
+       "last": "2026-12-26T17:30:00Z",
+       "subject": "manifest.json"
+      }
+     ],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [
+       {
+        "count": 1,
+        "first": "2026-12-26T17:50:00Z",
+        "kind": "row-store-owed",
+        "last": "2026-12-26T17:55:00Z",
+        "subject": "row_store/2027/changed"
+       },
+       {
+        "count": 1,
+        "first": "2026-12-26T17:50:00Z",
+        "kind": "row-store-owed",
+        "last": "2026-12-26T17:55:00Z",
+        "subject": "row_store/teams"
+       },
+       {
+        "count": 1,
+        "first": "2026-12-26T17:50:00Z",
+        "kind": "health-check-failed",
+        "last": "2026-12-26T17:55:00Z",
+        "subject": "2027"
+       },
+       {
+        "count": 1,
+        "first": "2026-12-26T17:50:00Z",
+        "kind": "tba-gone",
+        "last": "2026-12-26T17:55:00Z",
+        "subject": "2027casj"
+       },
+       {
+        "count": 1,
+        "first": "2026-12-26T17:50:00Z",
+        "kind": "live-copy-behind",
+        "last": "2026-12-26T17:55:00Z",
+        "subject": null
+       }
+      ],
+      "last_finished": "2026-12-26T17:57:00Z",
+      "last_started": "2026-12-26T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Failure check failing: Row store behind for over 15 min: row_store/2027/changed has rows the row store has not had (tick)",
+     "Failure check failing: Row store behind for over 26 h: row_store/teams has rows the row store has not had (tick)",
+     "Failure check failing: Health check failed: season 2027 (tick)",
+     "Failure check failing: TBA no longer has it: 404 for event 2027casj; the stored answer stays (tick)",
+     "Failure check failing: Live copies behind: they have differed from the index for over 15 minutes (tick)"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T17:55:00Z",
+       "kind": "row-store-owed",
+       "reason": "failed",
+       "source": "tick",
+       "subject": "row_store/2027/changed"
+      },
+      {
+       "at": "2026-12-26T17:55:00Z",
+       "kind": "row-store-owed",
+       "reason": "failed",
+       "source": "tick",
+       "subject": "row_store/teams"
+      },
+      {
+       "at": "2026-12-26T17:55:00Z",
+       "kind": "health-check-failed",
+       "reason": "failed",
+       "source": "tick",
+       "subject": "2027"
+      },
+      {
+       "at": "2026-12-26T17:55:00Z",
+       "kind": "tba-gone",
+       "reason": "failed",
+       "source": "tick",
+       "subject": "2027casj"
+      },
+      {
+       "at": "2026-12-26T17:55:00Z",
+       "kind": "live-copy-behind",
+       "reason": "failed",
+       "source": "tick",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a row store failure's title names its bound and its season",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [
+      {
+       "count": 1,
+       "first": "2026-12-26T17:50:00Z",
+       "kind": "row-store-owed",
+       "last": "2026-12-26T17:55:00Z",
+       "subject": "row_store/2027/changed"
+      },
+      {
+       "count": 1,
+       "first": "2026-12-26T17:50:00Z",
+       "kind": "row-store-owed",
+       "last": "2026-12-26T17:55:00Z",
+       "subject": "row_store/teams"
+      },
+      {
+       "count": 1,
+       "first": "2026-12-26T17:50:00Z",
+       "kind": "health-check-failed",
+       "last": "2026-12-26T17:55:00Z",
+       "subject": "2027"
+      },
+      {
+       "count": 1,
+       "first": "2026-12-26T17:50:00Z",
+       "kind": "tba-gone",
+       "last": "2026-12-26T17:55:00Z",
+       "subject": "2027casj"
+      },
+      {
+       "count": 1,
+       "first": "2026-12-26T17:50:00Z",
+       "kind": "live-copy-behind",
+       "last": "2026-12-26T17:55:00Z",
+       "subject": null
+      }
+     ],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [
+       {
+        "count": 1,
+        "first": "2026-12-21T17:00:00Z",
+        "kind": "render-failed",
+        "last": "2026-12-21T17:00:00Z",
+        "subject": "team/1"
+       }
+      ],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:57:00Z",
+      "last_started": "2026-12-26T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Failure check failing: File not rebuilt: could not build team/1 (cycle-current)"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-21T17:00:00Z",
+       "kind": "render-failed",
+       "reason": "failed",
+       "source": "cycle-current",
+       "subject": "team/1"
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "render-failed stands until cleared",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [
+      {
+       "count": 1,
+       "first": "2026-12-21T17:00:00Z",
+       "kind": "render-failed",
+       "last": "2026-12-21T17:00:00Z",
+       "subject": "team/1"
+      }
+     ],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-reprocess": {
+      "failures": [],
+      "last_finished": "2026-12-23T01:30:00Z",
+      "last_ok_by_season": {
+       "2018": "2026-12-23T01:30:00Z"
+      },
+      "last_started": "2026-12-23T01:00:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [
+       {
+        "count": 1,
+        "first": "2026-12-22T05:31:00Z",
+        "kind": "tba-rejected",
+        "last": "2026-12-22T05:31:00Z",
+        "subject": "2019"
+       },
+       {
+        "count": 1,
+        "first": "2026-12-22T05:31:00Z",
+        "kind": "tba-rejected",
+        "last": "2026-12-22T05:31:00Z",
+        "subject": "2018"
+       },
+       {
+        "count": 1,
+        "first": "2026-12-26T05:31:00Z",
+        "kind": "read-failed",
+        "last": "2026-12-26T05:31:00Z",
+        "subject": "state/blob_collection"
+       }
+      ],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:57:00Z",
+      "last_started": "2026-12-26T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Failure check failing: TBA refused the mirror's key: reading season 2019 (job-tba-sweep)",
+     "Failure check failing: Update stopped: could not read state/blob_collection (job-tba-sweep)"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-22T05:31:00Z",
+       "kind": "tba-rejected",
+       "reason": "failed",
+       "source": "job-tba-sweep",
+       "subject": "2019"
+      },
+      {
+       "at": "2026-12-26T05:31:00Z",
+       "kind": "read-failed",
+       "reason": "failed",
+       "source": "job-tba-sweep",
+       "subject": "state/blob_collection"
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a swept season's failure stays until that season reprocesses",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-reprocess.json": {
+     "failures": [],
+     "last_finished": "2026-12-23T01:30:00Z",
+     "last_ok_by_season": {
+      "2018": "2026-12-23T01:30:00Z"
+     },
+     "last_started": "2026-12-23T01:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-reprocess"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [
+      {
+       "count": 1,
+       "first": "2026-12-22T05:31:00Z",
+       "kind": "tba-rejected",
+       "last": "2026-12-22T05:31:00Z",
+       "subject": "2019"
+      },
+      {
+       "count": 1,
+       "first": "2026-12-22T05:31:00Z",
+       "kind": "tba-rejected",
+       "last": "2026-12-22T05:31:00Z",
+       "subject": "2018"
+      },
+      {
+       "count": 1,
+       "first": "2026-12-26T05:31:00Z",
+       "kind": "read-failed",
+       "last": "2026-12-26T05:31:00Z",
+       "subject": "state/blob_collection"
+      }
+     ],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "api": {
+      "failures": [],
+      "last_finished": null,
+      "last_started": null,
+      "notes": [
+       {
+        "count": 2,
+        "first": "2026-12-26T16:00:00Z",
+        "kind": "api-slow",
+        "last": "2026-12-26T16:05:00Z",
+        "subject": null
+       }
+      ]
+     },
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-reprocess": {
+      "failures": [],
+      "last_finished": null,
+      "last_started": "2026-12-26T09:00:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:57:00Z",
+      "last_started": "2026-12-26T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 200,
+    "titles": [],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [],
+     "ok": true,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a source never counted shows its record and is never failing",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/api.json": {
+     "failures": [
+      {
+       "count": 1,
+       "first": "2026-12-26T17:00:00Z",
+       "kind": "write-failed",
+       "last": "2026-12-26T17:00:00Z",
+       "subject": null
+      }
+     ],
+     "last_finished": null,
+     "last_started": null,
+     "notes": [
+      {
+       "count": 2,
+       "first": "2026-12-26T16:00:00Z",
+       "kind": "api-slow",
+       "last": "2026-12-26T16:05:00Z",
+       "subject": null
+      }
+     ],
+     "schema": 1,
+     "source": "api"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-reprocess.json": {
+     "failures": [
+      {
+       "count": 1,
+       "first": "2026-12-26T09:10:00Z",
+       "kind": "run-failed",
+       "last": "2026-12-26T09:10:00Z",
+       "subject": "2024"
+      }
+     ],
+     "last_finished": null,
+     "last_started": "2026-12-26T09:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-reprocess"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "cycle-trailing": {
+      "failures": [],
+      "last_finished": "2026-12-26T16:10:00Z",
+      "last_started": "2026-12-26T16:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:57:00Z",
+      "last_started": "2026-12-26T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Cycle late: cycle-current has not finished 20 min after a change at TBA was seen"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T17:50:00Z",
+       "kind": null,
+       "reason": "late",
+       "source": "cycle-current",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a change seen and not followed by a cycle within 20 minutes is late",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/cycle-trailing.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T16:10:00Z",
+     "last_started": "2026-12-26T16:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-trailing"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "change_seen": {
+      "2026": "2026-12-26T17:50:00Z",
+      "2027": "2026-12-26T17:30:00Z"
+     },
+     "failures": [],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "cycle-trailing": {
+      "failures": [],
+      "last_finished": "2026-12-26T16:10:00Z",
+      "last_started": "2026-12-26T16:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:57:00Z",
+      "last_started": "2026-12-26T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Cycle late: cycle-trailing has not finished 20 min after a change at TBA was seen"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T17:40:00Z",
+       "kind": null,
+       "reason": "late",
+       "source": "cycle-trailing",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a trailing change older than 20 minutes not followed by a trailing cycle is late",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/cycle-trailing.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T16:10:00Z",
+     "last_started": "2026-12-26T16:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-trailing"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "change_seen": {
+      "2026": "2026-12-26T17:20:00Z"
+     },
+     "failures": [],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [
+       {
+        "count": 2,
+        "first": "2026-12-26T06:30:30Z",
+        "kind": "write-failed",
+        "last": "2026-12-26T06:30:40Z",
+        "subject": "team/254"
+       }
+      ],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:20:00Z",
+      "last_started": "2026-12-26T17:30:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Run not finished: tick started and has not finished within 15 min",
+     "Failure check failing: Update stopped: could not write team/254 (job-team-refresh)"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T17:45:00Z",
+       "kind": null,
+       "reason": "not-finished",
+       "source": "tick",
+       "subject": null
+      },
+      {
+       "at": "2026-12-26T06:30:40Z",
+       "kind": "write-failed",
+       "reason": "failed",
+       "source": "job-team-refresh",
+       "subject": "team/254"
+      }
+     ],
+     "ok": false,
+     "paused_until": "2026-12-26T19:00:00Z",
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a pause window holds lateness but not failures",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [
+      {
+       "count": 2,
+       "first": "2026-12-26T06:30:30Z",
+       "kind": "write-failed",
+       "last": "2026-12-26T06:30:40Z",
+       "subject": "team/254"
+      }
+     ],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/pause.json": {
+     "by": "pause-cron",
+     "schema": 1,
+     "until": "2026-12-26T19:00:00Z"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:20:00Z",
+     "last_started": "2026-12-26T17:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:40:00Z",
+      "last_started": "2026-12-26T17:30:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Job late: tick has not finished for 15 min"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T17:55:00Z",
+       "kind": null,
+       "reason": "late",
+       "source": "tick",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a pause window that has ended holds nothing",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/pause.json": {
+     "by": "pause-cron",
+     "schema": 1,
+     "until": "2026-12-26T17:00:00Z"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:40:00Z",
+     "last_started": "2026-12-26T17:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "unreadable": true
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Failure record unreadable: failures/_started.json",
+     "Failure record unreadable: failures/pause.json",
+     "Failure record unreadable: failures/tick.json"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": null,
+       "kind": null,
+       "reason": "record-unreadable",
+       "source": "_started",
+       "subject": null
+      },
+      {
+       "at": null,
+       "kind": null,
+       "reason": "record-unreadable",
+       "source": "pause",
+       "subject": null
+      },
+      {
+       "at": null,
+       "kind": null,
+       "reason": "record-unreadable",
+       "source": "tick",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "an unreadable record, start file and pause are each record-unreadable",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {
+    "failures/_started.json": "[]",
+    "failures/pause.json": "{\"schema\": 1}",
+    "failures/tick.json": "{\"schema\": 1,"
+   },
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "unreadable": true
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "unreadable": true
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:57:00Z",
+      "last_started": "2026-12-26T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Failure record unreadable: failures/cycle-current.json",
+     "Failure record unreadable: failures/job-icon-update.json"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": null,
+       "kind": null,
+       "reason": "record-unreadable",
+       "source": "cycle-current",
+       "subject": null
+      },
+      {
+       "at": null,
+       "kind": null,
+       "reason": "record-unreadable",
+       "source": "job-icon-update",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a record of another schema or source is unreadable",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": null,
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 2,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:57:00Z",
+      "last_run": {
+       "duration_s": 12.5,
+       "outcome": "ok",
+       "unknown": [
+        1,
+        2
+       ]
+      },
+      "last_started": "2026-12-26T17:55:00Z",
+      "notes": [
+       {
+        "count": 3,
+        "first": "2026-12-26T12:00:00Z",
+        "kind": "tba-unavailable",
+        "last": "2026-12-26T12:05:00Z",
+        "subject": "2027"
+       }
+      ]
+     }
+    },
+    "status": 200,
+    "titles": [],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [],
+     "ok": true,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a record's notes and last run are shown, its change_seen is not",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "change_seen": {
+      "2027": "2026-12-26T16:00:00Z"
+     },
+     "failures": [],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_run": {
+      "duration_s": 12.5,
+      "outcome": "ok",
+      "unknown": [
+       1,
+       2
+      ]
+     },
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [
+      {
+       "count": 3,
+       "first": "2026-12-26T12:00:00Z",
+       "kind": "tba-unavailable",
+       "last": "2026-12-26T12:05:00Z",
+       "subject": "2027"
+      }
+     ],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "watcher": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:59:40Z",
+      "last_started": "2026-12-26T00:00:05Z",
+      "notes": []
+     },
+     "watcher-nightly": {
+      "failures": [],
+      "last_finished": "2026-12-26T10:40:00Z",
+      "last_started": "2026-12-26T10:00:00Z",
+      "notes": []
+     }
+    },
+    "status": 200,
+    "titles": [],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [],
+     "ok": true,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a settled watcher with every source in time is healthy",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "past-season-run": "2026-12-20T00:00:00Z",
+      "starter": "2026-12-20T00:00:00Z",
+      "watcher": "2026-12-20T00:00:00Z",
+      "watcher-nightly": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/watcher-nightly.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T10:40:00Z",
+     "last_started": "2026-12-26T10:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher-nightly"
+    },
+    "failures/watcher.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:59:40Z",
+     "last_started": "2026-12-26T00:00:05Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher"
+    },
+    "watcher/calendar.json": {
+     "calendar_ms": 1798307990000,
+     "cycle_s": 30,
+     "holder": 1774116000000,
+     "live_seasons": [
+      2027
+     ],
+     "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "schema": 1,
+     "watch_day": true,
+     "watch_windows": [
+      [
+       1798243200000,
+       1798329600000
+      ]
+     ],
+     "watcher": {
+      "instance": "watcher-aaaaaaaaaaaa-1",
+      "ready": true,
+      "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     },
+     "written_ms": 1798307990000
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:00:00Z",
+     "bound_at": null,
+     "holder": "required",
+     "index_last_written_by": "watcher",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "deployed",
+     "step": "settled",
+     "writer": "watcher"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "watcher": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:59:40Z",
+      "last_started": "2026-12-26T00:00:05Z",
+      "notes": []
+     },
+     "watcher-nightly": {
+      "failures": [],
+      "last_finished": "2026-12-26T10:40:00Z",
+      "last_started": "2026-12-26T10:00:00Z",
+      "notes": []
+     }
+    },
+    "status": 200,
+    "titles": [],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [],
+     "ok": true,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "a settled watcher judges no source of the tick",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "past-season-run": "2026-12-20T00:00:00Z",
+      "starter": "2026-12-20T00:00:00Z",
+      "watcher": "2026-12-20T00:00:00Z",
+      "watcher-nightly": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/tick.json": {
+     "failures": [
+      {
+       "count": 1,
+       "first": "2026-12-26T17:00:00Z",
+       "kind": "write-failed",
+       "last": "2026-12-26T17:00:00Z",
+       "subject": "manifest.json"
+      }
+     ],
+     "last_finished": "2026-12-24T17:40:00Z",
+     "last_started": "2026-12-24T17:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    },
+    "failures/watcher-nightly.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T10:40:00Z",
+     "last_started": "2026-12-26T10:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher-nightly"
+    },
+    "failures/watcher.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:59:40Z",
+     "last_started": "2026-12-26T00:00:05Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher"
+    },
+    "watcher/calendar.json": {
+     "calendar_ms": 1798307990000,
+     "cycle_s": 30,
+     "holder": 1774116000000,
+     "live_seasons": [
+      2027
+     ],
+     "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "schema": 1,
+     "watch_day": true,
+     "watch_windows": [
+      [
+       1798243200000,
+       1798329600000
+      ]
+     ],
+     "watcher": {
+      "instance": "watcher-aaaaaaaaaaaa-1",
+      "ready": true,
+      "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     },
+     "written_ms": 1798307990000
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:00:00Z",
+     "bound_at": null,
+     "holder": "required",
+     "index_last_written_by": "watcher",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "deployed",
+     "step": "settled",
+     "writer": "watcher"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "watcher": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:56:00Z",
+      "last_started": "2026-12-26T00:00:05Z",
+      "notes": []
+     },
+     "watcher-nightly": {
+      "failures": [],
+      "last_finished": "2026-12-26T10:40:00Z",
+      "last_started": "2026-12-26T10:00:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Watcher late: watcher has finished no cycle for 145 s on a watch day"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T17:58:25Z",
+       "kind": null,
+       "reason": "late",
+       "source": "watcher",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "the watcher late on a watch day 145 s after its last cycle",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "past-season-run": "2026-12-20T00:00:00Z",
+      "starter": "2026-12-20T00:00:00Z",
+      "watcher": "2026-12-20T00:00:00Z",
+      "watcher-nightly": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/watcher-nightly.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T10:40:00Z",
+     "last_started": "2026-12-26T10:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher-nightly"
+    },
+    "failures/watcher.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:56:00Z",
+     "last_started": "2026-12-26T00:00:05Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher"
+    },
+    "watcher/calendar.json": {
+     "calendar_ms": 1798307990000,
+     "cycle_s": 30,
+     "holder": 1774116000000,
+     "live_seasons": [
+      2027
+     ],
+     "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "schema": 1,
+     "watch_day": true,
+     "watch_windows": [
+      [
+       1798243200000,
+       1798329600000
+      ]
+     ],
+     "watcher": {
+      "instance": "watcher-aaaaaaaaaaaa-1",
+      "ready": true,
+      "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     },
+     "written_ms": 1798307990000
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:00:00Z",
+     "bound_at": null,
+     "holder": "required",
+     "index_last_written_by": "watcher",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "deployed",
+     "step": "settled",
+     "writer": "watcher"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "watcher": {
+      "failures": [],
+      "last_finished": "2026-12-26T09:00:00Z",
+      "last_started": "2026-12-26T00:00:05Z",
+      "notes": []
+     },
+     "watcher-nightly": {
+      "failures": [],
+      "last_finished": "2026-12-26T10:40:00Z",
+      "last_started": "2026-12-26T10:00:00Z",
+      "notes": []
+     }
+    },
+    "status": 200,
+    "titles": [],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [],
+     "ok": true,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "the watcher is not late outside a watch window",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "past-season-run": "2026-12-20T00:00:00Z",
+      "starter": "2026-12-20T00:00:00Z",
+      "watcher": "2026-12-20T00:00:00Z",
+      "watcher-nightly": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/watcher-nightly.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T10:40:00Z",
+     "last_started": "2026-12-26T10:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher-nightly"
+    },
+    "failures/watcher.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T09:00:00Z",
+     "last_started": "2026-12-26T00:00:05Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher"
+    },
+    "watcher/calendar.json": {
+     "calendar_ms": 1798307990000,
+     "cycle_s": 30,
+     "holder": 1774116000000,
+     "live_seasons": [
+      2027
+     ],
+     "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "schema": 1,
+     "watch_day": true,
+     "watch_windows": [
+      [
+       1798416000000,
+       1798502400000
+      ]
+     ],
+     "watcher": {
+      "instance": "watcher-aaaaaaaaaaaa-1",
+      "ready": true,
+      "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     },
+     "written_ms": 1798307990000
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:00:00Z",
+     "bound_at": null,
+     "holder": "required",
+     "index_last_written_by": "watcher",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "deployed",
+     "step": "settled",
+     "writer": "watcher"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "watcher": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:59:40Z",
+      "last_started": "2026-12-26T00:00:05Z",
+      "notes": []
+     },
+     "watcher-nightly": {
+      "failures": [],
+      "last_finished": "2026-12-26T10:40:00Z",
+      "last_started": "2026-12-26T10:00:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Starter late: the grant has written no calendar for 150 s"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T17:57:30Z",
+       "kind": null,
+       "reason": "late",
+       "source": "starter",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "the starter late when the calendar is older than 150 s",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "past-season-run": "2026-12-20T00:00:00Z",
+      "starter": "2026-12-20T00:00:00Z",
+      "watcher": "2026-12-20T00:00:00Z",
+      "watcher-nightly": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/watcher-nightly.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T10:40:00Z",
+     "last_started": "2026-12-26T10:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher-nightly"
+    },
+    "failures/watcher.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:59:40Z",
+     "last_started": "2026-12-26T00:00:05Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher"
+    },
+    "watcher/calendar.json": {
+     "calendar_ms": 1798307700000,
+     "cycle_s": 30,
+     "holder": 1774116000000,
+     "live_seasons": [
+      2027
+     ],
+     "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "schema": 1,
+     "watch_day": true,
+     "watch_windows": [
+      [
+       1798243200000,
+       1798329600000
+      ]
+     ],
+     "watcher": {
+      "instance": "watcher-aaaaaaaaaaaa-1",
+      "ready": true,
+      "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     },
+     "written_ms": 1798307700000
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:00:00Z",
+     "bound_at": null,
+     "holder": "required",
+     "index_last_written_by": "watcher",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "deployed",
+     "step": "settled",
+     "writer": "watcher"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "watcher": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:59:40Z",
+      "last_started": "2026-12-26T00:00:05Z",
+      "notes": []
+     },
+     "watcher-nightly": {
+      "failures": [],
+      "last_finished": "2026-12-25T10:40:00Z",
+      "last_started": "2026-12-25T10:00:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Job late: watcher-nightly has not finished for 26 h"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T12:40:00Z",
+       "kind": null,
+       "reason": "late",
+       "source": "watcher-nightly",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "the nightly pass late after 26 hours without a finish",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "past-season-run": "2026-12-20T00:00:00Z",
+      "starter": "2026-12-20T00:00:00Z",
+      "watcher": "2026-12-20T00:00:00Z",
+      "watcher-nightly": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/watcher-nightly.json": {
+     "failures": [],
+     "last_finished": "2026-12-25T10:40:00Z",
+     "last_started": "2026-12-25T10:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher-nightly"
+    },
+    "failures/watcher.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:59:40Z",
+     "last_started": "2026-12-26T00:00:05Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher"
+    },
+    "watcher/calendar.json": {
+     "calendar_ms": 1798307990000,
+     "cycle_s": 30,
+     "holder": 1774116000000,
+     "live_seasons": [
+      2027
+     ],
+     "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "schema": 1,
+     "watch_day": true,
+     "watch_windows": [
+      [
+       1798243200000,
+       1798329600000
+      ]
+     ],
+     "watcher": {
+      "instance": "watcher-aaaaaaaaaaaa-1",
+      "ready": true,
+      "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     },
+     "written_ms": 1798307990000
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:00:00Z",
+     "bound_at": null,
+     "holder": "required",
+     "index_last_written_by": "watcher",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "deployed",
+     "step": "settled",
+     "writer": "watcher"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "watcher": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:59:40Z",
+      "last_started": "2026-12-26T00:00:05Z",
+      "notes": []
+     },
+     "watcher-nightly": {
+      "failures": [],
+      "last_finished": "2026-12-26T10:40:00Z",
+      "last_started": "2026-12-26T10:00:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Failure record unreadable: watcher/calendar.json"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": null,
+       "kind": null,
+       "reason": "record-unreadable",
+       "source": "calendar",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "an unreadable calendar is record-unreadable",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "past-season-run": "2026-12-20T00:00:00Z",
+      "starter": "2026-12-20T00:00:00Z",
+      "watcher": "2026-12-20T00:00:00Z",
+      "watcher-nightly": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/watcher-nightly.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T10:40:00Z",
+     "last_started": "2026-12-26T10:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher-nightly"
+    },
+    "failures/watcher.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:59:40Z",
+     "last_started": "2026-12-26T00:00:05Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher"
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:00:00Z",
+     "bound_at": null,
+     "holder": "required",
+     "index_last_written_by": "watcher",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "deployed",
+     "step": "settled",
+     "writer": "watcher"
+    }
+   },
+   "raw": {
+    "watcher/calendar.json": "{\"schema\": 1, \"watch_windows\": [[1, 2, 3]], \"written_ms\": 1}"
+   },
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "starter": {
+      "failures": [
+       {
+        "count": 2,
+        "first": "2026-12-26T17:50:00Z",
+        "kind": "purge-failed",
+        "last": "2026-12-26T17:51:00Z",
+        "subject": "purge"
+       }
+      ],
+      "last_finished": null,
+      "last_started": null,
+      "notes": []
+     },
+     "watcher": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:59:40Z",
+      "last_started": "2026-12-26T00:00:05Z",
+      "notes": []
+     },
+     "watcher-nightly": {
+      "failures": [],
+      "last_finished": "2026-12-26T10:40:00Z",
+      "last_started": "2026-12-26T10:00:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Failure check failing: Purge failed: Cloudflare did not take the purge of purge (starter)"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T17:51:00Z",
+       "kind": "purge-failed",
+       "reason": "failed",
+       "source": "starter",
+       "subject": "purge"
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "python",
+   "name": "the starter's own failure is failing",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "past-season-run": "2026-12-20T00:00:00Z",
+      "starter": "2026-12-20T00:00:00Z",
+      "watcher": "2026-12-20T00:00:00Z",
+      "watcher-nightly": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/starter.json": {
+     "failures": [
+      {
+       "count": 2,
+       "first": "2026-12-26T17:50:00Z",
+       "kind": "purge-failed",
+       "last": "2026-12-26T17:51:00Z",
+       "subject": "purge"
+      }
+     ],
+     "last_finished": null,
+     "last_started": null,
+     "notes": [],
+     "schema": 1,
+     "source": "starter"
+    },
+    "failures/watcher-nightly.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T10:40:00Z",
+     "last_started": "2026-12-26T10:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher-nightly"
+    },
+    "failures/watcher.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:59:40Z",
+     "last_started": "2026-12-26T00:00:05Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher"
+    },
+    "watcher/calendar.json": {
+     "calendar_ms": 1798307990000,
+     "cycle_s": 30,
+     "holder": 1774116000000,
+     "live_seasons": [
+      2027
+     ],
+     "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "schema": 1,
+     "watch_day": true,
+     "watch_windows": [
+      [
+       1798243200000,
+       1798329600000
+      ]
+     ],
+     "watcher": {
+      "instance": "watcher-aaaaaaaaaaaa-1",
+      "ready": true,
+      "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     },
+     "written_ms": 1798307990000
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:00:00Z",
+     "bound_at": null,
+     "holder": "required",
+     "index_last_written_by": "watcher",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "deployed",
+     "step": "settled",
+     "writer": "watcher"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {},
+    "status": 200,
+    "titles": [],
+    "verdict": {
+     "checked": "2026-12-26T18:49:59Z",
+     "failing": [],
+     "ok": true,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "contract",
+   "name": "a switch inside its step's bound judges writer-switch alone",
+   "now": "2026-12-26T18:49:59Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "writer-switch": "2026-12-26T18:20:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:10:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:20:00Z",
+     "bound_at": "2026-12-26T18:50:00Z",
+     "holder": "none",
+     "index_last_written_by": "tick",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "absent",
+     "step": "drained",
+     "writer": "switching"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {},
+    "status": 503,
+    "titles": [
+     "Writer switch late: the switch record's step has passed its bound (writer-switch)"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:50:01Z",
+     "failing": [
+      {
+       "at": "2026-12-26T18:50:00Z",
+       "kind": null,
+       "reason": "late",
+       "source": "writer-switch",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "contract",
+   "name": "a switch past its step's bound is writer-switch late at the bound",
+   "now": "2026-12-26T18:50:01Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "writer-switch": "2026-12-26T18:20:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:20:00Z",
+     "bound_at": "2026-12-26T18:50:00Z",
+     "holder": "none",
+     "index_last_written_by": "tick",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "absent",
+     "step": "drained",
+     "writer": "switching"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "writer-switch": {
+      "failures": [],
+      "last_finished": null,
+      "last_started": null,
+      "notes": [
+       {
+        "count": 1,
+        "first": "2026-12-26T18:21:00Z",
+        "kind": "tba-unavailable",
+        "last": "2026-12-26T18:21:00Z",
+        "subject": null
+       }
+      ]
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Writer switch late: the switch record's step has passed its bound (writer-switch)"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T19:50:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T18:50:00Z",
+       "kind": null,
+       "reason": "late",
+       "source": "writer-switch",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "contract",
+   "name": "a way back past its bound is writer-switch late, its record shown",
+   "now": "2026-12-26T19:50:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "writer-switch": "2026-12-26T18:20:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/writer-switch.json": {
+     "failures": [],
+     "last_finished": null,
+     "last_started": null,
+     "notes": [
+      {
+       "count": 1,
+       "first": "2026-12-26T18:21:00Z",
+       "kind": "tba-unavailable",
+       "last": "2026-12-26T18:21:00Z",
+       "subject": null
+      }
+     ],
+     "schema": 1,
+     "source": "writer-switch"
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:20:00Z",
+     "bound_at": "2026-12-26T18:50:00Z",
+     "holder": "required",
+     "index_last_written_by": "watcher",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "absent",
+     "step": "returned",
+     "writer": "returning"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {},
+    "status": 503,
+    "titles": [
+     "Failure record unreadable: watcher/writer_state.json"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": null,
+       "kind": null,
+       "reason": "record-unreadable",
+       "source": "writer_state",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "contract",
+   "name": "a switch record that does not parse is record-unreadable and judges nothing else",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-icon-update": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:10:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {
+    "watcher/writer_state.json": "{\"schema\": 1, \"writer\": \"tick\", \"step\": \"settled\", \"index_last_written_by\": \"tick\", \"holder\": \"required\", \"starter\": \"absent\", \"release\": \"e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90\", \"at\": \"2026-12-26T18:00:00Z\", \"bound_at\": null}"
+   },
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "cycle-current": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:04:00Z",
+      "last_started": "2026-12-26T17:00:00Z",
+      "notes": []
+     },
+     "job-blob-collection": {
+      "failures": [],
+      "last_finished": "2026-12-26T04:31:00Z",
+      "last_started": "2026-12-26T04:30:00Z",
+      "notes": []
+     },
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-26T07:32:00Z",
+      "last_started": "2026-12-26T07:30:00Z",
+      "notes": []
+     },
+     "job-tba-sweep": {
+      "failures": [],
+      "last_finished": "2026-12-26T05:33:00Z",
+      "last_started": "2026-12-26T05:30:00Z",
+      "notes": []
+     },
+     "job-team-refresh": {
+      "failures": [],
+      "last_finished": "2026-12-26T06:31:00Z",
+      "last_started": "2026-12-26T06:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:57:00Z",
+      "last_started": "2026-12-26T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Source not judged: job-icon-update has no judging start in failures/_started.json"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": null,
+       "kind": null,
+       "reason": "no-start",
+       "source": "job-icon-update",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "contract",
+   "name": "a judged source with no start is no-start",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-20T00:00:00Z",
+      "cycle-current": "2026-12-20T00:00:00Z",
+      "cycle-trailing": "2026-12-20T00:00:00Z",
+      "job-blob-collection": "2026-12-20T00:00:00Z",
+      "job-replay": "2026-12-20T00:00:00Z",
+      "job-reprocess": "2026-12-20T00:00:00Z",
+      "job-row-store-fill": "2026-12-20T00:00:00Z",
+      "job-season-figures-fill": "2026-12-20T00:00:00Z",
+      "job-tba-sweep": "2026-12-20T00:00:00Z",
+      "job-team-refresh": "2026-12-20T00:00:00Z",
+      "tick": "2026-12-20T00:00:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/cycle-current.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:04:00Z",
+     "last_started": "2026-12-26T17:00:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "cycle-current"
+    },
+    "failures/job-blob-collection.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T04:31:00Z",
+     "last_started": "2026-12-26T04:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-blob-collection"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T07:32:00Z",
+     "last_started": "2026-12-26T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/job-tba-sweep.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T05:33:00Z",
+     "last_started": "2026-12-26T05:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-tba-sweep"
+    },
+    "failures/job-team-refresh.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T06:31:00Z",
+     "last_started": "2026-12-26T06:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-team-refresh"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:57:00Z",
+     "last_started": "2026-12-26T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    }
+   },
+   "raw": {},
+   "since": "2026-12-20T00:00:00Z"
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-19T07:32:00Z",
+      "last_started": "2026-12-19T07:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-19T17:57:00Z",
+      "last_started": "2026-12-19T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 200,
+    "titles": [],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [],
+     "ok": true,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "contract",
+   "name": "after a way back, week-old finishes count from the judging start",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-26T17:50:00Z",
+      "cycle-current": "2026-12-26T17:50:00Z",
+      "cycle-trailing": "2026-12-26T17:50:00Z",
+      "job-blob-collection": "2026-12-26T17:50:00Z",
+      "job-icon-update": "2026-12-26T17:50:00Z",
+      "job-replay": "2026-12-26T17:50:00Z",
+      "job-reprocess": "2026-12-26T17:50:00Z",
+      "job-row-store-fill": "2026-12-26T17:50:00Z",
+      "job-season-figures-fill": "2026-12-26T17:50:00Z",
+      "job-tba-sweep": "2026-12-26T17:50:00Z",
+      "job-team-refresh": "2026-12-26T17:50:00Z",
+      "tick": "2026-12-26T17:50:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-19T07:32:00Z",
+     "last_started": "2026-12-19T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-19T17:57:00Z",
+     "last_started": "2026-12-19T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:00:00Z",
+     "bound_at": null,
+     "holder": "none",
+     "index_last_written_by": "tick",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "absent",
+     "step": "settled",
+     "writer": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "job-icon-update": {
+      "failures": [],
+      "last_finished": "2026-12-19T07:32:00Z",
+      "last_started": "2026-12-19T07:30:00Z",
+      "notes": []
+     },
+     "tick": {
+      "failures": [],
+      "last_finished": "2026-12-19T17:57:00Z",
+      "last_started": "2026-12-19T17:55:00Z",
+      "notes": []
+     }
+    },
+    "status": 503,
+    "titles": [
+     "Job late: tick has not finished for 15 min"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T17:55:00Z",
+       "kind": null,
+       "reason": "late",
+       "source": "tick",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "contract",
+   "name": "after a way back, the tick is late 15 minutes after its judging start",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-26T17:40:00Z",
+      "cycle-current": "2026-12-26T17:40:00Z",
+      "cycle-trailing": "2026-12-26T17:40:00Z",
+      "job-blob-collection": "2026-12-26T17:40:00Z",
+      "job-icon-update": "2026-12-26T17:40:00Z",
+      "job-replay": "2026-12-26T17:40:00Z",
+      "job-reprocess": "2026-12-26T17:40:00Z",
+      "job-row-store-fill": "2026-12-26T17:40:00Z",
+      "job-season-figures-fill": "2026-12-26T17:40:00Z",
+      "job-tba-sweep": "2026-12-26T17:40:00Z",
+      "job-team-refresh": "2026-12-26T17:40:00Z",
+      "tick": "2026-12-26T17:40:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/job-icon-update.json": {
+     "failures": [],
+     "last_finished": "2026-12-19T07:32:00Z",
+     "last_started": "2026-12-19T07:30:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "job-icon-update"
+    },
+    "failures/tick.json": {
+     "failures": [],
+     "last_finished": "2026-12-19T17:57:00Z",
+     "last_started": "2026-12-19T17:55:00Z",
+     "notes": [],
+     "schema": 1,
+     "source": "tick"
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:00:00Z",
+     "bound_at": null,
+     "holder": "none",
+     "index_last_written_by": "tick",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "absent",
+     "step": "settled",
+     "writer": "tick"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {},
+    "status": 503,
+    "titles": [
+     "Watcher late: watcher has finished no cycle for 145 s on a watch day"
+    ],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [
+      {
+       "at": "2026-12-26T17:59:25Z",
+       "kind": null,
+       "reason": "late",
+       "source": "watcher",
+       "subject": null
+      }
+     ],
+     "ok": false,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "contract",
+   "name": "a watcher that never cycled on a watch day is late from its judging start",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-26T17:57:00Z",
+      "past-season-run": "2026-12-26T17:57:00Z",
+      "starter": "2026-12-26T17:57:00Z",
+      "watcher": "2026-12-26T17:57:00Z",
+      "watcher-nightly": "2026-12-26T17:57:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "watcher/calendar.json": {
+     "calendar_ms": 1798307990000,
+     "cycle_s": 30,
+     "holder": 1774116000000,
+     "live_seasons": [
+      2027
+     ],
+     "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "schema": 1,
+     "watch_day": true,
+     "watch_windows": [
+      [
+       1798243200000,
+       1798329600000
+      ]
+     ],
+     "watcher": {
+      "instance": "watcher-aaaaaaaaaaaa-1",
+      "ready": true,
+      "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     },
+     "written_ms": 1798307990000
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:00:00Z",
+     "bound_at": null,
+     "holder": "required",
+     "index_last_written_by": "watcher",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "deployed",
+     "step": "settled",
+     "writer": "watcher"
+    }
+   },
+   "raw": {},
+   "since": null
+  },
+  {
+   "curr_year": 2027,
+   "expect": {
+    "failures": {
+     "watcher": {
+      "failures": [],
+      "last_finished": "2026-12-26T17:59:40Z",
+      "last_started": "2026-12-26T17:59:10Z",
+      "notes": []
+     }
+    },
+    "status": 200,
+    "titles": [],
+    "verdict": {
+     "checked": "2026-12-26T18:00:00Z",
+     "failing": [],
+     "ok": true,
+     "paused_until": null,
+     "standing": []
+    }
+   },
+   "from": "contract",
+   "name": "the starter's calendar age counts from its judging start",
+   "now": "2026-12-26T18:00:00Z",
+   "objects": {
+    "failures/_started.json": {
+     "schema": 1,
+     "sources": {
+      "api": "2026-12-26T17:59:00Z",
+      "past-season-run": "2026-12-26T17:59:00Z",
+      "starter": "2026-12-26T17:59:00Z",
+      "watcher": "2026-12-26T17:59:00Z",
+      "watcher-nightly": "2026-12-26T17:59:00Z"
+     },
+     "started": "2026-12-20T00:00:00Z"
+    },
+    "failures/watcher.json": {
+     "failures": [],
+     "last_finished": "2026-12-26T17:59:40Z",
+     "last_started": "2026-12-26T17:59:10Z",
+     "notes": [],
+     "schema": 1,
+     "source": "watcher"
+    },
+    "watcher/calendar.json": {
+     "calendar_ms": 1798221600000,
+     "cycle_s": 30,
+     "holder": 1774116000000,
+     "live_seasons": [
+      2027
+     ],
+     "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "schema": 1,
+     "watch_day": true,
+     "watch_windows": [
+      [
+       1798416000000,
+       1798502400000
+      ]
+     ],
+     "watcher": {
+      "instance": "watcher-aaaaaaaaaaaa-1",
+      "ready": true,
+      "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     },
+     "written_ms": 1798221600000
+    },
+    "watcher/writer_state.json": {
+     "at": "2026-12-26T18:00:00Z",
+     "bound_at": null,
+     "holder": "required",
+     "index_last_written_by": "watcher",
+     "release": "e933e6c0a1b2c3d4e5f60718293a4b5c6d7e8f90",
+     "schema": 1,
+     "starter": "deployed",
+     "step": "settled",
+     "writer": "watcher"
+    }
+   },
+   "raw": {},
+   "since": null
+  }
+ ]
+}

@@ -22,7 +22,6 @@ from src.data.router import (
     site_router as data_site_router,
 )
 from src.failures import api_lines, sentry
-from src.failures.route import router as failure_router
 from src.site.router import router as site_router
 
 """
@@ -157,6 +156,9 @@ def public_trailing_status(status: Optional[Dict[str, Any]]) -> Optional[Dict[st
 
 @router.get("/info")
 def get_info():
+    """The server's own facts, at its own address. The failure record (each judged source's
+    record), the switch record and the grant's calendar are the API Worker's `/info` at the API
+    addresses (api-worker/src/failure_check/), as is the failure check."""
     from src.data import trailing
     from src.google import storage as gcs_storage
     from src.google import trailing_publish
@@ -171,7 +173,6 @@ def get_info():
         "HIST_EPOCHS": hist_epochs,
         "HIST_EPOCH_NEXT_MIN": hist_epoch_next_min(hist_epochs),
         "MANIFEST_CONFLICTS": gcs_storage.manifest_conflicts,
-        "FAILURES": failures.public_record(),
         "PROD": PROD,
         "PYTHON_VERSION": platform.python_version(),
     }
@@ -230,7 +231,6 @@ async def report_route_error(request: Request, exc: Exception) -> JSONResponse:
 
 
 app.include_router(router, include_in_schema=False)
-app.include_router(failure_router, prefix="/v3/data", include_in_schema=False)
 app.include_router(api_router, prefix="/v3")
 app.include_router(data_data_router, prefix="/v3/data", include_in_schema=False)
 app.include_router(data_site_router, prefix="/v3/site", include_in_schema=False)
