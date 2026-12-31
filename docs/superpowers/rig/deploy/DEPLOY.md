@@ -1757,7 +1757,7 @@ Component **contracts** — swap any implementation that satisfies these:
    make the CDN cache them (it caches by file extension). Needs CORS for any
    origin (GET and HEAD, ETag exposed), and conditional GETs (`If-None-Match`
    → 304), because the site reads the index with `cache: "no-cache"`.
-5. **Static site.** Next.js 13 `output: "export"`: `yarn export`
+5. **Static site.** Next.js 15 `output: "export"`: `yarn export`
    (`NODE_ENV=production next build`, then `scripts/postexport.mjs`) writes
    `frontend/out`. `BACKEND_URL` + `BUCKET_URL` are **inlined at build time**
    (Next `env` block). Needs `NODE_OPTIONS=--max_old_space_size=3072` at build.

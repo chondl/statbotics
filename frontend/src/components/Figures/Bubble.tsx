@@ -62,6 +62,12 @@ function arrangeLabels(this: Highcharts.Chart) {
   });
 }
 
+// Highcharts settles overlaps in a "render" handler of its own, which shows every label again.
+// It runs the handlers given in the options before that one, and those added later after it.
+const arrangeAfterEachDrawing = (chart: Highcharts.Chart) => {
+  Highcharts.addEvent(chart, "render", arrangeLabels);
+};
+
 type ChartPoint = {
   x: number;
   y: number;
@@ -374,7 +380,6 @@ const BubbleChart = ({
       },
       chart: {
         reflow: true,
-        events: { render: arrangeLabels },
         // responsive width
         width: 0.9 * width,
         // 16:9 on a computer; square on a phone, so icons can be told apart.
@@ -514,7 +519,7 @@ const BubbleChart = ({
         </div>
       )}
       <div className="w-full flex justify-center">
-        <HighchartsReact highcharts={Highcharts} options={options} ref={chartRef} />
+        <HighchartsReact highcharts={Highcharts} options={options} callback={arrangeAfterEachDrawing} ref={chartRef} />
       </div>
       <div className="w-full flex justify-center mt-2 mb-4">
         <label className="min-h-[44px] px-3 flex items-center gap-2 text-sm cursor-pointer select-none">
