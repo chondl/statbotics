@@ -135,7 +135,7 @@ const TabsSection = ({
   const fadeStyle = (side: "left" | "right"): React.CSSProperties => ({
     background: `linear-gradient(to ${
       side === "left" ? "left" : "right"
-    }, rgba(255,255,255,0), #fff)`,
+    }, transparent, var(--page))`,
   });
 
   const showRow = showTabRow(tabs.length, loading, hideLoneTab);

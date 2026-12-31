@@ -1,0 +1,191 @@
+/* Dark mode: `dark` on the root element (src/components/ThemeButton.tsx). The greys are the
+   header's charcoal (#343A40), darker for the page and lighter for lines; the blues, reds
+   and greens are light mode's own, turned down behind text and up in text.
+   `--text-*`, `--bg-*` and `--border-*` replace Tailwind's colours (tailwind.config.js). */
+
+:root {
+  --page: #ffffff;
+  --light-red: #ffeeee;
+  --light-blue: #eeeeff;
+  --light-gray: #f0f0f0;
+  --correct: #86cfa3;
+  --incorrect: #f77f84;
+  --chip: rgba(255, 255, 255, 0.85);
+  --rule: #d1d5db;
+  --up: #15803d;
+  --down: #b45309;
+  --flat: #6b7280;
+  --pill-red: #b91c1c;
+  --pill-blue: #1d4ed8;
+  --icon: #374151;
+  --gradient-red: #f50608;
+  --gradient-blue: #0d37f1;
+  --select-hint: #a0aec0;
+  --select-text: #2d3748;
+}
+
+:root.dark {
+  color-scheme: dark;
+
+  --page: #1c2024;
+  --light-red: #40282b;
+  --light-blue: #262f4a;
+  --light-gray: #2a2f34;
+  --correct: #2c6a49;
+  --incorrect: #8a3b41;
+  --chip: rgba(28, 32, 36, 0.7);
+  --rule: #4a525a;
+  --up: #6fd398;
+  --down: #f0a55a;
+  --flat: #9aa3ac;
+  --pill-red: #ffa8a8;
+  --pill-blue: #a9c4ff;
+  --icon: #c5cbd1;
+  --gradient-red: #ff6163;
+  --gradient-blue: #6f97ff;
+  --select-hint: #8b949d;
+  --select-text: #e4e7ea;
+
+  /* react-select's colours, by its own names (src/components/selectTheme.ts). */
+  --select-neutral0: #22262b;
+  --select-neutral5: #2a2f34;
+  --select-neutral10: #343a40;
+  --select-neutral20: #464e56;
+  --select-neutral30: #5a636c;
+  --select-neutral40: #8b949d;
+  --select-neutral50: #8b949d;
+  --select-neutral60: #b5bcc3;
+  --select-neutral80: #e4e7ea;
+  --select-neutral90: #f3f4f6;
+  --select-primary: #68acff;
+  --select-primary75: #4c8fe0;
+  --select-primary50: #2a4668;
+  --select-primary25: #24364c;
+
+  --text-gray-800: 228 231 234;
+  --text-gray-700: 208 213 218;
+  --text-gray-600: 181 188 195;
+  --text-gray-500: 154 163 172;
+  --text-gray-400: 139 148 157;
+  --text-blue-500: 104 172 255;
+  --text-blue-600: 122 182 255;
+  --text-blue-700: 163 205 255;
+  --text-blue-800: 181 214 255;
+  --text-green-800: 143 224 176;
+  --text-red-500: 255 128 128;
+  --text-red-700: 255 168 168;
+  --text-yellow-600: 234 190 60;
+  --text-yellow-800: 250 220 130;
+  --text-yellow-900: 253 232 168;
+  --text-orange-800: 253 186 116;
+  --text-orange-900: 253 200 150;
+  --text-amber-800: 252 211 77;
+
+  --bg-white: 28 32 36;
+  --bg-gray-50: 34 38 43;
+  --bg-gray-100: 42 47 52;
+  --bg-gray-200: 52 58 64;
+  --bg-gray-300: 62 69 76;
+  --bg-gray-700: 74 82 90;
+  --bg-gray-800: 90 99 108;
+  --bg-blue-50: 31 43 58;
+  --bg-blue-100: 36 54 76;
+  --bg-blue-200: 42 70 104;
+  --bg-blue-800: 96 165 250;
+  --bg-green-50: 29 45 37;
+  --bg-green-100: 31 60 44;
+  --bg-green-200: 36 80 55;
+  --bg-red-100: 70 38 42;
+  --bg-red-200: 92 46 52;
+  --bg-yellow-50: 37 47 63;
+  --bg-yellow-200: 58 74 99;
+  --bg-orange-50: 58 42 27;
+
+  --border-white: 28 32 36;
+  --border-gray-100: 44 50 56;
+  --border-gray-200: 56 63 70;
+  --border-gray-300: 70 78 86;
+  --border-gray-400: 90 99 108;
+  --border-gray-800: 139 148 157;
+  --border-blue-200: 48 77 112;
+  --border-orange-200: 108 76 40;
+  --border-yellow-500: 176 140 32;
+}
+
+:root.dark body {
+  background: var(--page);
+}
+
+/* The header's button: the moon in light mode, the sun in dark mode. */
+.theme-sun,
+:root.dark .theme-moon {
+  display: none;
+}
+:root.dark .theme-sun {
+  display: block;
+}
+
+/* A text box that sets no colour of its own (react-select's sets its own). */
+:root.dark input:not([type="checkbox"]):not([type="radio"]) {
+  background-color: rgb(var(--bg-gray-50));
+}
+
+/* Team icons: a thin light edge, or the black ones would not show; and a dark tile where a
+   team has no icon. */
+:root.dark span[style*="background-image"],
+:root.dark .highcharts-container image {
+  filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px rgba(255, 255, 255, 0.6));
+}
+:root.dark span[style*="rgb(243, 244, 246)"] {
+  background-color: rgb(var(--bg-gray-200)) !important;
+}
+:root.dark .highcharts-point[fill="#f3f4f6"] {
+  fill: rgb(var(--bg-gray-200));
+}
+
+/* Charts: nivo and Highcharts write their colours on the elements. */
+:root.dark svg[role="img"] text,
+:root.dark .highcharts-container text {
+  fill: rgb(var(--text-gray-600)) !important;
+}
+:root.dark svg[role="img"] line,
+:root.dark .highcharts-plot-border,
+:root.dark .highcharts-grid-line,
+:root.dark .highcharts-axis-line,
+:root.dark .highcharts-tick {
+  stroke: rgb(var(--border-gray-200));
+}
+:root.dark .highcharts-graph {
+  stroke: rgba(255, 255, 255, 0.12);
+}
+:root.dark .highcharts-tooltip-box {
+  fill: rgb(var(--bg-gray-100));
+}
+:root.dark .highcharts-tooltip span {
+  color: rgb(var(--text-gray-800)) !important;
+}
+:root.dark svg[role="img"] rect[fill="rgba(255, 255, 255, 1)"] {
+  fill: transparent;
+}
+:root.dark svg[role="img"] circle {
+  mix-blend-mode: normal !important;
+}
+
+/* The blog's text and the API pages (the typography plugin's own variables). */
+:root.dark .prose {
+  --tw-prose-body: rgb(var(--text-gray-700));
+  --tw-prose-headings: rgb(var(--text-gray-800));
+  --tw-prose-lead: rgb(var(--text-gray-600));
+  --tw-prose-links: rgb(var(--text-blue-500));
+  --tw-prose-bold: rgb(var(--text-gray-800));
+  --tw-prose-counters: rgb(var(--text-gray-500));
+  --tw-prose-bullets: rgb(var(--border-gray-400));
+  --tw-prose-hr: rgb(var(--border-gray-200));
+  --tw-prose-quotes: rgb(var(--text-gray-800));
+  --tw-prose-quote-borders: rgb(var(--border-gray-300));
+  --tw-prose-captions: rgb(var(--text-gray-500));
+  --tw-prose-code: rgb(var(--text-gray-800));
+  --tw-prose-pre-bg: rgb(var(--bg-gray-100));
+  --tw-prose-th-borders: rgb(var(--border-gray-300));
+  --tw-prose-td-borders: rgb(var(--border-gray-200));
+}

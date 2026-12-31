@@ -191,7 +191,7 @@ function Filters({ board, params, choose }: { board: Board; params: Params; choo
             isSearchable={false}
             styles={{
               ...selectStyles,
-              singleValue: (provided: any) => ({ ...provided, color: value === "" ? "#a0aec0" : "#2d3748" }),
+              singleValue: (provided: any) => ({ ...provided, color: value === "" ? "var(--select-hint)" : "var(--select-text)" }),
             }}
             options={f.options}
             onChange={(e: any) => e && choose(f.key, e.value)}

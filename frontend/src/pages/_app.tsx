@@ -11,9 +11,11 @@ import { startErrorReports } from "../api/errorReports";
 import { installIdleSet } from "../api/idleSet";
 import { installIntentReads } from "../api/intentReads";
 import { whenContentDrawn } from "../components/ContentDrawn";
+import "../components/selectTheme";
 import { RELEASE_COMMIT } from "../constants";
 import Navbar from "../pagesContent/navbar";
 import "../styles/globals.css";
+import "../styles/dark.css";
 
 export default function RootLayout({ Component, pageProps }: AppProps) {
   // Intent reads: a link the visitor is about to follow starts its page's first reads.

@@ -16,11 +16,11 @@ const NAMES: { [kind in QuickLink["kind"]]: string } = {
 
 const WebcastIcon = () => (
   <svg viewBox="0 0 20 20" width={20} height={20} aria-hidden="true">
-    <rect x="1.5" y="5" width="12" height="10" rx="2" fill="none" stroke="#374151" strokeWidth="1.6" />
+    <rect x="1.5" y="5" width="12" height="10" rx="2" fill="none" stroke="var(--icon)" strokeWidth="1.6" />
     <path
       d="M13.5 9l5-3v8l-5-3z"
       fill="none"
-      stroke="#374151"
+      stroke="var(--icon)"
       strokeWidth="1.6"
       strokeLinejoin="round"
     />

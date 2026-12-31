@@ -519,7 +519,7 @@ export function makeErrorReports(deps: ErrorReportDeps) {
     const u = "error" in r ? formatted(r) : null;
     // An Error marked `cancelled` is the framework's signal that a navigation or a draw was
     // superseded by the next one: Next.js's router takes it for no failure, but `hydrate`
-    // leaves the first draw's promise unawaited (next 13.5.5, client/index.js, its last
+    // leaves the first draw's promise unawaited (next 15.5.28, client/index.js, its last
     // line), so a visitor who goes on before the first draw ends makes it an unhandled
     // rejection. The visitor sees the page they went to; nothing failed.
     if (u && "error" in u && (u.error as { cancelled?: unknown }).cancelled) return;

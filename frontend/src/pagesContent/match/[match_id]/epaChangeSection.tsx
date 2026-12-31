@@ -55,7 +55,7 @@ const EpaChangeSection = ({
               <tr key={team} className="h-10 text-center" style={{ fontVariantNumeric: "tabular-nums" }}>
                 <td
                   className="px-1.5 md:px-3"
-                  style={{ backgroundColor: color === "red" ? "#FFEEEE" : "#EEEEFF" }}
+                  style={{ backgroundColor: color === "red" ? "var(--light-red)" : "var(--light-blue)" }}
                 >
                   <Link href={`/team/${team}/${year}`} className="text_link">
                     {formatTeamNumber(team)}

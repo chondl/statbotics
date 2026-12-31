@@ -36,8 +36,8 @@ export const PLACEHOLDER_TEAMS = Array.from({ length: 30 }, (_, i) => 9970 + i);
 
 export const BREAKDOWN_YEARS = [2024, 2025, 2026]; // TODO: implement 2016-2023
 
-export const CORRECT_COLOR = "#86CFA3";
-export const INCORRECT_COLOR = "#F77F84";
+export const CORRECT_COLOR = "var(--correct)";
+export const INCORRECT_COLOR = "var(--incorrect)";
 
 export const Category10Colors = [
   "#1f77b4",

@@ -8,9 +8,9 @@ import { classnames, formatTeamNumber } from "../utils";
 import { chipTitle } from "./matchNames";
 import { MatchRowData, winPrediction, winTitle } from "./matchRow";
 
-export const LIGHT_RED = "#FFEEEE";
-export const LIGHT_BLUE = "#EEEEFF";
-export const LIGHT_GRAY = "#F0F0F0";
+export const LIGHT_RED = "var(--light-red)";
+export const LIGHT_BLUE = "var(--light-blue)";
+export const LIGHT_GRAY = "var(--light-gray)";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -23,7 +23,7 @@ export function formatMatchTime(timestamp: number | null | undefined): string {
   return text === "Wed, 6:59 PM" ? "–" : text;
 }
 
-export const WIN_COLORS = { white: "#FFFFFF", green: CORRECT_COLOR, red: INCORRECT_COLOR };
+export const WIN_COLORS = { white: "var(--page)", green: CORRECT_COLOR, red: INCORRECT_COLOR };
 
 // The alliance chip: "A3", or a division's letters; its title names the alliance.
 export function AllianceChip({
@@ -45,7 +45,7 @@ export function AllianceChip({
         "flex-none box-border rounded border border-gray-400 text-gray-700 text-center",
         small ? "ml-1 text-[11px]" : "mx-1 text-xs"
       )}
-      style={{ minWidth: small ? 24 : 26, height: 20, lineHeight: "18px", padding: "0 2px", background: "rgba(255,255,255,.85)" }}
+      style={{ minWidth: small ? 24 : 26, height: 20, lineHeight: "18px", padding: "0 2px", background: "var(--chip)" }}
     >
       {chip}
     </span>
@@ -191,7 +191,7 @@ export function PhoneMatchRow({
           gridColumn: 4,
           gridRow: "1 / 3",
           lineHeight: "16px",
-          borderLeft: "3px double #D1D5DB",
+          borderLeft: "3px double var(--rule)",
           backgroundColor: WIN_COLORS[win.color],
         }}
         title={winTitle(win)}
@@ -205,7 +205,7 @@ export function PhoneMatchRow({
       {hasValue && (
         <div
           className="flex justify-center items-center"
-          style={{ gridColumn: 5, gridRow: "1 / 3", borderLeft: "3px double #D1D5DB", fontSize: 13 }}
+          style={{ gridColumn: 5, gridRow: "1 / 3", borderLeft: "3px double var(--rule)", fontSize: 13 }}
         >
           {value}
         </div>
